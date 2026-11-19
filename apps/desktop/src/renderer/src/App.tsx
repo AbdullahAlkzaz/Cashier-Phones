@@ -11,10 +11,20 @@ import { Button } from "./components/ui";
 import { OwnerProvider } from "./lib/useOwner";
 import { ToastProvider } from "./components/Toast";
 
-type State = { kind: "loading" } | { kind: "down" } | { kind: "setup" } | { kind: "ready"; shopName: string };
+type State =
+  | { kind: "loading" }
+  | { kind: "down" }
+  | { kind: "setup" }
+  | { kind: "ready"; shopName: string };
 
 export default function App() {
-  return <OwnerProvider><ToastProvider><AppContent /></ToastProvider></OwnerProvider>;
+  return (
+    <OwnerProvider>
+      <ToastProvider>
+        <AppContent />
+      </ToastProvider>
+    </OwnerProvider>
+  );
 }
 
 function AppContent() {
@@ -31,14 +41,25 @@ function AppContent() {
         if (!is_setup) return setState({ kind: "setup" });
         const s = await api<Record<string, string>>("/settings");
         setState({ kind: "ready", shopName: s.shop_name ?? "" });
-      } catch { setState({ kind: "down" }); }
+      } catch {
+        setState({ kind: "down" });
+      }
     })();
-    bootInFlight.current = request.finally(() => { bootInFlight.current = null; });
+    bootInFlight.current = request.finally(() => {
+      bootInFlight.current = null;
+    });
     return bootInFlight.current;
   }, []);
-  useEffect(() => { void boot(); }, [boot]);
+  useEffect(() => {
+    void boot();
+  }, [boot]);
 
-  if (state.kind === "loading") return <div className="h-full grid place-items-center text-slate-500">{ar.common.loading}</div>;
+  if (state.kind === "loading")
+    return (
+      <div className="h-full grid place-items-center text-slate-500">
+        {ar.common.loading}
+      </div>
+    );
   if (state.kind === "down")
     return (
       <div className="h-full grid place-items-center">
@@ -51,7 +72,15 @@ function AppContent() {
   if (state.kind === "setup") return <SetupPage onDone={boot} />;
   return (
     <Shell page={page} onNavigate={setPage} shopName={state.shopName}>
-      {page === "inventory" ? <InventoryPage /> : page === "purchases" ? <PurchasesPage /> : page === "sales" ? <SalesPage /> : <HomePage page={page} shopName={state.shopName} />}
+      {page === "inventory" ? (
+        <InventoryPage />
+      ) : page === "purchases" ? (
+        <PurchasesPage />
+      ) : page === "sales" ? (
+        <SalesPage />
+      ) : (
+        <HomePage page={page} shopName={state.shopName} />
+      )}
     </Shell>
   );
 }

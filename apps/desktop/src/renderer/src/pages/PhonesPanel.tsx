@@ -7,9 +7,30 @@ import { useToast } from "../components/Toast";
 import { Button, Card, Field, Input, Select, Table } from "../components/ui";
 import { Plus, Trash2, Upload, X } from "lucide-react";
 
-type Phone = { id: number; brand: string; model: string; storage: string | null; color: string | null; imei: string; imei2: string | null; serial: string | null; cost_price: number; condition: string; condition_notes: string | null; status: string };
+type Phone = {
+  id: number;
+  brand: string;
+  model: string;
+  storage: string | null;
+  color: string | null;
+  imei: string;
+  imei2: string | null;
+  serial: string | null;
+  cost_price: number;
+  condition: string;
+  condition_notes: string | null;
+  status: string;
+};
 type Model = { id: number; name: string };
-type Row = { imei: string; imei2: string; serial: string; storage?: string; color?: string; cost: string; files: File[] };
+type Row = {
+  imei: string;
+  imei2: string;
+  serial: string;
+  storage?: string;
+  color?: string;
+  cost: string;
+  files: File[];
+};
 
 const phoneStates = ["", "in_stock", "sold", "damaged"] as const;
 const imeiOk = (value: string) => /^\d{14,15}$/.test(value);
@@ -18,33 +39,90 @@ function PhoneImgs({ phoneId }: { phoneId: number }) {
   const [srcs, setSrcs] = useState<string[]>([]);
   useEffect(() => {
     let active = true;
-    api<Array<{ id: number }>>(`/phones/${phoneId}/images`).then(async (rows) => {
-      const urls = await Promise.all(rows.map((row) => apiBlob(`/phones/${phoneId}/images/${row.id}`).then((b) => URL.createObjectURL(b)).catch(() => "")));
-      if (active) setSrcs(urls.filter((u): u is string => Boolean(u)));
-    }).catch(() => undefined);
-    return () => { active = false; };
+    api<Array<{ id: number }>>(`/phones/${phoneId}/images`)
+      .then(async (rows) => {
+        const urls = await Promise.all(
+          rows.map((row) =>
+            apiBlob(`/phones/${phoneId}/images/${row.id}`)
+              .then((b) => URL.createObjectURL(b))
+              .catch(() => ""),
+          ),
+        );
+        if (active) setSrcs(urls.filter((u): u is string => Boolean(u)));
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
   }, [phoneId]);
-  return <span className="inline-flex items-center gap-1">{srcs.slice(0, 3).map((src, i) => <img key={i} src={src} alt="" className="h-9 w-9 rounded-sm object-cover border border-slate-200 bg-white" />)}</span>;
+  return (
+    <span className="inline-flex items-center gap-1">
+      {srcs.slice(0, 3).map((src, i) => (
+        <img
+          key={i}
+          src={src}
+          alt=""
+          className="h-9 w-9 rounded-sm object-cover border border-slate-200 bg-white"
+        />
+      ))}
+    </span>
+  );
 }
 
-function PhoneImgsList({ phoneId, onDelete }: { phoneId: number; onDelete: (phoneId: number, imageId: number) => void }) {
-  const [images, setImages] = useState<Array<{ id: number; path: string; thumb_path: string }>>([]);
+function PhoneImgsList({
+  phoneId,
+  onDelete,
+}: {
+  phoneId: number;
+  onDelete: (phoneId: number, imageId: number) => void;
+}) {
+  const [images, setImages] = useState<
+    Array<{ id: number; path: string; thumb_path: string }>
+  >([]);
   const [srcs, setSrcs] = useState<Record<number, string>>({});
   useEffect(() => {
-    void api<Array<{ id: number; path: string; thumb_path: string }>>(`/phones/${phoneId}/images`).then(setImages).catch(() => undefined);
+    void api<Array<{ id: number; path: string; thumb_path: string }>>(
+      `/phones/${phoneId}/images`,
+    )
+      .then(setImages)
+      .catch(() => undefined);
   }, [phoneId]);
   useEffect(() => {
-    void Promise.all(images.map((img) => apiBlob(`/phones/${phoneId}/images/${img.id}`).then((b) => URL.createObjectURL(b)).catch(() => ""))).then((urls) => {
+    void Promise.all(
+      images.map((img) =>
+        apiBlob(`/phones/${phoneId}/images/${img.id}`)
+          .then((b) => URL.createObjectURL(b))
+          .catch(() => ""),
+      ),
+    ).then((urls) => {
       const next: Record<number, string> = {};
-      images.forEach((img, i) => { if (urls[i]) next[img.id] = urls[i]!; });
+      images.forEach((img, i) => {
+        if (urls[i]) next[img.id] = urls[i]!;
+      });
       setSrcs(next);
     });
   }, [images, phoneId]);
-  return <div className="flex flex-wrap items-center gap-2"><p className="font-semibold">{ar.phones.photosList}</p>{images.map((img) => (
-    <div key={img.id} className="relative">
-      <img src={srcs[img.id]} alt="" className="h-20 w-24 rounded-lg object-cover border border-slate-200 bg-white" />
-      <button type="button" className="absolute -top-1 -right-1 hidden h-5 w-5 place-items-center rounded-full bg-red-500 text-xs text-white hover:bg-red-600 group-hover:grid" onClick={() => onDelete(phoneId, img.id)}><Trash2 className="h-3 w-3" aria-hidden /></button>
-    </div>))}</div>;
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <p className="font-semibold">{ar.phones.photosList}</p>
+      {images.map((img) => (
+        <div key={img.id} className="relative">
+          <img
+            src={srcs[img.id]}
+            alt=""
+            className="h-20 w-24 rounded-lg object-cover border border-slate-200 bg-white"
+          />
+          <button
+            type="button"
+            className="absolute -top-1 -right-1 hidden h-5 w-5 place-items-center rounded-full bg-red-500 text-xs text-white hover:bg-red-600 group-hover:grid"
+            onClick={() => onDelete(phoneId, img.id)}
+          >
+            <Trash2 className="h-3 w-3" aria-hidden />
+          </button>
+        </div>
+      ))}
+    </div>
+  );
 }
 
 export function PhonesPanel() {
@@ -56,46 +134,204 @@ export function PhonesPanel() {
   const [condition, setCondition] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const [editor, setEditor] = useState<{ mode: "new" | "used"; modelName: string } | null>(null);
+  const [editor, setEditor] = useState<{
+    mode: "new" | "used";
+    modelName: string;
+  } | null>(null);
   const [details, setDetails] = useState<Phone | null>(null);
   async function loadPhones() {
-    setLoading(true); setError("");
-    try { setPhones(await api<Phone[]>(`/phones?page=1&page_size=40&search=${encodeURIComponent(search)}${status ? `&status=${status}` : ""}${condition ? `&condition=${condition}` : ""}`)); }
-    catch (e) { setError(e instanceof ApiRequestError ? e.messageAr : ar.phones.error); }
-    finally { setLoading(false); }
+    setLoading(true);
+    setError("");
+    try {
+      setPhones(
+        await api<Phone[]>(
+          `/phones?page=1&page_size=40&search=${encodeURIComponent(search)}${status ? `&status=${status}` : ""}${condition ? `&condition=${condition}` : ""}`,
+        ),
+      );
+    } catch (e) {
+      setError(e instanceof ApiRequestError ? e.messageAr : ar.phones.error);
+    } finally {
+      setLoading(false);
+    }
   }
-  useEffect(() => { void api<{ items: Model[] }>("/products?page=1&page_size=50&search=").then((page) => setModels(page.items)).catch(() => undefined); }, []);
-  useEffect(() => { void loadPhones(); }, [search, status, condition]);
-  const deletePhoto = (phoneId: number, imageId: number) => { void owner.run(() => api(`/phones/${phoneId}/images/${imageId}`, { method: "DELETE" })).catch(() => undefined).then(() => setDetails((d) => d)); };
+  useEffect(() => {
+    void api<{ items: Model[] }>("/products?page=1&page_size=50&search=")
+      .then((page) => setModels(page.items))
+      .catch(() => undefined);
+  }, []);
+  useEffect(() => {
+    void loadPhones();
+  }, [search, status, condition]);
+  const deletePhoto = (phoneId: number, imageId: number) => {
+    void owner
+      .run(() =>
+        api(`/phones/${phoneId}/images/${imageId}`, { method: "DELETE" }),
+      )
+      .catch(() => undefined)
+      .then(() => setDetails((d) => d));
+  };
 
-  if (editor) return <PhonesEditor mode={editor.mode} modelName={editor.modelName} onClose={() => setEditor(null)} onDone={() => { setEditor(null); void loadPhones(); }} />;
+  if (editor)
+    return (
+      <PhonesEditor
+        mode={editor.mode}
+        modelName={editor.modelName}
+        onClose={() => setEditor(null)}
+        onDone={() => {
+          setEditor(null);
+          void loadPhones();
+        }}
+      />
+    );
 
-  const states: Record<string, string> = { in_stock: ar.phones.statusInStock, sold: ar.phones.statusSold, damaged: ar.phones.statusDamaged };
+  const states: Record<string, string> = {
+    in_stock: ar.phones.statusInStock,
+    sold: ar.phones.statusSold,
+    damaged: ar.phones.statusDamaged,
+  };
   const allConditions = ar.phones.allConditions;
-  return <div className="space-y-4">
-    <div className="flex flex-wrap items-center gap-2">
-      <Field label={ar.phones.searchPhones}><Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder={ar.phones.searchPhones} /></Field>
-      <Field label={ar.phones.statusFilter}><Select value={status} onChange={(e) => setStatus(e.target.value)}>{phoneStates.map((s) => <option key={s} value={s}>{s ? states[s] : "…"}</option>)}</Select></Field>
-      <Field label={ar.phones.conditionFilter}><Select value={condition} onChange={(e) => setCondition(e.target.value)}><option value="">{allConditions}</option><option value="new">{ar.phones.conditionNew}</option><option value="used">{ar.phones.conditionUsed}</option></Select></Field>
-      <Button onClick={() => void owner.request().then((ok) => { if (ok) setEditor({ mode: "new", modelName: "" }); })}><Plus className="me-2 inline-block h-4 w-4" aria-hidden />{ar.phones.addNew}</Button>
-      {/* TODO(UI): single entry point for new+used is unified; mode toggle goes here (state in editor). */}
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center gap-2">
+        <Field label={ar.phones.searchPhones}>
+          <Input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder={ar.phones.searchPhones}
+          />
+        </Field>
+        <Field label={ar.phones.statusFilter}>
+          <Select value={status} onChange={(e) => setStatus(e.target.value)}>
+            {phoneStates.map((s) => (
+              <option key={s} value={s}>
+                {s ? states[s] : "…"}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        <Field label={ar.phones.conditionFilter}>
+          <Select
+            value={condition}
+            onChange={(e) => setCondition(e.target.value)}
+          >
+            <option value="">{allConditions}</option>
+            <option value="new">{ar.phones.conditionNew}</option>
+            <option value="used">{ar.phones.conditionUsed}</option>
+          </Select>
+        </Field>
+        <Button
+          onClick={() =>
+            void owner.request().then((ok) => {
+              if (ok) setEditor({ mode: "new", modelName: "" });
+            })
+          }
+        >
+          <Plus className="me-2 inline-block h-4 w-4" aria-hidden />
+          {ar.phones.addNew}
+        </Button>
+        {/* TODO(UI): single entry point for new+used is unified; mode toggle goes here (state in editor). */}
+      </div>
+      {error && (
+        <div
+          role="alert"
+          className="rounded-xl border border-red-200 bg-red-50 p-3 text-red-700"
+        >
+          {error}
+        </div>
+      )}
+      {loading ? (
+        <div className="py-8 text-center text-slate-500">…</div>
+      ) : !phones.length ? (
+        <div className="py-8 text-center text-slate-500">
+          {ar.phones.noPhones}
+        </div>
+      ) : (
+        <Card>
+          <Table>
+            <thead>
+              <tr>
+                <th className="p-3">{ar.phones.model}</th>
+                <th className="p-3">{ar.phones.condition}</th>
+                <th className="p-3">IMEI1</th>
+                <th className="p-3">IMEI2</th>
+                <th className="p-3">{ar.phones.serial}</th>
+                <th className="p-3">{ar.phones.cost}</th>
+                <th className="p-3">{ar.phones.details}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {phones.map((phone) => (
+                <tr key={phone.id} className="border-t">
+                  <td className="p-3">
+                    <div className="flex items-center gap-2">
+                      <PhoneImgs phoneId={phone.id} />
+                      <span>
+                        {phone.brand} {phone.model}
+                      </span>
+                    </div>
+                  </td>
+                  <td className="p-3">
+                    {phone.condition === "new"
+                      ? ar.phones.conditionNew
+                      : ar.phones.conditionUsed}
+                  </td>
+                  <td className="p-3 ltr-num">{phone.imei}</td>
+                  <td className="p-3 ltr-num">{phone.imei2 || "—"}</td>
+                  <td className="p-3">{phone.serial || "—"}</td>
+                  <td className="p-3 ltr-num">
+                    {phone.cost_price ? formatEGP(phone.cost_price) : "—"}
+                  </td>
+                  <td className="p-3">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      onClick={() =>
+                        setDetails((d) => (d?.id === phone.id ? null : phone))
+                      }
+                    >
+                      <X className="me-2 inline-block h-4 w-4" aria-hidden />
+                      {ar.phones.details}
+                    </Button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+        </Card>
+      )}
+      {details && (
+        <Card className="space-y-3">
+          <div>
+            <p className="font-bold">
+              {details.brand} {details.model}
+            </p>
+            <p className="text-sm text-slate-500">
+              {details.imei}
+              {details.imei2 ? ` / ${details.imei2}` : ""}
+              {details.serial ? ` · ${details.serial}` : ""}
+            </p>
+            {details.condition_notes && (
+              <p className="text-sm text-slate-500">
+                {details.condition_notes}
+              </p>
+            )}
+          </div>
+          <PhoneImgsList phoneId={details.id} onDelete={deletePhoto} />
+        </Card>
+      )}
     </div>
-    {error && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-red-700">{error}</div>}
-    {loading ? <div className="py-8 text-center text-slate-500">…</div> : !phones.length ? <div className="py-8 text-center text-slate-500">{ar.phones.noPhones}</div> : <Card>
-      <Table><thead><tr><th className="p-3">{ar.phones.model}</th><th className="p-3">{ar.phones.condition}</th><th className="p-3">IMEI1</th><th className="p-3">IMEI2</th><th className="p-3">{ar.phones.serial}</th><th className="p-3">{ar.phones.cost}</th><th className="p-3">{ar.phones.details}</th></tr></thead>
-        <tbody>{phones.map((phone) => <tr key={phone.id} className="border-t">
-          <td className="p-3"><div className="flex items-center gap-2"><PhoneImgs phoneId={phone.id} /><span>{phone.brand} {phone.model}</span></div></td>
-          <td className="p-3">{phone.condition === "new" ? ar.phones.conditionNew : ar.phones.conditionUsed}</td>
-          <td className="p-3 ltr-num">{phone.imei}</td><td className="p-3 ltr-num">{phone.imei2 || "—"}</td><td className="p-3">{phone.serial || "—"}</td>
-          <td className="p-3 ltr-num">{phone.cost_price ? formatEGP(phone.cost_price) : "—"}</td>
-          <td className="p-3"><Button type="button" variant="ghost" onClick={() => setDetails((d) => (d?.id === phone.id ? null : phone))}><X className="me-2 inline-block h-4 w-4" aria-hidden />{ar.phones.details}</Button></td>
-        </tr>)}</tbody></Table>
-    </Card>}
-    {details && <Card className="space-y-3"><div><p className="font-bold">{details.brand} {details.model}</p><p className="text-sm text-slate-500">{details.imei}{details.imei2 ? ` / ${details.imei2}` : ""}{details.serial ? ` · ${details.serial}` : ""}</p>{details.condition_notes && <p className="text-sm text-slate-500">{details.condition_notes}</p>}</div><PhoneImgsList phoneId={details.id} onDelete={deletePhoto} /></Card>}
-  </div>;
+  );
 }
 
-function FileEditor({ row, index, onChange }: { row: Row; index: number; onChange: (i: number, key: "files", v: File[]) => void }) {
+function FileEditor({
+  row,
+  index,
+  onChange,
+}: {
+  row: Row;
+  index: number;
+  onChange: (i: number, key: "files", v: File[]) => void;
+}) {
   const [previews, setPreviews] = useState<string[]>([]);
   function choose(event: ChangeEvent<HTMLInputElement>) {
     const files = Array.from(event.target.files ?? []);
@@ -103,58 +339,316 @@ function FileEditor({ row, index, onChange }: { row: Row; index: number; onChang
     setPreviews(files.map((f) => URL.createObjectURL(f)));
     onChange(index, "files", files);
   }
-  const remove = (i: number) => { for (const u of previews) if (u.startsWith("blob:")) URL.revokeObjectURL(u); onChange(index, "files", previews[i] ? [] : row.files); setPreviews([]); };
-  useEffect(() => () => previews.forEach((u) => u.startsWith("blob:") && URL.revokeObjectURL(u)), []);
-  return <Field label={ar.phones.photos}><div className="flex flex-wrap items-center gap-2"><label className="flex h-10 cursor-pointer items-center rounded-xl bg-white px-4 text-sm font-semibold text-slate-700 ring-1 ring-slate-300 hover:bg-slate-100"><Upload className="me-2 h-4 w-4" aria-hidden />{ar.phones.photoHelp}<input type="file" multiple accept="image/jpeg,image/png,image/webp" className="sr-only" onChange={choose} /></label>
-    {previews.map((src, i) => <span key={i} className="relative"><img src={src} alt="" className="h-10 w-12 rounded-lg object-cover border border-slate-200" /><button type="button" className="absolute -top-1 -right-1 h-4 w-4 rounded-full bg-red-500 text-white hover:bg-red-600" onClick={() => remove(i)}><X className="h-3 w-3" aria-hidden /></button></span>)}
-    {row.files.length > 0 && !previews.length && <span className="text-xs text-slate-500">{ar.phones.photoHelp}</span>}</div></Field>;
+  const remove = (i: number) => {
+    for (const u of previews) if (u.startsWith("blob:")) URL.revokeObjectURL(u);
+    onChange(index, "files", previews[i] ? [] : row.files);
+    setPreviews([]);
+  };
+  useEffect(
+    () => () =>
+      previews.forEach((u) => u.startsWith("blob:") && URL.revokeObjectURL(u)),
+    [],
+  );
+  return (
+    <Field label={ar.phones.photos}>
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="flex h-10 cursor-pointer items-center rounded-xl bg-white px-4 text-sm font-semibold text-slate-700 ring-1 ring-slate-300 hover:bg-slate-100">
+          <Upload className="me-2 h-4 w-4" aria-hidden />
+          {ar.phones.photoHelp}
+          <input
+            type="file"
+            multiple
+            accept="image/jpeg,image/png,image/webp"
+            className="sr-only"
+            onChange={choose}
+          />
+        </label>
+        {previews.map((src, i) => (
+          <span key={i} className="relative">
+            <img
+              src={src}
+              alt=""
+              className="h-10 w-12 rounded-lg object-cover border border-slate-200"
+            />
+            <button
+              type="button"
+              className="absolute -top-1 -right-1 h-4 w-4 rounded-full bg-red-500 text-white hover:bg-red-600"
+              onClick={() => remove(i)}
+            >
+              <X className="h-3 w-3" aria-hidden />
+            </button>
+          </span>
+        ))}
+        {row.files.length > 0 && !previews.length && (
+          <span className="text-xs text-slate-500">{ar.phones.photoHelp}</span>
+        )}
+      </div>
+    </Field>
+  );
 }
 
-function PhonesEditor({ mode, modelName: modelNameProp, onClose, onDone }: { mode: "new" | "used"; modelName: string; onClose: () => void; onDone: () => void }) {
-  const owner = useOwner(); const toast = useToast();
+function PhonesEditor({
+  mode,
+  modelName: modelNameProp,
+  onClose,
+  onDone,
+}: {
+  mode: "new" | "used";
+  modelName: string;
+  onClose: () => void;
+  onDone: () => void;
+}) {
+  const owner = useOwner();
+  const toast = useToast();
   const [modelName, setModelName] = useState(modelNameProp);
   const [modeToggle, setModeToggle] = useState<"new" | "used">(mode); // TODO: unified new+used form — toggle drives createPhonesNew vs createUsedPhone
-  const [rows, setRows] = useState<Row[]>(mode === "used" ? [{ imei: "", imei2: "", serial: "", cost: "", files: [] }] : [{ imei: "", imei2: "", serial: "", storage: "", color: "", cost: "", files: [] }]);
-  const [notes, setNotes] = useState(""); const [saving, setSaving] = useState(false); const [error, setError] = useState("");
+  const [rows, setRows] = useState<Row[]>(
+    mode === "used"
+      ? [{ imei: "", imei2: "", serial: "", cost: "", files: [] }]
+      : [
+          {
+            imei: "",
+            imei2: "",
+            serial: "",
+            storage: "",
+            color: "",
+            cost: "",
+            files: [],
+          },
+        ],
+  );
+  const [notes, setNotes] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
   const costs = rows.map((r) => egpToPiasters(r.cost));
-  const valid = !!modelName.trim() && rows.every((r, i) => imeiOk(r.imei) && costs[i] !== null && costs[i]! > 0);
-  function setRow(i: number, key: keyof Row, value: Row[keyof Row]) { setRows((rs) => rs.map((r, j) => (j === i ? { ...r, [key]: value } : r))); }
+  const valid =
+    !!modelName.trim() &&
+    rows.every((r, i) => imeiOk(r.imei) && costs[i] !== null && costs[i]! > 0);
+  function setRow(i: number, key: keyof Row, value: Row[keyof Row]) {
+    setRows((rs) => rs.map((r, j) => (j === i ? { ...r, [key]: value } : r)));
+  }
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (!valid || saving) return;
-    setSaving(true); setError("");
-    try { await owner.run(async () => {
-      if (modeToggle === "new") {
-        const created = await api<Array<{ id: number }>>("/phones/new", { method: "POST", body: { model_name: modelName.trim(), items: rows.map((r, i) => ({ storage: r.storage || undefined, color: r.color || undefined, serial: r.serial || undefined, imei: r.imei, imei2: r.imei2 || undefined, cost_price: costs[i]! })) } });
-        for (const [i, phone] of created.entries()) if (rows[i]!.files.length) await apiMultipartList(`/phones/${phone.id}/images`, rows[i]!.files);
-      } else {
-        const created = await api<{ id: number }>("/phones/used", { method: "POST", body: { model_name: modelName.trim(), imei: rows[0]!.imei, imei2: rows[0]!.imei2 || undefined, serial: rows[0]!.serial || undefined, cost_price: costs[0]!, condition_notes: notes || undefined } });
-        if (rows[0]!.files.length) await apiMultipartList(`/phones/${created.id}/images`, rows[0]!.files);
-      }
-    }); toast.toast({ kind: "success", title: ar.phones.successSaved, message: ar.phones.successSaved }); onDone(); }
-    catch (e) { setError(e instanceof ApiRequestError ? e.messageAr : ar.phones.error); toast.toast({ kind: "error", title: ar.phones.error, message: e instanceof ApiRequestError ? e.messageAr : ar.phones.error, persistent: true }); }
-    finally { setSaving(false); }
+    setSaving(true);
+    setError("");
+    try {
+      await owner.run(async () => {
+        if (modeToggle === "new") {
+          const created = await api<Array<{ id: number }>>("/phones/new", {
+            method: "POST",
+            body: {
+              model_name: modelName.trim(),
+              items: rows.map((r, i) => ({
+                storage: r.storage || undefined,
+                color: r.color || undefined,
+                serial: r.serial || undefined,
+                imei: r.imei,
+                imei2: r.imei2 || undefined,
+                cost_price: costs[i]!,
+              })),
+            },
+          });
+          for (const [i, phone] of created.entries())
+            if (rows[i]!.files.length)
+              await apiMultipartList(
+                `/phones/${phone.id}/images`,
+                rows[i]!.files,
+              );
+        } else {
+          const created = await api<{ id: number }>("/phones/used", {
+            method: "POST",
+            body: {
+              model_name: modelName.trim(),
+              imei: rows[0]!.imei,
+              imei2: rows[0]!.imei2 || undefined,
+              serial: rows[0]!.serial || undefined,
+              cost_price: costs[0]!,
+              condition_notes: notes || undefined,
+            },
+          });
+          if (rows[0]!.files.length)
+            await apiMultipartList(
+              `/phones/${created.id}/images`,
+              rows[0]!.files,
+            );
+        }
+      });
+      toast.toast({
+        kind: "success",
+        title: ar.phones.successSaved,
+        message: ar.phones.successSaved,
+      });
+      onDone();
+    } catch (e) {
+      setError(e instanceof ApiRequestError ? e.messageAr : ar.phones.error);
+      toast.toast({
+        kind: "error",
+        title: ar.phones.error,
+        message: e instanceof ApiRequestError ? e.messageAr : ar.phones.error,
+        persistent: true,
+      });
+    } finally {
+      setSaving(false);
+    }
   }
-  return <form onSubmit={submit} className="space-y-4">
-    <Card className="space-y-3">
-      <Field label={ar.phones.model}><Input required value={modelName} onChange={(e) => setModelName(e.target.value)} placeholder="اسم الموديل" /></Field>
-      <Field label={ar.phones.typeLabel}><Select value={modeToggle} onChange={(e) => setModeToggle(e.target.value as "new" | "used")}><option value="new">{ar.phones.conditionNew}</option><option value="used">{ar.phones.conditionUsed}</option></Select></Field>
-      {rows.map((row, i) => <div key={i} className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
-        <div className="flex items-center justify-between"><p className="font-semibold">{ar.phones.oneDevice} {i + 1} <span className="font-normal text-slate-400">{mode === "new" ? ar.phones.conditionNew : ar.phones.conditionUsed}</span></p>{mode === "new" && rows.length > 1 && <Button type="button" variant="ghost" className="h-8 w-8 px-0" onClick={() => setRows((rs) => rs.filter((_, j) => j !== i))}><Trash2 className="h-4 w-4 text-red-500" aria-hidden /></Button>}</div>
-        <div className="grid gap-2 md:grid-cols-[1fr_90px]">
-          <div className="space-y-2"><Field label="IMEI1"><Input required value={row.imei} onChange={(e) => setRow(i, "imei", e.target.value)} placeholder="490154203237518" /></Field><Field label="IMEI2"><Input value={row.imei2} onChange={(e) => setRow(i, "imei2", e.target.value)} placeholder="مجازي، اختياري" /></Field></div>
-          <Field label={ar.phones.cost}><Input type="number" min="0" step="0.01" inputMode="decimal" required value={row.cost} onChange={(e) => setRow(i, "cost", e.target.value)} /></Field>
+  return (
+    <form onSubmit={submit} className="space-y-4">
+      <Card className="space-y-3">
+        <Field label={ar.phones.model}>
+          <Input
+            required
+            value={modelName}
+            onChange={(e) => setModelName(e.target.value)}
+            placeholder="اسم الموديل"
+          />
+        </Field>
+        <Field label={ar.phones.typeLabel}>
+          <Select
+            value={modeToggle}
+            onChange={(e) => setModeToggle(e.target.value as "new" | "used")}
+          >
+            <option value="new">{ar.phones.conditionNew}</option>
+            <option value="used">{ar.phones.conditionUsed}</option>
+          </Select>
+        </Field>
+        {rows.map((row, i) => (
+          <div
+            key={i}
+            className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3"
+          >
+            <div className="flex items-center justify-between">
+              <p className="font-semibold">
+                {ar.phones.oneDevice} {i + 1}{" "}
+                <span className="font-normal text-slate-400">
+                  {mode === "new"
+                    ? ar.phones.conditionNew
+                    : ar.phones.conditionUsed}
+                </span>
+              </p>
+              {mode === "new" && rows.length > 1 && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className="h-8 w-8 px-0"
+                  onClick={() => setRows((rs) => rs.filter((_, j) => j !== i))}
+                >
+                  <Trash2 className="h-4 w-4 text-red-500" aria-hidden />
+                </Button>
+              )}
+            </div>
+            <div className="grid gap-2 md:grid-cols-[1fr_90px]">
+              <div className="space-y-2">
+                <Field label="IMEI1">
+                  <Input
+                    required
+                    value={row.imei}
+                    onChange={(e) => setRow(i, "imei", e.target.value)}
+                    placeholder="490154203237518"
+                  />
+                </Field>
+                <Field label="IMEI2">
+                  <Input
+                    value={row.imei2}
+                    onChange={(e) => setRow(i, "imei2", e.target.value)}
+                    placeholder="مجازي، اختياري"
+                  />
+                </Field>
+              </div>
+              <Field label={ar.phones.cost}>
+                <Input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  inputMode="decimal"
+                  required
+                  value={row.cost}
+                  onChange={(e) => setRow(i, "cost", e.target.value)}
+                />
+              </Field>
+            </div>
+            <div className="grid gap-2 md:grid-cols-3">
+              {mode === "new" && (
+                <>
+                  <Field label={ar.phones.storage}>
+                    <Input
+                      value={row.storage}
+                      onChange={(e) => setRow(i, "storage", e.target.value)}
+                      placeholder="128GB"
+                    />
+                  </Field>
+                  <Field label={ar.phones.color}>
+                    <Input
+                      value={row.color}
+                      onChange={(e) => setRow(i, "color", e.target.value)}
+                    />
+                  </Field>
+                </>
+              )}
+              {mode === "new" && (
+                <Field label={ar.phones.serial}>
+                  <Input
+                    value={row.serial}
+                    onChange={(e) => setRow(i, "serial", e.target.value)}
+                    placeholder="S12345"
+                  />
+                </Field>
+              )}
+            </div>
+            <FileEditor row={row} index={i} onChange={setRow} />
+          </div>
+        ))}
+        {mode === "new" && (
+          <Button
+            type="button"
+            variant="ghost"
+            onClick={() =>
+              setRows((rs) => [
+                ...rs,
+                {
+                  imei: "",
+                  imei2: "",
+                  serial: "",
+                  storage: "",
+                  color: "",
+                  cost: "",
+                  files: [],
+                },
+              ])
+            }
+          >
+            <Plus className="me-2 h-4 w-4" aria-hidden />
+            {ar.phones.addUnit}
+          </Button>
+        )}
+      </Card>
+      {mode === "used" && (
+        <Field label={ar.phones.notes}>
+          <Input
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+            placeholder={ar.phones.usedNotesPlaceholder}
+          />
+        </Field>
+      )}
+      {error && (
+        <div
+          role="alert"
+          className="rounded-xl border border-red-200 bg-red-50 p-3 text-red-700"
+        >
+          {error}
         </div>
-        <div className="grid gap-2 md:grid-cols-3">{mode === "new" && <><Field label={ar.phones.storage}><Input value={row.storage} onChange={(e) => setRow(i, "storage", e.target.value)} placeholder="128GB" /></Field><Field label={ar.phones.color}><Input value={row.color} onChange={(e) => setRow(i, "color", e.target.value)} /></Field></>}{mode === "new" && <Field label={ar.phones.serial}><Input value={row.serial} onChange={(e) => setRow(i, "serial", e.target.value)} placeholder="S12345" /></Field>}</div>
-        <FileEditor row={row} index={i} onChange={setRow} />
-      </div>)}
-      {mode === "new" && <Button type="button" variant="ghost" onClick={() => setRows((rs) => [...rs, { imei: "", imei2: "", serial: "", storage: "", color: "", cost: "", files: [] }])}><Plus className="me-2 h-4 w-4" aria-hidden />{ar.phones.addUnit}</Button>}
-    </Card>
-    {mode === "used" && <Field label={ar.phones.notes}><Input value={notes} onChange={(e) => setNotes(e.target.value)} placeholder={ar.phones.usedNotesPlaceholder} /></Field>}
-    {error && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-red-700">{error}</div>}
-    <div className="flex gap-2">
-      <Button type="submit" disabled={!valid || saving}><Upload className="me-2 inline-block h-4 w-4" aria-hidden />{saving ? ar.phones.save : ar.phones.save}</Button>
-      <Button type="button" variant="ghost" onClick={onClose}><X className="me-2 h-4 w-4" aria-hidden />{ar.phones.cancel}</Button>
-    </div>
-  </form>;
+      )}
+      <div className="flex gap-2">
+        <Button type="submit" disabled={!valid || saving}>
+          <Upload className="me-2 inline-block h-4 w-4" aria-hidden />
+          {saving ? ar.phones.save : ar.phones.save}
+        </Button>
+        <Button type="button" variant="ghost" onClick={onClose}>
+          <X className="me-2 h-4 w-4" aria-hidden />
+          {ar.phones.cancel}
+        </Button>
+      </div>
+    </form>
+  );
 }

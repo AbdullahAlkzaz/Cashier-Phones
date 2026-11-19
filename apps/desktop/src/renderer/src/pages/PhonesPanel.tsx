@@ -1,4 +1,5 @@
 import { useEffect, useState, type ChangeEvent, type FormEvent } from "react";
+import { createPortal } from "react-dom";
 import { egpToPiasters, formatEGP } from "@cashier/shared";
 import { api, apiBlob, apiMultipartList, ApiRequestError } from "../lib/api";
 import { ar } from "../lib/ar";
@@ -139,6 +140,10 @@ export function PhonesPanel() {
     modelName: string;
   } | null>(null);
   const [details, setDetails] = useState<Phone | null>(null);
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
+  useEffect(() => {
+    setSlot(document.getElementById("phones-action-slot"));
+  }, []);
   async function loadPhones() {
     setLoading(true);
     setError("");
@@ -225,8 +230,7 @@ export function PhonesPanel() {
             </Select>
           </Field>
         </div>
-        <Button
-          className="ms-auto"
+        {slot && createPortal(<Button
           onClick={() =>
             void owner.request().then((ok) => {
               if (ok) setEditor({ mode: "new", modelName: "" });
@@ -235,7 +239,7 @@ export function PhonesPanel() {
         >
           <Plus className="me-2 inline-block h-4 w-4" aria-hidden />
           إضافة هاتف
-        </Button>
+        </Button>, slot)}
       </div>
       {error && (
         <div

@@ -180,7 +180,13 @@ export function InventoryPage() {
         icon={Package}
         title={ar.inventory.title}
         subtitle={ar.inventory.subtitle}
-        action={tab === "products" || tab === "categories" ? action : undefined}
+        action={
+            tab === "phones" ? (
+              <div id="phones-action-slot" />
+            ) : tab === "products" || tab === "categories" ? (
+              action
+            ) : undefined
+          }
       />
       <Tabs
         tabs={tabs}

@@ -1,6 +1,13 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { egpToPiasters, formatEGP } from "@cashier/shared";
-import { api, apiBlob, ApiRequestError } from "../lib/api";
+import {
+  api,
+  apiBlob,
+  apiDeleteWithBody,
+  apiDownload,
+  apiUploadFile,
+  ApiRequestError,
+} from "../lib/api";
 import { Button, Card, Field, Input, Select, Table } from "../components/ui";
 import { useOwner } from "../lib/useOwner";
 import { useToast } from "../components/Toast";
@@ -1195,7 +1202,195 @@ function PurchaseDetails({
           ))}
         </tbody>
       </Table>
+      {purchase.status === "posted" && (
+        <PurchaseAttachments purchaseId={purchase.id} />
+      )}
     </Card>
+  );
+}
+
+type Attachment = {
+  id: number;
+  original_name: string;
+  mime: string;
+  size: number;
+  created_at: string;
+};
+
+const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+
+function PurchaseAttachments({ purchaseId }: { purchaseId: number }) {
+  const owner = useOwner();
+  const toast = useToast();
+  const [items, setItems] = useState<Attachment[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const [deletingId, setDeletingId] = useState<number | null>(null);
+  const [reason, setReason] = useState("");
+
+  async function load() {
+    try {
+      setItems(await api<Attachment[]>(`/purchases/${purchaseId}/attachments`));
+    } catch {
+      setItems([]);
+    }
+  }
+  useEffect(() => {
+    void load();
+    setDeletingId(null);
+    setMessage("");
+  }, [purchaseId]);
+
+  function errorText(err: unknown, fallback: string) {
+    return err instanceof ApiRequestError ? err.messageAr : fallback;
+  }
+
+  async function onPick(file: File | undefined) {
+    if (!file || busy) return;
+    setMessage("");
+    if (file.size > MAX_ATTACHMENT_BYTES) {
+      setMessage("حجم الملف أكبر من 10 ميجا");
+      return;
+    }
+    setBusy(true);
+    try {
+      await owner.run(() =>
+        apiUploadFile(`/purchases/${purchaseId}/attachments`, file),
+      );
+      await load();
+      toast.toast({
+        kind: "success",
+        title: "تم رفع المرفق",
+        message: "تم حفظ الملف مع الفاتورة",
+      });
+    } catch (err) {
+      setMessage(errorText(err, "تعذر رفع الملف"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function download(item: Attachment) {
+    setMessage("");
+    try {
+      await apiDownload(
+        `/purchases/${purchaseId}/attachments/${item.id}`,
+        item.original_name,
+      );
+    } catch (err) {
+      setMessage(errorText(err, "تعذر تنزيل الملف"));
+    }
+  }
+
+  async function confirmDelete(item: Attachment) {
+    if (busy) return;
+    setBusy(true);
+    setMessage("");
+    try {
+      await owner.run(() =>
+        apiDeleteWithBody(`/purchases/${purchaseId}/attachments/${item.id}`, {
+          reason,
+        }),
+      );
+      setDeletingId(null);
+      setReason("");
+      await load();
+      toast.toast({
+        kind: "success",
+        title: "تم حذف المرفق",
+        message: "تم تسجيل الحذف وسببه في سجل التدقيق",
+      });
+    } catch (err) {
+      setMessage(errorText(err, "تعذر حذف المرفق"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="mt-6 space-y-3 border-t pt-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h3 className="text-lg font-bold">المرفقات</h3>
+        <label className="cursor-pointer rounded-xl border border-slate-300 px-4 py-2 text-sm font-semibold hover:bg-slate-50">
+          {busy ? "جاري التنفيذ…" : "رفع صورة أو PDF"}
+          <input
+            type="file"
+            className="hidden"
+            disabled={busy || items.length >= 5}
+            accept="image/jpeg,image/png,image/webp,application/pdf"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = "";
+              void onPick(file);
+            }}
+          />
+        </label>
+      </div>
+      <p className="text-xs text-slate-500">
+        المسموح: JPEG وPNG وWebP وPDF، بحد أقصى 10 ميجا للملف و5 مرفقات للفاتورة.
+      </p>
+      {message && <div className="text-sm text-red-700">{message}</div>}
+      {items.length === 0 ? (
+        <div className="py-3 text-sm text-slate-500">لا توجد مرفقات</div>
+      ) : (
+        <ul className="divide-y rounded-xl border border-slate-200">
+          {items.map((item) => (
+            <li key={item.id} className="space-y-2 p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="font-semibold">{item.original_name}</div>
+                  <div className="text-xs text-slate-500">
+                    {item.mime === "application/pdf" ? "PDF" : "صورة"} —{" "}
+                    {(item.size / 1024).toFixed(0)} كيلوبايت
+                  </div>
+                </div>
+                <div className="flex gap-2">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    className="h-9 px-3"
+                    onClick={() => void download(item)}
+                  >
+                    تنزيل
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    className="h-9 px-3"
+                    onClick={() => {
+                      setDeletingId(deletingId === item.id ? null : item.id);
+                      setReason("");
+                    }}
+                  >
+                    حذف
+                  </Button>
+                </div>
+              </div>
+              {deletingId === item.id && (
+                <div className="flex flex-wrap items-end gap-2 rounded-xl bg-slate-50 p-3">
+                  <div className="min-w-[220px] flex-1">
+                    <Field label="سبب الحذف *">
+                      <Input
+                        value={reason}
+                        onChange={(e) => setReason(e.target.value)}
+                      />
+                    </Field>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="success"
+                    disabled={busy || reason.trim().length < 3}
+                    onClick={() => void confirmDelete(item)}
+                  >
+                    تأكيد الحذف
+                  </Button>
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }
 

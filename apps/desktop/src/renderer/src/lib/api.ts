@@ -180,3 +180,69 @@ export async function apiBlob(path: string): Promise<Blob> {
     throw new ApiRequestError(res.status, "IMAGE_NOT_FOUND", "لا توجد صورة");
   return res.blob();
 }
+
+export async function apiUploadFile<T>(path: string, file: File): Promise<T> {
+  const form = new FormData();
+  form.append("file", file);
+  let res: Response;
+  try {
+    res = await fetch(`${cfg.apiBase}/api/v1${path}`, {
+      method: "POST",
+      headers: authHeaders(),
+      body: form,
+    });
+  } catch {
+    throw new ApiRequestError(0, "NETWORK", "تعذر الاتصال بالخادم أثناء رفع الملف");
+  }
+  const data = (await res.json().catch(() => ({}))) as T & Partial<ApiError>;
+  if (res.status === 401 || res.status === 403) setOwnerToken(undefined);
+  if (!res.ok)
+    throw new ApiRequestError(
+      res.status,
+      data.code ?? "ERROR",
+      data.message_ar ?? "حدث خطأ",
+    );
+  return data;
+}
+
+export async function apiDownload(path: string, fileName: string): Promise<void> {
+  const res = await fetch(`${cfg.apiBase}/api/v1${path}`, {
+    headers: authHeaders(),
+  });
+  if (!res.ok)
+    throw new ApiRequestError(res.status, "DOWNLOAD_FAILED", "تعذر تنزيل الملف");
+  const url = URL.createObjectURL(await res.blob());
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = fileName;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export async function apiDeleteWithBody(
+  path: string,
+  body: unknown,
+): Promise<void> {
+  const headers = { ...authHeaders(), "content-type": "application/json" };
+  let res: Response;
+  try {
+    res = await fetch(`${cfg.apiBase}/api/v1${path}`, {
+      method: "DELETE",
+      headers,
+      body: JSON.stringify(body),
+    });
+  } catch {
+    throw new ApiRequestError(0, "NETWORK", "تعذر الاتصال بالخادم");
+  }
+  if (res.status === 401 || res.status === 403) setOwnerToken(undefined);
+  if (!res.ok) {
+    const data = (await res.json().catch(() => ({}))) as Partial<ApiError>;
+    throw new ApiRequestError(
+      res.status,
+      data.code ?? "ERROR",
+      data.message_ar ?? "حدث خطأ",
+    );
+  }
+}

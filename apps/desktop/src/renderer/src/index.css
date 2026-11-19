@@ -10,5 +10,5 @@
 @keyframes toast-progress { from { transform: scaleX(1); } to { transform: scaleX(0); } }
 
 html, body, #root { height: 100%; }
-body { @apply bg-slate-100 text-slate-800 font-sans antialiased; }
+body { @apply bg-surface text-slate-800 font-sans antialiased; }
 .ltr-num { direction: ltr; unicode-bidi: embed; font-variant-numeric: tabular-nums; }

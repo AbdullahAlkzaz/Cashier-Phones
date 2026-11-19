@@ -5,7 +5,7 @@ import { ar } from "../lib/ar";
 import { useOwner } from "../lib/useOwner";
 import { useToast } from "../components/Toast";
 import { Button, Card, Field, Input, Select, Table } from "../components/ui";
-import { Plus, Trash2, Upload, X } from "lucide-react";
+import { Plus, Smartphone, Trash2, Upload, X } from "lucide-react";
 
 type Phone = {
   id: number;
@@ -192,34 +192,41 @@ export function PhonesPanel() {
   const allConditions = ar.phones.allConditions;
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <Field label={ar.phones.searchPhones}>
-          <Input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder={ar.phones.searchPhones}
-          />
-        </Field>
-        <Field label={ar.phones.statusFilter}>
-          <Select value={status} onChange={(e) => setStatus(e.target.value)}>
-            {phoneStates.map((s) => (
-              <option key={s} value={s}>
-                {s ? states[s] : "…"}
-              </option>
-            ))}
-          </Select>
-        </Field>
-        <Field label={ar.phones.conditionFilter}>
-          <Select
-            value={condition}
-            onChange={(e) => setCondition(e.target.value)}
-          >
-            <option value="">{allConditions}</option>
-            <option value="new">{ar.phones.conditionNew}</option>
-            <option value="used">{ar.phones.conditionUsed}</option>
-          </Select>
-        </Field>
+      <div className="flex flex-wrap items-end gap-3.5">
+        <div className="min-w-[260px] flex-[2]">
+          <Field label={ar.phones.searchPhones}>
+            <Input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder={ar.phones.searchPhones}
+            />
+          </Field>
+        </div>
+        <div className="min-w-[180px] flex-1">
+          <Field label={ar.phones.statusFilter}>
+            <Select value={status} onChange={(e) => setStatus(e.target.value)}>
+              {phoneStates.map((s) => (
+                <option key={s} value={s}>
+                  {s ? states[s] : "…"}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        </div>
+        <div className="min-w-[180px] flex-1">
+          <Field label={ar.phones.conditionFilter}>
+            <Select
+              value={condition}
+              onChange={(e) => setCondition(e.target.value)}
+            >
+              <option value="">{allConditions}</option>
+              <option value="new">{ar.phones.conditionNew}</option>
+              <option value="used">{ar.phones.conditionUsed}</option>
+            </Select>
+          </Field>
+        </div>
         <Button
+          className="ms-auto"
           onClick={() =>
             void owner.request().then((ok) => {
               if (ok) setEditor({ mode: "new", modelName: "" });
@@ -227,9 +234,8 @@ export function PhonesPanel() {
           }
         >
           <Plus className="me-2 inline-block h-4 w-4" aria-hidden />
-          {ar.phones.addNew}
+          إضافة هاتف
         </Button>
-        {/* TODO(UI): single entry point for new+used is unified; mode toggle goes here (state in editor). */}
       </div>
       {error && (
         <div
@@ -242,8 +248,11 @@ export function PhonesPanel() {
       {loading ? (
         <div className="py-8 text-center text-slate-500">…</div>
       ) : !phones.length ? (
-        <div className="py-8 text-center text-slate-500">
-          {ar.phones.noPhones}
+        <div className="flex min-h-[230px] flex-col items-center justify-center gap-3.5 rounded-[20px] border border-slate-200 bg-white text-slate-500">
+          <div className="grid h-16 w-16 place-items-center rounded-full bg-brand-soft text-brand">
+            <Smartphone className="h-8 w-8" aria-hidden />
+          </div>
+          <span>{ar.phones.noPhones}</span>
         </div>
       ) : (
         <Card>

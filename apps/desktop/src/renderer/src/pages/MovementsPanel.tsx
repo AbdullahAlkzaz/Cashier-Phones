@@ -56,52 +56,71 @@ export function MovementsPanel() {
   };
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <Field label={ar.movementLog.movementType}>
-          <Select value={filters.reason ?? ""} onChange={set("reason")}>
-            {[
-              "",
-              "sale",
-              "purchase",
-              "sale_return",
-              "purchase_return",
-              "repair_use",
-              "adjustment",
-              "stocktake",
-            ].map((r) => (
-              <option key={r} value={r}>
-                {r ? r : "…"}
-              </option>
-            ))}
-          </Select>
-        </Field>
-        <Field label={ar.movementLog.device}>
-          <Select
-            value={filters.phone_condition ?? ""}
-            onChange={set("phone_condition")}
-          >
-            <option value="">…</option>
-            <option value="new">{ar.phones.conditionNew}</option>
-            <option value="used">{ar.phones.conditionUsed}</option>
-          </Select>
-        </Field>
-        <Field label={ar.movementLog.q}>
-          <Input
-            value={filters.q ?? ""}
-            onChange={set("q")}
-            placeholder={ar.movementLog.q}
-          />
-        </Field>
-        <Field label={ar.movementLog.periodFrom}>
-          <Input
-            type="date"
-            value={filters.from ?? ""}
-            onChange={set("from")}
-          />
-        </Field>
-        <Field label={ar.movementLog.periodTo}>
-          <Input type="date" value={filters.to ?? ""} onChange={set("to")} />
-        </Field>
+      <div className="flex flex-wrap items-end gap-3.5">
+        <div className="min-w-[160px] flex-1">
+          <Field label={ar.movementLog.movementType}>
+            <Select value={filters.reason ?? ""} onChange={set("reason")}>
+              {[
+                "",
+                "sale",
+                "purchase",
+                "sale_return",
+                "purchase_return",
+                "repair_use",
+                "adjustment",
+                "stocktake",
+              ].map((r) => (
+                <option key={r} value={r}>
+                  {r ? r : "…"}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        </div>
+        <div className="min-w-[160px] flex-1">
+          <Field label={ar.movementLog.device}>
+            <Select
+              value={filters.phone_condition ?? ""}
+              onChange={set("phone_condition")}
+            >
+              <option value="">…</option>
+              <option value="new">{ar.phones.conditionNew}</option>
+              <option value="used">{ar.phones.conditionUsed}</option>
+            </Select>
+          </Field>
+        </div>
+        <div className="min-w-[220px] flex-[2]">
+          <Field label={ar.movementLog.q}>
+            <Input
+              value={filters.q ?? ""}
+              onChange={set("q")}
+              placeholder={ar.movementLog.q}
+            />
+          </Field>
+        </div>
+        <div>
+          <div className="mb-1.5 flex gap-3 text-[13px] font-semibold text-slate-600">
+            <span className="flex-1">{ar.movementLog.periodFrom}</span>
+            <span className="flex-1">{ar.movementLog.periodTo}</span>
+          </div>
+          <div className="flex h-[46px] items-center rounded-xl border border-line bg-white focus-within:ring-2 focus-within:ring-brand/40">
+            <Input
+              type="date"
+              aria-label={ar.movementLog.periodFrom}
+              className="!h-full !rounded-none !border-0 !bg-transparent focus:!ring-0"
+              value={filters.from ?? ""}
+              onChange={set("from")}
+            />
+            <span className="h-6 w-px shrink-0 bg-slate-200" aria-hidden />
+            <Input
+              type="date"
+              aria-label={ar.movementLog.periodTo}
+              className="!h-full !rounded-none !border-0 !bg-transparent focus:!ring-0"
+              value={filters.to ?? ""}
+              onChange={set("to")}
+            />
+          </div>
+        </div>
         <Button type="button" variant="ghost" onClick={clear}>
           <X className="me-2 inline-block h-4 w-4" aria-hidden />
           {ar.common.close}

@@ -5,6 +5,8 @@ import {
   type ChangeEvent,
   type FormEvent,
 } from "react";
+import { createContext } from "react";
+import { ProductProfile } from "./ProductProfile";
 import { egpToPiasters, formatEGP } from "@cashier/shared";
 import { api, apiBlob, apiMultipart, ApiRequestError } from "../lib/api";
 import { ar } from "../lib/ar";
@@ -57,11 +59,16 @@ type Page<T> = { items: T[]; page: number; page_size: number; total: number };
 
 const productTypes = { accessory: "إكسسوار", spare_part: "قطعة غيار" } as const;
 
-export function InventoryPage() {
+function InventoryPageInner() {
   const owner = useOwner();
   const [tab, setTab] = useState<Tab>(() => {
     const saved = localStorage.getItem("inventory.tab");
-    return saved === "products" || saved === "phones" || saved === "categories" || saved === "movements" ? saved : "products";
+    return saved === "products" ||
+      saved === "phones" ||
+      saved === "categories" ||
+      saved === "movements"
+      ? saved
+      : "products";
   });
   useEffect(() => {
     localStorage.setItem("inventory.tab", tab);
@@ -187,12 +194,12 @@ export function InventoryPage() {
         title={ar.inventory.title}
         subtitle={ar.inventory.subtitle}
         action={
-            tab === "phones" ? (
-              <div id="phones-action-slot" />
-            ) : tab === "products" || tab === "categories" ? (
-              action
-            ) : undefined
-          }
+          tab === "phones" ? (
+            <div id="phones-action-slot" />
+          ) : tab === "products" || tab === "categories" ? (
+            action
+          ) : undefined
+        }
       />
       <Tabs
         tabs={tabs}
@@ -663,7 +670,17 @@ function ProductTable({
                     <div className="flex items-center gap-3">
                       <ProductThumbnail product={product} />
                       <span>
-                        {product.name}
+                        <ProfileCtx.Consumer>
+                          {(openProfile) => (
+                            <button
+                              type="button"
+                              onClick={() => openProfile(product.id)}
+                              className="text-start font-semibold text-brand hover:underline"
+                            >
+                              {product.name}
+                            </button>
+                          )}
+                        </ProfileCtx.Consumer>
                         <span className="block text-xs font-normal text-slate-400">
                           {productTypes[product.type]} ·{" "}
                           {product.category_name || "بدون تصنيف"}
@@ -978,5 +995,23 @@ function CategoriesPanel({
         )}
       </Card>
     </div>
+  );
+}
+
+export const ProfileCtx = createContext<(id: number) => void>(() => {});
+
+export function InventoryPage() {
+  const [profileId, setProfileId] = useState<number | null>(null);
+  return (
+    <>
+      <div className={profileId !== null ? "hidden" : ""}>
+        <ProfileCtx.Provider value={setProfileId}>
+          <InventoryPageInner />
+        </ProfileCtx.Provider>
+      </div>
+      {profileId !== null && (
+        <ProductProfile id={profileId} onBack={() => setProfileId(null)} />
+      )}
+    </>
   );
 }

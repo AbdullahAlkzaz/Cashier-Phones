@@ -265,7 +265,7 @@ export function listPhones(
     .prepare(
       `
     SELECT id, brand, model, storage, color, imei, imei2, condition, condition_notes,
-      cost_price, sale_price, status, image_path, thumb_path, created_at
+      cost_price, sale_price, min_sale_price, status, image_path, thumb_path, created_at
     FROM phones WHERE ${filter}
     ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?
   `,
@@ -280,7 +280,7 @@ export function findPhone(
 ): Record<string, unknown> | undefined {
   return db
     .prepare(
-      "SELECT id, brand, model, storage, color, serial, imei, imei2, condition, condition_notes, cost_price, sale_price, status, created_at FROM phones WHERE id = ?",
+      "SELECT id, brand, model, storage, color, serial, imei, imei2, condition, condition_notes, cost_price, sale_price, min_sale_price, status, created_at FROM phones WHERE id = ?",
     )
     .get(id) as Record<string, unknown> | undefined;
 }
@@ -290,11 +290,15 @@ export function insertPhone(db: Db, input: Record<string, unknown>): number {
     db
       .prepare(
         `
-    INSERT INTO phones(brand, model, storage, color, serial, imei, imei2, condition, condition_notes, cost_price, sale_price)
-    VALUES (@brand, @model, @storage, @color, @serial, @imei, @imei2, @condition, @condition_notes, @cost_price, @sale_price)
+    INSERT INTO phones(brand, model, storage, color, serial, imei, imei2, condition, condition_notes, cost_price, sale_price, min_sale_price)
+    VALUES (@brand, @model, @storage, @color, @serial, @imei, @imei2, @condition, @condition_notes, @cost_price, @sale_price, @min_sale_price)
   `,
       )
-      .run({ ...input, serial: input.serial ?? null }).lastInsertRowid,
+      .run({
+        ...input,
+        serial: input.serial ?? null,
+        min_sale_price: input.min_sale_price ?? 0,
+      }).lastInsertRowid,
   );
 }
 
@@ -485,6 +489,7 @@ export function updatePhone(
     "condition_notes",
     "cost_price",
     "sale_price",
+    "min_sale_price",
   ].filter((key) => input[key] !== undefined);
   if (!fields.length) return;
   const set = fields.map((key) => `${key} = @${key}`).join(", ");
@@ -519,4 +524,68 @@ export function listMovements(
     )
     .all(...params, input.pageSize, offset) as Array<Record<string, unknown>>;
   return { items, page: input.page, page_size: input.pageSize, total };
+}
+
+export interface ProductHistory {
+  movements: Array<{
+    id: number;
+    qty_change: number;
+    reason: string;
+    ref_type: string | null;
+    ref_id: number | null;
+    unit_cost: number | null;
+    at: string;
+    invoice_number: number | null;
+  }>;
+  purchases: Array<Record<string, unknown>>;
+  sales: Array<Record<string, unknown>>;
+  audit: Array<{
+    id: number;
+    at: string;
+    action: string;
+    before_json: string | null;
+    after_json: string | null;
+  }>;
+}
+
+export function productHistory(db: Db, productId: number): ProductHistory {
+  const movements = db
+    .prepare(
+      `SELECT sm.id, sm.qty_change, sm.reason, sm.ref_type, sm.ref_id, sm.unit_cost, sm.at,
+        CASE WHEN sm.reason IN ('purchase','purchase_void') THEN pi.number
+             WHEN sm.reason IN ('sale','sale_void') THEN si.number END AS invoice_number
+      FROM stock_movements sm
+      LEFT JOIN purchase_invoices pi ON sm.reason IN ('purchase','purchase_void') AND pi.id = sm.ref_id
+      LEFT JOIN sales_invoices si ON sm.reason IN ('sale','sale_void') AND si.id = sm.ref_id
+      WHERE sm.product_id = ?
+      ORDER BY sm.at ASC, sm.id ASC`,
+    )
+    .all(productId) as ProductHistory["movements"];
+  const purchases = db
+    .prepare(
+      `SELECT pit.id, pi.number, pi.invoice_date, pi.status, pit.qty, pit.unit_cost, s.name AS supplier_name
+      FROM purchase_items pit
+      JOIN purchase_invoices pi ON pi.id = pit.invoice_id
+      LEFT JOIN suppliers s ON s.id = pi.supplier_id
+      WHERE pit.product_id = ?
+      ORDER BY pi.invoice_date ASC, pi.id ASC`,
+    )
+    .all(productId) as Array<Record<string, unknown>>;
+  const sales = db
+    .prepare(
+      `SELECT sit.id, si.number, si.invoice_date, si.status, sit.qty, sit.unit_price, sit.unit_cost
+      FROM sales_items sit
+      JOIN sales_invoices si ON si.id = sit.invoice_id
+      WHERE sit.product_id = ?
+      ORDER BY si.invoice_date ASC, si.id ASC`,
+    )
+    .all(productId) as Array<Record<string, unknown>>;
+  const audit = db
+    .prepare(
+      `SELECT id, at, action, before_json, after_json FROM audit_log
+      WHERE entity_id = ? AND action IN ('product.price_set','product.price_update')
+      ORDER BY id ASC`,
+    )
+    .all(productId) as ProductHistory["audit"];
+  return { movements, purchases, sales, audit };
 }

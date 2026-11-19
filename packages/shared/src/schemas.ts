@@ -132,6 +132,7 @@ export const phoneCreateSchema = z.object({
   condition_notes: optionalText(500),
   cost_price: piasters.default(0),
   sale_price: piasters.default(0),
+  min_sale_price: piasters.default(0),
 });
 export const phoneUpdateSchema = phoneCreateSchema
   .omit({ imei: true })
@@ -171,6 +172,7 @@ export const phoneNewBatchItemSchema = z.object({
   imei: imei,
   imei2: optionalImei,
   cost_price: piasters.int().positive(),
+  sale_price: piasters.default(0),
 });
 export const phoneNewBatchSchema = z.object({
   model_name: z.string().trim().min(1, "اسم الموديل مطلوب").max(120).optional(),
@@ -184,7 +186,12 @@ export const phoneUsedCreateSchema = z.object({
   imei2: optionalImei,
   serial: optionalText(60),
   cost_price: piasters.int().positive(),
+  sale_price: piasters.default(0),
+  min_sale_price: piasters.default(0),
   condition_notes: optionalText(500),
+}).refine((v) => v.min_sale_price <= v.sale_price, {
+  message: "الحد الأدنى للبيع يجب ألا يزيد عن سعر البيع",
+  path: ["min_sale_price"],
 });
 
 export const supplierCreateSchema = z.object({

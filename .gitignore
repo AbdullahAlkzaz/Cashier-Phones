@@ -5,3 +5,5 @@ out
 apps/server/data
 src_backup
 .vitest-cache
+apps/desktop/data
+apps/desktop/out

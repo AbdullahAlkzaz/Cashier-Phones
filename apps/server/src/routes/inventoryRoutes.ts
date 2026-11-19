@@ -122,12 +122,10 @@ export function registerInventoryRoutes(
       imageDir,
     );
     if (!file)
-      return reply
-        .status(404)
-        .send({
-          code: "IMAGE_NOT_FOUND",
-          message_ar: "لا توجد صورة لهذا المنتج",
-        });
+      return reply.status(404).send({
+        code: "IMAGE_NOT_FOUND",
+        message_ar: "لا توجد صورة لهذا المنتج",
+      });
     return reply
       .type("image/webp")
       .send(
@@ -137,6 +135,9 @@ export function registerInventoryRoutes(
       );
   });
 
+  app.get("/api/v1/products/:id/profile", async (request) =>
+    service.getProductProfile(db, id(request)),
+  );
   app.get("/api/v1/phones", async (request) =>
     service.getPhones(db, phoneListSchema.parse(request.query)),
   );
@@ -220,12 +221,10 @@ export function registerInventoryRoutes(
     if (!image || image.phone_id !== phoneId) throw Errors.phoneNotFound();
     const file = imageService.phoneImageFile(db, imageId, imageDir);
     if (!file)
-      return reply
-        .status(404)
-        .send({
-          code: "IMAGE_NOT_FOUND",
-          message_ar: "لا توجد صورة لهذا الهاتف",
-        });
+      return reply.status(404).send({
+        code: "IMAGE_NOT_FOUND",
+        message_ar: "لا توجد صورة لهذا الهاتف",
+      });
     return reply
       .type("image/webp")
       .send(

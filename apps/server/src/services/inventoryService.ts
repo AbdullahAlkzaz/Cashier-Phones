@@ -309,6 +309,7 @@ export function createPhonesNew(
       imei: string;
       imei2?: string | null;
       cost_price: number;
+      sale_price?: number;
     }>;
   },
 ): Array<Record<string, unknown>> {
@@ -336,7 +337,7 @@ export function createPhonesNew(
         condition: "new",
         condition_notes: null,
         cost_price: item.cost_price,
-        sale_price: 0,
+        sale_price: item.sale_price ?? 0,
       }),
     );
     return created.map((id) => repo.findPhone(db, id)) as Array<
@@ -354,6 +355,8 @@ export function createUsedPhone(
     imei2?: string | null;
     serial?: string;
     cost_price: number;
+    sale_price?: number;
+    min_sale_price?: number;
     condition_notes?: string | null;
   },
 ): Record<string, unknown> {
@@ -373,7 +376,8 @@ export function createUsedPhone(
       condition: "used",
       condition_notes: input.condition_notes ?? null,
       cost_price: input.cost_price,
-      sale_price: 0,
+      sale_price: input.sale_price ?? 0,
+      min_sale_price: input.min_sale_price ?? 0,
     });
     return repo.findPhone(db, id) as Record<string, unknown>;
   })();
@@ -392,4 +396,40 @@ export async function deletePhoneImage(
 ): Promise<void> {
   if (!repo.findPhone(db, phoneId)) throw Errors.phoneNotFound();
   await imageService.deletePhoneImage(db, phoneId, imageId, imageDir);
+}
+
+export function getProductProfile(db: Db, id: number) {
+  const product = repo.findProduct(db, id);
+  if (!product) throw Errors.productNotFound();
+  const history = repo.productHistory(db, id);
+  let running = 0;
+  const movements = history.movements
+    .map((m) => {
+      running += m.qty_change;
+      return { ...m, balance_after: running };
+    })
+    .reverse();
+  const parse = (json: string | null): Record<string, unknown> | null => {
+    if (!json) return null;
+    try {
+      return JSON.parse(json) as Record<string, unknown>;
+    } catch {
+      return null;
+    }
+  };
+  const price_changes = history.audit.map((a) => ({
+    id: a.id,
+    at: a.at,
+    action: a.action,
+    before: parse(a.before_json),
+    after: parse(a.after_json),
+  }));
+  return {
+    product,
+    balance: running,
+    movements,
+    purchases: history.purchases,
+    sales: history.sales,
+    price_changes,
+  };
 }

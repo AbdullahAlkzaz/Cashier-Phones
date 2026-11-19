@@ -18,6 +18,8 @@ type Phone = {
   imei2: string | null;
   serial: string | null;
   cost_price: number;
+  sale_price: number;
+  min_sale_price: number;
   condition: string;
   condition_notes: string | null;
   status: string;
@@ -30,6 +32,8 @@ type Row = {
   storage?: string;
   color?: string;
   cost: string;
+  sale: string;
+  minSale: string;
   files: File[];
 };
 
@@ -140,6 +144,37 @@ export function PhonesPanel() {
     modelName: string;
   } | null>(null);
   const [details, setDetails] = useState<Phone | null>(null);
+  const [priceEdit, setPriceEdit] = useState({ sale: "", min: "" });
+  const [priceMsg, setPriceMsg] = useState("");
+  useEffect(() => {
+    setPriceEdit({
+      sale: details?.sale_price ? String(details.sale_price / 100) : "",
+      min: details?.min_sale_price ? String(details.min_sale_price / 100) : "",
+    });
+    setPriceMsg("");
+  }, [details?.id]);
+  async function savePrice() {
+    if (!details) return;
+    const isUsed = details.condition === "used";
+    const sale = egpToPiasters(priceEdit.sale);
+    const min = isUsed ? egpToPiasters(priceEdit.min) : null;
+    if (sale === null || sale <= 0) return setPriceMsg("أدخل سعر بيع صحيح");
+    if (isUsed && (min === null || min <= 0 || min > sale))
+      return setPriceMsg("الحد الأدنى يجب أن يكون أقل من أو يساوي سعر البيع");
+    try {
+      await owner.run(() =>
+        api(`/phones/${details.id}`, {
+          method: "PATCH",
+          body: isUsed ? { sale_price: sale, min_sale_price: min } : { sale_price: sale },
+        }),
+      );
+      await loadPhones();
+      setDetails((d) => (d ? { ...d, sale_price: sale, min_sale_price: min ?? d.min_sale_price } : d));
+      setPriceMsg("تم تحديث السعر");
+    } catch (e) {
+      setPriceMsg(e instanceof ApiRequestError ? e.messageAr : ar.phones.error);
+    }
+  }
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   useEffect(() => {
     setSlot(document.getElementById("phones-action-slot"));
@@ -269,6 +304,7 @@ export function PhonesPanel() {
                 <th className="p-3">IMEI2</th>
                 <th className="p-3">{ar.phones.serial}</th>
                 <th className="p-3">سعر الشراء</th>
+                <th className="p-3">سعر البيع</th>
                 <th className="p-3">{ar.phones.details}</th>
               </tr>
             </thead>
@@ -293,6 +329,14 @@ export function PhonesPanel() {
                   <td className="p-3">{phone.serial || "—"}</td>
                   <td className="p-3 ltr-num">
                     {phone.cost_price ? formatEGP(phone.cost_price) : "—"}
+                  </td>
+                  <td className="p-3 ltr-num">
+                    {phone.sale_price ? formatEGP(phone.sale_price) : "—"}
+                    {phone.condition === "used" && phone.min_sale_price ? (
+                      <span className="block text-xs text-slate-400">
+                        الحد الأدنى {formatEGP(phone.min_sale_price)}
+                      </span>
+                    ) : null}
                   </td>
                   <td className="p-3">
                     <Button
@@ -328,6 +372,22 @@ export function PhonesPanel() {
                 {details.condition_notes}
               </p>
             )}
+          </div>
+          <div className="flex flex-wrap items-end gap-3.5">
+            <div className="w-44">
+              <Field label="سعر البيع">
+                <Input type="number" min="0" step="0.01" inputMode="decimal" value={priceEdit.sale} onChange={(e) => setPriceEdit((p) => ({ ...p, sale: e.target.value }))} />
+              </Field>
+            </div>
+            {details.condition === "used" && (
+              <div className="w-56">
+                <Field label="الحد الأدنى للبيع">
+                  <Input type="number" min="0" step="0.01" inputMode="decimal" value={priceEdit.min} onChange={(e) => setPriceEdit((p) => ({ ...p, min: e.target.value }))} />
+                </Field>
+              </div>
+            )}
+            <Button type="button" onClick={() => void savePrice()}>تحديث السعر</Button>
+            {priceMsg && <span className="text-sm text-slate-600">{priceMsg}</span>}
           </div>
           <PhoneImgsList phoneId={details.id} onDelete={deletePhoto} />
         </Card>
@@ -417,7 +477,7 @@ function PhonesEditor({
   const [modeToggle, setModeToggle] = useState<"new" | "used">(mode); // TODO: unified new+used form — toggle drives createPhonesNew vs createUsedPhone
   const [rows, setRows] = useState<Row[]>(
     mode === "used"
-      ? [{ imei: "", imei2: "", serial: "", cost: "", files: [] }]
+      ? [{ imei: "", imei2: "", serial: "", cost: "", sale: "", minSale: "", files: [] }]
       : [
           {
             imei: "",
@@ -426,7 +486,7 @@ function PhonesEditor({
             storage: "",
             color: "",
             cost: "",
-            files: [],
+            sale: "", minSale: "", files: [],
           },
         ],
   );
@@ -434,9 +494,18 @@ function PhonesEditor({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const costs = rows.map((r) => egpToPiasters(r.cost));
+  const sales = rows.map((r) => egpToPiasters(r.sale));
+  const mins = rows.map((r) => egpToPiasters(r.minSale));
   const valid =
     !!modelName.trim() &&
-    rows.every((r, i) => imeiOk(r.imei) && costs[i] !== null && costs[i]! > 0);
+    rows.every(
+      (r, i) =>
+        imeiOk(r.imei) &&
+        costs[i] !== null && costs[i]! > 0 &&
+        sales[i] !== null && sales[i]! > 0 &&
+        (modeToggle !== "used" ||
+          (mins[i] !== null && mins[i]! > 0 && mins[i]! <= sales[i]!)),
+    );
   function setRow(i: number, key: keyof Row, value: Row[keyof Row]) {
     setRows((rs) => rs.map((r, j) => (j === i ? { ...r, [key]: value } : r)));
   }
@@ -459,6 +528,7 @@ function PhonesEditor({
                 imei: r.imei,
                 imei2: r.imei2 || undefined,
                 cost_price: costs[i]!,
+                sale_price: sales[i]!,
               })),
             },
           });
@@ -477,6 +547,8 @@ function PhonesEditor({
               imei2: rows[0]!.imei2 || undefined,
               serial: rows[0]!.serial || undefined,
               cost_price: costs[0]!,
+              sale_price: sales[0]!,
+              min_sale_price: mins[0]!,
               condition_notes: notes || undefined,
             },
           });
@@ -573,16 +645,19 @@ function PhonesEditor({
                 </Field>
               </div>
               <Field label="سعر الشراء">
-                <Input
-                  type="number"
-                  min="0"
-                  step="0.01"
-                  inputMode="decimal"
-                  required
-                  value={row.cost}
-                  onChange={(e) => setRow(i, "cost", e.target.value)}
-                />
+                <Input type="number" min="0" step="0.01" inputMode="decimal" required value={row.cost} onChange={(e) => setRow(i, "cost", e.target.value)} />
               </Field>
+              <Field label="سعر البيع">
+                <Input type="number" min="0" step="0.01" inputMode="decimal" required value={row.sale} onChange={(e) => setRow(i, "sale", e.target.value)} />
+              </Field>
+              {modeToggle === "used" && (
+                <Field
+                  label="الحد الأدنى للبيع (قابل للتفاوض)"
+                  error={mins[i] !== null && sales[i] !== null && mins[i]! > sales[i]! ? "الحد الأدنى يجب ألا يزيد عن سعر البيع" : undefined}
+                >
+                  <Input type="number" min="0" step="0.01" inputMode="decimal" required value={row.minSale} onChange={(e) => setRow(i, "minSale", e.target.value)} />
+                </Field>
+              )}
             </div>
             <div className="grid gap-2 md:grid-cols-3">
               {modeToggle === "new" && (
@@ -629,7 +704,7 @@ function PhonesEditor({
                   storage: "",
                   color: "",
                   cost: "",
-                  files: [],
+                  sale: "", minSale: "", files: [],
                 },
               ])
             }

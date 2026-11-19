@@ -173,11 +173,6 @@ export function decrementProductQty(
   productId: number,
   qty: number,
 ): void {
-  const current = currentProductQty(db, productId);
-  if (current < qty)
-    throw new Error(
-      `insufficient stock for product ${productId}: have ${current}, need ${qty}`,
-    );
   db.prepare("UPDATE products SET qty = qty - ? WHERE id = ?").run(
     qty,
     productId,

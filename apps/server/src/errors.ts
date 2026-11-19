@@ -1,0 +1,41 @@
+export class AppError extends Error {
+  constructor(public status: number, public code: string, public messageAr: string, public details?: Record<string, unknown>) {
+    super(code);
+  }
+}
+export const Errors = {
+  notSetup: () => new AppError(409, "NOT_SETUP", "النظام لم يتم إعداده بعد"),
+  alreadySetup: () => new AppError(409, "ALREADY_SETUP", "تم إعداد النظام من قبل"),
+  badLanKey: () => new AppError(401, "BAD_ACCESS_KEY", "مفتاح الشبكة غير صحيح"),
+  ownerRequired: () => new AppError(403, "OWNER_REQUIRED", "هذه العملية تتطلب كلمة سر المالك"),
+  badPassword: (remaining?: number) => new AppError(401, "BAD_PASSWORD", "كلمة السر غير صحيحة", remaining === undefined ? undefined : { attempts_remaining: remaining }),
+  locked: (secs: number) => new AppError(429, "LOCKED", `محاولات كثيرة. حاول بعد ${secs} ثانية`),
+  badRecovery: () => new AppError(401, "BAD_RECOVERY_CODE", "كود الاسترجاع غير صحيح"),
+  localOnly: () => new AppError(403, "LOCAL_ONLY", "هذه العملية متاحة من جهاز الكاشير فقط"),
+  setupFailed: () => new AppError(500, "SETUP_FAILED", "تعذر حفظ الإعداد الأولي. راجع سجل الخادم وحاول مرة أخرى"),
+  categoryNotFound: () => new AppError(404, "CATEGORY_NOT_FOUND", "التصنيف غير موجود"),
+  categoryInUse: () => new AppError(409, "CATEGORY_IN_USE", "لا يمكن حذف تصنيف مرتبط بمنتجات"),
+  productNotFound: () => new AppError(404, "PRODUCT_NOT_FOUND", "المنتج غير موجود"),
+  productInUse: () => new AppError(409, "PRODUCT_IN_USE", "لا يمكن تعطيل هذا المنتج لأنه مرتبط بحركات أو مستندات"),
+  phoneNotFound: () => new AppError(404, "PHONE_NOT_FOUND", "الهاتف غير موجود"),
+  duplicateImei: () => new AppError(409, "DUPLICATE_IMEI", "رقم IMEI مسجل من قبل"),
+  duplicateProductCode: () => new AppError(409, "DUPLICATE_PRODUCT_CODE", "كود المنتج أو الباركود مستخدم من قبل"),
+  invalidId: () => new AppError(400, "INVALID_ID", "المعرّف غير صحيح"),
+  supplierNotFound: () => new AppError(404, "SUPPLIER_NOT_FOUND", "المورد غير موجود"),
+  purchaseNotFound: () => new AppError(404, "PURCHASE_NOT_FOUND", "فاتورة الشراء غير موجودة"),
+  purchaseItemsKindMismatch: () => new AppError(400, "PURCHASE_ITEMS_KIND_MISMATCH", "نوع الأصناف لا يطابق نوع فاتورة الشراء"),
+  productNotPurchasable: () => new AppError(400, "PRODUCT_NOT_PURCHASABLE", "المنتج غير موجود أو غير نشط"),
+  shopAccountMissing: () => new AppError(500, "SHOP_ACCOUNT_MISSING", "خزينة المحل غير مهيأة"),
+  purchaseTotalInvalid: () => new AppError(400, "PURCHASE_TOTAL_INVALID", "إجمالي فاتورة الشراء غير صحيح"),
+  saleItemsKindMismatch: () => new AppError(400, "SALE_ITEMS_KIND_MISMATCH", "نوع الأصناف لا يطابق نوع فاتورة البيع"),
+  saleProductNotAvailable: () => new AppError(409, "SALE_PRODUCT_NOT_AVAILABLE", "المنتج غير موجود أو غير نشط"),
+  insufficientStock: () => new AppError(409, "INSUFFICIENT_STOCK", "الكمية المطلوبة أكبر من الرصيد المتاح"),
+  salePriceChanged: () => new AppError(409, "SALE_PRICE_CHANGED", "سعر البيع تغير. راجع السعر الحالي قبل الاعتماد"),
+  phoneNotAvailable: () => new AppError(409, "PHONE_NOT_AVAILABLE", "الهاتف غير متاح للبيع أو تم بيعه من قبل"),
+  saleTotalInvalid: () => new AppError(400, "SALE_TOTAL_INVALID", "إجمالي فاتورة البيع غير صحيح"),
+  duplicateSaleItem: () => new AppError(400, "DUPLICATE_SALE_ITEM", "لا يمكن إضافة الصنف نفسه أكثر من مرة"),
+  saleNotFound: () => new AppError(404, "SALE_NOT_FOUND", "فاتورة البيع غير موجودة"),
+  imageMissing: () => new AppError(400, "IMAGE_MISSING", "اختر صورة للمنتج"),
+  imageInvalid: () => new AppError(400, "IMAGE_INVALID", "نوع الصورة أو أبعادها غير صالحة"),
+  imageTooLarge: () => new AppError(413, "IMAGE_TOO_LARGE", "حجم الصورة أكبر من الحد المسموح"),
+};

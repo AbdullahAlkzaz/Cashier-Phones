@@ -1,0 +1,34 @@
+import Database from "better-sqlite3";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+export type Db = Database.Database;
+
+export function openDb(file: string): Db {
+  if (file !== ":memory:") fs.mkdirSync(path.dirname(file), { recursive: true });
+  const db = new Database(file);
+  db.pragma("journal_mode = WAL");
+  db.pragma("foreign_keys = ON");
+  db.pragma("busy_timeout = 5000");
+  db.pragma("synchronous = NORMAL");
+  return db;
+}
+
+/** Applies src/db/migrations/*.sql in name order, each in its own transaction, once. */
+export function migrate(db: Db): string[] {
+  const dir = path.join(path.dirname(fileURLToPath(import.meta.url)), "migrations");
+  db.exec("CREATE TABLE IF NOT EXISTS _migrations (name TEXT PRIMARY KEY, applied_at TEXT NOT NULL DEFAULT (datetime('now')))");
+  const done = new Set(db.prepare("SELECT name FROM _migrations").all().map((r) => (r as { name: string }).name));
+  const applied: string[] = [];
+  for (const file of fs.readdirSync(dir).filter((f) => f.endsWith(".sql")).sort()) {
+    if (done.has(file)) continue;
+    const sql = fs.readFileSync(path.join(dir, file), "utf8");
+    db.transaction(() => {
+      db.exec(sql);
+      db.prepare("INSERT INTO _migrations(name) VALUES (?)").run(file);
+    })();
+    applied.push(file);
+  }
+  return applied;
+}

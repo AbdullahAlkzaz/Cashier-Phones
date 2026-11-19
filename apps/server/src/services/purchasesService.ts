@@ -1,0 +1,112 @@
+import { computeInvoiceTotals, weightedAverageCost } from "@cashier/shared";
+import type { Db } from "../db/index.js";
+import { AppError, Errors } from "../errors.js";
+import * as inventoryRepo from "../repositories/inventoryRepository.js";
+import * as repo from "../repositories/purchasesRepository.js";
+import { audit } from "./auditService.js";
+import { getSetting } from "./settingsService.js";
+
+type ProductItem = { kind: "product"; product_id: number; qty: number; unit_cost: number };
+type PhoneItem = { kind: "phone"; unit_cost: number; phone: Record<string, unknown> };
+type PurchaseInput = { request_id?: string; kind: "products" | "phones"; supplier_id?: number | null; new_supplier?: { name: string; phone?: string; notes?: string }; invoice_date: string; notes?: string; items: Array<ProductItem | PhoneItem> };
+
+function nullable(value: unknown): string | null { return typeof value === "string" && value.trim() ? value.trim() : null; }
+function constraintError(error: unknown): never {
+  const message = error instanceof Error ? error.message : "";
+  if (message.includes("phones.imei")) throw new AppError(409, "DUPLICATE_IMEI", "رقم IMEI مسجل من قبل");
+  if (message.includes("purchase_invoices.request_id")) throw new AppError(409, "DUPLICATE_PURCHASE_REQUEST", "تم تسجيل طلب الشراء من قبل");
+  throw error;
+}
+
+function detail(db: Db, id: number): Record<string, unknown> {
+  const invoice = repo.getPurchase(db, id);
+  if (!invoice) throw Errors.purchaseNotFound();
+  return { ...invoice, items: repo.getPurchaseItems(db, id) };
+}
+
+export function getSuppliers(db: Db, search: string) { return repo.listSuppliers(db, search); }
+
+export function createSupplier(db: Db, input: { name: string; phone?: string; notes?: string }) {
+  try {
+    const id = db.transaction(() => repo.insertSupplier(db, { name: input.name, phone: nullable(input.phone), notes: nullable(input.notes) }))();
+    return repo.findSupplier(db, id);
+  } catch (error) {
+    if (error instanceof Error && error.message.includes("suppliers.name")) throw new AppError(409, "DUPLICATE_SUPPLIER", "اسم المورد مستخدم من قبل");
+    throw error;
+  }
+}
+
+export function getPurchases(db: Db, input: { search: string; date_from?: string; date_to?: string; page: number; page_size: number }) {
+  return repo.listPurchases(db, { search: input.search, dateFrom: input.date_from, dateTo: input.date_to, page: input.page, pageSize: input.page_size });
+}
+
+export function getPurchaseById(db: Db, id: number) { return detail(db, id); }
+
+export function createPurchase(db: Db, input: PurchaseInput): Record<string, unknown> {
+  if (input.items.some((item) => input.kind === "products" ? item.kind !== "product" : item.kind !== "phone")) throw Errors.purchaseItemsKindMismatch();
+  if (input.kind === "phones" && input.items.some((item) => item.kind === "phone" && item.phone.condition !== "new" && item.phone.condition !== "used")) throw Errors.purchaseItemsKindMismatch();
+
+  try {
+    return db.transaction(() => {
+      if (input.request_id) {
+        const existing = repo.findPurchaseByRequestId(db, input.request_id);
+        if (existing) return detail(db, existing.id);
+      }
+
+      const productItems = input.items.filter((item): item is ProductItem => item.kind === "product");
+      for (const item of productItems) {
+        const product = repo.findProductForPurchase(db, item.product_id);
+        if (!product || product.is_active !== 1) throw Errors.productNotPurchasable();
+      }
+      const lineTotals = input.items.map((item) => item.kind === "product" ? item.qty * item.unit_cost : item.unit_cost);
+      if (lineTotals.some((value) => !Number.isSafeInteger(value) || value <= 0)) throw Errors.purchaseTotalInvalid();
+      const enabled = getSetting(db, "tax_enabled") === "1";
+      const rateBp = Number(getSetting(db, "tax_rate_bp") ?? "0");
+      if (!Number.isSafeInteger(rateBp) || rateBp < 0) throw Errors.purchaseTotalInvalid();
+      const totals = computeInvoiceTotals(lineTotals, 0, { enabled, rateBp });
+      if (!Number.isSafeInteger(totals.total) || totals.total <= 0) throw Errors.purchaseTotalInvalid();
+
+      let supplierId = input.supplier_id ?? null;
+      if (supplierId !== null && !repo.findSupplier(db, supplierId)) throw Errors.supplierNotFound();
+      if (input.new_supplier) supplierId = repo.insertSupplier(db, { name: input.new_supplier.name, phone: nullable(input.new_supplier.phone), notes: nullable(input.new_supplier.notes) });
+
+      const number = repo.nextPurchaseNumber(db);
+      const invoiceId = repo.insertInvoice(db, {
+        number, request_id: input.request_id ?? null, kind: input.kind, supplier_id: supplierId,
+        invoice_date: input.invoice_date, subtotal: totals.subtotal, tax_rate_bp: totals.taxRateBp,
+        tax: totals.tax, total: totals.total, notes: nullable(input.notes),
+      });
+
+      for (const [index, item] of input.items.entries()) {
+        const lineTotal = lineTotals[index]!;
+        if (item.kind === "product") {
+          const product = repo.findProductForPurchase(db, item.product_id)!;
+          const currentQty = inventoryRepo.currentProductQtyFromMovements(db, item.product_id);
+          const oldCost = product.cost_price;
+          repo.insertProductItem(db, { invoice_id: invoiceId, product_id: item.product_id, qty: item.qty, unit_cost: item.unit_cost, line_total: lineTotal });
+          repo.insertStockMovement(db, { product_id: item.product_id, qty_change: item.qty, unit_cost: item.unit_cost, invoice_id: invoiceId });
+          repo.incrementProductQty(db, item.product_id, item.qty);
+          // Weighted average cost from the movement-derived balance; one transaction, no floats.
+          const newCost = weightedAverageCost(currentQty, oldCost, item.qty, item.unit_cost);
+          repo.updateProductCostPrice(db, item.product_id, newCost);
+          if (newCost !== oldCost) audit(db, { action: "purchase.cost_updated", entity: "purchase_invoice", entityId: invoiceId, before: { cost_price: oldCost }, after: { cost_price: newCost } });
+        } else {
+          const phone = item.phone;
+          const phoneId = inventoryRepo.insertPhone(db, {
+            brand: phone.brand, model: phone.model, storage: nullable(phone.storage), color: nullable(phone.color),
+            imei: phone.imei, imei2: nullable(phone.imei2), condition: phone.condition,
+            condition_notes: nullable(phone.condition_notes), cost_price: item.unit_cost, sale_price: phone.sale_price ?? 0,
+          });
+          const purchaseItemId = repo.insertPhoneItem(db, { invoice_id: invoiceId, phone_id: phoneId, unit_cost: item.unit_cost, line_total: lineTotal });
+          repo.updatePhonePurchaseItem(db, phoneId, purchaseItemId);
+        }
+      }
+
+      const accountId = repo.findShopAccountId(db);
+      if (accountId === undefined) throw Errors.shopAccountMissing();
+      repo.insertTransaction(db, { accountId, amount: totals.total, invoiceId, invoiceNumber: number });
+      audit(db, { action: "purchase.create", entity: "purchase_invoice", entityId: invoiceId, after: { number, kind: input.kind, total: totals.total, item_count: input.items.length } });
+      return detail(db, invoiceId);
+    })();
+  } catch (error) { constraintError(error); }
+}

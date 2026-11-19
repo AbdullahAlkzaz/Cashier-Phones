@@ -1,0 +1,132 @@
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { openDb, migrate, type Db } from "../src/db/index.js";
+import { buildApp } from "../src/app.js";
+import { OwnerSessions } from "../src/auth/ownerSession.js";
+
+let db: Db;
+let app: Awaited<ReturnType<typeof buildApp>>;
+const json = (response: { body: string }) => JSON.parse(response.body) as Record<string, any>;
+const date = "2026-11-18";
+
+beforeEach(async () => {
+  db = openDb(":memory:");
+  migrate(db);
+  app = await buildApp({ db, sessions: new OwnerSessions(() => 1_000_000) });
+});
+afterEach(async () => { await app.close(); db.close(); });
+
+async function ownerHeaders(): Promise<Record<string, string>> {
+  await app.inject({ method: "POST", url: "/api/v1/setup", payload: { password: "supersecret1" } });
+  const unlocked = await app.inject({ method: "POST", url: "/api/v1/owner/unlock", payload: { password: "supersecret1" } });
+  return { "x-owner-token": json(unlocked).token as string };
+}
+
+function addProduct(name: string, salePrice = 0): number {
+  return Number(db.prepare("INSERT INTO products(name, type, cost_price, sale_price, qty) VALUES (?, 'accessory', 0, ?, 0)").run(name, salePrice).lastInsertRowid);
+}
+
+const productLine = (product_id: number, qty: number, unit_cost: number) => ({ kind: "product", product_id, qty, unit_cost });
+const phoneLine = (imei: string, unit_cost: number) => ({ kind: "phone", unit_cost, phone: { brand: "Apple", model: "iPhone", storage: "128GB", color: "أسود", imei, condition: "new", sale_price: 0 } });
+
+describe("purchase posting", () => {
+  it("posts one and multiple product lines atomically to stock and shop cashbox", async () => {
+    const headers = await ownerHeaders();
+    const charger = addProduct("شاحن");
+    const cable = addProduct("كابل");
+    const response = await app.inject({
+      method: "POST", url: "/api/v1/purchases", headers,
+      payload: { request_id: "purchase-products-1", kind: "products", invoice_date: date, items: [productLine(charger, 2, 1500), productLine(cable, 3, 700)] },
+    });
+    expect(response.statusCode).toBe(201);
+    const invoice = json(response);
+    expect(invoice.number).toBe(1);
+    expect(invoice.subtotal).toBe(5100);
+    expect(invoice.tax).toBe(0);
+    expect(invoice.total).toBe(5100);
+    expect(invoice.items).toHaveLength(2);
+    expect((db.prepare("SELECT qty FROM products WHERE id = ?").get(charger) as { qty: number }).qty).toBe(2);
+    expect((db.prepare("SELECT qty FROM products WHERE id = ?").get(cable) as { qty: number }).qty).toBe(3);
+    expect((db.prepare("SELECT COUNT(*) AS count FROM stock_movements WHERE ref_type = 'purchase_invoice' AND ref_id = ?").get(invoice.id) as { count: number }).count).toBe(2);
+    expect((db.prepare("SELECT account_id, direction, amount, kind, ref_id FROM transactions WHERE ref_type = 'purchase_invoice' AND ref_id = ?").get(invoice.id) as Record<string, unknown>)).toMatchObject({ direction: "out", amount: 5100, kind: "purchase", ref_id: invoice.id });
+  });
+
+  it("creates a phone, links its purchase item, and rejects a duplicate IMEI", async () => {
+    const headers = await ownerHeaders();
+    const first = await app.inject({ method: "POST", url: "/api/v1/purchases", headers, payload: { kind: "phones", invoice_date: date, items: [phoneLine("490154203237518", 250000)] } });
+    expect(first.statusCode).toBe(201);
+    const firstBody = json(first);
+    const phone = db.prepare("SELECT id, status, cost_price, purchase_item_id FROM phones WHERE imei = ?").get("490154203237518") as { id: number; status: string; cost_price: number; purchase_item_id: number };
+    expect(phone).toMatchObject({ status: "in_stock", cost_price: 250000 });
+    expect(phone.purchase_item_id).toBe(firstBody.items[0].id);
+    expect((db.prepare("SELECT product_id FROM stock_movements WHERE ref_id = ?").get(firstBody.id) as unknown)).toBeUndefined();
+
+    const duplicate = await app.inject({ method: "POST", url: "/api/v1/purchases", headers, payload: { kind: "phones", invoice_date: date, items: [phoneLine("490154203237518", 250000)] } });
+    expect(duplicate.statusCode).toBe(409);
+    expect((db.prepare("SELECT COUNT(*) AS count FROM purchase_invoices").get() as { count: number }).count).toBe(1);
+  });
+
+  it("rolls back invoice, phone rows, and cash when a later phone line fails", async () => {
+    const headers = await ownerHeaders();
+    const response = await app.inject({ method: "POST", url: "/api/v1/purchases", headers, payload: { kind: "phones", invoice_date: date, items: [phoneLine("490154203237518", 250000), phoneLine("490154203237518", 300000)] } });
+    expect(response.statusCode).toBe(409);
+    expect((db.prepare("SELECT COUNT(*) AS count FROM purchase_invoices").get() as { count: number }).count).toBe(0);
+    expect((db.prepare("SELECT COUNT(*) AS count FROM purchase_items").get() as { count: number }).count).toBe(0);
+    expect((db.prepare("SELECT COUNT(*) AS count FROM phones").get() as { count: number }).count).toBe(0);
+    expect((db.prepare("SELECT COUNT(*) AS count FROM transactions").get() as { count: number }).count).toBe(0);
+    expect((db.prepare("SELECT last_value FROM counters WHERE name = 'purchase'").get() as { last_value: number }).last_value).toBe(0);
+  });
+
+  it("is idempotent for a repeated request id and does not create a second invoice", async () => {
+    const headers = await ownerHeaders();
+    const product = addProduct("جراب");
+    const payload = { request_id: "same-request", kind: "products", invoice_date: date, items: [productLine(product, 1, 1200)] };
+    const first = await app.inject({ method: "POST", url: "/api/v1/purchases", headers, payload });
+    const second = await app.inject({ method: "POST", url: "/api/v1/purchases", headers, payload });
+    expect(first.statusCode).toBe(201);
+    expect(second.statusCode).toBe(201);
+    expect(json(second).id).toBe(json(first).id);
+    expect((db.prepare("SELECT COUNT(*) AS count FROM purchase_invoices").get() as { count: number }).count).toBe(1);
+    expect((db.prepare("SELECT COUNT(*) AS count FROM transactions").get() as { count: number }).count).toBe(1);
+  });
+
+  it("updates products.cost_price with the weighted average and audits the change once", async () => {
+    const headers = await ownerHeaders();
+    const charger = addProduct("شاحن");
+    const first = await app.inject({ method: "POST", url: "/api/v1/purchases", headers, payload: { kind: "products", invoice_date: date, items: [productLine(charger, 2, 1500)] } });
+    expect(first.statusCode).toBe(201);
+    expect((db.prepare("SELECT cost_price, qty FROM products WHERE id = ?").get(charger) as { cost_price: number; qty: number })).toMatchObject({ cost_price: 1500, qty: 2 });
+
+    const second = await app.inject({ method: "POST", url: "/api/v1/purchases", headers, payload: { kind: "products", invoice_date: date, items: [productLine(charger, 3, 700)] } });
+    expect(second.statusCode).toBe(201);
+    // (2*1500 + 3*700) / 5 = 1020 piasters; qty is the movement-derived projection.
+    expect((db.prepare("SELECT cost_price, qty FROM products WHERE id = ?").get(charger) as { cost_price: number; qty: number })).toMatchObject({ cost_price: 1020, qty: 5 });
+
+    const rows = db.prepare("SELECT before_json, after_json FROM audit_log WHERE action = 'purchase.cost_updated' ORDER BY id").all() as Array<{ before_json: string; after_json: string }>;
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({ before_json: JSON.stringify({ cost_price: 0 }), after_json: JSON.stringify({ cost_price: 1500 }) });
+    expect(rows[1]).toMatchObject({ before_json: JSON.stringify({ cost_price: 1500 }), after_json: JSON.stringify({ cost_price: 1020 }) });
+  });
+
+  it("rejects invalid quantity or cost before posting", async () => {
+    const headers = await ownerHeaders();
+    const product = addProduct("سماعة");
+    const response = await app.inject({ method: "POST", url: "/api/v1/purchases", headers, payload: { kind: "products", invoice_date: date, items: [productLine(product, 0, 100)] } });
+    expect(response.statusCode).toBe(400);
+    expect((db.prepare("SELECT COUNT(*) AS count FROM purchase_invoices").get() as { count: number }).count).toBe(0);
+  });
+});
+
+describe("purchase listing", () => {
+  it("supports search, date filters, pagination, and details", async () => {
+    const headers = await ownerHeaders();
+    const product = addProduct("شاحن سريع");
+    for (let i = 0; i < 2; i++) await app.inject({ method: "POST", url: "/api/v1/purchases", headers, payload: { kind: "products", invoice_date: i === 0 ? date : "2026-11-17", items: [productLine(product, 1, 1000 + i)] } });
+    const list = await app.inject({ url: "/api/v1/purchases?page=1&page_size=1&search=2&date_from=2026-11-17&date_to=2026-11-18" });
+    expect(list.statusCode).toBe(200);
+    expect(json(list).items).toHaveLength(1);
+    expect(json(list).total).toBe(1);
+    const detail = await app.inject({ url: `/api/v1/purchases/${json(list).items[0].id}` });
+    expect(detail.statusCode).toBe(200);
+    expect(json(detail).items).toHaveLength(1);
+  });
+});

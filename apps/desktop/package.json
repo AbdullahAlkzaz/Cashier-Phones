@@ -1,0 +1,37 @@
+{
+  "name": "@cashier/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "main": "./out/main/index.js",
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "postinstall": "node node_modules/electron/install.js",
+    "typecheck": "tsc -p .",
+    "lint": "tsc -p . --noEmit",
+    "test": "echo \"no desktop tests yet\""
+  },
+  "dependencies": {
+    "@cashier/shared": "workspace:*",
+    "@fontsource/cairo": "^5.3.0",
+    "@node-rs/argon2": "^2.2.2",
+    "better-sqlite3": "^13.2.0",
+    "lucide-react": "^1.74.0",
+    "sharp": "^0.35.5",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.0",
+    "autoprefixer": "^10.6.2",
+    "electron": "^45.3.3",
+    "electron-vite": "^6.0.0",
+    "postcss": "^8.5.33",
+    "tailwindcss": "^3.4.19",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.8"
+  }
+}

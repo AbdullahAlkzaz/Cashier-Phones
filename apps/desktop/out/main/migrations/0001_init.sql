@@ -1,0 +1,344 @@
+-- Mobile Shop System — SQLite schema (v1)
+-- Money = INTEGER piasters. Dates = UTC ISO-8601 TEXT.
+PRAGMA foreign_keys = ON;
+
+-- ───────── Core / settings / security ─────────
+CREATE TABLE settings (
+  key TEXT PRIMARY KEY, value TEXT NOT NULL
+);                                   -- shop_name, phone, receipt_footer, printers JSON, warranty text...
+
+CREATE TABLE owner_auth (            -- single row
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  password_hash TEXT NOT NULL,
+  recovery_hash TEXT NOT NULL,
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE audit_log (
+  id INTEGER PRIMARY KEY,
+  at TEXT NOT NULL DEFAULT (datetime('now')),
+  device_name TEXT,                 -- sent by client ("كاشير"/"الصيانة")
+  action TEXT NOT NULL,              -- 'invoice.void', 'price.update', 'owner.login_failed'...
+  entity TEXT, entity_id INTEGER,
+  before_json TEXT, after_json TEXT
+);
+CREATE INDEX idx_audit_at ON audit_log(at);
+
+CREATE TABLE counters (              -- gap-free numbering, updated inside transactions
+  name TEXT PRIMARY KEY,             -- 'purchase','sale','repair'
+  last_value INTEGER NOT NULL DEFAULT 0
+);
+INSERT INTO counters(name) VALUES ('purchase'),('sale'),('repair'),('sale_return'),('purchase_return');
+
+-- Tax: OFF for now. Turn on later from settings (owner only); rate in basis points (1400 = 14%).
+INSERT INTO settings(key,value) VALUES ('tax_enabled','0'),('tax_rate_bp','1400');
+
+-- Shop identity (editable from Settings screen, owner only)
+INSERT INTO settings(key,value) VALUES
+ ('app_name','Cashier'),
+ ('shop_name',''),            -- اسم المحل
+ ('shop_phone',''),
+ ('shop_phone2',''),
+ ('shop_address',''),
+ ('logo_path',''),            -- file under data/images/, printed at top of receipt
+ ('receipt_footer','شكراً لزيارتكم'),
+ ('warranty_text',''),
+ ('qr_enabled','0'),          -- print QR on sales receipt
+ ('qr_value',''),             -- any text/URL: WhatsApp link, Facebook page, Google Maps...
+ ('qr_caption','تواصل معنا'), -- small text under the QR
+ -- Printers (Xprinter). connection: 'lan' | 'usb'. LAN uses host:port (default 9100).
+ ('receipt_printer_connection','lan'), ('receipt_printer_host',''), ('receipt_printer_port','9100'),
+ ('receipt_printer_usb_name',''),      -- Windows printer name for USB fallback (RAW)
+ ('receipt_paper_dots','576'),          -- XP-Q807K: 576 (or 512 if text is cut)
+ ('label_printer_connection','lan'), ('label_printer_host',''), ('label_printer_port','9100'),
+ ('label_printer_usb_name',''),
+ ('label_width_mm','30'), ('label_height_mm','40'), ('label_gap_mm','2'),  -- repair sticker 3x4 cm
+ ('label_density','8'), ('label_speed','4');
+
+-- ───────── Master data ─────────
+CREATE TABLE categories (
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE,
+  is_active INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE TABLE suppliers (
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL, phone TEXT, notes TEXT,
+  is_active INTEGER NOT NULL DEFAULT 1
+);
+CREATE INDEX idx_suppliers_name ON suppliers(name);
+
+CREATE TABLE customers (
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL, phone TEXT, notes TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX idx_customers_phone ON customers(phone);
+CREATE INDEX idx_customers_name  ON customers(name);
+
+-- ───────── Inventory ─────────
+-- Regular items: accessories + spare parts (quantity based)
+CREATE TABLE products (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,
+  sku TEXT UNIQUE, barcode TEXT UNIQUE,
+  type TEXT NOT NULL DEFAULT 'accessory' CHECK (type IN ('accessory','spare_part')),
+  category_id INTEGER REFERENCES categories(id),
+  cost_price INTEGER NOT NULL DEFAULT 0,     -- last/avg cost
+  sale_price INTEGER NOT NULL DEFAULT 0,
+  qty INTEGER NOT NULL DEFAULT 0,            -- cached; truth = SUM(stock_movements)
+  min_qty INTEGER NOT NULL DEFAULT 0,
+  image_path TEXT, thumb_path TEXT,
+  is_active INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX idx_products_name ON products(name);
+CREATE INDEX idx_products_cat  ON products(category_id);
+
+-- Phones: one row per physical device (IMEI)
+CREATE TABLE phones (
+  id INTEGER PRIMARY KEY,
+  brand TEXT NOT NULL, model TEXT NOT NULL,
+  storage TEXT, color TEXT,
+  imei TEXT NOT NULL UNIQUE, imei2 TEXT,
+  condition TEXT NOT NULL CHECK (condition IN ('new','used')),
+  condition_notes TEXT,                      -- used: battery %, scratches, repaired parts
+  cost_price INTEGER NOT NULL,
+  sale_price INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'in_stock' CHECK (status IN ('in_stock','sold','returned_to_supplier','damaged','reserved')),
+  image_path TEXT, thumb_path TEXT,
+  purchase_item_id INTEGER,                  -- FK added below (circular)
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX idx_phones_status ON phones(status);
+CREATE INDEX idx_phones_model  ON phones(brand, model);
+
+CREATE TABLE stock_movements (               -- every qty change for products
+  id INTEGER PRIMARY KEY,
+  product_id INTEGER NOT NULL REFERENCES products(id),
+  qty_change INTEGER NOT NULL,               -- + in, - out
+  reason TEXT NOT NULL CHECK (reason IN
+    ('purchase','sale','purchase_void','sale_void','sale_return','purchase_return','repair_use','adjustment','stocktake')),
+  ref_type TEXT, ref_id INTEGER,
+  unit_cost INTEGER,
+  at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX idx_stockmov_product ON stock_movements(product_id);
+
+-- ───────── Stocktake (جرد) ─────────
+-- Flow: open session -> scan/count -> review differences -> owner confirms -> adjustments posted.
+CREATE TABLE stock_counts (
+  id INTEGER PRIMARY KEY,
+  count_date TEXT NOT NULL,
+  scope TEXT NOT NULL DEFAULT 'all' CHECK (scope IN ('all','products','phones')),
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','completed','cancelled')),
+  notes TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')), completed_at TEXT
+);
+
+CREATE TABLE stock_count_items (
+  id INTEGER PRIMARY KEY,
+  count_id INTEGER NOT NULL REFERENCES stock_counts(id),
+  product_id INTEGER REFERENCES products(id),
+  phone_id   INTEGER REFERENCES phones(id),
+  system_qty INTEGER NOT NULL,                -- snapshot when the session opened
+  counted_qty INTEGER,                        -- NULL = not counted yet; phones: 1 found / 0 missing
+  difference INTEGER GENERATED ALWAYS AS (counted_qty - system_qty) VIRTUAL,
+  CHECK ((product_id IS NOT NULL) <> (phone_id IS NOT NULL)),
+  UNIQUE(count_id, product_id), UNIQUE(count_id, phone_id)
+);
+CREATE INDEX idx_sci_count ON stock_count_items(count_id);
+
+-- ───────── Money accounts (two cashboxes) ─────────
+CREATE TABLE accounts (
+  id INTEGER PRIMARY KEY, code TEXT NOT NULL UNIQUE, name TEXT NOT NULL
+);
+INSERT INTO accounts(code,name) VALUES ('shop','خزنة المحل'),('repair','خزنة الصيانة');
+
+CREATE TABLE expense_categories (
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE,   -- إيجار، كهرباء، إنترنت، مرتبات، متنوعة
+  is_recurring INTEGER NOT NULL DEFAULT 0
+);
+INSERT INTO expense_categories(name,is_recurring) VALUES
+ ('إيجار',1),('كهرباء',1),('إنترنت',1),('مرتبات',1),('متنوعة',0);
+
+-- Single source of truth for cash balance
+CREATE TABLE transactions (
+  id INTEGER PRIMARY KEY,
+  account_id INTEGER NOT NULL REFERENCES accounts(id),
+  direction TEXT NOT NULL CHECK (direction IN ('in','out')),
+  amount INTEGER NOT NULL CHECK (amount > 0),
+  kind TEXT NOT NULL CHECK (kind IN
+    ('sale','purchase','sale_return','purchase_return','expense','salary',
+     'repair_deposit','repair_final','repair_refund','transfer','adjustment')),
+  expense_category_id INTEGER REFERENCES expense_categories(id),
+  ref_type TEXT, ref_id INTEGER,
+  description TEXT,
+  reverses_id INTEGER REFERENCES transactions(id),   -- for voids
+  at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX idx_tx_account_at ON transactions(account_id, at);
+CREATE INDEX idx_tx_ref ON transactions(ref_type, ref_id);
+
+CREATE TABLE daily_closings (
+  id INTEGER PRIMARY KEY,
+  account_id INTEGER NOT NULL REFERENCES accounts(id),
+  closing_date TEXT NOT NULL,
+  expected_cash INTEGER NOT NULL, actual_cash INTEGER NOT NULL,
+  difference INTEGER NOT NULL, notes TEXT,
+  closed_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE(account_id, closing_date)
+);
+
+-- ───────── Purchases ─────────
+CREATE TABLE purchase_invoices (
+  id INTEGER PRIMARY KEY,
+  number INTEGER NOT NULL UNIQUE,
+  request_id TEXT UNIQUE,                    -- idempotency
+  kind TEXT NOT NULL CHECK (kind IN ('products','phones')),
+  supplier_id INTEGER REFERENCES suppliers(id),
+  invoice_date TEXT NOT NULL,
+  subtotal INTEGER NOT NULL, discount INTEGER NOT NULL DEFAULT 0,
+  tax_rate_bp INTEGER NOT NULL DEFAULT 0,   -- snapshot; 0 while tax is disabled
+  tax INTEGER NOT NULL DEFAULT 0, total INTEGER NOT NULL,
+  notes TEXT,
+  status TEXT NOT NULL DEFAULT 'posted' CHECK (status IN ('draft','posted','void')),
+  created_at TEXT NOT NULL DEFAULT (datetime('now')), voided_at TEXT
+);
+CREATE INDEX idx_pi_date ON purchase_invoices(invoice_date);
+
+CREATE TABLE purchase_items (
+  id INTEGER PRIMARY KEY,
+  invoice_id INTEGER NOT NULL REFERENCES purchase_invoices(id),
+  product_id INTEGER REFERENCES products(id),
+  phone_id   INTEGER REFERENCES phones(id),
+  description TEXT,
+  qty INTEGER NOT NULL DEFAULT 1 CHECK (qty > 0),
+  unit_cost INTEGER NOT NULL, discount INTEGER NOT NULL DEFAULT 0,
+  line_total INTEGER NOT NULL,
+  CHECK ((product_id IS NOT NULL) <> (phone_id IS NOT NULL))
+);
+CREATE INDEX idx_pitems_invoice ON purchase_items(invoice_id);
+
+-- ───────── Sales ─────────
+CREATE TABLE sales_invoices (
+  id INTEGER PRIMARY KEY,
+  number INTEGER NOT NULL UNIQUE,
+  request_id TEXT UNIQUE,
+  kind TEXT NOT NULL CHECK (kind IN ('products','phones')),
+  customer_id INTEGER REFERENCES customers(id),
+  invoice_date TEXT NOT NULL,
+  subtotal INTEGER NOT NULL, discount INTEGER NOT NULL DEFAULT 0,
+  tax_rate_bp INTEGER NOT NULL DEFAULT 0,   -- snapshot; 0 while tax is disabled
+  tax INTEGER NOT NULL DEFAULT 0, total INTEGER NOT NULL,
+  warranty_days INTEGER NOT NULL DEFAULT 0,
+  notes TEXT,
+  status TEXT NOT NULL DEFAULT 'posted' CHECK (status IN ('draft','posted','void')),
+  created_at TEXT NOT NULL DEFAULT (datetime('now')), voided_at TEXT
+);
+CREATE INDEX idx_si_date ON sales_invoices(invoice_date);
+
+CREATE TABLE sales_items (
+  id INTEGER PRIMARY KEY,
+  invoice_id INTEGER NOT NULL REFERENCES sales_invoices(id),
+  product_id INTEGER REFERENCES products(id),
+  phone_id   INTEGER REFERENCES phones(id),
+  description TEXT,
+  qty INTEGER NOT NULL DEFAULT 1 CHECK (qty > 0),
+  unit_price INTEGER NOT NULL, unit_cost INTEGER NOT NULL,   -- cost snapshot for profit
+  discount INTEGER NOT NULL DEFAULT 0, line_total INTEGER NOT NULL,
+  CHECK ((product_id IS NOT NULL) <> (phone_id IS NOT NULL))
+);
+CREATE INDEX idx_sitems_invoice ON sales_items(invoice_id);
+CREATE INDEX idx_sitems_phone ON sales_items(phone_id);  -- double-sale prevented via phones.status in a transaction (allows return + resale)
+
+
+-- ───────── Returns ─────────
+-- Sales return: customer gives goods back, shop refunds cash (out of 'shop' account).
+CREATE TABLE sales_returns (
+  id INTEGER PRIMARY KEY,
+  number INTEGER NOT NULL UNIQUE,
+  request_id TEXT UNIQUE,
+  sales_invoice_id INTEGER REFERENCES sales_invoices(id),  -- required for phones, optional for loose products
+  customer_id INTEGER REFERENCES customers(id),
+  return_date TEXT NOT NULL,
+  subtotal INTEGER NOT NULL, tax INTEGER NOT NULL DEFAULT 0, total_refund INTEGER NOT NULL,
+  reason TEXT, notes TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX idx_sr_invoice ON sales_returns(sales_invoice_id);
+
+CREATE TABLE sales_return_items (
+  id INTEGER PRIMARY KEY,
+  return_id INTEGER NOT NULL REFERENCES sales_returns(id),
+  sales_item_id INTEGER REFERENCES sales_items(id),        -- link to original line (cap qty to sold - already returned)
+  product_id INTEGER REFERENCES products(id),
+  phone_id   INTEGER REFERENCES phones(id),
+  qty INTEGER NOT NULL DEFAULT 1 CHECK (qty > 0),
+  unit_refund INTEGER NOT NULL, unit_cost INTEGER NOT NULL, -- cost snapshot keeps profit correct
+  line_total INTEGER NOT NULL,
+  restock INTEGER NOT NULL DEFAULT 1,                       -- 0 = damaged, do not return to stock
+  CHECK ((product_id IS NOT NULL) <> (phone_id IS NOT NULL))
+);
+CREATE INDEX idx_sri_return ON sales_return_items(return_id);
+
+-- Purchase return: shop sends goods back to supplier, supplier refunds cash (into 'shop' account).
+CREATE TABLE purchase_returns (
+  id INTEGER PRIMARY KEY,
+  number INTEGER NOT NULL UNIQUE,
+  request_id TEXT UNIQUE,
+  purchase_invoice_id INTEGER REFERENCES purchase_invoices(id),
+  supplier_id INTEGER REFERENCES suppliers(id),
+  return_date TEXT NOT NULL,
+  subtotal INTEGER NOT NULL, tax INTEGER NOT NULL DEFAULT 0, total_refund INTEGER NOT NULL,
+  reason TEXT, notes TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE purchase_return_items (
+  id INTEGER PRIMARY KEY,
+  return_id INTEGER NOT NULL REFERENCES purchase_returns(id),
+  purchase_item_id INTEGER REFERENCES purchase_items(id),
+  product_id INTEGER REFERENCES products(id),
+  phone_id   INTEGER REFERENCES phones(id),
+  qty INTEGER NOT NULL DEFAULT 1 CHECK (qty > 0),
+  unit_cost INTEGER NOT NULL, line_total INTEGER NOT NULL,
+  CHECK ((product_id IS NOT NULL) <> (phone_id IS NOT NULL))
+);
+CREATE INDEX idx_pri_return ON purchase_return_items(return_id);
+
+-- ───────── Repairs (own cashbox: account 'repair') ─────────
+CREATE TABLE repair_tickets (
+  id INTEGER PRIMARY KEY,
+  number INTEGER NOT NULL UNIQUE,
+  customer_name TEXT NOT NULL, customer_phone TEXT NOT NULL,
+  device_model TEXT NOT NULL,
+  fault TEXT NOT NULL,
+  accessories TEXT,                            -- شريحة، كفر، شاحن...
+  lock_code TEXT,                              -- optional (encrypt at rest recommended)
+  status TEXT NOT NULL DEFAULT 'received'
+    CHECK (status IN ('received','in_progress','ready','delivered','cancelled')),
+  estimated_price INTEGER, final_price INTEGER,
+  received_at TEXT NOT NULL DEFAULT (datetime('now')),
+  ready_at TEXT, delivered_at TEXT,
+  related_ticket_id INTEGER REFERENCES repair_tickets(id),  -- optional: same device/issue came back
+  notes TEXT
+);
+CREATE INDEX idx_rt_status ON repair_tickets(status);
+CREATE INDEX idx_rt_phone  ON repair_tickets(customer_phone);
+
+CREATE TABLE repair_parts (
+  id INTEGER PRIMARY KEY,
+  ticket_id INTEGER NOT NULL REFERENCES repair_tickets(id),
+  product_id INTEGER REFERENCES products(id),  -- from shop stock => internal transfer at cost
+  description TEXT, qty INTEGER NOT NULL DEFAULT 1, unit_cost INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE repair_payments (
+  id INTEGER PRIMARY KEY,
+  ticket_id INTEGER NOT NULL REFERENCES repair_tickets(id),
+  type TEXT NOT NULL CHECK (type IN ('deposit','final','refund')),
+  amount INTEGER NOT NULL CHECK (amount > 0),
+  transaction_id INTEGER REFERENCES transactions(id),
+  paid_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- circular FK helper for phones.purchase_item_id is enforced in the service layer

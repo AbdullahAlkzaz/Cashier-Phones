@@ -1,0 +1,142 @@
+import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { egpToPiasters, formatEGP } from "@cashier/shared";
+import { api, apiBlob, ApiRequestError } from "../lib/api";
+import { Button, Card, Field, Input, Select, Table } from "../components/ui";
+import { useOwner } from "../lib/useOwner";
+import { useToast } from "../components/Toast";
+import { FilePlus2, ShoppingCart, X } from "lucide-react";
+
+type Kind = "products" | "phones";
+type ProductOption = { id: number; name: string; sku?: string | null; barcode?: string | null; current_qty: number; thumb_path?: string | null };
+type Supplier = { id: number; name: string; phone?: string | null };
+type Purchase = { id: number; number: number; kind: Kind; invoice_date: string; subtotal: number; tax: number; total: number; status: string; supplier_name?: string | null };
+type PurchaseDetail = Purchase & { discount: number; tax_rate_bp: number; notes?: string | null; items: Array<{ id: number; product_id?: number | null; phone_id?: number | null; product_name?: string | null; phone_brand?: string | null; phone_model?: string | null; imei?: string | null; qty: number; unit_cost: number; line_total: number }> };
+type Page<T> = { items: T[]; page: number; page_size: number; total: number };
+type ProductLine = { localId: string; product_id: number; name: string; qty: string; unit_cost: string; thumb_path?: string | null };
+type PhoneLine = { localId: string; brand: string; model: string; storage: string; color: string; imei: string; imei2: string; condition: "new" | "used"; condition_notes: string; unit_cost: string; sale_price: string };
+
+const today = () => new Date().toISOString().slice(0, 10);
+const newId = () => globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`;
+
+export function PurchasesPage() {
+  const owner = useOwner();
+  const [mode, setMode] = useState<"list" | "create">("list");
+  const [list, setList] = useState<Page<Purchase> | null>(null);
+  const [listSearch, setListSearch] = useState("");
+  const [dateFrom, setDateFrom] = useState("");
+  const [dateTo, setDateTo] = useState("");
+  const [page, setPage] = useState(1);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [detail, setDetail] = useState<PurchaseDetail | null>(null);
+
+  async function loadList() {
+    setLoading(true); setError("");
+    try {
+      const query = new URLSearchParams({ page: String(page), page_size: "10", search: listSearch });
+      if (dateFrom) query.set("date_from", dateFrom);
+      if (dateTo) query.set("date_to", dateTo);
+      setList(await api<Page<Purchase>>(`/purchases?${query.toString()}`));
+    } catch (e) { setError(e instanceof ApiRequestError ? e.messageAr : "تعذر تحميل فواتير المشتريات"); }
+    finally { setLoading(false); }
+  }
+  useEffect(() => { if (mode === "list") void loadList(); }, [mode, page, listSearch, dateFrom, dateTo]);
+
+  async function openDetail(id: number) {
+    try { setDetail(await api<PurchaseDetail>(`/purchases/${id}`)); }
+    catch (e) { setError(e instanceof ApiRequestError ? e.messageAr : "تعذر تحميل تفاصيل الفاتورة"); }
+  }
+
+  return <div className="space-y-6">
+    <div className="flex flex-wrap items-end justify-between gap-3"><div className="flex items-center gap-3"><ShoppingCart className="h-7 w-7 text-brand" aria-hidden="true" /><div><h1 className="text-2xl font-bold">المشتريات</h1><p className="text-slate-500 mt-1">إضافة البضاعة إلى المخزون وخزينة المحل</p></div></div><Button variant={mode === "create" ? "ghost" : "success"} onClick={() => { if (mode === "create") { setMode("list"); setDetail(null); return; } void owner.request().then((ok) => { if (ok) { setMode("create"); setDetail(null); } }); }}>{mode === "create" ? <><X className="ml-2 inline-block h-4 w-4" aria-hidden="true" />قائمة الفواتير</> : <><FilePlus2 className="ml-2 inline-block h-4 w-4" aria-hidden="true" />فاتورة شراء جديدة</>}</Button></div>
+    {error && <div className="rounded-xl bg-red-50 border border-red-200 text-red-700 p-4">{error}</div>}
+    {mode === "create" ? <PurchaseForm onSaved={(saved) => { setDetail(saved); setMode("list"); void loadList(); }} /> : <PurchaseList data={list} loading={loading} search={listSearch} setSearch={(value) => { setListSearch(value); setPage(1); }} dateFrom={dateFrom} setDateFrom={(value) => { setDateFrom(value); setPage(1); }} dateTo={dateTo} setDateTo={(value) => { setDateTo(value); setPage(1); }} page={page} setPage={setPage} openDetail={openDetail} />}
+    {detail && <PurchaseDetails purchase={detail} close={() => setDetail(null)} />}
+  </div>;
+}
+
+function PurchaseForm({ onSaved }: { onSaved: (purchase: PurchaseDetail) => void }) {
+  const owner = useOwner();
+  const toast = useToast();
+  const [kind, setKind] = useState<Kind>("products");
+  const [date, setDate] = useState(today());
+  const [supplierId, setSupplierId] = useState("");
+  const [newSupplier, setNewSupplier] = useState(false);
+  const [supplierName, setSupplierName] = useState("");
+  const [supplierPhone, setSupplierPhone] = useState("");
+  const [suppliers, setSuppliers] = useState<Supplier[]>([]);
+  const [products, setProducts] = useState<ProductOption[]>([]);
+  const [productSearch, setProductSearch] = useState("");
+  const [productLines, setProductLines] = useState<ProductLine[]>([]);
+  const [phoneLines, setPhoneLines] = useState<PhoneLine[]>([]);
+  const [notes, setNotes] = useState("");
+  const [taxEnabled, setTaxEnabled] = useState(false);
+  const [taxRate, setTaxRate] = useState(0);
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState("");
+
+  useEffect(() => { void api<Supplier[]>("/suppliers").then(setSuppliers).catch(() => undefined); void api<Record<string, string>>("/settings").then((settings) => { setTaxEnabled(settings.tax_enabled === "1"); setTaxRate(Number(settings.tax_rate_bp || 0)); }).catch(() => undefined); }, []);
+  useEffect(() => { if (kind !== "products") return; const timer = window.setTimeout(() => { void api<Page<ProductOption>>(`/products?page=1&page_size=20&active=1&search=${encodeURIComponent(productSearch)}`).then((result) => setProducts(result.items)).catch(() => setProducts([])); }, 200); return () => window.clearTimeout(timer); }, [kind, productSearch]);
+
+  const subtotal = useMemo(() => kind === "products" ? productLines.reduce((sum, line) => sum + Number(line.qty || 0) * (egpToPiasters(line.unit_cost) ?? 0), 0) : phoneLines.reduce((sum, line) => sum + (egpToPiasters(line.unit_cost) ?? 0), 0), [kind, productLines, phoneLines]);
+  const tax = taxEnabled ? Math.round(subtotal * taxRate / 10000) : 0;
+  const total = subtotal + tax;
+
+  function addProduct(product: ProductOption) {
+    const existing = productLines.find((line) => line.product_id === product.id);
+    if (existing) setProductLines(productLines.map((line) => line.product_id === product.id ? { ...line, qty: String(Number(line.qty) + 1) } : line));
+    else setProductLines([...productLines, { localId: newId(), product_id: product.id, name: product.name, qty: "1", unit_cost: "", thumb_path: product.thumb_path }]);
+  }
+  async function submit(e: FormEvent) {
+    e.preventDefault(); if (saving) return; setSaving(true); setMessage("");
+    const items = kind === "products" ? productLines.map((line) => ({ kind: "product", product_id: line.product_id, qty: Number(line.qty), unit_cost: egpToPiasters(line.unit_cost) ?? -1 })) : phoneLines.map((line) => ({ kind: "phone", unit_cost: egpToPiasters(line.unit_cost) ?? -1, phone: { brand: line.brand, model: line.model, storage: line.storage, color: line.color, imei: line.imei, imei2: line.imei2, condition: line.condition, condition_notes: line.condition_notes, sale_price: egpToPiasters(line.sale_price || "0") ?? -1 } }));
+    try {
+      const saved = await owner.run(() => api<PurchaseDetail>("/purchases", { method: "POST", body: { request_id: newId(), kind, invoice_date: date, supplier_id: newSupplier || !supplierId ? null : Number(supplierId), new_supplier: newSupplier ? { name: supplierName, phone: supplierPhone } : undefined, notes, items } }));
+      onSaved(saved); setMessage("تم اعتماد فاتورة الشراء"); toast.toast({ kind: "success", title: "تم اعتماد المشتريات", message: "تم تحديث المخزون وخزينة المحل" });
+    } catch (e) { const message = e instanceof ApiRequestError ? e.messageAr : "تعذر اعتماد فاتورة الشراء"; setMessage(message); toast.toast({ kind: "error", title: "تعذر اعتماد المشتريات", message, persistent: true }); }
+    finally { setSaving(false); }
+  }
+  return <Card className="space-y-5">
+    <form onSubmit={submit} className="space-y-5">
+      <div className="grid grid-cols-1 md:grid-cols-4 gap-3"><Field label="نوع الفاتورة"><Select value={kind} onChange={(e) => { setKind(e.target.value as Kind); setProductLines([]); setPhoneLines([]); }}><option value="products">منتجات وقطع غيار</option><option value="phones">هواتف</option></Select></Field><Field label="تاريخ الفاتورة"><Input required type="date" value={date} onChange={(e) => setDate(e.target.value)} /></Field><Field label="المورد"><Select value={newSupplier ? "" : supplierId} disabled={newSupplier} onChange={(e) => setSupplierId(e.target.value)}><option value="">بدون مورد محدد</option>{suppliers.map((supplier) => <option key={supplier.id} value={supplier.id}>{supplier.name}</option>)}</Select></Field><label className="flex items-center gap-2 pb-2"><input type="checkbox" checked={newSupplier} onChange={(e) => setNewSupplier(e.target.checked)} /> مورد جديد</label></div>
+      {newSupplier && <div className="grid grid-cols-1 md:grid-cols-3 gap-3 rounded-xl bg-slate-50 p-4"><Field label="اسم المورد"><Input required value={supplierName} onChange={(e) => setSupplierName(e.target.value)} /></Field><Field label="هاتف المورد"><Input value={supplierPhone} onChange={(e) => setSupplierPhone(e.target.value)} /></Field></div>}
+      {kind === "products" ? <ProductLines products={products} search={productSearch} setSearch={setProductSearch} lines={productLines} setLines={setProductLines} add={addProduct} /> : <PhoneLines lines={phoneLines} setLines={setPhoneLines} />}
+      <div className="rounded-xl bg-blue-50 border border-blue-100 p-4 space-y-2"><div className="flex justify-between"><span>الإجمالي قبل الضريبة</span><strong>{formatEGP(subtotal)}</strong></div>{taxEnabled && <div className="flex justify-between"><span>الضريبة</span><strong>{formatEGP(tax)}</strong></div>}<div className="flex justify-between text-lg font-bold text-blue-800 border-t border-blue-200 pt-2"><span>الإجمالي النهائي</span><strong>{formatEGP(total)}</strong></div></div>
+    <div>{message && <div className="mt-2 text-sm text-slate-700">{message}</div>}</div>
+      <Button type="submit" variant="success" disabled={saving || !date || !itemsReady(kind, productLines, phoneLines) || total <= 0}>{saving ? "جاري الاعتماد…" : "اعتماد فاتورة الشراء"}</Button>
+    </form>
+  </Card>;
+}
+
+function itemsReady(kind: Kind, products: ProductLine[], phones: PhoneLine[]) { return kind === "products" ? products.length > 0 && products.every((line) => Number(line.qty) > 0 && Number.isSafeInteger(Number(line.qty)) && (egpToPiasters(line.unit_cost) ?? 0) > 0) : phones.length > 0 && phones.every((line) => line.brand.trim() && line.model.trim() && line.imei.trim() && (egpToPiasters(line.unit_cost) ?? 0) > 0); }
+
+function ProductLines({ products, search, setSearch, lines, setLines, add }: { products: ProductOption[]; search: string; setSearch: (v: string) => void; lines: ProductLine[]; setLines: (v: ProductLine[]) => void; add: (p: ProductOption) => void }) {
+  return <div className="space-y-3"><Field label="بحث واختيار منتج"><Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="اكتب اسم المنتج أو الكود" /></Field>{search && <div className="divide-y overflow-hidden rounded-xl border border-slate-200">{products.length ? products.map((product) => <button type="button" className="flex w-full items-center gap-3 p-3 text-right transition hover:bg-blue-50" key={product.id} onClick={() => add(product)}><ProductThumbnail product={product} /><span>{product.name}<span className="block text-xs text-slate-500">الرصيد الحالي: {product.current_qty}</span></span></button>) : <div className="p-3 text-slate-500">لا توجد نتائج</div>}</div>}{lines.length ? <Table><thead><tr><th className="p-3">المنتج</th><th className="p-3">الكمية</th><th className="p-3">تكلفة الوحدة بالجنيه</th><th className="p-3">الإجمالي</th><th className="p-3">إجراء</th></tr></thead><tbody>{lines.map((line) => <tr className="border-t" key={line.localId}><td className="p-3"><div className="flex items-center gap-3"><ProductThumbnail product={{ id: line.product_id, name: line.name, thumb_path: line.thumb_path }} /><span>{line.name}</span></div></td><td className="p-3"><Input type="number" min="1" step="1" value={line.qty} onChange={(e) => setLines(lines.map((item) => item.localId === line.localId ? { ...item, qty: e.target.value } : item))} /></td><td className="p-3"><Input type="number" min="0.01" step="0.01" inputMode="decimal" value={line.unit_cost} onChange={(e) => setLines(lines.map((item) => item.localId === line.localId ? { ...item, unit_cost: e.target.value } : item))} /></td><td className="p-3">{formatEGP(Number(line.qty || 0) * (egpToPiasters(line.unit_cost) ?? 0))}</td><td className="p-3"><Button type="button" variant="ghost" className="h-9 px-3" onClick={() => setLines(lines.filter((item) => item.localId !== line.localId))}>حذف</Button></td></tr>)}</tbody></Table> : <div className="py-6 text-center text-slate-500">أضف صنفًا واحدًا على الأقل</div>}</div>;
+}
+
+function ProductThumbnail({ product }: { product: { id: number; name: string; thumb_path?: string | null } }) {
+  const [src, setSrc] = useState("");
+  useEffect(() => {
+    let active = true; let objectUrl = "";
+    if (product.thumb_path) void apiBlob(`/products/${product.id}/image?variant=thumb`).then((blob) => { objectUrl = URL.createObjectURL(blob); if (active) setSrc(objectUrl); }).catch(() => undefined);
+    return () => { active = false; if (objectUrl) URL.revokeObjectURL(objectUrl); };
+  }, [product.id, product.thumb_path]);
+  return <div className="grid h-12 w-12 shrink-0 place-items-center overflow-hidden rounded-lg border border-slate-200 bg-slate-50">{src ? <img src={src} alt="" className="h-full w-full object-cover" /> : <span className="text-xs text-slate-300" aria-label="لا توجد صورة">صورة</span>}</div>;
+}
+
+function PhoneLines({ lines, setLines }: { lines: PhoneLine[]; setLines: (v: PhoneLine[]) => void }) {
+  const empty = (): PhoneLine => ({ localId: newId(), brand: "", model: "", storage: "", color: "", imei: "", imei2: "", condition: "new", condition_notes: "", unit_cost: "", sale_price: "" });
+  return <div className="space-y-3">{lines.map((line, index) => <Card className="bg-slate-50" key={line.localId}><div className="flex justify-between mb-3"><strong>هاتف {index + 1}</strong><Button type="button" variant="ghost" className="h-9 px-3" onClick={() => setLines(lines.filter((item) => item.localId !== line.localId))}>حذف</Button></div><div className="grid grid-cols-1 md:grid-cols-4 gap-3"><Field label="العلامة"><Input required value={line.brand} onChange={(e) => setLines(lines.map((item) => item.localId === line.localId ? { ...item, brand: e.target.value } : item))} /></Field><Field label="الموديل"><Input required value={line.model} onChange={(e) => setLines(lines.map((item) => item.localId === line.localId ? { ...item, model: e.target.value } : item))} /></Field><Field label="السعة"><Input value={line.storage} onChange={(e) => setLines(lines.map((item) => item.localId === line.localId ? { ...item, storage: e.target.value } : item))} /></Field><Field label="اللون"><Input value={line.color} onChange={(e) => setLines(lines.map((item) => item.localId === line.localId ? { ...item, color: e.target.value } : item))} /></Field><Field label="IMEI"><Input required inputMode="numeric" value={line.imei} onChange={(e) => setLines(lines.map((item) => item.localId === line.localId ? { ...item, imei: e.target.value } : item))} /></Field><Field label="IMEI 2"><Input inputMode="numeric" value={line.imei2} onChange={(e) => setLines(lines.map((item) => item.localId === line.localId ? { ...item, imei2: e.target.value } : item))} /></Field><Field label="الحالة"><Select value={line.condition} onChange={(e) => setLines(lines.map((item) => item.localId === line.localId ? { ...item, condition: e.target.value as "new" | "used" } : item))}><option value="new">جديد</option><option value="used">مستعمل</option></Select></Field><Field label="ملاحظات الحالة"><Input value={line.condition_notes} onChange={(e) => setLines(lines.map((item) => item.localId === line.localId ? { ...item, condition_notes: e.target.value } : item))} /></Field><Field label="التكلفة بالجنيه"><Input required type="number" min="0.01" step="0.01" inputMode="decimal" value={line.unit_cost} onChange={(e) => setLines(lines.map((item) => item.localId === line.localId ? { ...item, unit_cost: e.target.value } : item))} /></Field><Field label="سعر البيع بالجنيه"><Input type="number" min="0" step="0.01" inputMode="decimal" value={line.sale_price} onChange={(e) => setLines(lines.map((item) => item.localId === line.localId ? { ...item, sale_price: e.target.value } : item))} /></Field></div></Card>)}<Button type="button" variant="ghost" onClick={() => setLines([...lines, empty()])}>إضافة هاتف</Button>{!lines.length && <div className="py-6 text-center text-slate-500">أضف هاتفًا واحدًا على الأقل</div>}</div>;
+}
+
+function PurchaseList({ data, loading, search, setSearch, dateFrom, setDateFrom, dateTo, setDateTo, page, setPage, openDetail }: { data: Page<Purchase> | null; loading: boolean; search: string; setSearch: (v: string) => void; dateFrom: string; setDateFrom: (v: string) => void; dateTo: string; setDateTo: (v: string) => void; page: number; setPage: (v: number) => void; openDetail: (id: number) => Promise<void> }) {
+  return <Card><div className="grid grid-cols-1 md:grid-cols-4 gap-3 mb-5"><Field label="بحث برقم الفاتورة"><Input value={search} onChange={(e) => setSearch(e.target.value)} /></Field><Field label="من تاريخ"><Input type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} /></Field><Field label="إلى تاريخ"><Input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} /></Field></div>{loading ? <Loading /> : !data?.items.length ? <Empty text="لا توجد فواتير مشتريات" /> : <><Table><thead><tr><th className="p-3">رقم الفاتورة</th><th className="p-3">التاريخ</th><th className="p-3">النوع</th><th className="p-3">المورد</th><th className="p-3">الإجمالي</th><th className="p-3">الحالة</th><th className="p-3">إجراء</th></tr></thead><tbody>{data.items.map((purchase) => <tr key={purchase.id} className="border-t"><td className="p-3 font-bold">#{purchase.number}</td><td className="p-3 ltr-num">{purchase.invoice_date}</td><td className="p-3">{purchase.kind === "products" ? "منتجات" : "هواتف"}</td><td className="p-3">{purchase.supplier_name || "—"}</td><td className="p-3">{formatEGP(purchase.total)}</td><td className="p-3">{purchase.status === "posted" ? "معتمدة" : purchase.status}</td><td className="p-3"><Button variant="ghost" className="h-9 px-3" onClick={() => void openDetail(purchase.id)}>التفاصيل</Button></td></tr>)}</tbody></Table><Pager page={page} total={data.total} pageSize={data.page_size} setPage={setPage} /></>}</Card>;
+}
+
+function PurchaseDetails({ purchase, close }: { purchase: PurchaseDetail; close: () => void }) {
+  return <Card><div className="flex justify-between items-center mb-4"><h2 className="text-xl font-bold">تفاصيل فاتورة الشراء #{purchase.number}</h2><Button variant="ghost" onClick={close}>إغلاق</Button></div><div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-5 text-sm"><div>التاريخ: <strong>{purchase.invoice_date}</strong></div><div>المورد: <strong>{purchase.supplier_name || "—"}</strong></div><div>الحالة: <strong>{purchase.status === "posted" ? "معتمدة" : purchase.status}</strong></div><div>الإجمالي: <strong>{formatEGP(purchase.total)}</strong></div></div><Table><thead><tr><th className="p-3">الصنف</th><th className="p-3">الكمية</th><th className="p-3">التكلفة</th><th className="p-3">الإجمالي</th></tr></thead><tbody>{purchase.items.map((item) => <tr className="border-t" key={item.id}><td className="p-3">{item.product_name || `${item.phone_brand || ""} ${item.phone_model || ""}`}<div className="text-xs text-slate-500">{item.imei || ""}</div></td><td className="p-3">{item.qty}</td><td className="p-3">{formatEGP(item.unit_cost)}</td><td className="p-3">{formatEGP(item.line_total)}</td></tr>)}</tbody></Table></Card>;
+}
+
+function Pager({ page, total, pageSize, setPage }: { page: number; total: number; pageSize: number; setPage: (v: number) => void }) { const pages = Math.max(1, Math.ceil(total / pageSize)); return <div className="flex justify-between items-center mt-4 text-sm"><span>إجمالي النتائج: {total}</span><div className="flex gap-2"><Button variant="ghost" className="h-9 px-3" disabled={page <= 1} onClick={() => setPage(page - 1)}>السابق</Button><span className="py-2">صفحة {page} من {pages}</span><Button variant="ghost" className="h-9 px-3" disabled={page >= pages} onClick={() => setPage(page + 1)}>التالي</Button></div></div>; }
+const Loading = () => <div className="py-8 text-center text-slate-500">جاري التحميل…</div>;
+const Empty = ({ text }: { text: string }) => <div className="py-8 text-center text-slate-500">{text}</div>;

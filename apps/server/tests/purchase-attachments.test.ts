@@ -70,9 +70,9 @@ describe("purchase attachments", () => {
     const att = json(res);
     expect(att.mime).toBe("application/pdf");
     expect(att.stored_path).toMatch(/^purchase-attachments\/\d+\/[0-9a-f-]+\.pdf$/);
-    const list = await app.inject({ url: `/api/v1/purchases/${id}/attachments` });
+    const list = await app.inject({ url: `/api/v1/purchases/${id}/attachments`, headers });
     expect(json(list)).toHaveLength(1);
-    const dl = await app.inject({ url: `/api/v1/purchases/${id}/attachments/${att.id}` });
+    const dl = await app.inject({ url: `/api/v1/purchases/${id}/attachments/${att.id}`, headers });
     expect(dl.statusCode).toBe(200);
     expect(dl.headers["content-type"]).toContain("application/pdf");
     expect(String(dl.headers["content-disposition"])).toMatch(/^attachment/);
@@ -147,10 +147,22 @@ describe("purchase attachments", () => {
     });
     expect(del.statusCode).toBe(204);
     expect(fs.existsSync(path.join(dir, att.stored_path))).toBe(true);
-    expect(json(await app.inject({ url: `/api/v1/purchases/${id}/attachments` }))).toHaveLength(0);
-    const dl = await app.inject({ url: `/api/v1/purchases/${id}/attachments/${att.id}` });
+    expect(json(await app.inject({ url: `/api/v1/purchases/${id}/attachments`, headers }))).toHaveLength(0);
+    const dl = await app.inject({ url: `/api/v1/purchases/${id}/attachments/${att.id}`, headers });
     expect(dl.statusCode).toBe(404);
     const row = db.prepare("SELECT after_json FROM audit_log WHERE action = 'purchase.attachment_delete'").get() as { after_json: string };
     expect(JSON.parse(row.after_json)).toEqual({ reason: "رفع الملف الخطأ" });
+  });
+});
+
+describe("purchase attachments privacy", () => {
+  it("hides list and download from non-owner requests", async () => {
+    const headers = await ownerHeaders();
+    const id = await makeInvoice(headers);
+    const att = json(await upload(headers, id, pdf()));
+    const list = await app.inject({ url: `/api/v1/purchases/${id}/attachments` });
+    expect([401, 403]).toContain(list.statusCode);
+    const dl = await app.inject({ url: `/api/v1/purchases/${id}/attachments/${att.id}` });
+    expect([401, 403]).toContain(dl.statusCode);
   });
 });

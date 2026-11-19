@@ -24,8 +24,10 @@ export function registerPurchaseAttachmentRoutes(
 ): void {
   const { db, requireOwner, imageDir = "./data/images" } = deps;
 
-  app.get("/api/v1/purchases/:id/attachments", async (request) =>
-    service.listAttachments(db, param(request, "id")),
+  app.get(
+    "/api/v1/purchases/:id/attachments",
+    { preHandler: requireOwner },
+    async (request) => service.listAttachments(db, param(request, "id")),
   );
 
   app.post(
@@ -57,6 +59,7 @@ export function registerPurchaseAttachmentRoutes(
 
   app.get(
     "/api/v1/purchases/:id/attachments/:attId",
+    { preHandler: requireOwner },
     async (request, reply) => {
       const { file, mime, name } = service.attachmentFile(
         db,

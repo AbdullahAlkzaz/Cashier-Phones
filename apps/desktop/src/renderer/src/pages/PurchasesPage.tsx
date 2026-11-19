@@ -6,6 +6,8 @@ import {
   apiDeleteWithBody,
   apiDownload,
   apiUploadFile,
+  hasOwnerToken,
+  onOwnerTokenChange,
   ApiRequestError,
 } from "../lib/api";
 import { Button, Card, Field, Input, Select, Table } from "../components/ui";
@@ -116,6 +118,12 @@ export function PurchasesPage() {
   useEffect(() => {
     if (mode === "list") void loadList();
   }, [mode, page, listSearch, dateFrom, dateTo]);
+  useEffect(() => {
+    if (detail)
+      document
+        .getElementById("purchase-details")
+        ?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [detail?.id]);
 
   async function openDetail(id: number) {
     try {
@@ -245,6 +253,8 @@ function PurchaseForm({
   const [notes, setNotes] = useState("");
   const [taxEnabled, setTaxEnabled] = useState(false);
   const [taxRate, setTaxRate] = useState(0);
+  const [files, setFiles] = useState<File[]>([]);
+  const [fileError, setFileError] = useState("");
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
 
@@ -363,6 +373,23 @@ function PurchaseForm({
           },
         }),
       );
+      const failedFiles: string[] = [];
+      for (const file of files) {
+        try {
+          await owner.run(() =>
+            apiUploadFile(`/purchases/${saved.id}/attachments`, file),
+          );
+        } catch {
+          failedFiles.push(file.name);
+        }
+      }
+      if (failedFiles.length)
+        toast.toast({
+          kind: "warning",
+          title: "تعذر رفع بعض المرفقات",
+          message: `الفاتورة اتعتمدت. ارفع الملفات دي تاني من التفاصيل: ${failedFiles.join("، ")}`,
+          persistent: true,
+        });
       onSaved(saved);
       setMessage("تم اعتماد فاتورة الشراء");
       toast.toast({
@@ -471,6 +498,75 @@ function PurchaseForm({
         ) : (
           <PhoneLines lines={phoneLines} setLines={setPhoneLines} />
         )}
+        <div className="space-y-2 rounded-xl border border-slate-200 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div className="font-semibold">مرفقات الفاتورة</div>
+              <div className="text-xs text-slate-500">
+                صور أو PDF، حتى 5 ملفات و10 ميجا للملف. تُحفظ ويراها المالك فقط.
+              </div>
+            </div>
+            <label className="cursor-pointer rounded-xl border border-slate-300 px-4 py-2 text-sm font-semibold hover:bg-slate-50">
+              إضافة ملفات
+              <input
+                type="file"
+                multiple
+                className="hidden"
+                disabled={saving}
+                accept="image/jpeg,image/png,image/webp,application/pdf"
+                onChange={(e) => {
+                  const picked = Array.from(e.target.files ?? []);
+                  e.target.value = "";
+                  const next = [...files];
+                  let err = "";
+                  for (const f of picked) {
+                    if (f.size > MAX_ATTACHMENT_BYTES) {
+                      err = `الملف ${f.name} أكبر من 10 ميجا`;
+                      continue;
+                    }
+                    if (next.length >= 5) {
+                      err = "الحد الأقصى 5 مرفقات";
+                      break;
+                    }
+                    next.push(f);
+                  }
+                  setFiles(next);
+                  setFileError(err);
+                }}
+              />
+            </label>
+          </div>
+          {fileError && <div className="text-sm text-red-700">{fileError}</div>}
+          {files.length > 0 && (
+            <ul className="divide-y rounded-xl border border-slate-200">
+              {files.map((f, i) => (
+                <li
+                  key={`${f.name}-${i}`}
+                  className="flex items-center justify-between gap-2 p-2 text-sm"
+                >
+                  <span>
+                    {f.name}{" "}
+                    <span className="text-xs text-slate-500">
+                      ({(f.size / 1024).toFixed(0)} كيلوبايت)
+                    </span>
+                  </span>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    className="h-9 px-3"
+                    disabled={saving}
+                    onClick={() => {
+                      setFiles(files.filter((_, idx) => idx !== i));
+                      setFileError("");
+                    }}
+                  >
+                    إزالة
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
         <div className="rounded-xl bg-blue-50 border border-blue-100 p-4 space-y-2">
           <div className="flex justify-between">
             <span>الإجمالي قبل الضريبة</span>
@@ -1090,7 +1186,7 @@ function PurchaseDetails({
   return (
     <Card>
       <div className="flex justify-between items-center mb-4">
-        <h2 className="text-xl font-bold">
+        <h2 id="purchase-details" className="text-xl font-bold">
           تفاصيل فاتورة الشراء #{purchase.number}
         </h2>
         <div className="flex gap-2">
@@ -1227,6 +1323,13 @@ function PurchaseAttachments({ purchaseId }: { purchaseId: number }) {
   const [message, setMessage] = useState("");
   const [deletingId, setDeletingId] = useState<number | null>(null);
   const [reason, setReason] = useState("");
+  const [unlocked, setUnlocked] = useState(hasOwnerToken());
+  useEffect(() => {
+    const off = onOwnerTokenChange(setUnlocked);
+    return () => {
+      off();
+    };
+  }, []);
 
   async function load() {
     try {
@@ -1236,10 +1339,14 @@ function PurchaseAttachments({ purchaseId }: { purchaseId: number }) {
     }
   }
   useEffect(() => {
+    if (!unlocked) {
+      setItems([]);
+      return;
+    }
     void load();
     setDeletingId(null);
     setMessage("");
-  }, [purchaseId]);
+  }, [purchaseId, unlocked]);
 
   function errorText(err: unknown, fallback: string) {
     return err instanceof ApiRequestError ? err.messageAr : fallback;
@@ -1306,6 +1413,27 @@ function PurchaseAttachments({ purchaseId }: { purchaseId: number }) {
       setBusy(false);
     }
   }
+
+  if (!unlocked)
+    return (
+      <div className="mt-6 space-y-3 border-t pt-4">
+        <h3 className="text-lg font-bold">المرفقات</h3>
+        <p className="text-sm text-slate-500">
+          المرفقات سرّية ومتاحة للمالك فقط.
+        </p>
+        <Button
+          type="button"
+          variant="ghost"
+          onClick={() =>
+            void owner.request().then((ok) => {
+              if (ok) setUnlocked(hasOwnerToken());
+            })
+          }
+        >
+          عرض المرفقات (يتطلب كلمة سر المالك)
+        </Button>
+      </div>
+    );
 
   return (
     <div className="mt-6 space-y-3 border-t pt-4">

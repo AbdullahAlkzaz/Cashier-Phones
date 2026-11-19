@@ -1,0 +1,131 @@
+import type { Db } from "../db/index.js";
+import { Errors } from "../errors.js";
+import * as repo from "../repositories/suppliersRepository.js";
+import type {
+  SupplierRow,
+  SupplierStatusFilter,
+} from "../repositories/suppliersRepository.js";
+import { audit } from "./auditService.js";
+
+type Editable = Pick<
+  SupplierRow,
+  "name" | "phone" | "address" | "business" | "notes"
+>;
+
+function nullable(value: unknown): string | null {
+  return typeof value === "string" && value.trim() ? value.trim() : null;
+}
+function editable(row: SupplierRow): Editable {
+  return {
+    name: row.name,
+    phone: row.phone,
+    address: row.address,
+    business: row.business,
+    notes: row.notes,
+  };
+}
+
+export function getSuppliers(
+  db: Db,
+  input: { search: string; status: SupplierStatusFilter },
+) {
+  return repo.listSuppliers(db, input);
+}
+
+export function createSupplier(
+  db: Db,
+  input: {
+    name: string;
+    phone?: string;
+    address?: string;
+    business?: string;
+    notes?: string;
+  },
+): SupplierRow {
+  return db.transaction(() => {
+    if (repo.findSupplierByName(db, input.name))
+      throw Errors.duplicateSupplier();
+    const id = repo.insertSupplier(db, {
+      name: input.name,
+      phone: nullable(input.phone),
+      address: nullable(input.address),
+      business: nullable(input.business),
+      notes: nullable(input.notes),
+    });
+    audit(db, {
+      action: "supplier.create",
+      entity: "supplier",
+      entityId: id,
+      after: { name: input.name },
+    });
+    return repo.findSupplier(db, id)!;
+  })();
+}
+
+export function updateSupplier(
+  db: Db,
+  id: number,
+  input: {
+    name?: string;
+    phone?: string;
+    address?: string;
+    business?: string;
+    notes?: string;
+  },
+): SupplierRow {
+  return db.transaction(() => {
+    const current = repo.findSupplier(db, id);
+    if (!current) throw Errors.supplierNotFound();
+    const before = editable(current);
+    const after: Editable = {
+      name: input.name ?? current.name,
+      phone: input.phone === undefined ? current.phone : nullable(input.phone),
+      address:
+        input.address === undefined ? current.address : nullable(input.address),
+      business:
+        input.business === undefined
+          ? current.business
+          : nullable(input.business),
+      notes: input.notes === undefined ? current.notes : nullable(input.notes),
+    };
+    if (JSON.stringify(before) === JSON.stringify(after))
+      throw Errors.supplierNoChange();
+    if (
+      after.name !== before.name &&
+      repo.findSupplierByName(db, after.name, id)
+    )
+      throw Errors.duplicateSupplier();
+    repo.updateSupplier(db, id, after);
+    audit(db, {
+      action: "supplier.update",
+      entity: "supplier",
+      entityId: id,
+      before,
+      after,
+    });
+    return repo.findSupplier(db, id)!;
+  })();
+}
+
+export function setSupplierStatus(
+  db: Db,
+  id: number,
+  input: { is_active: boolean; reason?: string },
+): SupplierRow {
+  return db.transaction(() => {
+    const current = repo.findSupplier(db, id);
+    if (!current) throw Errors.supplierNotFound();
+    if ((current.is_active === 1) === input.is_active)
+      throw Errors.supplierNoChange();
+    repo.setSupplierActive(db, id, input.is_active);
+    const reason = nullable(input.reason);
+    audit(db, {
+      action: input.is_active ? "supplier.activate" : "supplier.deactivate",
+      entity: "supplier",
+      entityId: id,
+      before: { is_active: current.is_active === 1 },
+      after: { is_active: input.is_active, ...(reason ? { reason } : {}) },
+    });
+    return repo.findSupplier(db, id)!;
+  })();
+}

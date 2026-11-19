@@ -3,6 +3,7 @@ import type { Db } from "../db/index.js";
 import { AppError, Errors } from "../errors.js";
 import * as inventoryRepo from "../repositories/inventoryRepository.js";
 import * as repo from "../repositories/purchasesRepository.js";
+import * as suppliersRepo from "../repositories/suppliersRepository.js";
 import { audit } from "./auditService.js";
 import { getSetting } from "./settingsService.js";
 
@@ -21,7 +22,13 @@ type PurchaseInput = {
   request_id?: string;
   kind: "products" | "phones";
   supplier_id?: number | null;
-  new_supplier?: { name: string; phone?: string; notes?: string };
+  new_supplier?: {
+    name: string;
+    phone?: string;
+    address?: string;
+    business?: string;
+    notes?: string;
+  };
   invoice_date: string;
   notes?: string;
   items: Array<ProductItem | PhoneItem>;
@@ -47,30 +54,6 @@ function detail(db: Db, id: number): Record<string, unknown> {
   const invoice = repo.getPurchase(db, id);
   if (!invoice) throw Errors.purchaseNotFound();
   return { ...invoice, items: repo.getPurchaseItems(db, id) };
-}
-
-export function getSuppliers(db: Db, search: string) {
-  return repo.listSuppliers(db, search);
-}
-
-export function createSupplier(
-  db: Db,
-  input: { name: string; phone?: string; notes?: string },
-) {
-  try {
-    const id = db.transaction(() =>
-      repo.insertSupplier(db, {
-        name: input.name,
-        phone: nullable(input.phone),
-        notes: nullable(input.notes),
-      }),
-    )();
-    return repo.findSupplier(db, id);
-  } catch (error) {
-    if (error instanceof Error && error.message.includes("suppliers.name"))
-      throw new AppError(409, "DUPLICATE_SUPPLIER", "اسم المورد مستخدم من قبل");
-    throw error;
-  }
 }
 
 export function getPurchases(
@@ -150,14 +133,29 @@ export function createPurchase(
         throw Errors.purchaseTotalInvalid();
 
       let supplierId = input.supplier_id ?? null;
-      if (supplierId !== null && !repo.findSupplier(db, supplierId))
-        throw Errors.supplierNotFound();
-      if (input.new_supplier)
-        supplierId = repo.insertSupplier(db, {
+      if (supplierId !== null) {
+        const found = suppliersRepo.findSupplier(db, supplierId);
+        if (!found) throw Errors.supplierNotFound();
+        if (found.is_active !== 1) throw Errors.supplierInactive();
+      }
+      if (input.new_supplier) {
+        if (suppliersRepo.findSupplierByName(db, input.new_supplier.name))
+          throw Errors.duplicateSupplier();
+        const created = suppliersRepo.insertSupplier(db, {
           name: input.new_supplier.name,
           phone: nullable(input.new_supplier.phone),
+          address: nullable(input.new_supplier.address),
+          business: nullable(input.new_supplier.business),
           notes: nullable(input.new_supplier.notes),
         });
+        audit(db, {
+          action: "supplier.create",
+          entity: "supplier",
+          entityId: created,
+          after: { name: input.new_supplier.name, source: "purchase" },
+        });
+        supplierId = created;
+      }
       if (supplierId === null) throw Errors.supplierRequired();
 
       const number = repo.nextPurchaseNumber(db);
@@ -274,7 +272,10 @@ export function updatePurchase(
     if (current.status === "void") throw Errors.purchaseVoided();
     const supplierId = input.supplier_id ?? (current.supplier_id as number | null);
     if (supplierId === null) throw Errors.supplierRequired();
-    if (!repo.findSupplier(db, supplierId)) throw Errors.supplierNotFound();
+    const supplier = suppliersRepo.findSupplier(db, supplierId);
+    if (!supplier) throw Errors.supplierNotFound();
+    if (supplier.is_active !== 1 && supplierId !== current.supplier_id)
+      throw Errors.supplierInactive();
     const notes =
       input.notes === undefined
         ? ((current.notes as string | null) ?? null)

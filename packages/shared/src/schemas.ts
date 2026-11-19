@@ -197,11 +197,30 @@ export const phoneUsedCreateSchema = z.object({
 export const supplierCreateSchema = z.object({
   name: z.string().trim().min(1, "اسم المورد مطلوب").max(160),
   phone: optionalText(40),
+  address: optionalText(300),
+  business: optionalText(120),
   notes: optionalText(500),
 });
 export const supplierListSchema = z.object({
   search: z.string().trim().max(120).default(""),
+  status: z.enum(["active", "inactive", "all"]).default("active"),
 });
+const clearableText = (max: number) => z.string().trim().max(max);
+export const supplierUpdateSchema = z
+  .object({
+    name: z.string().trim().min(1, "اسم المورد مطلوب").max(160).optional(),
+    phone: clearableText(40).optional(),
+    address: clearableText(300).optional(),
+    business: clearableText(120).optional(),
+    notes: clearableText(500).optional(),
+  })
+  .strict();
+export const supplierStatusSchema = z
+  .object({
+    is_active: z.boolean(),
+    reason: z.string().trim().max(300).optional(),
+  })
+  .strict();
 
 export const purchaseProductItemSchema = z.object({
   kind: z.literal("product"),

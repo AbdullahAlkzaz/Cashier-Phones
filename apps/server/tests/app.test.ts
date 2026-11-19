@@ -24,6 +24,7 @@ describe("migrations", () => {
       "0002_phone_serial.sql",
       "0003_phone_min_price.sql",
       "0004_purchase_attachments.sql",
+      "0005_supplier_details.sql",
     ]);
     expect(migrate(d)).toEqual([]);
     const n = (

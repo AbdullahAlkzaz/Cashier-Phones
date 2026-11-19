@@ -1,43 +1,6 @@
 import type { Db } from "../db/index.js";
 import type { Page } from "./inventoryRepository.js";
 
-export function listSuppliers(
-  db: Db,
-  search: string,
-): Array<Record<string, unknown>> {
-  return db
-    .prepare(
-      `
-    SELECT id, name, phone, notes, is_active
-    FROM suppliers WHERE is_active = 1 AND name LIKE ? COLLATE NOCASE
-    ORDER BY name COLLATE NOCASE, id LIMIT 100
-  `,
-    )
-    .all(`%${search}%`) as Array<Record<string, unknown>>;
-}
-
-export function findSupplier(
-  db: Db,
-  id: number,
-): Record<string, unknown> | undefined {
-  return db
-    .prepare(
-      "SELECT id, name, phone, notes, is_active FROM suppliers WHERE id = ?",
-    )
-    .get(id) as Record<string, unknown> | undefined;
-}
-
-export function insertSupplier(
-  db: Db,
-  input: { name: string; phone: string | null; notes: string | null },
-): number {
-  return Number(
-    db
-      .prepare("INSERT INTO suppliers(name, phone, notes) VALUES (?, ?, ?)")
-      .run(input.name, input.phone, input.notes).lastInsertRowid,
-  );
-}
-
 export function findPurchaseByRequestId(
   db: Db,
   requestId: string,

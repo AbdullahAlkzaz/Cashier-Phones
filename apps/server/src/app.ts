@@ -20,6 +20,7 @@ import {
 import { audit } from "./services/auditService.js";
 import { registerInventoryRoutes } from "./routes/inventoryRoutes.js";
 import { registerPurchasesRoutes } from "./routes/purchasesRoutes.js";
+import { registerSuppliersRoutes } from "./routes/suppliersRoutes.js";
 import { registerSalesRoutes } from "./routes/salesRoutes.js";
 import { registerPurchaseAttachmentRoutes } from "./routes/purchaseAttachmentRoutes.js";
 
@@ -233,6 +234,7 @@ export async function buildApp({
     imageDir,
   });
   registerPurchasesRoutes(app, { db, requireOwner });
+  registerSuppliersRoutes(app, { db, requireOwner });
   registerPurchaseAttachmentRoutes(app, { db, requireOwner, imageDir });
   registerSalesRoutes(app, db);
 

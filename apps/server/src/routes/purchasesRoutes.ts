@@ -3,8 +3,6 @@ import {
   purchaseCreateSchema,
   purchaseListSchema,
   purchaseUpdateSchema,
-  supplierCreateSchema,
-  supplierListSchema,
 } from "@cashier/shared";
 import type { Db } from "../db/index.js";
 import { Errors } from "../errors.js";
@@ -21,22 +19,6 @@ export function registerPurchasesRoutes(
   app: FastifyInstance,
   deps: { db: Db; requireOwner: Guard },
 ): void {
-  app.get("/api/v1/suppliers", async (request) =>
-    service.getSuppliers(
-      deps.db,
-      supplierListSchema.parse(request.query).search,
-    ),
-  );
-  app.post("/api/v1/suppliers", async (request, reply) =>
-    reply
-      .status(201)
-      .send(
-        service.createSupplier(
-          deps.db,
-          supplierCreateSchema.parse(request.body),
-        ),
-      ),
-  );
   app.get("/api/v1/purchases", async (request) =>
     service.getPurchases(deps.db, purchaseListSchema.parse(request.query)),
   );

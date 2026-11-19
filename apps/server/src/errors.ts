@@ -58,6 +58,16 @@ export const Errors = {
   invalidId: () => new AppError(400, "INVALID_ID", "المعرّف غير صحيح"),
   supplierNotFound: () =>
     new AppError(404, "SUPPLIER_NOT_FOUND", "المورد غير موجود"),
+  supplierInactive: () =>
+    new AppError(
+      409,
+      "SUPPLIER_INACTIVE",
+      "المورد معطل. فعّله أو اختر مورداً آخر",
+    ),
+  duplicateSupplier: () =>
+    new AppError(409, "DUPLICATE_SUPPLIER", "اسم المورد مستخدم من قبل"),
+  supplierNoChange: () =>
+    new AppError(400, "SUPPLIER_NO_CHANGE", "لا يوجد تغيير في بيانات المورد"),
   attachmentMissing: () =>
     new AppError(400, "ATTACHMENT_MISSING", "لم يتم اختيار ملف"),
   attachmentInvalid: () =>

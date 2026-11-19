@@ -29,7 +29,13 @@ export default function App() {
 
 function AppContent() {
   const [state, setState] = useState<State>({ kind: "loading" });
-  const [page, setPage] = useState<PageKey>("dashboard");
+  const [page, setPage] = useState<PageKey>(() => {
+    const saved = localStorage.getItem("app.page");
+    return saved && saved in ar.nav ? (saved as PageKey) : "dashboard";
+  });
+  useEffect(() => {
+    localStorage.setItem("app.page", page);
+  }, [page]);
   const bootInFlight = useRef<Promise<void> | null>(null);
 
   const boot = useCallback(() => {

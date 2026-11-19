@@ -59,7 +59,13 @@ const productTypes = { accessory: "إكسسوار", spare_part: "قطعة غيا
 
 export function InventoryPage() {
   const owner = useOwner();
-  const [tab, setTab] = useState<Tab>("products");
+  const [tab, setTab] = useState<Tab>(() => {
+    const saved = localStorage.getItem("inventory.tab");
+    return saved === "products" || saved === "phones" || saved === "categories" || saved === "movements" ? saved : "products";
+  });
+  useEffect(() => {
+    localStorage.setItem("inventory.tab", tab);
+  }, [tab]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [products, setProducts] = useState<Page<Product> | null>(null);
   const [search, setSearch] = useState("");
@@ -208,34 +214,38 @@ export function InventoryPage() {
       )}
       {tab === "products" && (
         <>
-          <div className="flex flex-wrap items-end gap-3">
-            <Field label={ar.inventory.search}>
-              <Input
-                value={search}
-                onChange={(event) => {
-                  setSearch(event.target.value);
-                  setPage(1);
-                }}
-                placeholder={ar.inventory.search}
-              />
-            </Field>
-            <Field label={ar.inventory.categoryFilter}>
-              <Select
-                value={categoryFilter}
-                onChange={(event) => {
-                  setCategoryFilter(event.target.value);
-                  setPage(1);
-                }}
-              >
-                <option value="">{ar.inventory.allCategories}</option>
-                {categories.map((category) => (
-                  <option key={category.id} value={category.id}>
-                    {category.name}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-            <label className="flex h-11 items-center gap-2 pb-1 text-sm font-semibold text-slate-700">
+          <div className="flex flex-wrap items-end gap-3.5">
+            <div className="min-w-[260px] flex-[2]">
+              <Field label={ar.inventory.search}>
+                <Input
+                  value={search}
+                  onChange={(event) => {
+                    setSearch(event.target.value);
+                    setPage(1);
+                  }}
+                  placeholder={ar.inventory.search}
+                />
+              </Field>
+            </div>
+            <div className="min-w-[180px] flex-1">
+              <Field label={ar.inventory.categoryFilter}>
+                <Select
+                  value={categoryFilter}
+                  onChange={(event) => {
+                    setCategoryFilter(event.target.value);
+                    setPage(1);
+                  }}
+                >
+                  <option value="">{ar.inventory.allCategories}</option>
+                  {categories.map((category) => (
+                    <option key={category.id} value={category.id}>
+                      {category.name}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            </div>
+            <label className="flex h-[46px] cursor-pointer items-center gap-2.5 rounded-xl border border-line bg-white px-4 text-sm font-semibold text-slate-700">
               <input
                 type="checkbox"
                 checked={lowStock}

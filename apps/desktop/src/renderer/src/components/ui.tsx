@@ -21,7 +21,7 @@ export function Button({
   return (
     <button
       {...p}
-      className={`h-[46px] px-5 rounded-xl font-bold transition disabled:opacity-50 disabled:cursor-not-allowed disabled:shadow-none focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 ${v} ${className}`}
+      className={`${/(^|\s)h-/.test(className) ? "" : "h-[46px]"} ${/(^|\s)px-/.test(className) ? "" : "px-5"} inline-flex items-center justify-center whitespace-nowrap rounded-xl font-bold transition disabled:opacity-50 disabled:cursor-not-allowed disabled:shadow-none focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 ${v} ${className}`}
     />
   );
 }
@@ -68,7 +68,7 @@ export function Card({
 }) {
   return (
     <div
-      className={`bg-white rounded-[20px] border border-slate-200 shadow-sm p-6 ${className}`}
+      className={`bg-white rounded-[20px] border border-slate-200 shadow-sm p-6 [&>div.tbl]:rounded-none [&>div.tbl]:border-0 ${className}`}
     >
       {children}
     </div>
@@ -77,7 +77,7 @@ export function Card({
 
 export function Table({ children }: { children: ReactNode }) {
   return (
-    <div className="overflow-x-auto rounded-xl border border-slate-200">
+    <div className="tbl overflow-x-auto rounded-xl border border-slate-200">
       <table className="w-full text-sm text-right [&_thead]:bg-slate-50 [&_th]:font-semibold [&_th]:text-slate-600">
         {children}
       </table>

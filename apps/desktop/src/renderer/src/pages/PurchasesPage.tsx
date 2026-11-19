@@ -302,6 +302,10 @@ function PurchaseForm({
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (saving) return;
+    if (newSupplier ? !supplierName.trim() : !supplierId) {
+      setMessage("يجب اختيار المورد قبل اعتماد الفاتورة");
+      return;
+    }
     setSaving(true);
     setMessage("");
     const items =
@@ -392,29 +396,37 @@ function PurchaseForm({
               onChange={(e) => setDate(e.target.value)}
             />
           </Field>
-          <Field label="المورد">
-            <Select
-              value={newSupplier ? "" : supplierId}
-              disabled={newSupplier}
-              onChange={(e) => setSupplierId(e.target.value)}
-            >
-              <option value="">بدون مورد محدد</option>
-              {suppliers.map((supplier) => (
-                <option key={supplier.id} value={supplier.id}>
-                  {supplier.name}
-                </option>
-              ))}
-            </Select>
-          </Field>
-          <label className="flex items-center gap-2 pb-2">
-            <input
-              type="checkbox"
-              checked={newSupplier}
-              onChange={(e) => setNewSupplier(e.target.checked)}
-            />{" "}
-            مورد جديد
-          </label>
+          <div className="space-y-2">
+            <Field label="المورد *">
+              <Select
+                required={!newSupplier}
+                value={newSupplier ? "" : supplierId}
+                disabled={newSupplier}
+                onChange={(e) => setSupplierId(e.target.value)}
+              >
+                <option value="">اختر المورد</option>
+                {suppliers.map((supplier) => (
+                  <option key={supplier.id} value={supplier.id}>
+                    {supplier.name}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <label className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={newSupplier}
+                onChange={(e) => setNewSupplier(e.target.checked)}
+              />{" "}
+              مورد جديد
+            </label>
+          </div>
         </div>
+        {!newSupplier && suppliers.length === 0 && (
+          <div className="text-sm text-amber-700">
+            لا يوجد موردين، فعّل خيار "مورد جديد" وأضف مورد.
+          </div>
+        )}
         {newSupplier && (
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3 rounded-xl bg-slate-50 p-4">
             <Field label="اسم المورد">
@@ -471,6 +483,7 @@ function PurchaseForm({
           disabled={
             saving ||
             !date ||
+            (newSupplier ? !supplierName.trim() : !supplierId) ||
             !itemsReady(kind, productLines, phoneLines) ||
             total <= 0
           }

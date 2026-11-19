@@ -158,6 +158,7 @@ export function createPurchase(
           phone: nullable(input.new_supplier.phone),
           notes: nullable(input.new_supplier.notes),
         });
+      if (supplierId === null) throw Errors.supplierRequired();
 
       const number = repo.nextPurchaseNumber(db);
       const invoiceId = repo.insertInvoice(db, {

@@ -58,6 +58,8 @@ export const Errors = {
   invalidId: () => new AppError(400, "INVALID_ID", "المعرّف غير صحيح"),
   supplierNotFound: () =>
     new AppError(404, "SUPPLIER_NOT_FOUND", "المورد غير موجود"),
+  supplierRequired: () =>
+    new AppError(400, "SUPPLIER_REQUIRED", "يجب اختيار المورد قبل اعتماد الفاتورة"),
   purchaseNotFound: () =>
     new AppError(404, "PURCHASE_NOT_FOUND", "فاتورة الشراء غير موجودة"),
   purchaseItemsKindMismatch: () =>

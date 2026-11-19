@@ -11,6 +11,7 @@ const date = "2026-11-18";
 beforeEach(async () => {
   db = openDb(":memory:");
   migrate(db);
+  db.prepare("INSERT INTO suppliers(id, name) VALUES (1, 'مورد اختبار')").run();
   app = await buildApp({ db, sessions: new OwnerSessions(() => 1_000_000) });
 });
 afterEach(async () => { await app.close(); db.close(); });
@@ -35,7 +36,7 @@ describe("purchase posting", () => {
     const cable = addProduct("كابل");
     const response = await app.inject({
       method: "POST", url: "/api/v1/purchases", headers,
-      payload: { request_id: "purchase-products-1", kind: "products", invoice_date: date, items: [productLine(charger, 2, 1500), productLine(cable, 3, 700)] },
+      payload: { request_id: "purchase-products-1", supplier_id: 1, kind: "products", invoice_date: date, items: [productLine(charger, 2, 1500), productLine(cable, 3, 700)] },
     });
     expect(response.statusCode).toBe(201);
     const invoice = json(response);
@@ -52,7 +53,7 @@ describe("purchase posting", () => {
 
   it("creates a phone, links its purchase item, and rejects a duplicate IMEI", async () => {
     const headers = await ownerHeaders();
-    const first = await app.inject({ method: "POST", url: "/api/v1/purchases", headers, payload: { kind: "phones", invoice_date: date, items: [phoneLine("490154203237518", 250000)] } });
+    const first = await app.inject({ method: "POST", url: "/api/v1/purchases", headers, payload: { supplier_id: 1, kind: "phones", invoice_date: date, items: [phoneLine("490154203237518", 250000)] } });
     expect(first.statusCode).toBe(201);
     const firstBody = json(first);
     const phone = db.prepare("SELECT id, status, cost_price, purchase_item_id FROM phones WHERE imei = ?").get("490154203237518") as { id: number; status: string; cost_price: number; purchase_item_id: number };
@@ -60,14 +61,14 @@ describe("purchase posting", () => {
     expect(phone.purchase_item_id).toBe(firstBody.items[0].id);
     expect((db.prepare("SELECT product_id FROM stock_movements WHERE ref_id = ?").get(firstBody.id) as unknown)).toBeUndefined();
 
-    const duplicate = await app.inject({ method: "POST", url: "/api/v1/purchases", headers, payload: { kind: "phones", invoice_date: date, items: [phoneLine("490154203237518", 250000)] } });
+    const duplicate = await app.inject({ method: "POST", url: "/api/v1/purchases", headers, payload: { supplier_id: 1, kind: "phones", invoice_date: date, items: [phoneLine("490154203237518", 250000)] } });
     expect(duplicate.statusCode).toBe(409);
     expect((db.prepare("SELECT COUNT(*) AS count FROM purchase_invoices").get() as { count: number }).count).toBe(1);
   });
 
   it("rolls back invoice, phone rows, and cash when a later phone line fails", async () => {
     const headers = await ownerHeaders();
-    const response = await app.inject({ method: "POST", url: "/api/v1/purchases", headers, payload: { kind: "phones", invoice_date: date, items: [phoneLine("490154203237518", 250000), phoneLine("490154203237518", 300000)] } });
+    const response = await app.inject({ method: "POST", url: "/api/v1/purchases", headers, payload: { supplier_id: 1, kind: "phones", invoice_date: date, items: [phoneLine("490154203237518", 250000), phoneLine("490154203237518", 300000)] } });
     expect(response.statusCode).toBe(409);
     expect((db.prepare("SELECT COUNT(*) AS count FROM purchase_invoices").get() as { count: number }).count).toBe(0);
     expect((db.prepare("SELECT COUNT(*) AS count FROM purchase_items").get() as { count: number }).count).toBe(0);
@@ -79,7 +80,7 @@ describe("purchase posting", () => {
   it("is idempotent for a repeated request id and does not create a second invoice", async () => {
     const headers = await ownerHeaders();
     const product = addProduct("جراب");
-    const payload = { request_id: "same-request", kind: "products", invoice_date: date, items: [productLine(product, 1, 1200)] };
+    const payload = { request_id: "same-request", supplier_id: 1, kind: "products", invoice_date: date, items: [productLine(product, 1, 1200)] };
     const first = await app.inject({ method: "POST", url: "/api/v1/purchases", headers, payload });
     const second = await app.inject({ method: "POST", url: "/api/v1/purchases", headers, payload });
     expect(first.statusCode).toBe(201);
@@ -92,11 +93,11 @@ describe("purchase posting", () => {
   it("updates products.cost_price with the weighted average and audits the change once", async () => {
     const headers = await ownerHeaders();
     const charger = addProduct("شاحن");
-    const first = await app.inject({ method: "POST", url: "/api/v1/purchases", headers, payload: { kind: "products", invoice_date: date, items: [productLine(charger, 2, 1500)] } });
+    const first = await app.inject({ method: "POST", url: "/api/v1/purchases", headers, payload: { supplier_id: 1, kind: "products", invoice_date: date, items: [productLine(charger, 2, 1500)] } });
     expect(first.statusCode).toBe(201);
     expect((db.prepare("SELECT cost_price, qty FROM products WHERE id = ?").get(charger) as { cost_price: number; qty: number })).toMatchObject({ cost_price: 1500, qty: 2 });
 
-    const second = await app.inject({ method: "POST", url: "/api/v1/purchases", headers, payload: { kind: "products", invoice_date: date, items: [productLine(charger, 3, 700)] } });
+    const second = await app.inject({ method: "POST", url: "/api/v1/purchases", headers, payload: { supplier_id: 1, kind: "products", invoice_date: date, items: [productLine(charger, 3, 700)] } });
     expect(second.statusCode).toBe(201);
     // (2*1500 + 3*700) / 5 = 1020 piasters; qty is the movement-derived projection.
     expect((db.prepare("SELECT cost_price, qty FROM products WHERE id = ?").get(charger) as { cost_price: number; qty: number })).toMatchObject({ cost_price: 1020, qty: 5 });
@@ -110,7 +111,7 @@ describe("purchase posting", () => {
   it("rejects invalid quantity or cost before posting", async () => {
     const headers = await ownerHeaders();
     const product = addProduct("سماعة");
-    const response = await app.inject({ method: "POST", url: "/api/v1/purchases", headers, payload: { kind: "products", invoice_date: date, items: [productLine(product, 0, 100)] } });
+    const response = await app.inject({ method: "POST", url: "/api/v1/purchases", headers, payload: { supplier_id: 1, kind: "products", invoice_date: date, items: [productLine(product, 0, 100)] } });
     expect(response.statusCode).toBe(400);
     expect((db.prepare("SELECT COUNT(*) AS count FROM purchase_invoices").get() as { count: number }).count).toBe(0);
   });
@@ -120,7 +121,7 @@ describe("purchase listing", () => {
   it("supports search, date filters, pagination, and details", async () => {
     const headers = await ownerHeaders();
     const product = addProduct("شاحن سريع");
-    for (let i = 0; i < 2; i++) await app.inject({ method: "POST", url: "/api/v1/purchases", headers, payload: { kind: "products", invoice_date: i === 0 ? date : "2026-11-17", items: [productLine(product, 1, 1000 + i)] } });
+    for (let i = 0; i < 2; i++) await app.inject({ method: "POST", url: "/api/v1/purchases", headers, payload: { supplier_id: 1, kind: "products", invoice_date: i === 0 ? date : "2026-11-17", items: [productLine(product, 1, 1000 + i)] } });
     const list = await app.inject({ url: "/api/v1/purchases?page=1&page_size=1&search=2&date_from=2026-11-17&date_to=2026-11-18" });
     expect(list.statusCode).toBe(200);
     expect(json(list).items).toHaveLength(1);
@@ -128,5 +129,47 @@ describe("purchase listing", () => {
     const detail = await app.inject({ url: `/api/v1/purchases/${json(list).items[0].id}` });
     expect(detail.statusCode).toBe(200);
     expect(json(detail).items).toHaveLength(1);
+  });
+});
+
+describe("purchase supplier requirement", () => {
+  const count = (table: string) =>
+    (db.prepare(`SELECT COUNT(*) AS c FROM ${table}`).get() as { c: number }).c;
+
+  it("rejects posting without a supplier and changes nothing", async () => {
+    const headers = await ownerHeaders();
+    const product = addProduct("شاحن");
+    const response = await app.inject({
+      method: "POST", url: "/api/v1/purchases", headers,
+      payload: { kind: "products", invoice_date: date, items: [productLine(product, 1, 1000)] },
+    });
+    expect(response.statusCode).toBe(400);
+    expect(count("purchase_invoices")).toBe(0);
+    expect(count("purchase_items")).toBe(0);
+    expect(count("stock_movements")).toBe(0);
+    expect(count("transactions")).toBe(0);
+  });
+
+  it("rejects an unknown supplier", async () => {
+    const headers = await ownerHeaders();
+    const product = addProduct("كابل");
+    const response = await app.inject({
+      method: "POST", url: "/api/v1/purchases", headers,
+      payload: { supplier_id: 999, kind: "products", invoice_date: date, items: [productLine(product, 1, 1000)] },
+    });
+    expect(response.statusCode).toBe(404);
+    expect(count("purchase_invoices")).toBe(0);
+  });
+
+  it("accepts a new supplier created inline and links it to the invoice", async () => {
+    const headers = await ownerHeaders();
+    const product = addProduct("جراب");
+    const response = await app.inject({
+      method: "POST", url: "/api/v1/purchases", headers,
+      payload: { new_supplier: { name: "مورد جديد" }, kind: "products", invoice_date: date, items: [productLine(product, 1, 1000)] },
+    });
+    expect(response.statusCode).toBe(201);
+    const row = db.prepare("SELECT s.name FROM purchase_invoices pi JOIN suppliers s ON s.id = pi.supplier_id WHERE pi.id = ?").get(json(response).id) as { name: string };
+    expect(row.name).toBe("مورد جديد");
   });
 });

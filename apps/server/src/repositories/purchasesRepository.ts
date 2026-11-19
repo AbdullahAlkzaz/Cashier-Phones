@@ -293,3 +293,13 @@ export function getPurchaseItems(
     )
     .all(invoiceId) as Array<Record<string, unknown>>;
 }
+
+export function updatePurchaseHeader(
+  db: Db,
+  id: number,
+  input: { supplier_id: number | null; notes: string | null },
+): void {
+  db.prepare(
+    "UPDATE purchase_invoices SET supplier_id = ?, notes = ? WHERE id = ?",
+  ).run(input.supplier_id, input.notes, id);
+}

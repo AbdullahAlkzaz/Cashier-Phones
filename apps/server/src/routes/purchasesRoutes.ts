@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import {
   purchaseCreateSchema,
   purchaseListSchema,
+  purchaseUpdateSchema,
   supplierCreateSchema,
   supplierListSchema,
 } from "@cashier/shared";
@@ -41,6 +42,16 @@ export function registerPurchasesRoutes(
   );
   app.get("/api/v1/purchases/:id", async (request) =>
     service.getPurchaseById(deps.db, id(request)),
+  );
+  app.patch(
+    "/api/v1/purchases/:id",
+    { preHandler: deps.requireOwner },
+    async (request) =>
+      service.updatePurchase(
+        deps.db,
+        id(request),
+        purchaseUpdateSchema.parse(request.body),
+      ),
   );
   app.post(
     "/api/v1/purchases",

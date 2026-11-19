@@ -173,3 +173,57 @@ describe("purchase supplier requirement", () => {
     expect(row.name).toBe("مورد جديد");
   });
 });
+
+describe("purchase header edit", () => {
+  const post = async (headers: Record<string, string>) => {
+    const product = addProduct("شاحن");
+    const res = await app.inject({
+      method: "POST", url: "/api/v1/purchases", headers,
+      payload: { supplier_id: 1, kind: "products", invoice_date: date, items: [productLine(product, 2, 1500)] },
+    });
+    return json(res).id as number;
+  };
+  const patch = (headers: Record<string, string>, id: number, payload: unknown) =>
+    app.inject({ method: "PATCH", url: `/api/v1/purchases/${id}`, headers, payload: payload as object });
+
+  it("updates notes and supplier, and audits old/new values with the reason", async () => {
+    const headers = await ownerHeaders();
+    db.prepare("INSERT INTO suppliers(id, name) VALUES (2, 'مورد ثاني')").run();
+    const id = await post(headers);
+    const res = await patch(headers, id, { supplier_id: 2, notes: "تصحيح", reason: "اختيار مورد خاطئ" });
+    expect(res.statusCode).toBe(200);
+    expect(json(res).supplier_id).toBe(2);
+    const row = db.prepare("SELECT before_json, after_json FROM audit_log WHERE action = 'purchase.update'").get() as { before_json: string; after_json: string };
+    expect(JSON.parse(row.before_json)).toEqual({ supplier_id: 1, notes: null });
+    expect(JSON.parse(row.after_json)).toEqual({ supplier_id: 2, notes: "تصحيح", reason: "اختيار مورد خاطئ" });
+  });
+
+  it("requires a reason", async () => {
+    const headers = await ownerHeaders();
+    const id = await post(headers);
+    const res = await patch(headers, id, { notes: "x" });
+    expect(res.statusCode).toBe(400);
+  });
+
+  it("rejects amount, items, and date fields", async () => {
+    const headers = await ownerHeaders();
+    const id = await post(headers);
+    for (const extra of [{ total: 1 }, { items: [] }, { invoice_date: "2026-01-01" }]) {
+      const res = await patch(headers, id, { notes: "x", reason: "سبب تجريبي", ...extra });
+      expect(res.statusCode).toBe(400);
+    }
+    expect((db.prepare("SELECT total FROM purchase_invoices WHERE id = ?").get(id) as { total: number }).total).toBe(3000);
+  });
+
+  it("rejects non-owner, unknown supplier, and no-op edits", async () => {
+    const headers = await ownerHeaders();
+    const id = await post(headers);
+    const anon = await app.inject({ method: "PATCH", url: `/api/v1/purchases/${id}`, payload: { notes: "x", reason: "سبب تجريبي" } });
+    expect([401, 403]).toContain(anon.statusCode);
+    const unknown = await patch(headers, id, { supplier_id: 999, reason: "سبب تجريبي" });
+    expect(unknown.statusCode).toBe(404);
+    const noop = await patch(headers, id, { supplier_id: 1, reason: "سبب تجريبي" });
+    expect(noop.statusCode).toBe(400);
+    expect((db.prepare("SELECT COUNT(*) AS c FROM audit_log WHERE action = 'purchase.update'").get() as { c: number }).c).toBe(0);
+  });
+});

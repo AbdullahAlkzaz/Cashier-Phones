@@ -283,3 +283,11 @@ export const saleListSchema = paginationSchema.extend({
     .regex(/^\d{4}-\d{2}-\d{2}$/)
     .optional(),
 });
+
+export const purchaseUpdateSchema = z
+  .object({
+    supplier_id: z.number().int().positive().optional(),
+    notes: optionalText(1000),
+    reason: z.string().trim().min(3, "سبب التعديل مطلوب").max(300),
+  })
+  .strict();

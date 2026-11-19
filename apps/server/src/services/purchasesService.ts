@@ -262,3 +262,38 @@ export function createPurchase(
     constraintError(error);
   }
 }
+
+export function updatePurchase(
+  db: Db,
+  id: number,
+  input: { supplier_id?: number; notes?: string; reason: string },
+): Record<string, unknown> {
+  return db.transaction(() => {
+    const current = repo.getPurchase(db, id);
+    if (!current) throw Errors.purchaseNotFound();
+    if (current.status === "void") throw Errors.purchaseVoided();
+    const supplierId = input.supplier_id ?? (current.supplier_id as number | null);
+    if (supplierId === null) throw Errors.supplierRequired();
+    if (!repo.findSupplier(db, supplierId)) throw Errors.supplierNotFound();
+    const notes =
+      input.notes === undefined
+        ? ((current.notes as string | null) ?? null)
+        : nullable(input.notes);
+    const before = {
+      supplier_id: current.supplier_id ?? null,
+      notes: (current.notes as string | null) ?? null,
+    };
+    const after = { supplier_id: supplierId, notes };
+    if (JSON.stringify(before) === JSON.stringify(after))
+      throw Errors.purchaseNoChange();
+    repo.updatePurchaseHeader(db, id, after);
+    audit(db, {
+      action: "purchase.update",
+      entity: "purchase_invoice",
+      entityId: id,
+      before,
+      after: { ...after, reason: input.reason },
+    });
+    return detail(db, id);
+  })();
+}

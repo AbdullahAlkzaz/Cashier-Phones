@@ -589,3 +589,17 @@ export function productHistory(db: Db, productId: number): ProductHistory {
     .all(productId) as ProductHistory["audit"];
   return { movements, purchases, sales, audit };
 }
+
+export function productFull(
+  db: Db,
+  id: number,
+): Record<string, unknown> | undefined {
+  return db
+    .prepare(
+      `SELECT p.*, c.name AS category_name,
+        (SELECT COALESCE(SUM(qty_change), 0) FROM stock_movements WHERE product_id = p.id) AS current_qty
+      FROM products p LEFT JOIN categories c ON c.id = p.category_id
+      WHERE p.id = ?`,
+    )
+    .get(id) as Record<string, unknown> | undefined;
+}

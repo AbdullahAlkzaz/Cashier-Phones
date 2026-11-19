@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+import { ProductHeader } from "./ProductHeader";
+import type { Product } from "./InventoryPage";
 import { formatEGP } from "@cashier/shared";
 import { api, ApiRequestError } from "../lib/api";
 import { Button, Card, Table } from "../components/ui";
@@ -199,6 +201,7 @@ export function ProductProfile({
   const [data, setData] = useState<Profile | null>(null);
   const [error, setError] = useState("");
   const [tab, setTab] = useState("movements");
+  const [rev, setRev] = useState(0);
   useEffect(() => {
     let active = true;
     setData(null);
@@ -218,7 +221,7 @@ export function ProductProfile({
     return () => {
       active = false;
     };
-  }, [id]);
+  }, [id, rev]);
 
   const back = (
     <Button type="button" variant="ghost" onClick={onBack}>
@@ -283,17 +286,11 @@ export function ProductProfile({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900">{product.name}</h1>
-          <p className="mt-0.5 text-sm text-slate-500">
-            {TYPES[product.type] ?? product.type} ·{" "}
-            {product.category_name || "بدون تصنيف"}
-            {product.is_active ? "" : " · غير نشط"}
-          </p>
-        </div>
-        {back}
-      </div>
+      <ProductHeader
+        product={product as unknown as Product}
+        onChanged={() => setRev((r) => r + 1)}
+        back={back}
+      />
 
       <div className="grid gap-4 md:grid-cols-4">
         <Stat label="الرصيد الحالي" value={String(data.balance)} />

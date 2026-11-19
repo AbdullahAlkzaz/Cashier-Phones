@@ -425,11 +425,17 @@ export function getProductProfile(db: Db, id: number) {
     after: parse(a.after_json),
   }));
   return {
-    product,
+    product: repo.productFull(db, id) ?? product,
     balance: running,
     movements,
     purchases: history.purchases,
     sales: history.sales,
     price_changes,
   };
+}
+
+export function activateProduct(db: Db, id: number) {
+  if (!repo.findProduct(db, id)) throw Errors.productNotFound();
+  db.transaction(() => repo.setProductActive(db, id, true))();
+  return repo.findProduct(db, id);
 }

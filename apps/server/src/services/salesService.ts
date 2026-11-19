@@ -89,8 +89,10 @@ export function createSale(db: Db, input: SaleInput): Record<string, unknown> {
         if (!product || product.is_active !== 1)
           throw Errors.saleProductNotAvailable();
         const available = repo.currentProductQty(db, item.product_id);
-        if (!Number.isSafeInteger(available) || available < item.qty)
+        if (!Number.isSafeInteger(available) || available < item.qty) {
+          console.error("CASHIER_DEBUG_SALE_INSUFFICIENT", JSON.stringify({ product_id: item.product_id, requested_qty: item.qty, available, is_active: product?.is_active ?? null }));
           throw Errors.insufficientStock();
+        }
         if (item.unit_price !== product.sale_price || item.unit_price <= 0)
           throw Errors.salePriceChanged();
         const lineTotal = item.qty * item.unit_price;

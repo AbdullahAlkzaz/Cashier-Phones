@@ -33,13 +33,13 @@ import {
 } from "lucide-react";
 
 type Tab = "products" | "phones" | "categories" | "movements";
-type Category = {
+export type Category = {
   id: number;
   name: string;
   is_active: number;
   product_count: number;
 };
-type Product = {
+export type Product = {
   id: number;
   name: string;
   sku?: string | null;
@@ -116,6 +116,14 @@ function InventoryPageInner() {
         ),
       );
   }, [tab, page, search, categoryFilter]);
+  useEffect(() => {
+    const refresh = () => {
+      void loadProducts();
+      void loadCategories().catch(() => undefined);
+    };
+    window.addEventListener("inventory-changed", refresh);
+    return () => window.removeEventListener("inventory-changed", refresh);
+  });
   const visibleProducts = useMemo(
     () =>
       lowStock
@@ -299,7 +307,7 @@ function InventoryPageInner() {
   );
 }
 
-function ProductForm({
+export function ProductForm({
   editing,
   categories,
   onDone,

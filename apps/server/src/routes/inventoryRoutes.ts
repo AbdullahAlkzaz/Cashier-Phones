@@ -96,6 +96,9 @@ export function registerInventoryRoutes(
   app.post("/api/v1/products/:id/deactivate", async (request) =>
     service.deactivateProduct(db, id(request)),
   );
+  app.post("/api/v1/products/:id/activate", async (request) =>
+    service.activateProduct(db, id(request)),
+  );
   app.post(
     "/api/v1/products/:id/image",
     { preHandler: requireOwner },

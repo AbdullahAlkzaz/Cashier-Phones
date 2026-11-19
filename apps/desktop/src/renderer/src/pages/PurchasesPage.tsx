@@ -26,6 +26,7 @@ type Purchase = {
   total: number;
   status: string;
   supplier_name?: string | null;
+  supplier_id?: number | null;
 };
 type PurchaseDetail = Purchase & {
   discount: number;
@@ -203,7 +204,14 @@ export function PurchasesPage() {
         />
       )}
       {detail && (
-        <PurchaseDetails purchase={detail} close={() => setDetail(null)} />
+        <PurchaseDetails
+          purchase={detail}
+          close={() => setDetail(null)}
+          onUpdated={(updated) => {
+            setDetail(updated);
+            void loadList();
+          }}
+        />
       )}
     </div>
   );
@@ -1012,20 +1020,140 @@ function PurchaseList({
 function PurchaseDetails({
   purchase,
   close,
+  onUpdated,
 }: {
   purchase: PurchaseDetail;
   close: () => void;
+  onUpdated: (purchase: PurchaseDetail) => void;
 }) {
+  const owner = useOwner();
+  const toast = useToast();
+  const [editing, setEditing] = useState(false);
+  const [suppliers, setSuppliers] = useState<Supplier[]>([]);
+  const [supplierId, setSupplierId] = useState("");
+  const [notes, setNotes] = useState("");
+  const [reason, setReason] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState("");
+
+  function startEdit() {
+    void owner.request().then((ok) => {
+      if (!ok) return;
+      setSupplierId(purchase.supplier_id ? String(purchase.supplier_id) : "");
+      setNotes(purchase.notes ?? "");
+      setReason("");
+      setMessage("");
+      void api<Supplier[]>("/suppliers")
+        .then(setSuppliers)
+        .catch(() => undefined);
+      setEditing(true);
+    });
+  }
+  async function saveEdit(e: FormEvent) {
+    e.preventDefault();
+    if (saving) return;
+    setSaving(true);
+    setMessage("");
+    try {
+      const updated = await owner.run(() =>
+        api<PurchaseDetail>(`/purchases/${purchase.id}`, {
+          method: "PATCH",
+          body: {
+            supplier_id: Number(supplierId),
+            notes,
+            reason,
+          },
+        }),
+      );
+      onUpdated(updated);
+      setEditing(false);
+      toast.toast({
+        kind: "success",
+        title: "تم تعديل الفاتورة",
+        message: "تم تسجيل التعديل وسببه في سجل التدقيق",
+      });
+    } catch (err) {
+      setMessage(
+        err instanceof ApiRequestError ? err.messageAr : "تعذر تعديل الفاتورة",
+      );
+    } finally {
+      setSaving(false);
+    }
+  }
   return (
     <Card>
       <div className="flex justify-between items-center mb-4">
         <h2 className="text-xl font-bold">
           تفاصيل فاتورة الشراء #{purchase.number}
         </h2>
-        <Button variant="ghost" onClick={close}>
-          إغلاق
-        </Button>
+        <div className="flex gap-2">
+          {purchase.status === "posted" && !editing && (
+            <Button variant="ghost" onClick={startEdit}>
+              تعديل
+            </Button>
+          )}
+          <Button variant="ghost" onClick={close}>
+            إغلاق
+          </Button>
+        </div>
       </div>
+      {editing && (
+        <form
+          onSubmit={saveEdit}
+          className="mb-5 space-y-3 rounded-xl bg-slate-50 p-4"
+        >
+          <p className="text-sm text-slate-600">
+            يمكن تعديل المورد والملاحظات فقط. الكميات والأسعار لا تتغير.
+          </p>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <Field label="المورد *">
+              <Select
+                required
+                value={supplierId}
+                onChange={(ev) => setSupplierId(ev.target.value)}
+              >
+                <option value="">اختر المورد</option>
+                {suppliers.map((supplier) => (
+                  <option key={supplier.id} value={supplier.id}>
+                    {supplier.name}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Field label="ملاحظات">
+              <Input
+                value={notes}
+                onChange={(ev) => setNotes(ev.target.value)}
+              />
+            </Field>
+            <Field label="سبب التعديل *">
+              <Input
+                required
+                minLength={3}
+                value={reason}
+                onChange={(ev) => setReason(ev.target.value)}
+              />
+            </Field>
+          </div>
+          {message && <div className="text-sm text-red-700">{message}</div>}
+          <div className="flex gap-2">
+            <Button
+              type="submit"
+              variant="success"
+              disabled={saving || !supplierId || reason.trim().length < 3}
+            >
+              {saving ? "جاري الحفظ…" : "حفظ التعديل"}
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => setEditing(false)}
+            >
+              إلغاء
+            </Button>
+          </div>
+        </form>
+      )}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-5 text-sm">
         <div>
           التاريخ: <strong>{purchase.invoice_date}</strong>

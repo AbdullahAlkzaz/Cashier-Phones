@@ -66,12 +66,20 @@ export async function api<T>(
     });
     throw new ApiRequestError(0, "NETWORK", "تعذر الاتصال بالخادم");
   }
-  const data = (await res.json().catch(() => ({}))) as T & Partial<ApiError>;
+  const rawText = await res.text();
+  let parsed: unknown = {};
+  try {
+    parsed = rawText ? JSON.parse(rawText) : {};
+  } catch {
+    /* non-JSON body */
+  }
+  const data = parsed as T & Partial<ApiError>;
   if (!res.ok) {
     console.error("[Cashier API] response failed", {
       url,
       status: res.status,
       code: data.code ?? "ERROR",
+      body: rawText.slice(0, 300),
     });
     if (res.status === 401 || res.status === 403) setOwnerToken(undefined);
   }

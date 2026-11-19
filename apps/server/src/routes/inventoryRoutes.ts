@@ -93,11 +93,15 @@ export function registerInventoryRoutes(
         productUpdateSchema.parse(request.body),
       ),
   );
-  app.post("/api/v1/products/:id/deactivate", async (request) =>
-    service.deactivateProduct(db, id(request)),
+  app.post(
+    "/api/v1/products/:id/deactivate",
+    { preHandler: requireOwner },
+    async (request) => service.deactivateProduct(db, id(request)),
   );
-  app.post("/api/v1/products/:id/activate", async (request) =>
-    service.activateProduct(db, id(request)),
+  app.post(
+    "/api/v1/products/:id/activate",
+    { preHandler: requireOwner },
+    async (request) => service.activateProduct(db, id(request)),
   );
   app.post(
     "/api/v1/products/:id/image",

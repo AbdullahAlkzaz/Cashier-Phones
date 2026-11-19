@@ -636,10 +636,14 @@ function ProductTable({
   onEdit: (product: Product) => void;
   onReload: () => Promise<void>;
 }) {
+  const owner = useOwner();
   async function deactivate(product: Product) {
     if (!window.confirm("هل تريد تعطيل هذا المنتج؟")) return;
     try {
-      await api(`/products/${product.id}/deactivate`, { method: "POST" });
+      if (!(await owner.request())) return;
+      await owner.run(() =>
+        api(`/products/${product.id}/deactivate`, { method: "POST" }),
+      );
       await onReload();
     } catch {
       /* reload state remains visible */

@@ -73,7 +73,10 @@ export function ProductHeader({
   async function activate() {
     setMsg("");
     try {
-      await api(`/products/${product.id}/activate`, { method: "POST" });
+      if (!(await owner.request())) return;
+      await owner.run(() =>
+        api(`/products/${product.id}/activate`, { method: "POST" }),
+      );
       changed();
     } catch (e) {
       setMsg(e instanceof ApiRequestError ? e.messageAr : "تعذر تفعيل المنتج");
@@ -83,7 +86,10 @@ export function ProductHeader({
     if (!window.confirm("هل تريد تعطيل هذا المنتج؟")) return;
     setMsg("");
     try {
-      await api(`/products/${product.id}/deactivate`, { method: "POST" });
+      if (!(await owner.request())) return;
+      await owner.run(() =>
+        api(`/products/${product.id}/deactivate`, { method: "POST" }),
+      );
       changed();
     } catch (e) {
       setMsg(e instanceof ApiRequestError ? e.messageAr : "تعذر تعطيل المنتج");

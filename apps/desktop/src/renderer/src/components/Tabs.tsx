@@ -25,7 +25,7 @@ export function Tabs({
     <div
       role="tablist"
       aria-label="تبويبات الصفحة"
-      className="flex items-end gap-6 border-b border-slate-200"
+      className="flex items-end gap-7 border-b border-slate-200"
     >
       {tabs.map((tab, index) => {
         const Icon = tab.icon;
@@ -42,9 +42,9 @@ export function Tabs({
             tabIndex={selected ? 0 : -1}
             onClick={() => onChange(tab.key)}
             onKeyDown={(event) => onKeyDown(event, index)}
-            className={`-mb-px inline-flex items-center gap-2 border-b-2 px-1 pb-3 pt-2 text-sm font-semibold outline-none transition focus-visible:ring-2 focus-visible:ring-brand/40 ${selected ? "border-brand text-brand" : "border-transparent text-slate-500 hover:text-slate-700"}`}
+            className={`-mb-px inline-flex items-center gap-2 border-b-[3px] px-0.5 pb-3.5 pt-2 text-[15px] outline-none transition focus-visible:ring-2 focus-visible:ring-brand/40 ${selected ? "border-brand font-bold text-brand" : "border-transparent font-medium text-slate-500 hover:text-slate-700"}`}
           >
-            <Icon className="h-4 w-4" aria-hidden="true" />
+            <Icon className="h-[18px] w-[18px]" aria-hidden="true" />
             {tab.label}
           </button>
         );

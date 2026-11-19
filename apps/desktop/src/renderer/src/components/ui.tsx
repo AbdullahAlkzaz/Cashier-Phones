@@ -13,14 +13,15 @@ export function Button({
   variant?: "primary" | "success" | "ghost";
 }) {
   const v = {
-    primary: "bg-brand text-white hover:bg-brand-dark",
+    primary:
+      "bg-brand text-white shadow-[0_4px_12px_rgba(47,85,212,.28)] hover:bg-brand-dark",
     success: "bg-emerald-600 text-white hover:bg-emerald-700",
-    ghost: "bg-white text-slate-700 border border-slate-300 hover:bg-slate-50",
+    ghost: "bg-transparent text-slate-600 border border-line hover:bg-white",
   }[variant];
   return (
     <button
       {...p}
-      className={`h-11 px-5 rounded-xl font-semibold transition disabled:opacity-50 disabled:cursor-not-allowed focus:outline-none focus:ring-2 focus:ring-brand/40 ${v} ${className}`}
+      className={`h-[46px] px-5 rounded-xl font-bold transition disabled:opacity-50 disabled:cursor-not-allowed disabled:shadow-none focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 ${v} ${className}`}
     />
   );
 }
@@ -36,7 +37,7 @@ export function Field({
 }) {
   return (
     <label className="block">
-      <span className="block mb-1.5 text-sm font-semibold text-slate-700">
+      <span className="block mb-1.5 text-[13px] font-semibold text-slate-600">
         {label}
       </span>
       {children}
@@ -47,22 +48,15 @@ export function Field({
   );
 }
 
+const fieldClass =
+  "w-full h-[46px] px-3.5 rounded-xl border border-line bg-white text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand/40 focus:border-brand";
+
 export function Input(p: InputHTMLAttributes<HTMLInputElement>) {
-  return (
-    <input
-      {...p}
-      className={`w-full h-11 px-3 rounded-xl border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-brand/40 focus:border-brand ${p.className ?? ""}`}
-    />
-  );
+  return <input {...p} className={`${fieldClass} ${p.className ?? ""}`} />;
 }
 
 export function Select(p: SelectHTMLAttributes<HTMLSelectElement>) {
-  return (
-    <select
-      {...p}
-      className={`w-full h-11 px-3 rounded-xl border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-brand/40 focus:border-brand ${p.className ?? ""}`}
-    />
-  );
+  return <select {...p} className={`${fieldClass} ${p.className ?? ""}`} />;
 }
 
 export function Card({
@@ -74,7 +68,7 @@ export function Card({
 }) {
   return (
     <div
-      className={`bg-white rounded-xl border border-slate-200 shadow-sm p-6 ${className}`}
+      className={`bg-white rounded-[20px] border border-slate-200 shadow-sm p-6 ${className}`}
     >
       {children}
     </div>
@@ -84,7 +78,9 @@ export function Card({
 export function Table({ children }: { children: ReactNode }) {
   return (
     <div className="overflow-x-auto rounded-xl border border-slate-200">
-      <table className="w-full text-sm text-right">{children}</table>
+      <table className="w-full text-sm text-right [&_thead]:bg-slate-50 [&_th]:font-semibold [&_th]:text-slate-600">
+        {children}
+      </table>
     </div>
   );
 }

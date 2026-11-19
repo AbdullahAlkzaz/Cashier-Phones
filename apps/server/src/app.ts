@@ -21,6 +21,7 @@ import { audit } from "./services/auditService.js";
 import { registerInventoryRoutes } from "./routes/inventoryRoutes.js";
 import { registerPurchasesRoutes } from "./routes/purchasesRoutes.js";
 import { registerSalesRoutes } from "./routes/salesRoutes.js";
+import { registerPurchaseAttachmentRoutes } from "./routes/purchaseAttachmentRoutes.js";
 
 export interface AppDeps {
   db: Db;
@@ -67,7 +68,7 @@ export async function buildApp({
   const app = Fastify({ logger: false, bodyLimit: 1_000_000 });
   await app.register(helmet, { contentSecurityPolicy: false });
   await app.register(multipart, {
-    limits: { fileSize: 5 * 1024 * 1024, files: 1, fields: 2 },
+    limits: { fileSize: 10 * 1024 * 1024, files: 1, fields: 2 },
   });
   await app.register(cors, {
     origin: true,
@@ -232,6 +233,7 @@ export async function buildApp({
     imageDir,
   });
   registerPurchasesRoutes(app, { db, requireOwner });
+  registerPurchaseAttachmentRoutes(app, { db, requireOwner, imageDir });
   registerSalesRoutes(app, db);
 
   return app;

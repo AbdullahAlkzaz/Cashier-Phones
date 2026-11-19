@@ -58,6 +58,16 @@ export const Errors = {
   invalidId: () => new AppError(400, "INVALID_ID", "المعرّف غير صحيح"),
   supplierNotFound: () =>
     new AppError(404, "SUPPLIER_NOT_FOUND", "المورد غير موجود"),
+  attachmentMissing: () =>
+    new AppError(400, "ATTACHMENT_MISSING", "لم يتم اختيار ملف"),
+  attachmentInvalid: () =>
+    new AppError(400, "ATTACHMENT_INVALID", "نوع الملف غير مسموح. المسموح: صورة JPEG أو PNG أو WebP أو PDF"),
+  attachmentTooLarge: () =>
+    new AppError(413, "ATTACHMENT_TOO_LARGE", "حجم الملف أكبر من 10 ميجا"),
+  attachmentLimit: () =>
+    new AppError(409, "ATTACHMENT_LIMIT", "الحد الأقصى 5 مرفقات للفاتورة"),
+  attachmentNotFound: () =>
+    new AppError(404, "ATTACHMENT_NOT_FOUND", "المرفق غير موجود"),
   purchaseVoided: () =>
     new AppError(409, "PURCHASE_VOIDED", "لا يمكن تعديل فاتورة ملغاة"),
   purchaseNoChange: () =>

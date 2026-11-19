@@ -303,3 +303,62 @@ export function updatePurchaseHeader(
     "UPDATE purchase_invoices SET supplier_id = ?, notes = ? WHERE id = ?",
   ).run(input.supplier_id, input.notes, id);
 }
+
+export function countActiveAttachments(db: Db, invoiceId: number): number {
+  return (
+    db
+      .prepare(
+        "SELECT COUNT(*) AS c FROM purchase_attachments WHERE invoice_id = ? AND deleted_at IS NULL",
+      )
+      .get(invoiceId) as { c: number }
+  ).c;
+}
+
+export function insertAttachment(
+  db: Db,
+  input: {
+    invoice_id: number;
+    stored_path: string;
+    original_name: string;
+    mime: string;
+    size: number;
+  },
+): number {
+  return Number(
+    db
+      .prepare(
+        "INSERT INTO purchase_attachments(invoice_id, stored_path, original_name, mime, size) VALUES (@invoice_id, @stored_path, @original_name, @mime, @size)",
+      )
+      .run(input).lastInsertRowid,
+  );
+}
+
+export function listAttachments(
+  db: Db,
+  invoiceId: number,
+): Array<Record<string, unknown>> {
+  return db
+    .prepare(
+      "SELECT id, invoice_id, original_name, mime, size, created_at FROM purchase_attachments WHERE invoice_id = ? AND deleted_at IS NULL ORDER BY id",
+    )
+    .all(invoiceId) as Array<Record<string, unknown>>;
+}
+
+export function findAttachment(
+  db: Db,
+  id: number,
+): Record<string, unknown> | undefined {
+  return db
+    .prepare("SELECT * FROM purchase_attachments WHERE id = ?")
+    .get(id) as Record<string, unknown> | undefined;
+}
+
+export function markAttachmentDeleted(
+  db: Db,
+  id: number,
+  reason: string,
+): void {
+  db.prepare(
+    "UPDATE purchase_attachments SET deleted_at = datetime('now'), delete_reason = ? WHERE id = ?",
+  ).run(reason, id);
+}

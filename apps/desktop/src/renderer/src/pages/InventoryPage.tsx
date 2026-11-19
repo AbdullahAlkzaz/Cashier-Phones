@@ -824,7 +824,10 @@ function CategoriesPanel({
   async function add(event: FormEvent) {
     event.preventDefault();
     try {
-      await api("/categories", { method: "POST", body: { name } });
+      if (!(await owner.request())) return;
+      await owner.run(() =>
+        api("/categories", { method: "POST", body: { name } }),
+      );
       setName("");
       setMessage(ar.inventory.categoryAdded);
       onCloseForm();
@@ -837,10 +840,13 @@ function CategoriesPanel({
   }
   async function rename(category: Category) {
     try {
-      await api(`/categories/${category.id}`, {
-        method: "PATCH",
-        body: { name: editingName },
-      });
+      if (!(await owner.request())) return;
+      await owner.run(() =>
+        api(`/categories/${category.id}`, {
+          method: "PATCH",
+          body: { name: editingName },
+        }),
+      );
       setEditingId(null);
       setMessage(ar.inventory.categorySaved);
       await onReload();

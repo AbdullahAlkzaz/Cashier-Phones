@@ -35,39 +35,46 @@ function id(request: FastifyRequest): number {
 
 export function registerInventoryRoutes(
   app: FastifyInstance,
-  {
-    db,
-    requireOwnerIfPriceChange,
-    requireOwner,
-    imageDir = "./data/images",
-  }: RouteDeps,
+  { db, requireOwner, imageDir = "./data/images" }: RouteDeps,
 ): void {
   app.get("/api/v1/categories", async (request) =>
     service.getCategories(db, categoryListSchema.parse(request.query).search),
   );
-  app.post("/api/v1/categories", async (request, reply) =>
-    reply
-      .status(201)
-      .send(
-        service.createCategory(
-          db,
-          categoryCreateSchema.parse(request.body).name,
+  app.post(
+    "/api/v1/categories",
+    { preHandler: requireOwner },
+    async (request, reply) =>
+      reply
+        .status(201)
+        .send(
+          service.createCategory(
+            db,
+            categoryCreateSchema.parse(request.body).name,
+          ),
         ),
+  );
+  app.patch(
+    "/api/v1/categories/:id",
+    { preHandler: requireOwner },
+    async (request) =>
+      service.updateCategory(
+        db,
+        id(request),
+        categoryUpdateSchema.parse(request.body),
       ),
   );
-  app.patch("/api/v1/categories/:id", async (request) =>
-    service.updateCategory(
-      db,
-      id(request),
-      categoryUpdateSchema.parse(request.body),
-    ),
+  app.delete(
+    "/api/v1/categories/:id",
+    { preHandler: requireOwner },
+    async (request, reply) => {
+      service.deleteCategory(db, id(request));
+      return reply.status(204).send();
+    },
   );
-  app.delete("/api/v1/categories/:id", async (request, reply) => {
-    service.deleteCategory(db, id(request));
-    return reply.status(204).send();
-  });
-  app.post("/api/v1/categories/:id/deactivate", async (request) =>
-    service.deactivateCategory(db, id(request)),
+  app.post(
+    "/api/v1/categories/:id/deactivate",
+    { preHandler: requireOwner },
+    async (request) => service.deactivateCategory(db, id(request)),
   );
 
   app.get("/api/v1/products", async (request) =>
@@ -75,7 +82,7 @@ export function registerInventoryRoutes(
   );
   app.post(
     "/api/v1/products",
-    { preHandler: requireOwnerIfPriceChange },
+    { preHandler: requireOwner },
     async (request, reply) =>
       reply
         .status(201)
@@ -85,7 +92,7 @@ export function registerInventoryRoutes(
   );
   app.patch(
     "/api/v1/products/:id",
-    { preHandler: requireOwnerIfPriceChange },
+    { preHandler: requireOwner },
     async (request) =>
       service.updateProduct(
         db,
@@ -150,7 +157,7 @@ export function registerInventoryRoutes(
   );
   app.post(
     "/api/v1/phones",
-    { preHandler: requireOwnerIfPriceChange },
+    { preHandler: requireOwner },
     async (request, reply) =>
       reply
         .status(201)
@@ -158,7 +165,7 @@ export function registerInventoryRoutes(
   );
   app.patch(
     "/api/v1/phones/:id",
-    { preHandler: requireOwnerIfPriceChange },
+    { preHandler: requireOwner },
     async (request) =>
       service.updatePhone(
         db,
@@ -199,7 +206,7 @@ export function registerInventoryRoutes(
 
   app.post(
     "/api/v1/phones/new",
-    { preHandler: requireOwnerIfPriceChange },
+    { preHandler: requireOwner },
     async (request, reply) =>
       reply
         .status(201)
@@ -209,7 +216,7 @@ export function registerInventoryRoutes(
   );
   app.post(
     "/api/v1/phones/used",
-    { preHandler: requireOwnerIfPriceChange },
+    { preHandler: requireOwner },
     async (request, reply) =>
       reply
         .status(201)

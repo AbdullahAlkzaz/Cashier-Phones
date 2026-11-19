@@ -73,6 +73,7 @@ describe("products and categories", () => {
     const category = await app.inject({
       method: "POST",
       url: "/api/v1/categories",
+      headers,
       payload: { name: "شواحن" },
     });
     expect(category.statusCode).toBe(201);
@@ -93,6 +94,7 @@ describe("products and categories", () => {
     const blocked = await app.inject({
       method: "DELETE",
       url: `/api/v1/categories/${categoryId}`,
+      headers,
     });
     expect(blocked.statusCode).toBe(409);
     const categories = await app.inject({

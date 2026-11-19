@@ -11,7 +11,15 @@ function id(request: FastifyRequest): number {
 }
 
 export function registerSalesRoutes(app: FastifyInstance, db: Db): void {
-  app.get("/api/v1/sales", async (request) => service.getSales(db, saleListSchema.parse(request.query)));
-  app.get("/api/v1/sales/:id", async (request) => service.getSaleById(db, id(request)));
-  app.post("/api/v1/sales", async (request, reply) => reply.status(201).send(service.createSale(db, saleCreateSchema.parse(request.body))));
+  app.get("/api/v1/sales", async (request) =>
+    service.getSales(db, saleListSchema.parse(request.query)),
+  );
+  app.get("/api/v1/sales/:id", async (request) =>
+    service.getSaleById(db, id(request)),
+  );
+  app.post("/api/v1/sales", async (request, reply) =>
+    reply
+      .status(201)
+      .send(service.createSale(db, saleCreateSchema.parse(request.body))),
+  );
 }

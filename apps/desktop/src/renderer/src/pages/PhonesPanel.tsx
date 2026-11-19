@@ -268,7 +268,7 @@ export function PhonesPanel() {
                 <th className="p-3">IMEI1</th>
                 <th className="p-3">IMEI2</th>
                 <th className="p-3">{ar.phones.serial}</th>
-                <th className="p-3">{ar.phones.cost}</th>
+                <th className="p-3">سعر الشراء</th>
                 <th className="p-3">{ar.phones.details}</th>
               </tr>
             </thead>
@@ -508,7 +508,7 @@ function PhonesEditor({
   return (
     <form onSubmit={submit} className="space-y-4">
       <Card className="space-y-3">
-        <Field label={ar.phones.model}>
+        <div className="grid gap-3 md:grid-cols-2"><Field label={ar.phones.model}>
           <Input
             required
             value={modelName}
@@ -519,12 +519,16 @@ function PhonesEditor({
         <Field label={ar.phones.typeLabel}>
           <Select
             value={modeToggle}
-            onChange={(e) => setModeToggle(e.target.value as "new" | "used")}
+            onChange={(e) => {
+              const next = e.target.value as "new" | "used";
+              setModeToggle(next);
+              if (next === "used") setRows((rs) => rs.slice(0, 1));
+            }}
           >
             <option value="new">{ar.phones.conditionNew}</option>
             <option value="used">{ar.phones.conditionUsed}</option>
           </Select>
-        </Field>
+        </Field></div>
         {rows.map((row, i) => (
           <div
             key={i}
@@ -534,12 +538,12 @@ function PhonesEditor({
               <p className="font-semibold">
                 {ar.phones.oneDevice} {i + 1}{" "}
                 <span className="font-normal text-slate-400">
-                  {mode === "new"
+                  {modeToggle === "new"
                     ? ar.phones.conditionNew
                     : ar.phones.conditionUsed}
                 </span>
               </p>
-              {mode === "new" && rows.length > 1 && (
+              {modeToggle === "new" && rows.length > 1 && (
                 <Button
                   type="button"
                   variant="ghost"
@@ -550,8 +554,8 @@ function PhonesEditor({
                 </Button>
               )}
             </div>
-            <div className="grid gap-2 md:grid-cols-[1fr_90px]">
-              <div className="space-y-2">
+            <div className="grid gap-3 md:grid-cols-3">
+              <div className="contents">
                 <Field label="IMEI1">
                   <Input
                     required
@@ -568,7 +572,7 @@ function PhonesEditor({
                   />
                 </Field>
               </div>
-              <Field label={ar.phones.cost}>
+              <Field label="سعر الشراء">
                 <Input
                   type="number"
                   min="0"
@@ -581,7 +585,7 @@ function PhonesEditor({
               </Field>
             </div>
             <div className="grid gap-2 md:grid-cols-3">
-              {mode === "new" && (
+              {modeToggle === "new" && (
                 <>
                   <Field label={ar.phones.storage}>
                     <Input
@@ -598,7 +602,7 @@ function PhonesEditor({
                   </Field>
                 </>
               )}
-              {mode === "new" && (
+              {true && (
                 <Field label={ar.phones.serial}>
                   <Input
                     value={row.serial}
@@ -611,7 +615,7 @@ function PhonesEditor({
             <FileEditor row={row} index={i} onChange={setRow} />
           </div>
         ))}
-        {mode === "new" && (
+        {modeToggle === "new" && (
           <Button
             type="button"
             variant="ghost"
@@ -635,7 +639,7 @@ function PhonesEditor({
           </Button>
         )}
       </Card>
-      {mode === "used" && (
+      {modeToggle === "used" && (
         <Field label={ar.phones.notes}>
           <Input
             value={notes}

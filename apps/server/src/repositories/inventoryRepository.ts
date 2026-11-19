@@ -1,46 +1,115 @@
 import type { Db } from "../db/index.js";
 
-export interface Page<T> { items: T[]; page: number; page_size: number; total: number }
+export interface Page<T> {
+  items: T[];
+  page: number;
+  page_size: number;
+  total: number;
+}
 
-export function listCategories(db: Db, search: string): Array<Record<string, unknown>> {
-  return db.prepare(`
+export function listCategories(
+  db: Db,
+  search: string,
+): Array<Record<string, unknown>> {
+  return db
+    .prepare(
+      `
     SELECT c.id, c.name, c.is_active,
       (SELECT COUNT(*) FROM products p WHERE p.category_id = c.id) AS product_count
     FROM categories c
     WHERE c.name LIKE ? COLLATE NOCASE
     ORDER BY c.name COLLATE NOCASE, c.id
-  `).all(`%${search}%`) as Array<Record<string, unknown>>;
+  `,
+    )
+    .all(`%${search}%`) as Array<Record<string, unknown>>;
 }
 
-export function findCategory(db: Db, id: number): { id: number; name: string; is_active: number } | undefined {
-  return db.prepare("SELECT id, name, is_active FROM categories WHERE id = ?").get(id) as { id: number; name: string; is_active: number } | undefined;
+export function findCategory(
+  db: Db,
+  id: number,
+): { id: number; name: string; is_active: number } | undefined {
+  return db
+    .prepare("SELECT id, name, is_active FROM categories WHERE id = ?")
+    .get(id) as { id: number; name: string; is_active: number } | undefined;
 }
 
 export function categoryProductCount(db: Db, id: number): number {
-  return (db.prepare("SELECT COUNT(*) AS count FROM products WHERE category_id = ?").get(id) as { count: number }).count;
+  return (
+    db
+      .prepare("SELECT COUNT(*) AS count FROM products WHERE category_id = ?")
+      .get(id) as { count: number }
+  ).count;
 }
 
 export function insertCategory(db: Db, name: string): number {
-  return Number(db.prepare("INSERT INTO categories(name) VALUES (?)").run(name).lastInsertRowid);
+  return Number(
+    db.prepare("INSERT INTO categories(name) VALUES (?)").run(name)
+      .lastInsertRowid,
+  );
 }
 
-export function updateCategory(db: Db, id: number, changes: { name?: string; is_active?: boolean }): void {
-  if (changes.name !== undefined) db.prepare("UPDATE categories SET name = ? WHERE id = ?").run(changes.name, id);
-  if (changes.is_active !== undefined) db.prepare("UPDATE categories SET is_active = ? WHERE id = ?").run(changes.is_active ? 1 : 0, id);
+export function updateCategory(
+  db: Db,
+  id: number,
+  changes: { name?: string; is_active?: boolean },
+): void {
+  if (changes.name !== undefined)
+    db.prepare("UPDATE categories SET name = ? WHERE id = ?").run(
+      changes.name,
+      id,
+    );
+  if (changes.is_active !== undefined)
+    db.prepare("UPDATE categories SET is_active = ? WHERE id = ?").run(
+      changes.is_active ? 1 : 0,
+      id,
+    );
 }
 
-export function deleteCategory(db: Db, id: number): void { db.prepare("DELETE FROM categories WHERE id = ?").run(id); }
+export function deleteCategory(db: Db, id: number): void {
+  db.prepare("DELETE FROM categories WHERE id = ?").run(id);
+}
 
-export function listProducts(db: Db, input: { search: string; categoryId?: number; type?: string; active?: string; page: number; pageSize: number }): Page<Record<string, unknown>> {
-  const where = ["(p.name LIKE ? COLLATE NOCASE OR COALESCE(p.sku, '') LIKE ? COLLATE NOCASE OR COALESCE(p.barcode, '') LIKE ? COLLATE NOCASE)"];
-  const params: Array<string | number> = [`%${input.search}%`, `%${input.search}%`, `%${input.search}%`];
-  if (input.categoryId !== undefined) { where.push("p.category_id = ?"); params.push(input.categoryId); }
-  if (input.type !== undefined) { where.push("p.type = ?"); params.push(input.type); }
-  if (input.active !== undefined) { where.push("p.is_active = ?"); params.push(Number(input.active)); }
+export function listProducts(
+  db: Db,
+  input: {
+    search: string;
+    categoryId?: number;
+    type?: string;
+    active?: string;
+    page: number;
+    pageSize: number;
+  },
+): Page<Record<string, unknown>> {
+  const where = [
+    "(p.name LIKE ? COLLATE NOCASE OR COALESCE(p.sku, '') LIKE ? COLLATE NOCASE OR COALESCE(p.barcode, '') LIKE ? COLLATE NOCASE)",
+  ];
+  const params: Array<string | number> = [
+    `%${input.search}%`,
+    `%${input.search}%`,
+    `%${input.search}%`,
+  ];
+  if (input.categoryId !== undefined) {
+    where.push("p.category_id = ?");
+    params.push(input.categoryId);
+  }
+  if (input.type !== undefined) {
+    where.push("p.type = ?");
+    params.push(input.type);
+  }
+  if (input.active !== undefined) {
+    where.push("p.is_active = ?");
+    params.push(Number(input.active));
+  }
   const filter = where.join(" AND ");
-  const total = (db.prepare(`SELECT COUNT(*) AS count FROM products p WHERE ${filter}`).get(...params) as { count: number }).count;
+  const total = (
+    db
+      .prepare(`SELECT COUNT(*) AS count FROM products p WHERE ${filter}`)
+      .get(...params) as { count: number }
+  ).count;
   const offset = (input.page - 1) * input.pageSize;
-  const items = db.prepare(`
+  const items = db
+    .prepare(
+      `
     SELECT p.id, p.name, p.sku, p.barcode, p.type, p.category_id, c.name AS category_name,
       p.cost_price, p.sale_price, p.min_qty, p.image_path, p.thumb_path, p.is_active,
       COALESCE((SELECT SUM(sm.qty_change) FROM stock_movements sm WHERE sm.product_id = p.id), 0) AS current_qty,
@@ -49,111 +118,255 @@ export function listProducts(db: Db, input: { search: string; categoryId?: numbe
     WHERE ${filter}
     ORDER BY p.name COLLATE NOCASE, p.id
     LIMIT ? OFFSET ?
-  `).all(...params, input.pageSize, offset) as Array<Record<string, unknown>>;
+  `,
+    )
+    .all(...params, input.pageSize, offset) as Array<Record<string, unknown>>;
   return { items, page: input.page, page_size: input.pageSize, total };
 }
 
 /** Truth for the product balance: SUM(stock_movements). products.qty is only a cached projection. */
-export function currentProductQtyFromMovements(db: Db, productId: number): number {
-  return (db.prepare("SELECT COALESCE(SUM(qty_change), 0) AS qty FROM stock_movements WHERE product_id = ?").get(productId) as { qty: number }).qty;
+export function currentProductQtyFromMovements(
+  db: Db,
+  productId: number,
+): number {
+  return (
+    db
+      .prepare(
+        "SELECT COALESCE(SUM(qty_change), 0) AS qty FROM stock_movements WHERE product_id = ?",
+      )
+      .get(productId) as { qty: number }
+  ).qty;
 }
 
-export function findProduct(db: Db, id: number): Record<string, unknown> | undefined {
-  return db.prepare(`
+export function findProduct(
+  db: Db,
+  id: number,
+): Record<string, unknown> | undefined {
+  return db
+    .prepare(
+      `
     SELECT p.id, p.name, p.sku, p.barcode, p.type, p.category_id, c.name AS category_name,
       p.cost_price, p.sale_price, p.min_qty, p.image_path, p.thumb_path, p.is_active,
       COALESCE((SELECT SUM(sm.qty_change) FROM stock_movements sm WHERE sm.product_id = p.id), 0) AS current_qty
     FROM products p LEFT JOIN categories c ON c.id = p.category_id WHERE p.id = ?
-  `).get(id) as Record<string, unknown> | undefined;
+  `,
+    )
+    .get(id) as Record<string, unknown> | undefined;
 }
 
 export function productReferenceCount(db: Db, id: number): number {
-  const stock = (db.prepare("SELECT COUNT(*) AS count FROM stock_movements WHERE product_id = ?").get(id) as { count: number }).count;
-  const parts = (db.prepare("SELECT COUNT(*) AS count FROM repair_parts WHERE product_id = ?").get(id) as { count: number }).count;
+  const stock = (
+    db
+      .prepare(
+        "SELECT COUNT(*) AS count FROM stock_movements WHERE product_id = ?",
+      )
+      .get(id) as { count: number }
+  ).count;
+  const parts = (
+    db
+      .prepare(
+        "SELECT COUNT(*) AS count FROM repair_parts WHERE product_id = ?",
+      )
+      .get(id) as { count: number }
+  ).count;
   return stock + parts;
 }
 
 export function insertProduct(db: Db, input: Record<string, unknown>): number {
-  return Number(db.prepare(`
+  return Number(
+    db
+      .prepare(
+        `
     INSERT INTO products(name, sku, barcode, type, category_id, cost_price, sale_price, min_qty)
     VALUES (@name, @sku, @barcode, @type, @category_id, @cost_price, @sale_price, @min_qty)
-  `).run(input).lastInsertRowid);
+  `,
+      )
+      .run(input).lastInsertRowid,
+  );
 }
 
 export function setProductSku(db: Db, id: number, sku: string): void {
   db.prepare("UPDATE products SET sku = ? WHERE id = ?").run(sku, id);
 }
 
-export function updateProduct(db: Db, id: number, input: Record<string, unknown>): void {
-  const fields = ["name", "sku", "barcode", "type", "category_id", "cost_price", "sale_price", "min_qty"]
-    .filter((key) => input[key] !== undefined);
+export function updateProduct(
+  db: Db,
+  id: number,
+  input: Record<string, unknown>,
+): void {
+  const fields = [
+    "name",
+    "sku",
+    "barcode",
+    "type",
+    "category_id",
+    "cost_price",
+    "sale_price",
+    "min_qty",
+  ].filter((key) => input[key] !== undefined);
   if (!fields.length) return;
   const set = fields.map((key) => `${key} = @${key}`).join(", ");
   db.prepare(`UPDATE products SET ${set} WHERE id = @id`).run({ ...input, id });
 }
 
-export function updateProductImages(db: Db, id: number, imagePath: string | null, thumbPath: string | null): void {
-  db.prepare("UPDATE products SET image_path = ?, thumb_path = ? WHERE id = ?").run(imagePath, thumbPath, id);
+export function updateProductImages(
+  db: Db,
+  id: number,
+  imagePath: string | null,
+  thumbPath: string | null,
+): void {
+  db.prepare(
+    "UPDATE products SET image_path = ?, thumb_path = ? WHERE id = ?",
+  ).run(imagePath, thumbPath, id);
 }
 
 export function setProductActive(db: Db, id: number, active: boolean): void {
-  db.prepare("UPDATE products SET is_active = ? WHERE id = ?").run(active ? 1 : 0, id);
+  db.prepare("UPDATE products SET is_active = ? WHERE id = ?").run(
+    active ? 1 : 0,
+    id,
+  );
 }
 
-export function listPhones(db: Db, input: { search: string; status?: string; condition?: string; page: number; pageSize: number }): Page<Record<string, unknown>> {
-  const where = ["(brand LIKE ? COLLATE NOCASE OR model LIKE ? COLLATE NOCASE OR imei LIKE ? OR COALESCE(imei2, '') LIKE ?)"];
-  const params: Array<string | number> = [`%${input.search}%`, `%${input.search}%`, `%${input.search}%`, `%${input.search}%`];
-  if (input.status !== undefined) { where.push("status = ?"); params.push(input.status); }
-  if (input.condition !== undefined) { where.push("condition = ?"); params.push(input.condition); }
+export function listPhones(
+  db: Db,
+  input: {
+    search: string;
+    status?: string;
+    condition?: string;
+    page: number;
+    pageSize: number;
+  },
+): Page<Record<string, unknown>> {
+  const where = [
+    "(brand LIKE ? COLLATE NOCASE OR model LIKE ? COLLATE NOCASE OR imei LIKE ? OR COALESCE(imei2, '') LIKE ?)",
+  ];
+  const params: Array<string | number> = [
+    `%${input.search}%`,
+    `%${input.search}%`,
+    `%${input.search}%`,
+    `%${input.search}%`,
+  ];
+  if (input.status !== undefined) {
+    where.push("status = ?");
+    params.push(input.status);
+  }
+  if (input.condition !== undefined) {
+    where.push("condition = ?");
+    params.push(input.condition);
+  }
   const filter = where.join(" AND ");
-  const total = (db.prepare(`SELECT COUNT(*) AS count FROM phones WHERE ${filter}`).get(...params) as { count: number }).count;
+  const total = (
+    db
+      .prepare(`SELECT COUNT(*) AS count FROM phones WHERE ${filter}`)
+      .get(...params) as { count: number }
+  ).count;
   const offset = (input.page - 1) * input.pageSize;
-  const items = db.prepare(`
+  const items = db
+    .prepare(
+      `
     SELECT id, brand, model, storage, color, imei, imei2, condition, condition_notes,
       cost_price, sale_price, status, image_path, thumb_path, created_at
     FROM phones WHERE ${filter}
     ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?
-  `).all(...params, input.pageSize, offset) as Array<Record<string, unknown>>;
+  `,
+    )
+    .all(...params, input.pageSize, offset) as Array<Record<string, unknown>>;
   return { items, page: input.page, page_size: input.pageSize, total };
 }
 
-export function findPhone(db: Db, id: number): Record<string, unknown> | undefined {
-  return db.prepare("SELECT id, brand, model, storage, color, serial, imei, imei2, condition, condition_notes, cost_price, sale_price, status, created_at FROM phones WHERE id = ?").get(id) as Record<string, unknown> | undefined;
+export function findPhone(
+  db: Db,
+  id: number,
+): Record<string, unknown> | undefined {
+  return db
+    .prepare(
+      "SELECT id, brand, model, storage, color, serial, imei, imei2, condition, condition_notes, cost_price, sale_price, status, created_at FROM phones WHERE id = ?",
+    )
+    .get(id) as Record<string, unknown> | undefined;
 }
 
 export function insertPhone(db: Db, input: Record<string, unknown>): number {
-  return Number(db.prepare(`
+  return Number(
+    db
+      .prepare(
+        `
     INSERT INTO phones(brand, model, storage, color, serial, imei, imei2, condition, condition_notes, cost_price, sale_price)
     VALUES (@brand, @model, @storage, @color, @serial, @imei, @imei2, @condition, @condition_notes, @cost_price, @sale_price)
-  `).run({ ...input, serial: input.serial ?? null }).lastInsertRowid);
+  `,
+      )
+      .run({ ...input, serial: input.serial ?? null }).lastInsertRowid,
+  );
 }
 
-export function findProductModel(db: Db, id: number): { id: number; name: string; type: string } | undefined {
-  return db.prepare("SELECT id, name, type FROM products WHERE id = ?").get(id) as { id: number; name: string; type: string } | undefined;
+export function findProductModel(
+  db: Db,
+  id: number,
+): { id: number; name: string; type: string } | undefined {
+  return db
+    .prepare("SELECT id, name, type FROM products WHERE id = ?")
+    .get(id) as { id: number; name: string; type: string } | undefined;
 }
 
-export function findPhonesByImeis(db: Db, imeis: string[]): Array<{ id: number; imei: string; imei2: string | null }> {
+export function findPhonesByImeis(
+  db: Db,
+  imeis: string[],
+): Array<{ id: number; imei: string; imei2: string | null }> {
   if (!imeis.length) return [];
   const marks = imeis.map(() => "?").join(",");
-  return db.prepare(`SELECT id, imei, imei2 FROM phones WHERE imei IN (${marks}) OR imei2 IN (${marks})`).all(...imeis, ...imeis) as Array<{ id: number; imei: string; imei2: string | null }>;
+  return db
+    .prepare(
+      `SELECT id, imei, imei2 FROM phones WHERE imei IN (${marks}) OR imei2 IN (${marks})`,
+    )
+    .all(...imeis, ...imeis) as Array<{
+    id: number;
+    imei: string;
+    imei2: string | null;
+  }>;
 }
 
-export interface PhoneImageRow { id: number; phone_id: number; path: string; thumb_path: string; ordinal: number; at: string }
+export interface PhoneImageRow {
+  id: number;
+  phone_id: number;
+  path: string;
+  thumb_path: string;
+  ordinal: number;
+  at: string;
+}
 
 export function listPhoneImages(db: Db, phoneId: number): PhoneImageRow[] {
-  return db.prepare("SELECT id, phone_id, path, thumb_path, ordinal, at FROM phone_images WHERE phone_id = ? ORDER BY ordinal").all(phoneId) as PhoneImageRow[];
+  return db
+    .prepare(
+      "SELECT id, phone_id, path, thumb_path, ordinal, at FROM phone_images WHERE phone_id = ? ORDER BY ordinal",
+    )
+    .all(phoneId) as PhoneImageRow[];
 }
 
-export function findPhoneImage(db: Db, imageId: number): PhoneImageRow | undefined {
-  return db.prepare("SELECT id, phone_id, path, thumb_path, ordinal, at FROM phone_images WHERE id = ?").get(imageId) as PhoneImageRow | undefined;
+export function findPhoneImage(
+  db: Db,
+  imageId: number,
+): PhoneImageRow | undefined {
+  return db
+    .prepare(
+      "SELECT id, phone_id, path, thumb_path, ordinal, at FROM phone_images WHERE id = ?",
+    )
+    .get(imageId) as PhoneImageRow | undefined;
 }
 
-export function insertPhoneImages(db: Db, phoneId: number, paths: Array<{ path: string; thumb_path: string; ordinal: number }>): void {
-  const insert = db.prepare("INSERT INTO phone_images(phone_id, path, thumb_path, ordinal) VALUES (?, ?, ?, ?)");
-  for (const item of paths) insert.run(phoneId, item.path, item.thumb_path, item.ordinal);
+export function insertPhoneImages(
+  db: Db,
+  phoneId: number,
+  paths: Array<{ path: string; thumb_path: string; ordinal: number }>,
+): void {
+  const insert = db.prepare(
+    "INSERT INTO phone_images(phone_id, path, thumb_path, ordinal) VALUES (?, ?, ?, ?)",
+  );
+  for (const item of paths)
+    insert.run(phoneId, item.path, item.thumb_path, item.ordinal);
 }
 
-export function deletePhoneImageRow(db: Db, imageId: number): void { db.prepare("DELETE FROM phone_images WHERE id = ?").run(imageId); }
+export function deletePhoneImageRow(db: Db, imageId: number): void {
+  db.prepare("DELETE FROM phone_images WHERE id = ?").run(imageId);
+}
 
 export interface LedgerRow {
   source: "product" | "phone";
@@ -174,14 +387,32 @@ export interface LedgerRow {
   invoice_date: string | null;
 }
 
-export function listLedger(db: Db, input: { productId?: number; reason?: string; q?: string; phoneCondition?: "new" | "used"; from?: string; to?: string; page: number; pageSize: number }): Page<LedgerRow> {
-  const productRows = db.prepare(`
+export function listLedger(
+  db: Db,
+  input: {
+    productId?: number;
+    reason?: string;
+    q?: string;
+    phoneCondition?: "new" | "used";
+    from?: string;
+    to?: string;
+    page: number;
+    pageSize: number;
+  },
+): Page<LedgerRow> {
+  const productRows = db
+    .prepare(
+      `
     SELECT sm.id, sm.product_id, p.name AS product_name, NULL AS phone_id, NULL AS imei,
            p.name AS name, sm.qty_change AS qty, sm.unit_cost, NULL AS unit_price,
            sm.reason, sm.at AS at, sm.ref_type, sm.ref_id, NULL AS invoice_number, NULL AS invoice_date
     FROM stock_movements sm JOIN products p ON p.id = sm.product_id
-  `).all() as LedgerRow[];
-  const phoneRows = db.prepare(`
+  `,
+    )
+    .all() as LedgerRow[];
+  const phoneRows = db
+    .prepare(
+      `
     SELECT si.id, NULL AS product_id, NULL AS product_name, si.phone_id, ph.imei,
            ph.brand || ' ' || ph.model AS name, si.qty, si.unit_cost, si.unit_price,
            'sale' AS reason, s.number AS invoice_number, s.invoice_date AS at, 'sales_invoice' AS ref_type, si.invoice_id AS ref_id, ph.condition
@@ -189,16 +420,39 @@ export function listLedger(db: Db, input: { productId?: number; reason?: string;
     JOIN phones ph ON ph.id = si.phone_id
     JOIN sales_invoices s ON s.id = si.invoice_id
     WHERE si.phone_id IS NOT NULL
-  `).all() as Array<LedgerRow & { condition: string | null }>;
+  `,
+    )
+    .all() as Array<LedgerRow & { condition: string | null }>;
   const merged: LedgerRow[] = [];
-  for (const row of productRows) merged.push({ ...row, source: "product", id: row.id });
-  for (const row of phoneRows) merged.push({ ...row, source: "phone", product_id: null, unit_price: row.unit_price ?? row.unit_cost });
-  const matches = (row: LedgerRow, row2: (LedgerRow & { condition?: string | null })): boolean => {
-    if (input.productId !== undefined && row2.product_id !== input.productId && row2.phone_id === null) return false;
+  for (const row of productRows)
+    merged.push({ ...row, source: "product", id: row.id });
+  for (const row of phoneRows)
+    merged.push({
+      ...row,
+      source: "phone",
+      product_id: null,
+      unit_price: row.unit_price ?? row.unit_cost,
+    });
+  const matches = (
+    row: LedgerRow,
+    row2: LedgerRow & { condition?: string | null },
+  ): boolean => {
+    if (
+      input.productId !== undefined &&
+      row2.product_id !== input.productId &&
+      row2.phone_id === null
+    )
+      return false;
     if (input.reason && row2.reason !== input.reason) return false;
-    if (input.phoneCondition && row2.condition !== input.phoneCondition) return false;
+    if (input.phoneCondition && row2.condition !== input.phoneCondition)
+      return false;
     if (input.q) {
-      const haystack = String(row2.product_name ?? "").toLowerCase() + " " + String(row2.name ?? "").toLowerCase() + " " + String(row2.imei ?? "").toLowerCase();
+      const haystack =
+        String(row2.product_name ?? "").toLowerCase() +
+        " " +
+        String(row2.name ?? "").toLowerCase() +
+        " " +
+        String(row2.imei ?? "").toLowerCase();
       if (!haystack.includes(input.q.toLowerCase())) return false;
     }
     if (input.from && row2.at && row2.at < input.from) return false;
@@ -208,29 +462,61 @@ export function listLedger(db: Db, input: { productId?: number; reason?: string;
   const filtered = merged.filter((row) => matches(row, row));
   filtered.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : a.id - b.id));
   const offset = (input.page - 1) * input.pageSize;
-  return { items: filtered.slice(offset, offset + input.pageSize), page: input.page, page_size: input.pageSize, total: filtered.length };
+  return {
+    items: filtered.slice(offset, offset + input.pageSize),
+    page: input.page,
+    page_size: input.pageSize,
+    total: filtered.length,
+  };
 }
 
-export function updatePhone(db: Db, id: number, input: Record<string, unknown>): void {
-  const fields = ["brand", "model", "storage", "color", "imei2", "condition", "condition_notes", "cost_price", "sale_price"]
-    .filter((key) => input[key] !== undefined);
+export function updatePhone(
+  db: Db,
+  id: number,
+  input: Record<string, unknown>,
+): void {
+  const fields = [
+    "brand",
+    "model",
+    "storage",
+    "color",
+    "imei2",
+    "condition",
+    "condition_notes",
+    "cost_price",
+    "sale_price",
+  ].filter((key) => input[key] !== undefined);
   if (!fields.length) return;
   const set = fields.map((key) => `${key} = @${key}`).join(", ");
   db.prepare(`UPDATE phones SET ${set} WHERE id = @id`).run({ ...input, id });
 }
 
-export function listMovements(db: Db, input: { productId?: number; page: number; pageSize: number }): Page<Record<string, unknown>> {
+export function listMovements(
+  db: Db,
+  input: { productId?: number; page: number; pageSize: number },
+): Page<Record<string, unknown>> {
   const where: string[] = [];
   const params: Array<number> = [];
-  if (input.productId !== undefined) { where.push("sm.product_id = ?"); params.push(input.productId); }
+  if (input.productId !== undefined) {
+    where.push("sm.product_id = ?");
+    params.push(input.productId);
+  }
   const filter = where.length ? `WHERE ${where.join(" AND ")}` : "";
-  const total = (db.prepare(`SELECT COUNT(*) AS count FROM stock_movements sm ${filter}`).get(...params) as { count: number }).count;
+  const total = (
+    db
+      .prepare(`SELECT COUNT(*) AS count FROM stock_movements sm ${filter}`)
+      .get(...params) as { count: number }
+  ).count;
   const offset = (input.page - 1) * input.pageSize;
-  const items = db.prepare(`
+  const items = db
+    .prepare(
+      `
     SELECT sm.id, sm.product_id, p.name AS product_name, sm.qty_change, sm.reason,
       sm.ref_type, sm.ref_id, sm.unit_cost, sm.at
     FROM stock_movements sm JOIN products p ON p.id = sm.product_id
     ${filter} ORDER BY sm.at DESC, sm.id DESC LIMIT ? OFFSET ?
-  `).all(...params, input.pageSize, offset) as Array<Record<string, unknown>>;
+  `,
+    )
+    .all(...params, input.pageSize, offset) as Array<Record<string, unknown>>;
   return { items, page: input.page, page_size: input.pageSize, total };
 }

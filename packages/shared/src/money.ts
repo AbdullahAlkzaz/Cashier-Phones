@@ -5,7 +5,10 @@ export function egpToPiasters(input: string | number): number | null {
   let s = String(input).trim();
   if (!s) return null;
   // Arabic-Indic digits and separators -> western
-  s = s.replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/[٫,]/g, ".").replace(/٬/g, "");
+  s = s
+    .replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)))
+    .replace(/[٫,]/g, ".")
+    .replace(/٬/g, "");
   if (!/^\d+(\.\d{1,2})?$/.test(s)) return null;
   const [whole, frac = ""] = s.split(".");
   return Number(whole) * 100 + Number(frac.padEnd(2, "0"));
@@ -13,10 +16,13 @@ export function egpToPiasters(input: string | number): number | null {
 
 /** 123456 -> "1,234.56" */
 export function formatMoney(piasters: number): string {
-  if (!Number.isInteger(piasters)) throw new Error("money must be integer piasters");
+  if (!Number.isInteger(piasters))
+    throw new Error("money must be integer piasters");
   const sign = piasters < 0 ? "-" : "";
   const abs = Math.abs(piasters);
-  const whole = Math.floor(abs / 100).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  const whole = Math.floor(abs / 100)
+    .toString()
+    .replace(/\B(?=(\d{3})+(?!\d))/g, ",");
   return `${sign}${whole}.${String(abs % 100).padStart(2, "0")}`;
 }
 
@@ -25,9 +31,20 @@ export function formatMoney(piasters: number): string {
  * `currentQty` units of `currentCost` plus `addQty` new units at `addCost`.
  * The average is rounded half-up to the nearest piaster (fractions of a piaster are dropped).
  */
-export function weightedAverageCost(currentQty: number, currentCost: number, addQty: number, addCost: number): number {
-  for (const [name, value] of [["currentQty", currentQty], ["currentCost", currentCost], ["addQty", addQty], ["addCost", addCost]] as const) {
-    if (!Number.isSafeInteger(value) || value < 0) throw new Error(`${name} must be a non-negative safe integer`);
+export function weightedAverageCost(
+  currentQty: number,
+  currentCost: number,
+  addQty: number,
+  addCost: number,
+): number {
+  for (const [name, value] of [
+    ["currentQty", currentQty],
+    ["currentCost", currentCost],
+    ["addQty", addQty],
+    ["addCost", addCost],
+  ] as const) {
+    if (!Number.isSafeInteger(value) || value < 0)
+      throw new Error(`${name} must be a non-negative safe integer`);
   }
   if (addQty === 0) return currentCost;
   const newQty = currentQty + addQty;
@@ -41,12 +58,22 @@ export function weightedAverageCost(currentQty: number, currentCost: number, add
 
 /** Format integer piasters for the Arabic UI: 12050 -> "١٢٠،٥ ج". */
 export function formatEGP(piasters: number): string {
-  if (!Number.isInteger(piasters)) throw new Error("money must be integer piasters");
+  if (!Number.isInteger(piasters))
+    throw new Error("money must be integer piasters");
   const digits = "٠١٢٣٤٥٦٧٨٩";
   const sign = piasters < 0 ? "-" : "";
   const abs = Math.abs(piasters);
-  const whole = String(Math.floor(abs / 100)).replace(/\d/g, (d) => digits[Number(d)]!);
+  const whole = String(Math.floor(abs / 100)).replace(
+    /\d/g,
+    (d) => digits[Number(d)]!,
+  );
   const fraction = abs % 100;
-  const fractionText = fraction === 0 ? "" : String(fraction).padStart(2, "0").replace(/0+$/, "").replace(/\d/g, (d) => digits[Number(d)]!);
+  const fractionText =
+    fraction === 0
+      ? ""
+      : String(fraction)
+          .padStart(2, "0")
+          .replace(/0+$/, "")
+          .replace(/\d/g, (d) => digits[Number(d)]!);
   return `${sign}${whole}${fractionText ? `،${fractionText}` : ""} ج`;
 }

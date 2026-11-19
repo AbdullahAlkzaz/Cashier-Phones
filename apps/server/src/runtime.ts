@@ -11,7 +11,10 @@ export interface ServerRuntime {
   address: string;
 }
 
-export type ServerListen = (app: FastifyInstance, config: Config) => Promise<void>;
+export type ServerListen = (
+  app: FastifyInstance,
+  config: Config,
+) => Promise<void>;
 
 let active: ServerRuntime | undefined;
 let starting: Promise<ServerRuntime> | undefined;
@@ -23,13 +26,17 @@ function dbFile(dataDir: string): string {
 
 function formatAddress(app: FastifyInstance, config: Config): string {
   const address = app.server.address();
-  if (address && typeof address === "object") return `http://${address.address}:${address.port}`;
+  if (address && typeof address === "object")
+    return `http://${address.address}:${address.port}`;
   return `http://${config.host}:${config.port}`;
 }
 
-async function createRuntime(overrides: Partial<Config>, listen: ServerListen = async (app, config) => {
-  await app.listen({ port: config.port, host: config.host });
-}): Promise<ServerRuntime> {
+async function createRuntime(
+  overrides: Partial<Config>,
+  listen: ServerListen = async (app, config) => {
+    await app.listen({ port: config.port, host: config.host });
+  },
+): Promise<ServerRuntime> {
   const config = loadConfig(process.env, overrides);
   const db = openDb(dbFile(config.dataDir));
   let app: FastifyInstance | undefined;
@@ -37,7 +44,14 @@ async function createRuntime(overrides: Partial<Config>, listen: ServerListen = 
   try {
     const applied = migrate(db);
     if (applied.length) console.log("migrations applied:", applied.join(", "));
-    app = await buildApp({ db, localSetupToken: config.localSetupToken, imageDir: config.dataDir === ":memory:" ? path.resolve("data/images") : path.join(config.dataDir, "images") });
+    app = await buildApp({
+      db,
+      localSetupToken: config.localSetupToken,
+      imageDir:
+        config.dataDir === ":memory:"
+          ? path.resolve("data/images")
+          : path.join(config.dataDir, "images"),
+    });
     await listen(app, config);
     return { app, db, config, address: formatAddress(app, config) };
   } catch (error) {
@@ -47,7 +61,10 @@ async function createRuntime(overrides: Partial<Config>, listen: ServerListen = 
   }
 }
 
-export function startServer(overrides: Partial<Config> = {}, listen?: ServerListen): Promise<ServerRuntime> {
+export function startServer(
+  overrides: Partial<Config> = {},
+  listen?: ServerListen,
+): Promise<ServerRuntime> {
   if (active) return Promise.resolve(active);
   if (starting) return starting;
 

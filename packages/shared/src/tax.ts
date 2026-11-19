@@ -24,12 +24,20 @@ export function computeInvoiceTotals(
   taxSettings: TaxSettings,
 ): InvoiceTotals {
   for (const n of [...lineTotals, discount]) {
-    if (!Number.isInteger(n) || n < 0) throw new Error("amounts must be non-negative integer piasters");
+    if (!Number.isInteger(n) || n < 0)
+      throw new Error("amounts must be non-negative integer piasters");
   }
   const subtotal = lineTotals.reduce((a, b) => a + b, 0);
   if (discount > subtotal) throw new Error("discount exceeds subtotal");
   const taxableAmount = subtotal - discount;
   const taxRateBp = taxSettings.enabled ? taxSettings.rateBp : 0;
   const tax = Math.round((taxableAmount * taxRateBp) / 10000);
-  return { subtotal, discount, taxableAmount, taxRateBp, tax, total: taxableAmount + tax };
+  return {
+    subtotal,
+    discount,
+    taxableAmount,
+    taxRateBp,
+    tax,
+    total: taxableAmount + tax,
+  };
 }

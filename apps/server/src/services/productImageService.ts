@@ -10,23 +10,48 @@ const MAX_BYTES = 5 * 1024 * 1024;
 const MAX_DIMENSION = 6000;
 const ALLOWED_FORMATS = new Set(["jpeg", "png", "webp"]);
 
-function safeStoredPath(value: string | null | undefined, imageDir: string): string | undefined {
+function safeStoredPath(
+  value: string | null | undefined,
+  imageDir: string,
+): string | undefined {
   if (!value) return undefined;
   const root = path.resolve(imageDir);
   const candidate = path.resolve(root, value);
-  return candidate === root || candidate.startsWith(`${root}${path.sep}`) ? candidate : undefined;
+  return candidate === root || candidate.startsWith(`${root}${path.sep}`)
+    ? candidate
+    : undefined;
 }
 
-async function removeStoredFile(value: string | null | undefined, imageDir: string): Promise<void> {
+async function removeStoredFile(
+  value: string | null | undefined,
+  imageDir: string,
+): Promise<void> {
   const file = safeStoredPath(value, imageDir);
   if (file) await fs.rm(file, { force: true });
 }
 
-export async function saveProductImage(db: Db, productId: number, input: Buffer, imageDir: string): Promise<Record<string, unknown> | undefined> {
+export async function saveProductImage(
+  db: Db,
+  productId: number,
+  input: Buffer,
+  imageDir: string,
+): Promise<Record<string, unknown> | undefined> {
   if (input.length > MAX_BYTES) throw Errors.imageTooLarge();
   let metadata: Metadata;
-  try { metadata = await sharp(input, { failOn: "error" }).metadata(); } catch { throw Errors.imageInvalid(); }
-  if (!metadata.format || !ALLOWED_FORMATS.has(metadata.format) || !metadata.width || !metadata.height || metadata.width > MAX_DIMENSION || metadata.height > MAX_DIMENSION) throw Errors.imageInvalid();
+  try {
+    metadata = await sharp(input, { failOn: "error" }).metadata();
+  } catch {
+    throw Errors.imageInvalid();
+  }
+  if (
+    !metadata.format ||
+    !ALLOWED_FORMATS.has(metadata.format) ||
+    !metadata.width ||
+    !metadata.height ||
+    metadata.width > MAX_DIMENSION ||
+    metadata.height > MAX_DIMENSION
+  )
+    throw Errors.imageInvalid();
 
   const product = repo.findProduct(db, productId);
   if (!product) throw Errors.productNotFound();
@@ -40,26 +65,47 @@ export async function saveProductImage(db: Db, productId: number, input: Buffer,
   const fullStored = path.posix.join("products", fullName);
   const thumbStored = path.posix.join("products", thumbName);
   try {
-    await sharp(input, { failOn: "error" }).rotate().webp({ quality: 85 }).toFile(fullTemp);
-    await sharp(input, { failOn: "error" }).rotate().resize({ width: 200, height: 200, fit: "inside", withoutEnlargement: true }).webp({ quality: 82 }).toFile(thumbTemp);
+    await sharp(input, { failOn: "error" })
+      .rotate()
+      .webp({ quality: 85 })
+      .toFile(fullTemp);
+    await sharp(input, { failOn: "error" })
+      .rotate()
+      .resize({
+        width: 200,
+        height: 200,
+        fit: "inside",
+        withoutEnlargement: true,
+      })
+      .webp({ quality: 82 })
+      .toFile(thumbTemp);
     await fs.rename(fullTemp, path.join(folder, fullName));
     await fs.rename(thumbTemp, path.join(folder, thumbName));
     try {
-      db.transaction(() => repo.updateProductImages(db, productId, fullStored, thumbStored))();
+      db.transaction(() =>
+        repo.updateProductImages(db, productId, fullStored, thumbStored),
+      )();
     } catch (error) {
-      await removeStoredFile(fullStored, imageDir); await removeStoredFile(thumbStored, imageDir); throw error;
+      await removeStoredFile(fullStored, imageDir);
+      await removeStoredFile(thumbStored, imageDir);
+      throw error;
     }
     await removeStoredFile(product.image_path as string | null, imageDir);
     await removeStoredFile(product.thumb_path as string | null, imageDir);
     return repo.findProduct(db, productId);
   } catch (error) {
-    await fs.rm(fullTemp, { force: true }); await fs.rm(thumbTemp, { force: true });
+    await fs.rm(fullTemp, { force: true });
+    await fs.rm(thumbTemp, { force: true });
     if (error instanceof AppError) throw error;
     throw new AppError(500, "IMAGE_SAVE_FAILED", "تعذر حفظ صورة المنتج");
   }
 }
 
-export async function deleteProductImage(db: Db, productId: number, imageDir: string): Promise<Record<string, unknown> | undefined> {
+export async function deleteProductImage(
+  db: Db,
+  productId: number,
+  imageDir: string,
+): Promise<Record<string, unknown> | undefined> {
   const product = repo.findProduct(db, productId);
   if (!product) throw Errors.productNotFound();
   db.transaction(() => repo.updateProductImages(db, productId, null, null))();
@@ -68,48 +114,105 @@ export async function deleteProductImage(db: Db, productId: number, imageDir: st
   return repo.findProduct(db, productId);
 }
 
-export function phoneImageFile(db: Db, imageId: number, imageDir: string, variant: "image" | "thumb" = "image"): string | undefined {
+export function phoneImageFile(
+  db: Db,
+  imageId: number,
+  imageDir: string,
+  variant: "image" | "thumb" = "image",
+): string | undefined {
   const image = repo.findPhoneImage(db, imageId);
   if (!image) throw Errors.phoneNotFound();
-  return safeStoredPath((variant === "thumb" ? image.thumb_path : image.path), imageDir);
+  return safeStoredPath(
+    variant === "thumb" ? image.thumb_path : image.path,
+    imageDir,
+  );
 }
 
-export function productImageFile(db: Db, productId: number, variant: "image" | "thumb", imageDir: string): string | undefined {
+export function productImageFile(
+  db: Db,
+  productId: number,
+  variant: "image" | "thumb",
+  imageDir: string,
+): string | undefined {
   const product = repo.findProduct(db, productId);
   if (!product) throw Errors.productNotFound();
-  return safeStoredPath((variant === "thumb" ? product.thumb_path : product.image_path) as string | null, imageDir);
+  return safeStoredPath(
+    (variant === "thumb" ? product.thumb_path : product.image_path) as
+      string | null,
+    imageDir,
+  );
 }
 
 async function validateImageBuffer(input: Buffer): Promise<void> {
   if (input.length > MAX_BYTES) throw Errors.imageTooLarge();
   let metadata: Metadata;
-  try { metadata = await sharp(input, { failOn: "error" }).metadata(); } catch { throw Errors.imageInvalid(); }
-  if (!metadata.format || !ALLOWED_FORMATS.has(metadata.format) || !metadata.width || !metadata.height || metadata.width > MAX_DIMENSION || metadata.height > MAX_DIMENSION) throw Errors.imageInvalid();
+  try {
+    metadata = await sharp(input, { failOn: "error" }).metadata();
+  } catch {
+    throw Errors.imageInvalid();
+  }
+  if (
+    !metadata.format ||
+    !ALLOWED_FORMATS.has(metadata.format) ||
+    !metadata.width ||
+    !metadata.height ||
+    metadata.width > MAX_DIMENSION ||
+    metadata.height > MAX_DIMENSION
+  )
+    throw Errors.imageInvalid();
 }
 
 /** Append multiple images to a phone: convert to WebP + thumbnail, store paths in phone_images. */
-export async function savePhoneImages(db: Db, phoneId: number, parts: Array<{ toBuffer: () => Promise<Buffer> }>, imageDir: string): Promise<Array<{ id: number; path: string; thumb_path: string; ordinal: number }>> {
+export async function savePhoneImages(
+  db: Db,
+  phoneId: number,
+  parts: Array<{ toBuffer: () => Promise<Buffer> }>,
+  imageDir: string,
+): Promise<
+  Array<{ id: number; path: string; thumb_path: string; ordinal: number }>
+> {
   const phone = repo.findPhone(db, phoneId);
   if (!phone) throw Errors.phoneNotFound();
   const existing = repo.listPhoneImages(db, phoneId);
   const folder = path.join(imageDir, "phones");
   await fs.mkdir(folder, { recursive: true });
-  const saved: Array<{ path: string; thumb_path: string; ordinal: number }> = [];
+  const saved: Array<{ path: string; thumb_path: string; ordinal: number }> =
+    [];
   for (const part of parts) {
     const input = await part.toBuffer();
     await validateImageBuffer(input);
     const id = randomUUID();
-    const fullName = `${id}.webp`; const thumbName = `${id}-thumb.webp`;
-    const fullStored = path.posix.join("phones", fullName); const thumbStored = path.posix.join("phones", thumbName);
-    const fullTemp = path.join(folder, `${id}.tmp.webp`); const thumbTemp = path.join(folder, `${id}-thumb.tmp.webp`);
+    const fullName = `${id}.webp`;
+    const thumbName = `${id}-thumb.webp`;
+    const fullStored = path.posix.join("phones", fullName);
+    const thumbStored = path.posix.join("phones", thumbName);
+    const fullTemp = path.join(folder, `${id}.tmp.webp`);
+    const thumbTemp = path.join(folder, `${id}-thumb.tmp.webp`);
     try {
-      await sharp(input, { failOn: "error" }).rotate().webp({ quality: 85 }).toFile(fullTemp);
-      await sharp(input, { failOn: "error" }).rotate().resize({ width: 200, height: 200, fit: "inside", withoutEnlargement: true }).webp({ quality: 82 }).toFile(thumbTemp);
+      await sharp(input, { failOn: "error" })
+        .rotate()
+        .webp({ quality: 85 })
+        .toFile(fullTemp);
+      await sharp(input, { failOn: "error" })
+        .rotate()
+        .resize({
+          width: 200,
+          height: 200,
+          fit: "inside",
+          withoutEnlargement: true,
+        })
+        .webp({ quality: 82 })
+        .toFile(thumbTemp);
       await fs.rename(fullTemp, path.join(folder, fullName));
       await fs.rename(thumbTemp, path.join(folder, thumbName));
-      saved.push({ path: fullStored, thumb_path: thumbStored, ordinal: existing.length + saved.length });
+      saved.push({
+        path: fullStored,
+        thumb_path: thumbStored,
+        ordinal: existing.length + saved.length,
+      });
     } catch (error) {
-      await fs.rm(fullTemp, { force: true }); await fs.rm(thumbTemp, { force: true });
+      await fs.rm(fullTemp, { force: true });
+      await fs.rm(thumbTemp, { force: true });
       if (error instanceof AppError) throw error;
       throw new AppError(500, "IMAGE_SAVE_FAILED", "تعذر حفظ صورة الهاتف");
     }
@@ -118,7 +221,12 @@ export async function savePhoneImages(db: Db, phoneId: number, parts: Array<{ to
   return repo.listPhoneImages(db, phoneId);
 }
 
-export async function deletePhoneImage(db: Db, phoneId: number, imageId: number, imageDir: string): Promise<void> {
+export async function deletePhoneImage(
+  db: Db,
+  phoneId: number,
+  imageId: number,
+  imageDir: string,
+): Promise<void> {
   const phone = repo.findPhone(db, phoneId);
   if (!phone) throw Errors.phoneNotFound();
   const image = repo.findPhoneImage(db, imageId);

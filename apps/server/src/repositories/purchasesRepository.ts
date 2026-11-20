@@ -214,7 +214,8 @@ export function listPurchases(
     .prepare(
       `
     SELECT pi.id, pi.number, pi.kind, pi.invoice_date, pi.subtotal, pi.tax, pi.total, pi.status,
-      pi.supplier_id, s.name AS supplier_name, pi.created_at
+      pi.supplier_id, s.name AS supplier_name, pi.created_at,
+      (pi.seller_name IS NOT NULL) AS is_individual
     FROM purchase_invoices pi LEFT JOIN suppliers s ON s.id = pi.supplier_id
     WHERE ${filter} ORDER BY pi.invoice_date DESC, pi.id DESC LIMIT ? OFFSET ?
   `,
@@ -231,7 +232,8 @@ export function getPurchase(
     .prepare(
       `
     SELECT pi.id, pi.number, pi.request_id, pi.kind, pi.supplier_id, s.name AS supplier_name,
-      pi.invoice_date, pi.subtotal, pi.discount, pi.tax_rate_bp, pi.tax, pi.total, pi.notes, pi.status, pi.created_at
+      pi.invoice_date, pi.subtotal, pi.discount, pi.tax_rate_bp, pi.tax, pi.total, pi.notes, pi.status, pi.created_at,
+      (pi.seller_name IS NOT NULL) AS is_individual
     FROM purchase_invoices pi LEFT JOIN suppliers s ON s.id = pi.supplier_id
     WHERE pi.id = ?
   `,
@@ -324,4 +326,14 @@ export function markAttachmentDeleted(
   db.prepare(
     "UPDATE purchase_attachments SET deleted_at = datetime('now'), delete_reason = ? WHERE id = ?",
   ).run(reason, id);
+}
+
+export function setInvoiceSeller(
+  db: Db,
+  invoiceId: number,
+  seller: { name: string; phone: string; national_id: string },
+): void {
+  db.prepare(
+    "UPDATE purchase_invoices SET seller_name = ?, seller_phone = ?, seller_national_id = ? WHERE id = ?",
+  ).run(seller.name, seller.phone, seller.national_id, invoiceId);
 }

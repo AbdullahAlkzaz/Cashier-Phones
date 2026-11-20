@@ -265,7 +265,8 @@ export const purchasePhoneItemSchema = z.object({
     condition: true,
     condition_notes: true,
     sale_price: true,
-  }),
+    min_sale_price: true,
+  }).extend({ serial: optionalText(60) }),
 });
 export const purchaseNewProductItemSchema = z.object({
   kind: z.literal("new_product"),
@@ -286,11 +287,31 @@ export const purchaseNewProductItemSchema = z.object({
       .default(0),
   }),
 });
+export const purchaseSellerSchema = z
+  .object({
+    name: z.string().trim().min(2, "اسم البائع مطلوب").max(160),
+    phone: z
+      .string()
+      .trim()
+      .regex(/^[0-9+\s-]{7,20}$/, "رقم تليفون البائع غير صحيح"),
+    national_id: z
+      .string()
+      .trim()
+      .regex(/^[23]\d{13}$/, "الرقم القومي يجب أن يتكون من 14 رقمًا"),
+  })
+  .strict();
+export const individualPurchaseListSchema = paginationSchema.extend({
+  search: z.string().trim().max(60).default(""),
+});
+export const individualLookupSchema = z.object({
+  phone: z.string().trim().regex(/^[0-9+\s-]{7,20}$/),
+});
 export const purchaseCreateSchema = z.object({
   request_id: z.string().trim().min(1).max(100).optional(),
   kind: z.enum(["products", "phones"]),
   supplier_id: z.number().int().positive().nullable().optional(),
   new_supplier: supplierCreateSchema.optional(),
+  seller: purchaseSellerSchema.optional(),
   invoice_date: z
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}$/, "تاريخ الفاتورة غير صحيح"),

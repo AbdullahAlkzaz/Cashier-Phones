@@ -170,6 +170,9 @@ export function SupplierDetails({
     Record<number, InvoiceItem[]>
   >({});
   const [message, setMessage] = useState("");
+  const [invoiceErrors, setInvoiceErrors] = useState<Record<number, string>>(
+    {},
+  );
 
   const rangeKey = join(
     from ? `date_from=${from}` : "",
@@ -246,6 +249,24 @@ export function SupplierDetails({
     };
   }, [owner.active, tab, supplier.id, phoneSearch, phonePage]);
 
+  async function loadInvoiceItems(invoiceId: number) {
+    setInvoiceErrors((current) => ({ ...current, [invoiceId]: "" }));
+    try {
+      const detail = await api<{ items?: InvoiceItem[] }>(
+        `/purchases/${invoiceId}`,
+      );
+      setItemsByInvoice((current) => ({
+        ...current,
+        [invoiceId]: detail.items ?? [],
+      }));
+    } catch (error) {
+      setInvoiceErrors((current) => ({
+        ...current,
+        [invoiceId]: errorText(error),
+      }));
+    }
+  }
+
   async function toggleInvoice(invoiceId: number) {
     if (openInvoice === invoiceId) {
       setOpenInvoice(null);
@@ -253,17 +274,7 @@ export function SupplierDetails({
     }
     setOpenInvoice(invoiceId);
     if (itemsByInvoice[invoiceId]) return;
-    try {
-      const detail = await api<{ items: InvoiceItem[] }>(
-        `/purchases/${invoiceId}`,
-      );
-      setItemsByInvoice((current) => ({
-        ...current,
-        [invoiceId]: detail.items,
-      }));
-    } catch (error) {
-      setMessage(errorText(error));
-    }
+    await loadInvoiceItems(invoiceId);
   }
 
   const itemName = (item: InvoiceItem) =>
@@ -404,7 +415,15 @@ export function SupplierDetails({
               {invoices?.items.map((invoice) => (
                 <Fragment key={invoice.id}>
                   <tr className="border-t border-slate-100">
-                    <td className="p-3 font-semibold">#{invoice.number}</td>
+                    <td className="p-3 font-semibold">
+                      <button
+                        type="button"
+                        className="text-blue-700 hover:underline"
+                        onClick={() => void toggleInvoice(invoice.id)}
+                      >
+                        #{invoice.number}
+                      </button>
+                    </td>
                     <td className="p-3">{invoice.invoice_date}</td>
                     <td className="p-3">
                       {invoice.kind === "products" ? "منتجات" : "هواتف"}
@@ -428,7 +447,21 @@ export function SupplierDetails({
                     <tr className="bg-slate-50">
                       <td colSpan={6} className="p-3">
                         {!itemsByInvoice[invoice.id] ? (
-                          "جاري التحميل…"
+                          invoiceErrors[invoice.id] ? (
+                            <div className="flex items-center gap-3 text-red-700">
+                              <span>{invoiceErrors[invoice.id]}</span>
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                className="h-9 px-3 text-sm"
+                                onClick={() => void loadInvoiceItems(invoice.id)}
+                              >
+                                إعادة المحاولة
+                              </Button>
+                            </div>
+                          ) : (
+                            "جاري التحميل…"
+                          )
                         ) : (
                           <table className="w-full text-sm">
                             <thead>

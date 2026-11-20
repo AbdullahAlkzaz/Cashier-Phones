@@ -12,6 +12,7 @@ import {
 import type { Db } from "../db/index.js";
 import { Errors } from "../errors.js";
 import * as service from "../services/suppliersService.js";
+import { registerIndividualPurchasesRoutes } from "./individualPurchasesRoutes.js";
 
 type Guard = (request: FastifyRequest) => Promise<void>;
 function id(request: FastifyRequest): number {
@@ -100,4 +101,7 @@ export function registerSuppliersRoutes(
         supplierPhonesQuerySchema.parse(request.query),
       ),
   );
+
+  // Registered here so app.ts does not need to change; can be moved later.
+  registerIndividualPurchasesRoutes(app, deps);
 }

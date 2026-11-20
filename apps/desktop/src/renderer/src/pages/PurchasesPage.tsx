@@ -14,6 +14,7 @@ import { Button, Card, Field, Input, Select, Table } from "../components/ui";
 import { useOwner } from "../lib/useOwner";
 import { useToast } from "../components/Toast";
 import { FilePlus2, ShoppingCart, X } from "lucide-react";
+import { IndividualPurchases } from "./IndividualPurchases";
 
 type Kind = "products" | "phones";
 type ProductOption = {
@@ -36,6 +37,7 @@ type Purchase = {
   status: string;
   supplier_name?: string | null;
   supplier_id?: number | null;
+  is_individual?: number;
 };
 type PurchaseDetail = Purchase & {
   discount: number;
@@ -70,6 +72,18 @@ type ProductLine = {
   barcode?: string;
 };
 type Category = { id: number; name: string; is_active?: number };
+type SellerLookup = {
+  found: boolean;
+  name: string | null;
+  national_id: string | null;
+  invoices: Array<{
+    id: number;
+    number: number;
+    invoice_date: string;
+    total: number;
+    status: string;
+  }>;
+};
 type PhoneLine = {
   localId: string;
   brand: string;
@@ -87,10 +101,17 @@ type PhoneLine = {
 const today = () => new Date().toISOString().slice(0, 10);
 const newId = () =>
   globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`;
+// Egyptian numbers: digits only, +20 / 0020 / 20 prefixes become a leading 0.
+const normalizeEgPhone = (value: string) => {
+  const digits = value.replace(/\D/g, "");
+  if (digits.startsWith("0020")) return "0" + digits.slice(4);
+  if (digits.startsWith("20") && digits.length === 12) return "0" + digits.slice(2);
+  return digits;
+};
 
 export function PurchasesPage() {
   const owner = useOwner();
-  const [mode, setMode] = useState<"list" | "create">("list");
+  const [mode, setMode] = useState<"list" | "create" | "individuals">("list");
   const [list, setList] = useState<Page<Purchase> | null>(null);
   const [listSearch, setListSearch] = useState("");
   const [dateFrom, setDateFrom] = useState("");
@@ -156,6 +177,7 @@ export function PurchasesPage() {
             </p>
           </div>
         </div>
+        <div className="flex flex-wrap items-center gap-2">
         <Button
           variant={mode === "create" ? "ghost" : "success"}
           onClick={() => {
@@ -187,13 +209,33 @@ export function PurchasesPage() {
             </>
           )}
         </Button>
+        <Button
+          variant="ghost"
+          onClick={() => {
+            if (mode === "individuals") {
+              setMode("list");
+              return;
+            }
+            void owner.request().then((ok) => {
+              if (ok) {
+                setMode("individuals");
+                setDetail(null);
+              }
+            });
+          }}
+        >
+          {mode === "individuals" ? "قائمة الفواتير" : "مشتريات الأفراد"}
+        </Button>
+        </div>
       </div>
       {error && (
         <div className="rounded-xl bg-red-50 border border-red-200 text-red-700 p-4">
           {error}
         </div>
       )}
-      {mode === "create" ? (
+      {mode === "individuals" ? (
+        <IndividualPurchases />
+      ) : mode === "create" ? (
         <PurchaseForm
           onSaved={(saved) => {
             setDetail(saved);
@@ -252,6 +294,11 @@ function PurchaseForm({
   const [newSupplier, setNewSupplier] = useState(false);
   const [supplierName, setSupplierName] = useState("");
   const [supplierPhone, setSupplierPhone] = useState("");
+  const [source, setSource] = useState<"supplier" | "individual">("supplier");
+  const [sellerName, setSellerName] = useState("");
+  const [sellerPhone, setSellerPhone] = useState("");
+  const [sellerNid, setSellerNid] = useState("");
+  const [sellerHistory, setSellerHistory] = useState<SellerLookup | null>(null);
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [products, setProducts] = useState<ProductOption[]>([]);
   const [productSearch, setProductSearch] = useState("");
@@ -293,6 +340,35 @@ function PurchaseForm({
     }, 200);
     return () => window.clearTimeout(timer);
   }, [kind, productSearch]);
+
+  useEffect(() => {
+    const phone = normalizeEgPhone(sellerPhone);
+    if (source !== "individual" || phone.length < 9) {
+      setSellerHistory(null);
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void api<SellerLookup>(
+        `/individual-purchases/lookup?phone=${encodeURIComponent(phone)}`,
+      )
+        .then((result) => {
+          if (cancelled) return;
+          setSellerHistory(result);
+          if (result.found) {
+            setSellerName((current) => current || (result.name ?? ""));
+            setSellerNid((current) => current || (result.national_id ?? ""));
+          }
+        })
+        .catch(() => {
+          if (!cancelled) setSellerHistory(null);
+        });
+    }, 400);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [source, sellerPhone]);
 
   const subtotal = useMemo(
     () =>
@@ -340,7 +416,16 @@ function PurchaseForm({
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (saving) return;
-    if (newSupplier ? !supplierName.trim() : !supplierId) {
+    if (source === "individual") {
+      if (
+        sellerName.trim().length < 2 ||
+        normalizeEgPhone(sellerPhone).length < 7 ||
+        !/^[23]\d{13}$/.test(sellerNid.trim())
+      ) {
+        setMessage("بيانات البائع ناقصة: الاسم والتليفون والرقم القومي (14 رقم) مطلوبين");
+        return;
+      }
+    } else if (newSupplier ? !supplierName.trim() : !supplierId) {
       setMessage("يجب اختيار المورد قبل اعتماد الفاتورة");
       return;
     }
@@ -392,10 +477,22 @@ function PurchaseForm({
             request_id: newId(),
             kind,
             invoice_date: date,
-            supplier_id: newSupplier || !supplierId ? null : Number(supplierId),
-            new_supplier: newSupplier
-              ? { name: supplierName, phone: supplierPhone }
-              : undefined,
+            supplier_id:
+              source === "individual" || newSupplier || !supplierId
+                ? null
+                : Number(supplierId),
+            new_supplier:
+              source !== "individual" && newSupplier
+                ? { name: supplierName, phone: supplierPhone }
+                : undefined,
+            seller:
+              source === "individual"
+                ? {
+                    name: sellerName.trim(),
+                    phone: normalizeEgPhone(sellerPhone),
+                    national_id: sellerNid.trim(),
+                  }
+                : undefined,
             notes,
             items,
           },
@@ -450,6 +547,7 @@ function PurchaseForm({
               value={kind}
               onChange={(e) => {
                 setKind(e.target.value as Kind);
+                if (e.target.value !== "phones") setSource("supplier");
                 setProductLines([]);
                 setPhoneLines([]);
               }}
@@ -458,6 +556,19 @@ function PurchaseForm({
               <option value="phones">هواتف</option>
             </Select>
           </Field>
+          {kind === "phones" && (
+            <Field label="مصدر الشراء">
+              <Select
+                value={source}
+                onChange={(e) =>
+                  setSource(e.target.value as "supplier" | "individual")
+                }
+              >
+                <option value="supplier">مورد</option>
+                <option value="individual">فرد (هاتف مستعمل)</option>
+              </Select>
+            </Field>
+          )}
           <Field label="تاريخ الفاتورة">
             <Input
               required
@@ -466,10 +577,10 @@ function PurchaseForm({
               onChange={(e) => setDate(e.target.value)}
             />
           </Field>
-          <div className="space-y-2">
+          <div className={source === "individual" ? "hidden" : "space-y-2"}>
             <Field label="المورد *">
               <Select
-                required={!newSupplier}
+                required={!newSupplier && source !== "individual"}
                 value={newSupplier ? "" : supplierId}
                 disabled={newSupplier}
                 onChange={(e) => setSupplierId(e.target.value)}
@@ -492,12 +603,12 @@ function PurchaseForm({
             </label>
           </div>
         </div>
-        {!newSupplier && suppliers.length === 0 && (
+        {source !== "individual" && !newSupplier && suppliers.length === 0 && (
           <div className="text-sm text-amber-700">
             لا يوجد موردين، فعّل خيار "مورد جديد" وأضف مورد.
           </div>
         )}
-        {newSupplier && (
+        {source !== "individual" && newSupplier && (
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3 rounded-xl bg-slate-50 p-4">
             <Field label="اسم المورد">
               <Input
@@ -512,6 +623,53 @@ function PurchaseForm({
                 onChange={(e) => setSupplierPhone(e.target.value)}
               />
             </Field>
+          </div>
+        )}
+        {source === "individual" && (
+          <div className="space-y-3 rounded-xl border border-amber-200 bg-amber-50/50 p-4">
+            <div className="font-semibold">بيانات البائع (فرد)</div>
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+              <Field label="رقم التليفون *">
+                <Input
+                  dir="ltr"
+                  inputMode="tel"
+                  required
+                  value={sellerPhone}
+                  onChange={(e) => setSellerPhone(e.target.value)}
+                />
+              </Field>
+              <Field label="اسم البائع *">
+                <Input
+                  required
+                  minLength={2}
+                  value={sellerName}
+                  onChange={(e) => setSellerName(e.target.value)}
+                />
+              </Field>
+              <Field label="الرقم القومي (14 رقم) *">
+                <Input
+                  dir="ltr"
+                  inputMode="numeric"
+                  required
+                  maxLength={14}
+                  pattern="[23][0-9]{13}"
+                  title="الرقم القومي 14 رقم"
+                  value={sellerNid}
+                  onChange={(e) => setSellerNid(e.target.value)}
+                />
+              </Field>
+            </div>
+            {sellerHistory?.found && (
+              <div className="text-sm text-emerald-800">
+                اشتريت منه قبل كده {sellerHistory.invoices.length} مرة، آخر
+                فاتورة #{sellerHistory.invoices[0]?.number} بتاريخ{" "}
+                {sellerHistory.invoices[0]?.invoice_date}
+              </div>
+            )}
+            <div className="text-xs text-slate-500">
+              بيانات البائع بتتحفظ على الفاتورة ويشوفها المالك فقط. ارفع صورة
+              البطاقة والإيصال الموقّع من "مرفقات الفاتورة" تحت.
+            </div>
           </div>
         )}
         {kind === "products" ? (
@@ -623,7 +781,11 @@ function PurchaseForm({
           disabled={
             saving ||
             !date ||
-            (newSupplier ? !supplierName.trim() : !supplierId) ||
+            (source === "individual"
+              ? !sellerName.trim() || !sellerPhone.trim() || !sellerNid.trim()
+              : newSupplier
+                ? !supplierName.trim()
+                : !supplierId) ||
             !itemsReady(kind, productLines, phoneLines) ||
             total <= 0
           }
@@ -1326,7 +1488,10 @@ function PurchaseList({
                   <td className="p-3">
                     {purchase.kind === "products" ? "منتجات" : "هواتف"}
                   </td>
-                  <td className="p-3">{purchase.supplier_name || "—"}</td>
+                  <td className="p-3">
+                    {purchase.supplier_name ||
+                      (purchase.is_individual ? "فرد (مستعمل)" : "—")}
+                  </td>
                   <td className="p-3">{formatEGP(purchase.total)}</td>
                   <td className="p-3">
                     {purchase.status === "posted" ? "معتمدة" : purchase.status}
@@ -1398,7 +1563,9 @@ function PurchaseDetails({
         api<PurchaseDetail>(`/purchases/${purchase.id}`, {
           method: "PATCH",
           body: {
-            supplier_id: Number(supplierId),
+            ...(purchase.is_individual
+              ? {}
+              : { supplier_id: Number(supplierId) }),
             notes,
             reason,
           },
@@ -1445,6 +1612,7 @@ function PurchaseDetails({
             يمكن تعديل المورد والملاحظات فقط. الكميات والأسعار لا تتغير.
           </p>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            {!purchase.is_individual && (
             <Field label="المورد *">
               <Select
                 required
@@ -1459,6 +1627,7 @@ function PurchaseDetails({
                 ))}
               </Select>
             </Field>
+            )}
             <Field label="ملاحظات">
               <Input
                 value={notes}
@@ -1479,7 +1648,11 @@ function PurchaseDetails({
             <Button
               type="submit"
               variant="success"
-              disabled={saving || !supplierId || reason.trim().length < 3}
+              disabled={
+                saving ||
+                (!purchase.is_individual && !supplierId) ||
+                reason.trim().length < 3
+              }
             >
               {saving ? "جاري الحفظ…" : "حفظ التعديل"}
             </Button>
@@ -1498,7 +1671,11 @@ function PurchaseDetails({
           التاريخ: <strong>{purchase.invoice_date}</strong>
         </div>
         <div>
-          المورد: <strong>{purchase.supplier_name || "—"}</strong>
+          المورد:{" "}
+          <strong>
+            {purchase.supplier_name ||
+              (purchase.is_individual ? "فرد (مستعمل)" : "—")}
+          </strong>
         </div>
         <div>
           الحالة:{" "}

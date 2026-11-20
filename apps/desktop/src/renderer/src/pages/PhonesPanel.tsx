@@ -273,7 +273,7 @@ export function PhonesPanel() {
           }
         >
           <Plus className="me-2 inline-block h-4 w-4" aria-hidden />
-          إضافة هاتف
+          إضافة هاتف (رصيد افتتاحي)
         </Button>, slot)}
       </div>
       {error && (
@@ -474,7 +474,7 @@ function PhonesEditor({
   const owner = useOwner();
   const toast = useToast();
   const [modelName, setModelName] = useState(modelNameProp);
-  const [modeToggle, setModeToggle] = useState<"new" | "used">(mode); // TODO: unified new+used form — toggle drives createPhonesNew vs createUsedPhone
+  const [modeToggle, setModeToggle] = useState<"new" | "used">(mode);
   const [rows, setRows] = useState<Row[]>(
     mode === "used"
       ? [{ imei: "", imei2: "", serial: "", cost: "", sale: "", minSale: "", files: [] }]
@@ -498,6 +498,8 @@ function PhonesEditor({
   const mins = rows.map((r) => egpToPiasters(r.minSale));
   const valid =
     !!modelName.trim() &&
+    (modeToggle !== "used" ||
+      (notes.trim().length > 0 && rows[0]!.files.length > 0)) &&
     rows.every(
       (r, i) =>
         imeiOk(r.imei) &&
@@ -579,6 +581,13 @@ function PhonesEditor({
   }
   return (
     <form onSubmit={submit} className="space-y-4">
+      <div
+        role="note"
+        className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800"
+      >
+        رصيد افتتاحي: الإضافة من هنا لا تخصم من الخزنة ولا تسجّل بيانات بائع.
+        للشراء الفعلي استخدم فاتورة شراء من صفحة المشتريات.
+      </div>
       <Card className="space-y-3">
         <div className="grid gap-3 md:grid-cols-2"><Field label={ar.phones.model}>
           <Input
@@ -677,17 +686,20 @@ function PhonesEditor({
                   </Field>
                 </>
               )}
-              {true && (
-                <Field label={ar.phones.serial}>
-                  <Input
-                    value={row.serial}
-                    onChange={(e) => setRow(i, "serial", e.target.value)}
-                    placeholder="S12345"
-                  />
-                </Field>
-              )}
+              <Field label={ar.phones.serial}>
+                <Input
+                  value={row.serial}
+                  onChange={(e) => setRow(i, "serial", e.target.value)}
+                  placeholder="S12345"
+                />
+              </Field>
             </div>
             <FileEditor row={row} index={i} onChange={setRow} />
+            {modeToggle === "used" && !row.files.length && (
+              <p className="text-xs text-red-600">
+                صورة واحدة على الأقل مطلوبة للهاتف المستعمل
+              </p>
+            )}
           </div>
         ))}
         {modeToggle === "new" && (
@@ -717,6 +729,7 @@ function PhonesEditor({
       {modeToggle === "used" && (
         <Field label={ar.phones.notes}>
           <Input
+            required
             value={notes}
             onChange={(e) => setNotes(e.target.value)}
             placeholder={ar.phones.usedNotesPlaceholder}

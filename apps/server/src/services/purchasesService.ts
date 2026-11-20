@@ -43,6 +43,7 @@ type PurchaseInput = {
     business?: string;
     notes?: string;
   };
+  seller?: { name: string; phone: string; national_id: string };
   invoice_date: string;
   notes?: string;
   items: Array<ProductItem | NewProductItem | PhoneItem>;
@@ -50,6 +51,9 @@ type PurchaseInput = {
 
 function nullable(value: unknown): string | null {
   return typeof value === "string" && value.trim() ? value.trim() : null;
+}
+export function normalizePhone(value: string): string {
+  return value.replace(/[^\d+]/g, "");
 }
 function constraintError(error: unknown): never {
   const message = error instanceof Error ? error.message : "";
@@ -157,6 +161,27 @@ export function createPurchase(
   )
     throw Errors.purchaseItemsKindMismatch();
 
+  if (input.seller) {
+    if (input.kind !== "phones")
+      throw new AppError(
+        400,
+        "SELLER_PHONES_ONLY",
+        "الشراء من فرد متاح لفواتير الهواتف فقط",
+      );
+    if (input.supplier_id != null || input.new_supplier)
+      throw new AppError(
+        400,
+        "SELLER_OR_SUPPLIER",
+        "اختر مورد أو فرد، وليس الاثنين معًا",
+      );
+    if (normalizePhone(input.seller.phone).replace(/\D/g, "").length < 7)
+      throw new AppError(
+        400,
+        "SELLER_PHONE_INVALID",
+        "رقم تليفون البائع غير صحيح",
+      );
+  }
+
   try {
     return db.transaction(() => {
       if (input.request_id) {
@@ -222,7 +247,8 @@ export function createPurchase(
         });
         supplierId = created;
       }
-      if (supplierId === null) throw Errors.supplierRequired();
+      if (supplierId === null && !input.seller)
+        throw Errors.supplierRequired();
 
       const number = repo.nextPurchaseNumber(db);
       const invoiceId = repo.insertInvoice(db, {
@@ -237,6 +263,12 @@ export function createPurchase(
         total: totals.total,
         notes: nullable(input.notes),
       });
+      if (input.seller)
+        repo.setInvoiceSeller(db, invoiceId, {
+          name: input.seller.name.trim(),
+          phone: normalizePhone(input.seller.phone),
+          national_id: input.seller.national_id.trim(),
+        });
 
       for (const [index, item] of items.entries()) {
         const lineTotal = lineTotals[index]!;
@@ -279,17 +311,25 @@ export function createPurchase(
             });
         } else {
           const phone = item.phone;
+          if (Number(phone.min_sale_price ?? 0) > Number(phone.sale_price ?? 0))
+            throw new AppError(
+              400,
+              "MIN_PRICE_ABOVE_SALE",
+              "الحد الأدنى للبيع يجب ألا يزيد عن سعر البيع",
+            );
           const phoneId = inventoryRepo.insertPhone(db, {
             brand: phone.brand,
             model: phone.model,
             storage: nullable(phone.storage),
             color: nullable(phone.color),
+            serial: nullable(phone.serial),
             imei: phone.imei,
             imei2: nullable(phone.imei2),
             condition: phone.condition,
             condition_notes: nullable(phone.condition_notes),
             cost_price: item.unit_cost,
             sale_price: phone.sale_price ?? 0,
+            min_sale_price: phone.min_sale_price ?? 0,
           });
           const purchaseItemId = repo.insertPhoneItem(db, {
             invoice_id: invoiceId,
@@ -318,6 +358,7 @@ export function createPurchase(
           kind: input.kind,
           total: totals.total,
           item_count: items.length,
+          individual: Boolean(input.seller),
         },
       });
       return detail(db, invoiceId);
@@ -336,13 +377,23 @@ export function updatePurchase(
     const current = repo.getPurchase(db, id);
     if (!current) throw Errors.purchaseNotFound();
     if (current.status === "void") throw Errors.purchaseVoided();
-    const supplierId =
-      input.supplier_id ?? (current.supplier_id as number | null);
-    if (supplierId === null) throw Errors.supplierRequired();
-    const supplier = suppliersRepo.findSupplier(db, supplierId);
-    if (!supplier) throw Errors.supplierNotFound();
-    if (supplier.is_active !== 1 && supplierId !== current.supplier_id)
-      throw Errors.supplierInactive();
+    const isIndividual = Number(current.is_individual) === 1;
+    if (isIndividual && input.supplier_id !== undefined)
+      throw new AppError(
+        409,
+        "INDIVIDUAL_PURCHASE",
+        "فاتورة شراء من فرد: لا يمكن ربطها بمورد",
+      );
+    const supplierId = isIndividual
+      ? null
+      : (input.supplier_id ?? (current.supplier_id as number | null));
+    if (!isIndividual) {
+      if (supplierId === null) throw Errors.supplierRequired();
+      const supplier = suppliersRepo.findSupplier(db, supplierId);
+      if (!supplier) throw Errors.supplierNotFound();
+      if (supplier.is_active !== 1 && supplierId !== current.supplier_id)
+        throw Errors.supplierInactive();
+    }
     const notes =
       input.notes === undefined
         ? ((current.notes as string | null) ?? null)

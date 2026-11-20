@@ -179,20 +179,27 @@ export const phoneNewBatchSchema = z.object({
   model_id: z.number().int().positive().optional(),
   items: z.array(phoneNewBatchItemSchema).min(1).max(100),
 });
-export const phoneUsedCreateSchema = z.object({
-  model_name: z.string().trim().min(1, "اسم الموديل مطلوب").max(120).optional(),
-  model_id: z.number().int().positive().optional(),
-  imei: imei,
-  imei2: optionalImei,
-  serial: optionalText(60),
-  cost_price: piasters.int().positive(),
-  sale_price: piasters.default(0),
-  min_sale_price: piasters.default(0),
-  condition_notes: optionalText(500),
-}).refine((v) => v.min_sale_price <= v.sale_price, {
-  message: "الحد الأدنى للبيع يجب ألا يزيد عن سعر البيع",
-  path: ["min_sale_price"],
-});
+export const phoneUsedCreateSchema = z
+  .object({
+    model_name: z
+      .string()
+      .trim()
+      .min(1, "اسم الموديل مطلوب")
+      .max(120)
+      .optional(),
+    model_id: z.number().int().positive().optional(),
+    imei: imei,
+    imei2: optionalImei,
+    serial: optionalText(60),
+    cost_price: piasters.int().positive(),
+    sale_price: piasters.default(0),
+    min_sale_price: piasters.default(0),
+    condition_notes: optionalText(500),
+  })
+  .refine((v) => v.min_sale_price <= v.sale_price, {
+    message: "الحد الأدنى للبيع يجب ألا يزيد عن سعر البيع",
+    path: ["min_sale_price"],
+  });
 
 export const supplierCreateSchema = z.object({
   name: z.string().trim().min(1, "اسم المورد مطلوب").max(160),
@@ -260,6 +267,25 @@ export const purchasePhoneItemSchema = z.object({
     sale_price: true,
   }),
 });
+export const purchaseNewProductItemSchema = z.object({
+  kind: z.literal("new_product"),
+  qty: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+  unit_cost: piasters.int().positive(),
+  product: z.object({
+    name: z.string().trim().min(1, "اسم المنتج مطلوب").max(200),
+    sku: optionalText(80),
+    barcode: optionalText(80),
+    type: z.enum(["accessory", "spare_part"]).default("accessory"),
+    category_id: z.number().int().positive().nullable().optional(),
+    sale_price: piasters.default(0),
+    min_qty: z
+      .number()
+      .int()
+      .nonnegative()
+      .max(Number.MAX_SAFE_INTEGER)
+      .default(0),
+  }),
+});
 export const purchaseCreateSchema = z.object({
   request_id: z.string().trim().min(1).max(100).optional(),
   kind: z.enum(["products", "phones"]),
@@ -270,7 +296,13 @@ export const purchaseCreateSchema = z.object({
     .regex(/^\d{4}-\d{2}-\d{2}$/, "تاريخ الفاتورة غير صحيح"),
   notes: optionalText(1000),
   items: z
-    .array(z.union([purchaseProductItemSchema, purchasePhoneItemSchema]))
+    .array(
+      z.union([
+        purchaseProductItemSchema,
+        purchaseNewProductItemSchema,
+        purchasePhoneItemSchema,
+      ]),
+    )
     .min(1)
     .max(100),
 });

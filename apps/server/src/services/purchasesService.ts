@@ -13,6 +13,20 @@ type ProductItem = {
   qty: number;
   unit_cost: number;
 };
+type NewProductItem = {
+  kind: "new_product";
+  qty: number;
+  unit_cost: number;
+  product: {
+    name: string;
+    sku?: string;
+    barcode?: string;
+    type: "accessory" | "spare_part";
+    category_id?: number | null;
+    sale_price: number;
+    min_qty: number;
+  };
+};
 type PhoneItem = {
   kind: "phone";
   unit_cost: number;
@@ -31,7 +45,7 @@ type PurchaseInput = {
   };
   invoice_date: string;
   notes?: string;
-  items: Array<ProductItem | PhoneItem>;
+  items: Array<ProductItem | NewProductItem | PhoneItem>;
 };
 
 function nullable(value: unknown): string | null {
@@ -41,6 +55,8 @@ function constraintError(error: unknown): never {
   const message = error instanceof Error ? error.message : "";
   if (message.includes("phones.imei"))
     throw new AppError(409, "DUPLICATE_IMEI", "رقم IMEI مسجل من قبل");
+  if (message.includes("products.sku") || message.includes("products.barcode"))
+    throw Errors.duplicateProductCode();
   if (message.includes("purchase_invoices.request_id"))
     throw new AppError(
       409,
@@ -48,6 +64,45 @@ function constraintError(error: unknown): never {
       "تم تسجيل طلب الشراء من قبل",
     );
   throw error;
+}
+
+// Runs inside the purchase transaction: no nested transaction, and any later
+// failure of the invoice rolls this product back with it.
+function createProductForPurchase(
+  db: Db,
+  p: NewProductItem["product"],
+): number {
+  if (p.category_id !== undefined && p.category_id !== null) {
+    if (!inventoryRepo.findCategory(db, p.category_id))
+      throw Errors.categoryNotFound();
+  }
+  const sku = nullable(p.sku);
+  const id = inventoryRepo.insertProduct(db, {
+    name: p.name,
+    sku,
+    barcode: nullable(p.barcode),
+    type: p.type,
+    category_id: p.category_id ?? null,
+    cost_price: 0,
+    sale_price: p.sale_price,
+    min_qty: p.min_qty,
+  });
+  if (!sku)
+    inventoryRepo.setProductSku(db, id, `PRD-${String(id).padStart(6, "0")}`);
+  audit(db, {
+    action: "product.create",
+    entity: "product",
+    entityId: id,
+    after: { name: p.name, source: "purchase" },
+  });
+  if (p.sale_price > 0)
+    audit(db, {
+      action: "product.price_set",
+      entity: "product",
+      entityId: id,
+      after: { cost_price: 0, sale_price: p.sale_price },
+    });
+  return id;
 }
 
 function detail(db: Db, id: number): Record<string, unknown> {
@@ -86,7 +141,7 @@ export function createPurchase(
   if (
     input.items.some((item) =>
       input.kind === "products"
-        ? item.kind !== "product"
+        ? item.kind !== "product" && item.kind !== "new_product"
         : item.kind !== "phone",
     )
   )
@@ -109,7 +164,18 @@ export function createPurchase(
         if (existing) return detail(db, existing.id);
       }
 
-      const productItems = input.items.filter(
+      const items: Array<ProductItem | PhoneItem> = input.items.map(
+        (item): ProductItem | PhoneItem => {
+          if (item.kind !== "new_product") return item;
+          return {
+            kind: "product",
+            product_id: createProductForPurchase(db, item.product),
+            qty: item.qty,
+            unit_cost: item.unit_cost,
+          };
+        },
+      );
+      const productItems = items.filter(
         (item): item is ProductItem => item.kind === "product",
       );
       for (const item of productItems) {
@@ -117,7 +183,7 @@ export function createPurchase(
         if (!product || product.is_active !== 1)
           throw Errors.productNotPurchasable();
       }
-      const lineTotals = input.items.map((item) =>
+      const lineTotals = items.map((item) =>
         item.kind === "product" ? item.qty * item.unit_cost : item.unit_cost,
       );
       if (
@@ -172,7 +238,7 @@ export function createPurchase(
         notes: nullable(input.notes),
       });
 
-      for (const [index, item] of input.items.entries()) {
+      for (const [index, item] of items.entries()) {
         const lineTotal = lineTotals[index]!;
         if (item.kind === "product") {
           const product = repo.findProductForPurchase(db, item.product_id)!;
@@ -251,7 +317,7 @@ export function createPurchase(
           number,
           kind: input.kind,
           total: totals.total,
-          item_count: input.items.length,
+          item_count: items.length,
         },
       });
       return detail(db, invoiceId);
@@ -270,7 +336,8 @@ export function updatePurchase(
     const current = repo.getPurchase(db, id);
     if (!current) throw Errors.purchaseNotFound();
     if (current.status === "void") throw Errors.purchaseVoided();
-    const supplierId = input.supplier_id ?? (current.supplier_id as number | null);
+    const supplierId =
+      input.supplier_id ?? (current.supplier_id as number | null);
     if (supplierId === null) throw Errors.supplierRequired();
     const supplier = suppliersRepo.findSupplier(db, supplierId);
     if (!supplier) throw Errors.supplierNotFound();

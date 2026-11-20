@@ -92,10 +92,12 @@ type PhoneLine = {
   color: string;
   imei: string;
   imei2: string;
+  serial: string;
   condition: "new" | "used";
   condition_notes: string;
   unit_cost: string;
   sale_price: string;
+  min_sale_price: string;
 };
 
 const today = () => new Date().toISOString().slice(0, 10);
@@ -464,9 +466,14 @@ function PurchaseForm({
               color: line.color,
               imei: line.imei,
               imei2: line.imei2,
-              condition: line.condition,
+              serial: line.serial,
+              condition: source === "individual" ? "used" : line.condition,
               condition_notes: line.condition_notes,
               sale_price: egpToPiasters(line.sale_price || "0") ?? -1,
+              min_sale_price:
+                source === "individual" || line.condition === "used"
+                  ? (egpToPiasters(line.min_sale_price || "0") ?? -1)
+                  : 0,
             },
           }));
     try {
@@ -683,7 +690,11 @@ function PurchaseForm({
             categories={categories}
           />
         ) : (
-          <PhoneLines lines={phoneLines} setLines={setPhoneLines} />
+          <PhoneLines
+            lines={phoneLines}
+            setLines={setPhoneLines}
+            individual={source === "individual"}
+          />
         )}
         <div className="space-y-2 rounded-xl border border-slate-200 p-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -815,7 +826,12 @@ function itemsReady(kind: Kind, products: ProductLine[], phones: PhoneLine[]) {
             line.brand.trim() &&
             line.model.trim() &&
             line.imei.trim() &&
-            (egpToPiasters(line.unit_cost) ?? 0) > 0,
+            (egpToPiasters(line.unit_cost) ?? 0) > 0 &&
+            (line.condition !== "used" ||
+              (line.condition_notes.trim().length > 0 &&
+                (egpToPiasters(line.min_sale_price) ?? 0) > 0 &&
+                (egpToPiasters(line.min_sale_price) ?? 0) <=
+                  (egpToPiasters(line.sale_price || "0") ?? 0))),
         );
 }
 
@@ -1202,10 +1218,16 @@ function ProductThumbnail({
 function PhoneLines({
   lines,
   setLines,
+  individual,
 }: {
   lines: PhoneLine[];
   setLines: (v: PhoneLine[]) => void;
+  individual: boolean;
 }) {
+  useEffect(() => {
+    if (individual && lines.some((l) => l.condition !== "used"))
+      setLines(lines.map((l) => ({ ...l, condition: "used" as const })));
+  }, [individual, lines]);
   const empty = (): PhoneLine => ({
     localId: newId(),
     brand: "",
@@ -1214,10 +1236,12 @@ function PhoneLines({
     color: "",
     imei: "",
     imei2: "",
-    condition: "new",
+    serial: "",
+    condition: individual ? "used" : "new",
     condition_notes: "",
     unit_cost: "",
     sale_price: "",
+    min_sale_price: "",
   });
   return (
     <div className="space-y-3">
@@ -1328,6 +1352,7 @@ function PhoneLines({
             </Field>
             <Field label="الحالة">
               <Select
+                disabled={individual}
                 value={line.condition}
                 onChange={(e) =>
                   setLines(
@@ -1348,6 +1373,12 @@ function PhoneLines({
             </Field>
             <Field label="ملاحظات الحالة">
               <Input
+                required={line.condition === "used"}
+                placeholder={
+                  line.condition === "used"
+                    ? "البطارية، الخدوش، القطع المتغيّرة"
+                    : undefined
+                }
                 value={line.condition_notes}
                 onChange={(e) =>
                   setLines(
@@ -1397,6 +1428,41 @@ function PhoneLines({
                 }
               />
             </Field>
+            <Field label="السيريال">
+              <Input
+                value={line.serial}
+                onChange={(e) =>
+                  setLines(
+                    lines.map((item) =>
+                      item.localId === line.localId
+                        ? { ...item, serial: e.target.value }
+                        : item,
+                    ),
+                  )
+                }
+              />
+            </Field>
+            {line.condition === "used" && (
+              <Field label="الحد الأدنى للبيع بالجنيه">
+                <Input
+                  required
+                  type="number"
+                  min="0.01"
+                  step="0.01"
+                  inputMode="decimal"
+                  value={line.min_sale_price}
+                  onChange={(e) =>
+                    setLines(
+                      lines.map((item) =>
+                        item.localId === line.localId
+                          ? { ...item, min_sale_price: e.target.value }
+                          : item,
+                      ),
+                    )
+                  }
+                />
+              </Field>
+            )}
           </div>
         </Card>
       ))}

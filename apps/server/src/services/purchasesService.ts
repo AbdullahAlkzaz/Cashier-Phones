@@ -1,10 +1,11 @@
-import { computeInvoiceTotals, weightedAverageCost } from "@cashier/shared";
+import { computeInvoiceTotals } from "@cashier/shared";
 import type { Db } from "../db/index.js";
 import { AppError, Errors } from "../errors.js";
 import * as inventoryRepo from "../repositories/inventoryRepository.js";
 import * as repo from "../repositories/purchasesRepository.js";
 import * as suppliersRepo from "../repositories/suppliersRepository.js";
 import { audit } from "./auditService.js";
+import { insertStockLot, lastInsertRowid } from "./fifoService.js";
 import { getSetting } from "./settingsService.js";
 
 type ProductItem = {
@@ -274,10 +275,6 @@ export function createPurchase(
         const lineTotal = lineTotals[index]!;
         if (item.kind === "product") {
           const product = repo.findProductForPurchase(db, item.product_id)!;
-          const currentQty = inventoryRepo.currentProductQtyFromMovements(
-            db,
-            item.product_id,
-          );
           const oldCost = product.cost_price;
           repo.insertProductItem(db, {
             invoice_id: invoiceId,
@@ -286,6 +283,7 @@ export function createPurchase(
             unit_cost: item.unit_cost,
             line_total: lineTotal,
           });
+          const purchaseItemId = lastInsertRowid(db);
           repo.insertStockMovement(db, {
             product_id: item.product_id,
             qty_change: item.qty,
@@ -293,13 +291,16 @@ export function createPurchase(
             invoice_id: invoiceId,
           });
           repo.incrementProductQty(db, item.product_id, item.qty);
-          // Weighted average cost from the movement-derived balance; one transaction, no floats.
-          const newCost = weightedAverageCost(
-            currentQty,
-            oldCost,
-            item.qty,
-            item.unit_cost,
-          );
+          // FIFO: every purchase line is its own cost lot. products.cost_price only
+          // shows the latest purchase price; profit comes from the lots a sale consumed.
+          insertStockLot(db, {
+            product_id: item.product_id,
+            purchase_item_id: purchaseItemId,
+            received_at: input.invoice_date,
+            qty: item.qty,
+            unit_cost: item.unit_cost,
+          });
+          const newCost = item.unit_cost;
           repo.updateProductCostPrice(db, item.product_id, newCost);
           if (newCost !== oldCost)
             audit(db, {

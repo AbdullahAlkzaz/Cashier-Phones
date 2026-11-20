@@ -354,3 +354,24 @@ CREATE TABLE repair_payments (
 );
 
 -- circular FK helper for phones.purchase_item_id is enforced in the service layer
+
+-- 0008: FIFO cost lots (regular products)
+CREATE TABLE stock_lots (
+  id INTEGER PRIMARY KEY,
+  product_id INTEGER NOT NULL REFERENCES products(id),
+  purchase_item_id INTEGER REFERENCES purchase_items(id),
+  received_at TEXT NOT NULL,
+  qty_in INTEGER NOT NULL CHECK (qty_in > 0),
+  qty_remaining INTEGER NOT NULL CHECK (qty_remaining >= 0 AND qty_remaining <= qty_in),
+  unit_cost INTEGER NOT NULL CHECK (unit_cost >= 0)
+);
+CREATE INDEX idx_stock_lots_product_fifo ON stock_lots(product_id, received_at, purchase_item_id, id) WHERE qty_remaining > 0;
+CREATE TABLE sale_item_lots (
+  id INTEGER PRIMARY KEY,
+  sales_item_id INTEGER NOT NULL REFERENCES sales_items(id),
+  lot_id INTEGER REFERENCES stock_lots(id),
+  qty INTEGER NOT NULL CHECK (qty > 0),
+  unit_cost INTEGER NOT NULL
+);
+CREATE INDEX idx_sale_item_lots_item ON sale_item_lots(sales_item_id);
+-- sales_items.cost_total INTEGER (added by 0008): exact cost of the line; unit_cost is a rounded average.

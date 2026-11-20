@@ -3,6 +3,7 @@ import type { Db } from "../db/index.js";
 import { AppError, Errors } from "../errors.js";
 import * as repo from "../repositories/salesRepository.js";
 import { audit } from "./auditService.js";
+import { consumeFifo, lastInsertRowid, recordSaleLots } from "./fifoService.js";
 import { getSetting } from "./settingsService.js";
 
 type ProductItem = {
@@ -135,18 +136,26 @@ export function createSale(db: Db, input: SaleInput): Record<string, unknown> {
         if (item.kind === "product") {
           const product = repo.findProductForSale(db, item.product_id)!;
           const lineTotal = lineTotals[productIndex++]!;
+          // FIFO: oldest lots first; must run before this sale's stock movement.
+          const fifo = consumeFifo(
+            db,
+            item.product_id,
+            item.qty,
+            product.cost_price,
+          );
           repo.insertProductItem(db, {
             invoice_id: invoiceId,
             product_id: item.product_id,
             qty: item.qty,
             unit_price: item.unit_price,
-            unit_cost: product.cost_price,
+            unit_cost: fifo.unitCost,
             line_total: lineTotal,
           });
+          recordSaleLots(db, lastInsertRowid(db), fifo);
           repo.insertStockMovement(db, {
             product_id: item.product_id,
             qty_change: -item.qty,
-            unit_cost: product.cost_price,
+            unit_cost: fifo.unitCost,
             invoice_id: invoiceId,
           });
           repo.decrementProductQty(db, item.product_id, item.qty);

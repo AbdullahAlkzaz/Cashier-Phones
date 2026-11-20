@@ -7,6 +7,7 @@ import { HomePage } from "./pages/HomePage";
 import { InventoryPage } from "./pages/InventoryPage";
 import { PurchasesPage } from "./pages/PurchasesPage";
 import { SalesPage } from "./pages/SalesPage";
+import { SuppliersPage } from "./pages/SuppliersPage";
 import { Button } from "./components/ui";
 import { OwnerProvider } from "./lib/useOwner";
 import { ToastProvider } from "./components/Toast";
@@ -84,6 +85,8 @@ function AppContent() {
         <PurchasesPage />
       ) : page === "sales" ? (
         <SalesPage />
+      ) : page === "suppliers" ? (
+        <SuppliersPage />
       ) : (
         <HomePage page={page} shopName={state.shopName} />
       )}

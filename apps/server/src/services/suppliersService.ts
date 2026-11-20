@@ -129,3 +129,71 @@ export function setSupplierStatus(
     return repo.findSupplier(db, id)!;
   })();
 }
+
+function assertSupplier(db: Db, id: number): SupplierRow {
+  const supplier = repo.findSupplier(db, id);
+  if (!supplier) throw Errors.supplierNotFound();
+  return supplier;
+}
+
+export function getSupplierSummary(
+  db: Db,
+  id: number,
+  range: { date_from?: string; date_to?: string },
+) {
+  const supplier = assertSupplier(db, id);
+  return {
+    supplier,
+    stats: repo.supplierStats(db, id, {
+      dateFrom: range.date_from,
+      dateTo: range.date_to,
+    }),
+  };
+}
+
+export function getSupplierPurchases(
+  db: Db,
+  id: number,
+  input: {
+    date_from?: string;
+    date_to?: string;
+    status: "posted" | "void" | "all";
+    page: number;
+    page_size: number;
+  },
+) {
+  assertSupplier(db, id);
+  return repo.listSupplierPurchases(db, id, {
+    dateFrom: input.date_from,
+    dateTo: input.date_to,
+    status: input.status,
+    page: input.page,
+    pageSize: input.page_size,
+  });
+}
+
+export function getSupplierTopProducts(
+  db: Db,
+  id: number,
+  input: { date_from?: string; date_to?: string; limit: number },
+) {
+  assertSupplier(db, id);
+  return repo.listSupplierTopProducts(db, id, {
+    dateFrom: input.date_from,
+    dateTo: input.date_to,
+    limit: input.limit,
+  });
+}
+
+export function getSupplierPhones(
+  db: Db,
+  id: number,
+  input: { search: string; page: number; page_size: number },
+) {
+  assertSupplier(db, id);
+  return repo.listSupplierPhones(db, id, {
+    search: input.search,
+    page: input.page,
+    pageSize: input.page_size,
+  });
+}

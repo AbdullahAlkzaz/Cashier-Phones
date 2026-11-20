@@ -3,6 +3,10 @@ import {
   supplierCreateSchema,
   supplierListSchema,
   supplierStatusSchema,
+  supplierPurchasesQuerySchema,
+  supplierReportRangeSchema,
+  supplierTopProductsSchema,
+  supplierPhonesQuerySchema,
   supplierUpdateSchema,
 } from "@cashier/shared";
 import type { Db } from "../db/index.js";
@@ -53,6 +57,47 @@ export function registerSuppliersRoutes(
         db,
         id(request),
         supplierStatusSchema.parse(request.body),
+      ),
+  );
+
+  app.get(
+    "/api/v1/suppliers/:id/summary",
+    { preHandler: requireOwner },
+    async (request) =>
+      service.getSupplierSummary(
+        db,
+        id(request),
+        supplierReportRangeSchema.parse(request.query),
+      ),
+  );
+  app.get(
+    "/api/v1/suppliers/:id/purchases",
+    { preHandler: requireOwner },
+    async (request) =>
+      service.getSupplierPurchases(
+        db,
+        id(request),
+        supplierPurchasesQuerySchema.parse(request.query),
+      ),
+  );
+  app.get(
+    "/api/v1/suppliers/:id/top-products",
+    { preHandler: requireOwner },
+    async (request) =>
+      service.getSupplierTopProducts(
+        db,
+        id(request),
+        supplierTopProductsSchema.parse(request.query),
+      ),
+  );
+  app.get(
+    "/api/v1/suppliers/:id/phones",
+    { preHandler: requireOwner },
+    async (request) =>
+      service.getSupplierPhones(
+        db,
+        id(request),
+        supplierPhonesQuerySchema.parse(request.query),
       ),
   );
 }

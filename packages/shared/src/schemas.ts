@@ -222,6 +222,23 @@ export const supplierStatusSchema = z
   })
   .strict();
 
+const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+export const supplierReportRangeSchema = z.object({
+  date_from: isoDate.optional(),
+  date_to: isoDate.optional(),
+});
+export const supplierPurchasesQuerySchema = paginationSchema.extend({
+  date_from: isoDate.optional(),
+  date_to: isoDate.optional(),
+  status: z.enum(["posted", "void", "all"]).default("all"),
+});
+export const supplierTopProductsSchema = supplierReportRangeSchema.extend({
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+});
+export const supplierPhonesQuerySchema = paginationSchema.extend({
+  search: z.string().trim().max(120).default(""),
+});
+
 export const purchaseProductItemSchema = z.object({
   kind: z.literal("product"),
   product_id: z.number().int().positive(),

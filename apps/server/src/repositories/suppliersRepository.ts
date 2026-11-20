@@ -1,4 +1,5 @@
 import type { Db } from "../db/index.js";
+import type { Page } from "./inventoryRepository.js";
 
 export type SupplierRow = {
   id: number;
@@ -86,4 +87,155 @@ export function setSupplierActive(db: Db, id: number, active: boolean): void {
   db.prepare(
     "UPDATE suppliers SET is_active = ?, updated_at = datetime('now') WHERE id = ?",
   ).run(active ? 1 : 0, id);
+}
+
+export type DateRange = { dateFrom?: string; dateTo?: string };
+export type SupplierStats = {
+  invoice_count: number;
+  void_count: number;
+  total_purchases: number;
+  first_invoice_date: string | null;
+  last_invoice_date: string | null;
+};
+
+function dateClause(range: DateRange, params: Record<string, unknown>): string {
+  let sql = "";
+  if (range.dateFrom) {
+    sql += " AND pi.invoice_date >= @date_from";
+    params.date_from = range.dateFrom;
+  }
+  if (range.dateTo) {
+    sql += " AND pi.invoice_date <= @date_to";
+    params.date_to = range.dateTo;
+  }
+  return sql;
+}
+
+export function supplierStats(
+  db: Db,
+  id: number,
+  range: DateRange,
+): SupplierStats {
+  const params: Record<string, unknown> = { id };
+  const dates = dateClause(range, params);
+  return db
+    .prepare(
+      `SELECT
+        COUNT(CASE WHEN pi.status = 'posted' THEN 1 END) AS invoice_count,
+        COUNT(CASE WHEN pi.status = 'void' THEN 1 END) AS void_count,
+        COALESCE(SUM(CASE WHEN pi.status = 'posted' THEN pi.total END), 0) AS total_purchases,
+        MIN(CASE WHEN pi.status = 'posted' THEN pi.invoice_date END) AS first_invoice_date,
+        MAX(CASE WHEN pi.status = 'posted' THEN pi.invoice_date END) AS last_invoice_date
+      FROM purchase_invoices pi
+      WHERE pi.supplier_id = @id${dates}`,
+    )
+    .get(params) as SupplierStats;
+}
+
+export function listSupplierPurchases(
+  db: Db,
+  id: number,
+  input: DateRange & {
+    status: "posted" | "void" | "all";
+    page: number;
+    pageSize: number;
+  },
+): Page<Record<string, unknown>> {
+  const params: Record<string, unknown> = { id };
+  let filter = "pi.supplier_id = @id" + dateClause(input, params);
+  if (input.status !== "all") {
+    filter += " AND pi.status = @status";
+    params.status = input.status;
+  }
+  const total = (
+    db
+      .prepare(
+        `SELECT COUNT(*) AS count FROM purchase_invoices pi WHERE ${filter}`,
+      )
+      .get(params) as { count: number }
+  ).count;
+  const items = db
+    .prepare(
+      `SELECT pi.id, pi.number, pi.kind, pi.invoice_date, pi.subtotal, pi.tax, pi.total, pi.status
+      FROM purchase_invoices pi WHERE ${filter}
+      ORDER BY pi.invoice_date DESC, pi.id DESC LIMIT @limit OFFSET @offset`,
+    )
+    .all({
+      ...params,
+      limit: input.pageSize,
+      offset: (input.page - 1) * input.pageSize,
+    }) as Array<Record<string, unknown>>;
+  return { items, page: input.page, page_size: input.pageSize, total };
+}
+
+export function listSupplierTopProducts(
+  db: Db,
+  id: number,
+  input: DateRange & { limit: number },
+): Array<Record<string, unknown>> {
+  const params: Record<string, unknown> = { id };
+  const dates = dateClause(input, params);
+  return db
+    .prepare(
+      `WITH lines AS (
+        SELECT it.product_id, p.name, it.qty, it.line_total, it.unit_cost,
+          pi.invoice_date, pi.id AS invoice_id,
+          ROW_NUMBER() OVER (
+            PARTITION BY it.product_id
+            ORDER BY pi.invoice_date DESC, pi.id DESC, it.id DESC
+          ) AS rn
+        FROM purchase_items it
+          JOIN purchase_invoices pi ON pi.id = it.invoice_id
+          JOIN products p ON p.id = it.product_id
+        WHERE pi.supplier_id = @id AND pi.status = 'posted'${dates}
+      )
+      SELECT product_id, name,
+        SUM(qty) AS total_qty,
+        SUM(line_total) AS total_cost,
+        COUNT(DISTINCT invoice_id) AS invoice_count,
+        MAX(CASE WHEN rn = 1 THEN unit_cost END) AS last_unit_cost,
+        MAX(invoice_date) AS last_invoice_date
+      FROM lines GROUP BY product_id, name
+      ORDER BY total_cost DESC, name LIMIT @limit`,
+    )
+    .all({ ...params, limit: input.limit }) as Array<Record<string, unknown>>;
+}
+
+export function listSupplierPhones(
+  db: Db,
+  id: number,
+  input: { search: string; page: number; pageSize: number },
+): Page<Record<string, unknown>> {
+  const filter =
+    "pi.supplier_id = @id AND (ph.imei LIKE @q OR ph.model LIKE @q OR ph.brand LIKE @q)";
+  const params = { id, q: `%${input.search}%` };
+  const total = (
+    db
+      .prepare(
+        `SELECT COUNT(*) AS count
+        FROM purchase_items it
+          JOIN purchase_invoices pi ON pi.id = it.invoice_id
+          JOIN phones ph ON ph.id = it.phone_id
+        WHERE ${filter}`,
+      )
+      .get(params) as { count: number }
+  ).count;
+  const items = db
+    .prepare(
+      `SELECT ph.id AS phone_id, ph.brand, ph.model, ph.storage, ph.color, ph.imei, ph.status,
+        it.unit_cost, pi.id AS invoice_id, pi.number AS invoice_number,
+        pi.invoice_date, pi.status AS invoice_status
+      FROM purchase_items it
+        JOIN purchase_invoices pi ON pi.id = it.invoice_id
+        JOIN phones ph ON ph.id = it.phone_id
+      WHERE ${filter}
+      ORDER BY pi.invoice_date DESC, pi.id DESC, ph.id DESC
+      LIMIT @limit OFFSET @offset`,
+    )
+    .all({
+      ...params,
+      limit: input.pageSize,
+      offset: (input.page - 1) * input.pageSize,
+    }) as Array<Record<string, unknown>>;
+  return { items, page: input.page, page_size: input.pageSize, total };
 }

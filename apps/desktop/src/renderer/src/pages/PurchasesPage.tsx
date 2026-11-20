@@ -62,7 +62,14 @@ type ProductLine = {
   qty: string;
   unit_cost: string;
   thumb_path?: string | null;
+  // New product created together with the invoice (product_id is 0 until the server creates it).
+  isNew?: boolean;
+  type?: "accessory" | "spare_part";
+  category_id?: number | null;
+  sale_price?: string;
+  barcode?: string;
 };
+type Category = { id: number; name: string; is_active?: number };
 type PhoneLine = {
   localId: string;
   brand: string;
@@ -249,6 +256,7 @@ function PurchaseForm({
   const [products, setProducts] = useState<ProductOption[]>([]);
   const [productSearch, setProductSearch] = useState("");
   const [productLines, setProductLines] = useState<ProductLine[]>([]);
+  const [categories, setCategories] = useState<Category[]>([]);
   const [phoneLines, setPhoneLines] = useState<PhoneLine[]>([]);
   const [notes, setNotes] = useState("");
   const [taxEnabled, setTaxEnabled] = useState(false);
@@ -261,6 +269,11 @@ function PurchaseForm({
   useEffect(() => {
     void api<Supplier[]>("/suppliers")
       .then(setSuppliers)
+      .catch(() => undefined);
+    void api<Category[] | { items?: Category[] }>("/categories")
+      .then((result) =>
+        setCategories(Array.isArray(result) ? result : (result.items ?? [])),
+      )
       .catch(() => undefined);
     void api<Record<string, string>>("/settings")
       .then((settings) => {
@@ -335,12 +348,27 @@ function PurchaseForm({
     setMessage("");
     const items =
       kind === "products"
-        ? productLines.map((line) => ({
-            kind: "product",
-            product_id: line.product_id,
-            qty: Number(line.qty),
-            unit_cost: egpToPiasters(line.unit_cost) ?? -1,
-          }))
+        ? productLines.map((line) =>
+            line.isNew
+              ? {
+                  kind: "new_product",
+                  qty: Number(line.qty),
+                  unit_cost: egpToPiasters(line.unit_cost) ?? -1,
+                  product: {
+                    name: line.name,
+                    type: line.type ?? "accessory",
+                    category_id: line.category_id ?? null,
+                    sale_price: egpToPiasters(line.sale_price || "0") ?? -1,
+                    barcode: line.barcode ?? "",
+                  },
+                }
+              : {
+                  kind: "product",
+                  product_id: line.product_id,
+                  qty: Number(line.qty),
+                  unit_cost: egpToPiasters(line.unit_cost) ?? -1,
+                },
+          )
         : phoneLines.map((line) => ({
             kind: "phone",
             unit_cost: egpToPiasters(line.unit_cost) ?? -1,
@@ -494,6 +522,7 @@ function PurchaseForm({
             lines={productLines}
             setLines={setProductLines}
             add={addProduct}
+            categories={categories}
           />
         ) : (
           <PhoneLines lines={phoneLines} setLines={setPhoneLines} />
@@ -611,6 +640,9 @@ function itemsReady(kind: Kind, products: ProductLine[], phones: PhoneLine[]) {
     ? products.length > 0 &&
         products.every(
           (line) =>
+            (!line.isNew ||
+              (line.name.trim().length > 0 &&
+                egpToPiasters(line.sale_price || "0") !== null)) &&
             Number(line.qty) > 0 &&
             Number.isSafeInteger(Number(line.qty)) &&
             (egpToPiasters(line.unit_cost) ?? 0) > 0,
@@ -625,6 +657,21 @@ function itemsReady(kind: Kind, products: ProductLine[], phones: PhoneLine[]) {
         );
 }
 
+type NewProductDraft = {
+  name: string;
+  type: "accessory" | "spare_part";
+  category_id: string;
+  sale_price: string;
+  barcode: string;
+};
+const emptyDraft = (): NewProductDraft => ({
+  name: "",
+  type: "accessory",
+  category_id: "",
+  sale_price: "",
+  barcode: "",
+});
+
 function ProductLines({
   products,
   search,
@@ -632,6 +679,7 @@ function ProductLines({
   lines,
   setLines,
   add,
+  categories,
 }: {
   products: ProductOption[];
   search: string;
@@ -639,17 +687,95 @@ function ProductLines({
   lines: ProductLine[];
   setLines: (v: ProductLine[]) => void;
   add: (p: ProductOption) => void;
+  categories: Category[];
 }) {
+  const [creating, setCreating] = useState(false);
+  const [draft, setDraft] = useState<NewProductDraft>(emptyDraft());
+  const [draftError, setDraftError] = useState("");
+
+  function openCreate() {
+    const text = search.trim();
+    const looksLikeBarcode = /^\d{6,}$/.test(text);
+    setDraft({
+      ...emptyDraft(),
+      name: looksLikeBarcode ? "" : text,
+      barcode: looksLikeBarcode ? text : "",
+    });
+    setDraftError("");
+    setCreating(true);
+  }
+
+  function confirmCreate() {
+    const name = draft.name.trim();
+    const barcode = draft.barcode.trim();
+    if (!name) {
+      setDraftError("اسم المنتج مطلوب");
+      return;
+    }
+    if (egpToPiasters(draft.sale_price || "0") === null) {
+      setDraftError("سعر البيع غير صحيح");
+      return;
+    }
+    if (barcode && lines.some((l) => l.isNew && l.barcode === barcode)) {
+      setDraftError("الباركود ده مضاف في نفس الفاتورة");
+      return;
+    }
+    setLines([
+      ...lines,
+      {
+        localId: newId(),
+        product_id: 0,
+        isNew: true,
+        name,
+        type: draft.type,
+        category_id: draft.category_id ? Number(draft.category_id) : null,
+        sale_price: draft.sale_price,
+        barcode,
+        qty: "1",
+        unit_cost: "",
+      },
+    ]);
+    setCreating(false);
+    setSearch("");
+  }
+
+  // Barcode scanners type the code and press Enter: add the exact match,
+  // or offer to create a new product when nothing matches a scanned code.
+  async function handleSearchEnter() {
+    const q = search.trim();
+    if (!q) return;
+    try {
+      const result = await api<Page<ProductOption>>(
+        `/products?page=1&page_size=5&active=1&search=${encodeURIComponent(q)}`,
+      );
+      const exact = result.items.find((p) => p.barcode === q || p.sku === q);
+      if (exact) {
+        add(exact);
+        setSearch("");
+        return;
+      }
+      if (result.items.length === 0 && /^\d{6,}$/.test(q)) openCreate();
+    } catch {
+      // the list below already shows the failure state; nothing else to do
+    }
+  }
+
   return (
     <div className="space-y-3">
       <Field label="بحث واختيار منتج">
         <Input
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          placeholder="اكتب اسم المنتج أو الكود"
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault(); // never submit the whole invoice from the search box
+              void handleSearchEnter();
+            }
+          }}
+          placeholder="اكتب اسم المنتج أو الكود، أو امسح الباركود"
         />
       </Field>
-      {search && (
+      {search && !creating && (
         <div className="divide-y overflow-hidden rounded-xl border border-slate-200">
           {products.length ? (
             products.map((product) => (
@@ -671,6 +797,102 @@ function ProductLines({
           ) : (
             <div className="p-3 text-slate-500">لا توجد نتائج</div>
           )}
+          <button
+            type="button"
+            className="flex w-full items-center gap-2 bg-emerald-50 p-3 text-right font-semibold text-emerald-800 transition hover:bg-emerald-100"
+            onClick={openCreate}
+          >
+            ＋ إضافة "{search.trim()}" كمنتج جديد
+          </button>
+        </div>
+      )}
+      {creating && (
+        <div
+          className="space-y-3 rounded-xl border border-emerald-200 bg-emerald-50/50 p-4"
+          onKeyDown={(e) => {
+            // Enter inside the mini form confirms it; it must not submit the invoice.
+            if (e.key === "Enter" && (e.target as HTMLElement).tagName === "INPUT") {
+              e.preventDefault();
+              confirmCreate();
+            }
+          }}
+        >
+          <div className="font-semibold">
+            منتج جديد (بيتسجل مع الفاتورة، ولو الفاتورة فشلت مش هيتسجل)
+          </div>
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+            <Field label="اسم المنتج *">
+              <Input
+                autoFocus
+                value={draft.name}
+                onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+              />
+            </Field>
+            <Field label="النوع">
+              <Select
+                value={draft.type}
+                onChange={(e) =>
+                  setDraft({
+                    ...draft,
+                    type: e.target.value as NewProductDraft["type"],
+                  })
+                }
+              >
+                <option value="accessory">إكسسوار</option>
+                <option value="spare_part">قطعة غيار</option>
+              </Select>
+            </Field>
+            <Field label="التصنيف">
+              <Select
+                value={draft.category_id}
+                onChange={(e) =>
+                  setDraft({ ...draft, category_id: e.target.value })
+                }
+              >
+                <option value="">بدون تصنيف</option>
+                {categories
+                  .filter((c) => c.is_active !== 0)
+                  .map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+              </Select>
+            </Field>
+            <Field label="سعر البيع بالجنيه">
+              <Input
+                type="number"
+                min="0"
+                step="0.01"
+                inputMode="decimal"
+                value={draft.sale_price}
+                onChange={(e) =>
+                  setDraft({ ...draft, sale_price: e.target.value })
+                }
+              />
+            </Field>
+            <Field label="الباركود (اختياري)">
+              <Input
+                value={draft.barcode}
+                onChange={(e) =>
+                  setDraft({ ...draft, barcode: e.target.value })
+                }
+              />
+            </Field>
+          </div>
+          {draftError && <div className="text-sm text-red-700">{draftError}</div>}
+          <div className="flex gap-2">
+            <Button type="button" variant="success" onClick={confirmCreate}>
+              إضافة للفاتورة
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => setCreating(false)}
+            >
+              إلغاء
+            </Button>
+          </div>
         </div>
       )}
       {lines.length ? (
@@ -696,7 +918,21 @@ function ProductLines({
                         thumb_path: line.thumb_path,
                       }}
                     />
-                    <span>{line.name}</span>
+                    <span>
+                      {line.name}
+                      {line.isNew && (
+                        <span className="mr-2 rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-semibold text-emerald-800">
+                          جديد
+                        </span>
+                      )}
+                      {line.isNew && (
+                        <span className="block text-xs text-slate-500">
+                          سعر البيع:{" "}
+                          {formatEGP(egpToPiasters(line.sale_price || "0") ?? 0)}
+                          {line.barcode ? ` · باركود: ${line.barcode}` : ""}
+                        </span>
+                      )}
+                    </span>
                   </div>
                 </td>
                 <td className="p-3">

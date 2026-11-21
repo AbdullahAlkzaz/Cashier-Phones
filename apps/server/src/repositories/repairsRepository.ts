@@ -1,0 +1,438 @@
+import type { Db } from "../db/index.js";
+
+export type RepairStatus =
+  | "received"
+  | "in_progress"
+  | "ready"
+  | "delivered"
+  | "cancelled";
+
+export type TicketRow = {
+  id: number;
+  number: number;
+  request_id: string | null;
+  customer_name: string;
+  customer_phone: string;
+  device_model: string;
+  fault: string;
+  accessories: string | null;
+  lock_code: string | null;
+  status: RepairStatus;
+  estimated_price: number | null;
+  final_price: number | null;
+  received_at: string;
+  ready_at: string | null;
+  delivered_at: string | null;
+  cancelled_at: string | null;
+  cancel_reason: string | null;
+  related_ticket_id: number | null;
+  notes: string | null;
+};
+export type PartRow = {
+  id: number;
+  ticket_id: number;
+  product_id: number | null;
+  description: string | null;
+  qty: number;
+  unit_cost: number;
+  cost_total: number;
+  unit_price: number;
+  voided_at: string | null;
+};
+export type PaymentType = "deposit" | "final" | "refund";
+
+export const UPDATABLE = [
+  "customer_name",
+  "customer_phone",
+  "device_model",
+  "fault",
+  "accessories",
+  "lock_code",
+  "notes",
+  "estimated_price",
+  "final_price",
+] as const;
+export type UpdatableField = (typeof UPDATABLE)[number];
+
+const AGG = `
+  COALESCE((SELECT SUM(amount) FROM repair_payments WHERE ticket_id = t.id AND type = 'deposit'), 0) AS deposits_paid,
+  COALESCE((SELECT SUM(amount) FROM repair_payments WHERE ticket_id = t.id AND type = 'refund'), 0) AS refunded,
+  COALESCE((SELECT SUM(amount) FROM repair_payments WHERE ticket_id = t.id AND type = 'final'), 0) AS final_paid,
+  COALESCE((SELECT SUM(cost_total) FROM repair_parts WHERE ticket_id = t.id AND voided_at IS NULL), 0) AS parts_cost,
+  COALESCE((SELECT SUM(unit_price * qty) FROM repair_parts WHERE ticket_id = t.id AND voided_at IS NULL), 0) AS parts_price`;
+
+export function findTicketByRequestId(
+  db: Db,
+  requestId: string,
+): { id: number } | undefined {
+  return db
+    .prepare("SELECT id FROM repair_tickets WHERE request_id = ?")
+    .get(requestId) as { id: number } | undefined;
+}
+
+export function nextRepairNumber(db: Db): number {
+  const result = db
+    .prepare(
+      "UPDATE counters SET last_value = last_value + 1 WHERE name = 'repair'",
+    )
+    .run();
+  if (result.changes !== 1) throw new Error("repair counter is missing");
+  return (
+    db
+      .prepare("SELECT last_value FROM counters WHERE name = 'repair'")
+      .get() as { last_value: number }
+  ).last_value;
+}
+
+export function insertTicket(
+  db: Db,
+  input: {
+    number: number;
+    request_id: string | null;
+    customer_name: string;
+    customer_phone: string;
+    device_model: string;
+    fault: string;
+    accessories: string | null;
+    lock_code: string | null;
+    estimated_price: number | null;
+    related_ticket_id: number | null;
+    notes: string | null;
+  },
+): number {
+  const result = db
+    .prepare(
+      `INSERT INTO repair_tickets(number, request_id, customer_name, customer_phone, device_model, fault,
+         accessories, lock_code, estimated_price, related_ticket_id, notes)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .run(
+      input.number,
+      input.request_id,
+      input.customer_name,
+      input.customer_phone,
+      input.device_model,
+      input.fault,
+      input.accessories,
+      input.lock_code,
+      input.estimated_price,
+      input.related_ticket_id,
+      input.notes,
+    );
+  return Number(result.lastInsertRowid);
+}
+
+export function getTicket(db: Db, id: number): TicketRow | undefined {
+  return db.prepare("SELECT * FROM repair_tickets WHERE id = ?").get(id) as
+    | TicketRow
+    | undefined;
+}
+
+export function getTicketSummary(
+  db: Db,
+  id: number,
+): (TicketRow & Record<string, number>) | undefined {
+  return db
+    .prepare(`SELECT t.*, ${AGG} FROM repair_tickets t WHERE t.id = ?`)
+    .get(id) as (TicketRow & Record<string, number>) | undefined;
+}
+
+/** List rows never include lock_code. */
+export function listTickets(
+  db: Db,
+  input: {
+    search: string;
+    status: string;
+    dateFrom?: string | undefined;
+    dateTo?: string | undefined;
+    page: number;
+    pageSize: number;
+  },
+) {
+  const where: string[] = [
+    "(CAST(t.number AS TEXT) LIKE ? OR t.customer_name LIKE ? OR t.customer_phone LIKE ? OR t.device_model LIKE ?)",
+  ];
+  const like = `%${input.search}%`;
+  const params: Array<string | number> = [like, like, like, like];
+  if (input.status === "open")
+    where.push("t.status IN ('received','in_progress','ready')");
+  else if (input.status !== "all") {
+    where.push("t.status = ?");
+    params.push(input.status);
+  }
+  if (input.dateFrom !== undefined) {
+    where.push("substr(t.received_at, 1, 10) >= ?");
+    params.push(input.dateFrom);
+  }
+  if (input.dateTo !== undefined) {
+    where.push("substr(t.received_at, 1, 10) <= ?");
+    params.push(input.dateTo);
+  }
+  const filter = where.join(" AND ");
+  const total = (
+    db
+      .prepare(`SELECT COUNT(*) AS count FROM repair_tickets t WHERE ${filter}`)
+      .get(...params) as { count: number }
+  ).count;
+  const offset = (input.page - 1) * input.pageSize;
+  const items = db
+    .prepare(
+      `SELECT t.id, t.number, t.customer_name, t.customer_phone, t.device_model, t.fault, t.status,
+         t.estimated_price, t.final_price, t.received_at, t.ready_at, t.delivered_at, t.cancelled_at,
+         COALESCE((SELECT SUM(amount) FROM repair_payments WHERE ticket_id = t.id AND type = 'deposit'), 0) AS deposits_paid
+       FROM repair_tickets t WHERE ${filter}
+       ORDER BY t.id DESC LIMIT ? OFFSET ?`,
+    )
+    .all(...params, input.pageSize, offset) as Array<Record<string, unknown>>;
+  return { items, page: input.page, page_size: input.pageSize, total };
+}
+
+export function updateTicket(
+  db: Db,
+  id: number,
+  fields: Partial<Record<UpdatableField, string | number | null>>,
+): void {
+  const keys = UPDATABLE.filter((key) => fields[key] !== undefined);
+  if (!keys.length) return;
+  db.prepare(
+    `UPDATE repair_tickets SET ${keys.map((key) => `${key} = ?`).join(", ")} WHERE id = ?`,
+  ).run(...keys.map((key) => fields[key] as string | number | null), id);
+}
+
+export function markInProgress(db: Db, id: number): void {
+  db.prepare("UPDATE repair_tickets SET status = 'in_progress' WHERE id = ?").run(id);
+}
+export function markReady(db: Db, id: number): void {
+  db.prepare(
+    "UPDATE repair_tickets SET status = 'ready', ready_at = datetime('now') WHERE id = ?",
+  ).run(id);
+}
+export function markDelivered(db: Db, id: number, finalPrice: number): void {
+  db.prepare(
+    "UPDATE repair_tickets SET status = 'delivered', final_price = ?, delivered_at = datetime('now') WHERE id = ?",
+  ).run(finalPrice, id);
+}
+export function markCancelled(db: Db, id: number, reason: string): void {
+  db.prepare(
+    "UPDATE repair_tickets SET status = 'cancelled', cancel_reason = ?, cancelled_at = datetime('now') WHERE id = ?",
+  ).run(reason, id);
+}
+
+// ───────── parts ─────────
+export function listParts(
+  db: Db,
+  ticketId: number,
+  includeVoided: boolean,
+): Array<Record<string, unknown>> {
+  return db
+    .prepare(
+      `SELECT rp.id, rp.product_id, rp.description, rp.qty, rp.unit_cost, rp.cost_total, rp.unit_price, rp.voided_at,
+         p.name AS product_name
+       FROM repair_parts rp LEFT JOIN products p ON p.id = rp.product_id
+       WHERE rp.ticket_id = ? ${includeVoided ? "" : "AND rp.voided_at IS NULL"}
+       ORDER BY rp.id`,
+    )
+    .all(ticketId) as Array<Record<string, unknown>>;
+}
+
+export function getPart(db: Db, id: number): PartRow | undefined {
+  return db.prepare("SELECT * FROM repair_parts WHERE id = ?").get(id) as
+    | PartRow
+    | undefined;
+}
+
+export function activeParts(db: Db, ticketId: number): PartRow[] {
+  return db
+    .prepare(
+      "SELECT * FROM repair_parts WHERE ticket_id = ? AND voided_at IS NULL ORDER BY id",
+    )
+    .all(ticketId) as PartRow[];
+}
+
+export function insertPart(
+  db: Db,
+  input: {
+    ticket_id: number;
+    product_id: number | null;
+    description: string | null;
+    qty: number;
+    unit_cost: number;
+    cost_total: number;
+    unit_price: number;
+  },
+): number {
+  const result = db
+    .prepare(
+      `INSERT INTO repair_parts(ticket_id, product_id, description, qty, unit_cost, cost_total, unit_price)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .run(
+      input.ticket_id,
+      input.product_id,
+      input.description,
+      input.qty,
+      input.unit_cost,
+      input.cost_total,
+      input.unit_price,
+    );
+  return Number(result.lastInsertRowid);
+}
+
+export function insertPartLots(
+  db: Db,
+  partId: number,
+  parts: Array<{ lot_id: number | null; qty: number; unit_cost: number }>,
+): void {
+  const insert = db.prepare(
+    "INSERT INTO repair_part_lots(part_id, lot_id, qty, unit_cost) VALUES (?, ?, ?, ?)",
+  );
+  for (const part of parts)
+    insert.run(partId, part.lot_id, part.qty, part.unit_cost);
+}
+
+/** Gives the part's pieces back to the lots they were taken from. */
+export function restorePartLots(db: Db, partId: number): void {
+  const rows = db
+    .prepare("SELECT lot_id, qty FROM repair_part_lots WHERE part_id = ?")
+    .all(partId) as Array<{ lot_id: number | null; qty: number }>;
+  const restore = db.prepare(
+    "UPDATE stock_lots SET qty_remaining = qty_remaining + ? WHERE id = ?",
+  );
+  for (const row of rows) if (row.lot_id !== null) restore.run(row.qty, row.lot_id);
+}
+
+export function markPartVoided(db: Db, id: number): void {
+  db.prepare("UPDATE repair_parts SET voided_at = datetime('now') WHERE id = ?").run(id);
+}
+
+export function insertStockMovement(
+  db: Db,
+  input: {
+    product_id: number;
+    qty_change: number;
+    ref_type: string;
+    ref_id: number;
+    unit_cost: number;
+  },
+): void {
+  db.prepare(
+    `INSERT INTO stock_movements(product_id, qty_change, reason, ref_type, ref_id, unit_cost)
+     VALUES (?, ?, 'repair_use', ?, ?, ?)`,
+  ).run(
+    input.product_id,
+    input.qty_change,
+    input.ref_type,
+    input.ref_id,
+    input.unit_cost,
+  );
+}
+
+export function adjustProductQty(db: Db, productId: number, delta: number): void {
+  db.prepare("UPDATE products SET qty = qty + ? WHERE id = ?").run(delta, productId);
+}
+
+// ───────── money ─────────
+export function findAccountId(db: Db, code: string): number | undefined {
+  return (
+    db.prepare("SELECT id FROM accounts WHERE code = ?").get(code) as
+      | { id: number }
+      | undefined
+  )?.id;
+}
+
+export function insertTransaction(
+  db: Db,
+  input: {
+    account_id: number;
+    direction: "in" | "out";
+    amount: number;
+    kind: string;
+    ref_type: string;
+    ref_id: number;
+    description: string;
+    reverses_id?: number | null;
+  },
+): number {
+  const result = db
+    .prepare(
+      `INSERT INTO transactions(account_id, direction, amount, kind, ref_type, ref_id, description, reverses_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .run(
+      input.account_id,
+      input.direction,
+      input.amount,
+      input.kind,
+      input.ref_type,
+      input.ref_id,
+      input.description,
+      input.reverses_id ?? null,
+    );
+  return Number(result.lastInsertRowid);
+}
+
+export function findPartTransfers(
+  db: Db,
+  partId: number,
+): Array<{ id: number; account_id: number; direction: "in" | "out"; amount: number }> {
+  return db
+    .prepare(
+      `SELECT id, account_id, direction, amount FROM transactions
+       WHERE ref_type = 'repair_part' AND ref_id = ? AND kind = 'transfer' AND reverses_id IS NULL`,
+    )
+    .all(partId) as Array<{
+    id: number;
+    account_id: number;
+    direction: "in" | "out";
+    amount: number;
+  }>;
+}
+
+export function insertPayment(
+  db: Db,
+  input: {
+    ticket_id: number;
+    type: PaymentType;
+    amount: number;
+    transaction_id: number;
+    request_id: string | null;
+  },
+): void {
+  db.prepare(
+    `INSERT INTO repair_payments(ticket_id, type, amount, transaction_id, request_id)
+     VALUES (?, ?, ?, ?, ?)`,
+  ).run(
+    input.ticket_id,
+    input.type,
+    input.amount,
+    input.transaction_id,
+    input.request_id,
+  );
+}
+
+export function findPaymentByRequestId(
+  db: Db,
+  requestId: string,
+): { ticket_id: number } | undefined {
+  return db
+    .prepare("SELECT ticket_id FROM repair_payments WHERE request_id = ?")
+    .get(requestId) as { ticket_id: number } | undefined;
+}
+
+export function listPayments(db: Db, ticketId: number): Array<Record<string, unknown>> {
+  return db
+    .prepare(
+      "SELECT id, type, amount, paid_at FROM repair_payments WHERE ticket_id = ? ORDER BY id",
+    )
+    .all(ticketId) as Array<Record<string, unknown>>;
+}
+
+export function sumPayments(db: Db, ticketId: number, type: PaymentType): number {
+  return (
+    db
+      .prepare(
+        "SELECT COALESCE(SUM(amount), 0) AS n FROM repair_payments WHERE ticket_id = ? AND type = ?",
+      )
+      .get(ticketId, type) as { n: number }
+  ).n;
+}

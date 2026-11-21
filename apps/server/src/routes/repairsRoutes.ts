@@ -1,0 +1,101 @@
+import type { FastifyInstance, FastifyRequest } from "fastify";
+import {
+  repairCancelSchema,
+  repairCreateSchema,
+  repairDeliverSchema,
+  repairDepositSchema,
+  repairListSchema,
+  repairPartSchema,
+  repairStatusSchema,
+  repairUpdateSchema,
+} from "@cashier/shared";
+import type { Db } from "../db/index.js";
+import { Errors } from "../errors.js";
+import * as service from "../services/repairsService.js";
+
+type Guard = (request: FastifyRequest) => Promise<void>;
+function param(request: FastifyRequest, name: "id" | "partId"): number {
+  const value = Number((request.params as Record<string, string>)[name]);
+  if (!Number.isInteger(value) || value < 1) throw Errors.invalidId();
+  return value;
+}
+
+export function registerRepairsRoutes(
+  app: FastifyInstance,
+  deps: { db: Db; requireOwner: Guard },
+): void {
+  const { db, requireOwner } = deps;
+  const isOwner = async (request: FastifyRequest): Promise<boolean> => {
+    try {
+      await requireOwner(request);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  /** Owners get the full ticket; everyone else gets it without cost and profit. */
+  const view = async (request: FastifyRequest, result: Record<string, unknown>) =>
+    (await isOwner(request)) ? result : service.redactForStaff(result);
+
+  app.get("/api/v1/repairs", async (request) =>
+    service.getRepairs(db, repairListSchema.parse(request.query)),
+  );
+  app.get("/api/v1/repairs/:id", async (request) =>
+    view(request, service.getRepairById(db, param(request, "id"))),
+  );
+  app.post("/api/v1/repairs", async (request, reply) =>
+    reply
+      .status(201)
+      .send(await view(request, service.createRepair(db, repairCreateSchema.parse(request.body)))),
+  );
+  app.post("/api/v1/repairs/:id/update", async (request) =>
+    view(
+      request,
+      service.updateRepair(db, param(request, "id"), repairUpdateSchema.parse(request.body)),
+    ),
+  );
+  app.post("/api/v1/repairs/:id/status", async (request) =>
+    view(
+      request,
+      service.setRepairStatus(db, param(request, "id"), repairStatusSchema.parse(request.body).status),
+    ),
+  );
+  app.post("/api/v1/repairs/:id/parts", async (request, reply) => {
+    const body = repairPartSchema.parse(request.body);
+    // Staff cannot set a cost: it would let them hide it or distort the profit.
+    const input = (await isOwner(request)) ? body : { ...body, unit_cost: undefined };
+    return reply
+      .status(201)
+      .send(await view(request, service.addRepairPart(db, param(request, "id"), input)));
+  });
+  // Putting a part back in stock is the owner's decision.
+  app.post(
+    "/api/v1/repairs/:id/parts/:partId/void",
+    { preHandler: requireOwner },
+    async (request) =>
+      view(request, service.voidRepairPart(db, param(request, "id"), param(request, "partId"))),
+  );
+  app.post("/api/v1/repairs/:id/deposit", async (request, reply) =>
+    reply
+      .status(201)
+      .send(
+        await view(
+          request,
+          service.addRepairDeposit(db, param(request, "id"), repairDepositSchema.parse(request.body)),
+        ),
+      ),
+  );
+  app.post("/api/v1/repairs/:id/deliver", async (request) =>
+    view(
+      request,
+      service.deliverRepair(db, param(request, "id"), repairDeliverSchema.parse(request.body ?? {})),
+    ),
+  );
+  // Cancellation can refund cash and return parts: owner only.
+  app.post(
+    "/api/v1/repairs/:id/cancel",
+    { preHandler: requireOwner },
+    async (request) =>
+      view(request, service.cancelRepair(db, param(request, "id"), repairCancelSchema.parse(request.body))),
+  );
+}

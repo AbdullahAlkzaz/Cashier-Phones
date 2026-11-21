@@ -197,6 +197,9 @@ CREATE TABLE daily_closings (
   expected_cash INTEGER NOT NULL, actual_cash INTEGER NOT NULL,
   difference INTEGER NOT NULL, notes TEXT,
   closed_at TEXT NOT NULL DEFAULT (datetime('now')),
+  closed_by_owner INTEGER NOT NULL DEFAULT 0,        -- 0011: staff closings with a difference alert the owner
+  adjustment_tx_id INTEGER REFERENCES transactions(id),
+  reviewed_at TEXT,
   UNIQUE(account_id, closing_date)
 );
 

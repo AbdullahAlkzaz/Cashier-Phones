@@ -22,7 +22,12 @@ import { registerInventoryRoutes } from "./routes/inventoryRoutes.js";
 import { registerPurchasesRoutes } from "./routes/purchasesRoutes.js";
 import { registerSuppliersRoutes } from "./routes/suppliersRoutes.js";
 import { registerSalesRoutes } from "./routes/salesRoutes.js";
+import { registerReturnsRoutes } from "./routes/returnsRoutes.js";
+import { registerRepairsRoutes } from "./routes/repairsRoutes.js";
+import { registerAccountsRoutes } from "./routes/accountsRoutes.js";
 import { registerPurchaseAttachmentRoutes } from "./routes/purchaseAttachmentRoutes.js";
+import { registerPrintRoutes } from "./routes/printRoutes.js";
+import { registerLogoRoutes } from "./routes/logoRoutes.js";
 
 export interface AppDeps {
   db: Db;
@@ -69,7 +74,7 @@ export async function buildApp({
   const app = Fastify({ logger: false, bodyLimit: 1_000_000 });
   await app.register(helmet, { contentSecurityPolicy: false });
   await app.register(multipart, {
-    limits: { fileSize: 10 * 1024 * 1024, files: 1, fields: 2 },
+    limits: { fileSize: 10 * 1024 * 1024, files: 5, fields: 2 },
   });
   await app.register(cors, {
     origin: true,
@@ -134,6 +139,8 @@ export async function buildApp({
     if (!sessions.check(req.headers["x-owner-token"] as string | undefined))
       throw Errors.ownerRequired();
   };
+  const isOwner = (req: FastifyRequest): boolean =>
+    Boolean(sessions.check(req.headers["x-owner-token"] as string | undefined));
   const requireOwnerIfPriceChange = async (req: FastifyRequest) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
     if ("cost_price" in body || "sale_price" in body) await requireOwner(req);
@@ -237,6 +244,11 @@ export async function buildApp({
   registerSuppliersRoutes(app, { db, requireOwner });
   registerPurchaseAttachmentRoutes(app, { db, requireOwner, imageDir });
   registerSalesRoutes(app, db);
+  registerReturnsRoutes(app, { db, requireOwner });
+  registerRepairsRoutes(app, { db, requireOwner });
+  registerAccountsRoutes(app, { db, requireOwner, isOwner, deviceName });
+  registerPrintRoutes(app, { db, imageDir });
+  registerLogoRoutes(app, { db, requireOwner, imageDir });
 
   return app;
 }

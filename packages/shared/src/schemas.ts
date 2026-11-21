@@ -371,6 +371,7 @@ export const saleListSchema = paginationSchema.extend({
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}$/)
     .optional(),
+  return_filter: z.enum(["all", "none", "has_return"]).default("all"),
 });
 
 export const purchaseUpdateSchema = z
@@ -380,3 +381,140 @@ export const purchaseUpdateSchema = z
     reason: z.string().trim().min(3, "سبب التعديل مطلوب").max(300),
   })
   .strict();
+
+// ───────── Returns ─────────
+const returnDate = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, "تاريخ المرتجع غير صحيح");
+export const saleReturnItemSchema = z.object({
+  sales_item_id: z.number().int().positive(),
+  qty: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).default(1),
+  restock: z.boolean().default(true),
+});
+export const saleReturnCreateSchema = z.object({
+  request_id: z.string().trim().min(1).max(100).optional(),
+  sales_invoice_id: z.number().int().positive(),
+  return_date: returnDate,
+  reason: optionalText(300),
+  items: z.array(saleReturnItemSchema).min(1).max(100),
+});
+export const purchaseReturnItemSchema = z.object({
+  purchase_item_id: z.number().int().positive(),
+  qty: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).default(1),
+});
+export const purchaseReturnCreateSchema = z.object({
+  request_id: z.string().trim().min(1).max(100).optional(),
+  purchase_invoice_id: z.number().int().positive(),
+  return_date: returnDate,
+  reason: optionalText(300),
+  items: z.array(purchaseReturnItemSchema).min(1).max(100),
+});
+
+
+// ───────── Repairs ─────────
+const repairText = (max: number) => z.string().trim().max(max);
+const repairDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const repairMoney = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
+export const repairListSchema = paginationSchema.extend({
+  search: z.string().trim().max(40).default(""),
+  status: z
+    .enum(["all", "open", "received", "in_progress", "ready", "delivered", "cancelled"])
+    .default("all"),
+  date_from: repairDate.optional(),
+  date_to: repairDate.optional(),
+});
+export const repairCreateSchema = z.object({
+  request_id: z.string().trim().min(1).max(100).optional(),
+  customer_name: repairText(120).min(1),
+  customer_phone: repairText(30).min(1),
+  device_model: repairText(120).min(1),
+  fault: repairText(500).min(1),
+  accessories: repairText(300).optional(),
+  lock_code: repairText(64).optional(),
+  estimated_price: repairMoney.optional(),
+  related_ticket_id: z.number().int().positive().optional(),
+  notes: repairText(500).optional(),
+});
+export const repairUpdateSchema = z
+  .object({
+    customer_name: repairText(120).min(1),
+    customer_phone: repairText(30).min(1),
+    device_model: repairText(120).min(1),
+    fault: repairText(500).min(1),
+    accessories: repairText(300).nullable(),
+    lock_code: repairText(64).nullable(),
+    notes: repairText(500).nullable(),
+    estimated_price: repairMoney.nullable(),
+    final_price: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).nullable(),
+  })
+  .partial()
+  .refine((value) => Object.keys(value).length > 0, "لا يوجد تغيير");
+export const repairStatusSchema = z.object({
+  status: z.enum(["in_progress", "ready"]),
+});
+export const repairPartSchema = z
+  .object({
+    product_id: z.number().int().positive().optional(),
+    description: repairText(200).optional(),
+    qty: z.number().int().positive().max(1000).default(1),
+    unit_cost: repairMoney.optional(),
+    unit_price: repairMoney.optional(),
+  })
+  .refine(
+    (value) => value.product_id !== undefined || !!value.description?.trim(),
+    "اختر منتجًا أو اكتب وصف القطعة",
+  );
+export const repairDepositSchema = z.object({
+  request_id: z.string().trim().min(1).max(100).optional(),
+  amount: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+});
+export const repairDeliverSchema = z.object({
+  final_price: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
+});
+export const repairCancelSchema = z.object({
+  reason: repairText(300).min(1),
+  refund_amount: repairMoney.default(0),
+  return_part_ids: z.array(z.number().int().positive()).max(100).default([]),
+});
+
+// ───────────── Accounts: cashboxes, expenses, daily closing ─────────────
+const acctCode = z.enum(["shop", "repair"], { message: "الخزنة غير صحيحة" });
+const acctDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "تاريخ غير صحيح");
+const acctReason = (max: number) =>
+  z.preprocess(
+    (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
+    z.string().trim().max(max).optional(),
+  );
+const acctPage = z.coerce.number().int().min(1).default(1);
+const acctPageSize = z.coerce.number().int().min(1).max(100).default(25);
+
+export const ledgerQuerySchema = z.object({
+  page: acctPage,
+  pageSize: acctPageSize,
+  kind: z.string().max(30).optional(),
+  from: acctDate.optional(),
+  to: acctDate.optional(),
+});
+
+export const expenseCreateSchema = z.object({
+  account: acctCode,
+  category_id: z.number().int().positive("اختر تصنيف المصروف"),
+  amount: z.number().int("المبلغ غير صحيح").positive("المبلغ يجب أن يكون أكبر من صفر").max(Number.MAX_SAFE_INTEGER),
+  description: acctReason(300),
+});
+
+export const adjustmentCreateSchema = z.object({
+  account: acctCode,
+  direction: z.enum(["in", "out"], { message: "الاتجاه غير صحيح" }),
+  amount: z.number().int("المبلغ غير صحيح").positive("المبلغ يجب أن يكون أكبر من صفر").max(Number.MAX_SAFE_INTEGER),
+  reason: z.string().trim().min(3, "اكتب سبب التسوية").max(300),
+});
+
+export const closingCreateSchema = z.object({
+  account: acctCode,
+  actual_cash: z.number().int("المبلغ غير صحيح").nonnegative("المبلغ لا يمكن أن يكون سالباً").max(Number.MAX_SAFE_INTEGER),
+  reason: acctReason(300),
+});
+
+export const closingListSchema = z.object({ page: acctPage, pageSize: acctPageSize });
+export const closingReviewSchema = z.object({ note: acctReason(300) });

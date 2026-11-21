@@ -28,6 +28,9 @@ describe("migrations", () => {
       "0006_supplier_report_indexes.sql",
       "0007_individual_sellers.sql",
       "0008_stock_lots.sql",
+      "0009_repairs.sql",
+      "0010_repair_part_price.sql",
+      "0011_closing_review.sql",
     ]);
     expect(migrate(d)).toEqual([]);
     const n = (
@@ -37,7 +40,7 @@ describe("migrations", () => {
         )
         .get() as { c: number }
     ).c;
-    expect(n).toBe(31);
+    expect(n).toBe(32);
     expect(
       (
         d

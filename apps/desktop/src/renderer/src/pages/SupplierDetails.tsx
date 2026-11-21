@@ -1,8 +1,9 @@
 import { Fragment, useEffect, useState } from "react";
 import { api, ApiRequestError } from "../lib/api";
 import { useOwner } from "../lib/useOwner";
-import { Button, Card, Field, Input, Table } from "../components/ui";
+import { Button, Card, Field, IconButton, Input, Table } from "../components/ui";
 import { formatEGP } from "@cashier/shared";
+import { ArrowRight, FilePlus2, Pencil } from "lucide-react";
 
 type SupplierInfo = {
   id: number;
@@ -149,10 +150,12 @@ export function SupplierDetails({
   supplier,
   onBack,
   onEdit,
+  onNewPurchase,
 }: {
   supplier: SupplierInfo;
   onBack: () => void;
   onEdit: () => void;
+  onNewPurchase?: () => void;
 }) {
   const owner = useOwner();
   const [tab, setTab] = useState<Tab>("invoices");
@@ -283,7 +286,7 @@ export function SupplierDetails({
 
   return (
     <div className="space-y-6">
-      <div className="flex items-start justify-between gap-4">
+      <div className="sticky -top-8 z-20 -mx-8 -mt-8 border-b border-slate-200 bg-surface px-8 pb-4 pt-8 flex items-start justify-between gap-4">
         <div className="min-w-0">
           <h1 className="truncate text-2xl font-bold text-slate-900">
             {supplier.name}
@@ -303,12 +306,28 @@ export function SupplierDetails({
           )}
         </div>
         <div className="flex shrink-0 gap-2">
-          <Button type="button" variant="ghost" onClick={onBack}>
-            رجوع للموردين
-          </Button>
-          <Button type="button" onClick={onEdit}>
-            تعديل
-          </Button>
+          {onNewPurchase && supplier.is_active === 1 && (
+            <IconButton
+              type="button"
+              icon={FilePlus2}
+              label="فاتورة شراء جديدة"
+              variant="success"
+              onClick={onNewPurchase}
+            />
+          )}
+          <IconButton
+            type="button"
+            icon={Pencil}
+            label="تعديل"
+            variant="primary"
+            onClick={onEdit}
+          />
+          <IconButton
+            type="button"
+            icon={ArrowRight}
+            label="رجوع للموردين"
+            onClick={onBack}
+          />
         </div>
       </div>
 

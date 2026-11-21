@@ -44,7 +44,11 @@ function errorText(error: unknown): string {
     : "حدث خطأ غير متوقع";
 }
 
-export function SuppliersPage() {
+export function SuppliersPage({
+  onNewPurchase,
+}: {
+  onNewPurchase?: (supplierId: number) => void;
+} = {}) {
   const owner = useOwner();
   const [items, setItems] = useState<Supplier[]>([]);
   const [search, setSearch] = useState("");
@@ -201,6 +205,9 @@ export function SuppliersPage() {
       <SupplierDetails
         supplier={selected}
         onBack={() => setSelected(null)}
+        onNewPurchase={
+          onNewPurchase ? () => onNewPurchase(selected.id) : undefined
+        }
         onEdit={() => {
           setSelected(null);
           openEdit(selected);

@@ -142,6 +142,24 @@ export const Errors = {
     ),
   saleNotFound: () =>
     new AppError(404, "SALE_NOT_FOUND", "فاتورة البيع غير موجودة"),
+  returnInvoiceVoided: () =>
+    new AppError(409, "RETURN_INVOICE_VOIDED", "لا يمكن عمل مرتجع على فاتورة ملغاة"),
+  returnItemInvalid: () =>
+    new AppError(400, "RETURN_ITEM_INVALID", "بند المرتجع لا يخص هذه الفاتورة"),
+  returnQtyExceeded: () =>
+    new AppError(409, "RETURN_QTY_EXCEEDED", "كمية المرتجع أكبر من الكمية المتاحة للإرجاع"),
+  returnPhoneNotReturnable: () =>
+    new AppError(409, "RETURN_PHONE_NOT_RETURNABLE", "الهاتف غير مباع حالياً أو تم إرجاعه من قبل"),
+  returnPhoneNotInStock: () =>
+    new AppError(409, "RETURN_PHONE_NOT_IN_STOCK", "الهاتف غير موجود في المخزون فلا يمكن إرجاعه للمورد"),
+  returnLotShort: () =>
+    new AppError(409, "RETURN_LOT_SHORT", "المتبقي في المخزون من هذه الفاتورة أقل من الكمية المطلوب إرجاعها"),
+  returnTotalInvalid: () =>
+    new AppError(400, "RETURN_TOTAL_INVALID", "إجمالي المرتجع غير صحيح"),
+  returnNotFound: () =>
+    new AppError(404, "RETURN_NOT_FOUND", "المرتجع غير موجود"),
+  duplicateReturnItem: () =>
+    new AppError(400, "DUPLICATE_RETURN_ITEM", "لا يمكن إضافة البند نفسه أكثر من مرة"),
   imageMissing: () => new AppError(400, "IMAGE_MISSING", "اختر صورة للمنتج"),
   imageInvalid: () =>
     new AppError(400, "IMAGE_INVALID", "نوع الصورة أو أبعادها غير صالحة"),

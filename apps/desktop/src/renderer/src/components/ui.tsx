@@ -4,6 +4,7 @@ import type {
   ReactNode,
   SelectHTMLAttributes,
 } from "react";
+import type { LucideIcon } from "lucide-react";
 
 export function Button({
   variant = "primary",
@@ -82,5 +83,29 @@ export function Table({ children }: { children: ReactNode }) {
         {children}
       </table>
     </div>
+  );
+}
+
+export function IconButton({
+  icon: Icon,
+  label,
+  variant = "ghost",
+  className = "",
+  ...p
+}: ButtonHTMLAttributes<HTMLButtonElement> & {
+  icon: LucideIcon;
+  label: string;
+  variant?: "primary" | "success" | "ghost";
+}) {
+  return (
+    <Button
+      {...p}
+      variant={variant}
+      title={label}
+      aria-label={label}
+      className={`w-[46px] px-0 ${className}`}
+    >
+      <Icon className="h-5 w-5" aria-hidden="true" />
+    </Button>
   );
 }

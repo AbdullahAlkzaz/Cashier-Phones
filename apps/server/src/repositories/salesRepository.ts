@@ -218,12 +218,25 @@ export function insertTransaction(
   );
 }
 
+const RETURNED_QTY_SQL = `(SELECT COALESCE(SUM(sri.qty), 0) FROM sales_return_items sri
+  JOIN sales_items rs ON rs.id = sri.sales_item_id WHERE rs.invoice_id = si.id)`;
+const RETURNED_TOTAL_SQL = `(SELECT COALESCE(SUM(sri.line_total), 0) FROM sales_return_items sri
+  JOIN sales_items rs ON rs.id = sri.sales_item_id WHERE rs.invoice_id = si.id)`;
+const SOLD_QTY_SQL = `(SELECT COALESCE(SUM(qty), 0) FROM sales_items WHERE invoice_id = si.id)`;
+/** Derived from sales_return_items only: no column on the immutable invoice. */
+const RETURN_FIELDS_SQL = `${RETURNED_QTY_SQL} AS returned_qty,
+  ${RETURNED_TOTAL_SQL} AS returned_total,
+  CASE WHEN ${RETURNED_QTY_SQL} = 0 THEN 'none'
+       WHEN ${RETURNED_QTY_SQL} >= ${SOLD_QTY_SQL} THEN 'full'
+       ELSE 'partial' END AS return_status`;
+
 export function listSales(
   db: Db,
   input: {
     search: string;
     dateFrom?: string;
     dateTo?: string;
+    returnFilter?: "all" | "none" | "has_return";
     page: number;
     pageSize: number;
   },
@@ -238,6 +251,10 @@ export function listSales(
     where.push("si.invoice_date <= ?");
     params.push(input.dateTo);
   }
+  if (input.returnFilter === "has_return")
+    where.push(`${RETURNED_QTY_SQL} > 0`);
+  if (input.returnFilter === "none")
+    where.push(`${RETURNED_QTY_SQL} = 0`);
   const filter = where.join(" AND ");
   const total = (
     db
@@ -250,7 +267,8 @@ export function listSales(
   const items = db
     .prepare(
       `
-    SELECT si.id, si.number, si.kind, si.invoice_date, si.subtotal, si.tax, si.total, si.status, si.created_at
+    SELECT si.id, si.number, si.kind, si.invoice_date, si.subtotal, si.tax, si.total, si.status, si.created_at,
+      ${RETURN_FIELDS_SQL}
     FROM sales_invoices si WHERE ${filter}
     ORDER BY si.invoice_date DESC, si.id DESC LIMIT ? OFFSET ?
   `,
@@ -266,8 +284,9 @@ export function getSale(
   return db
     .prepare(
       `
-    SELECT id, number, request_id, kind, invoice_date, subtotal, discount, tax_rate_bp, tax, total, status, created_at
-    FROM sales_invoices WHERE id = ?
+    SELECT si.id, si.number, si.request_id, si.kind, si.invoice_date, si.subtotal, si.discount, si.tax_rate_bp, si.tax, si.total, si.status, si.created_at,
+      ${RETURN_FIELDS_SQL}
+    FROM sales_invoices si WHERE si.id = ?
   `,
     )
     .get(id) as Record<string, unknown> | undefined;

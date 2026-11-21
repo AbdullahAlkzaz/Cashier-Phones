@@ -14,7 +14,7 @@ import {
   Wrench,
   X,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 export type PageKey = keyof typeof ar.nav;
 const ORDER: PageKey[] = [
@@ -54,6 +54,10 @@ export function Shell({
   children: ReactNode;
 }) {
   const [ownerActive, setOwnerActive] = useState(hasOwnerToken());
+  const mainRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    mainRef.current?.scrollTo({ top: 0 });
+  }, [page]);
   useEffect(() => {
     const unsubscribe = onOwnerTokenChange(setOwnerActive);
     return () => {
@@ -107,7 +111,7 @@ export function Shell({
           </div>
         </div>
       </aside>
-      <main className="flex-1 overflow-y-auto p-8">{children}</main>
+      <main ref={mainRef} className="flex-1 overflow-y-auto p-8">{children}</main>
     </div>
   );
 }

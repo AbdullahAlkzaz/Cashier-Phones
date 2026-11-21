@@ -116,3 +116,35 @@ export function recordSaleLots(
     salesItemId,
   );
 }
+
+/**
+ * A customer returns pieces of a sale line: give them back to the lots the sale took them
+ * from (last-consumed lots first). alreadyReturned = pieces of this line returned before.
+ * Pieces that came from "unlotted" stock need no lot update (the balance covers them).
+ */
+export function restoreSaleLots(
+  db: Db,
+  salesItemId: number,
+  alreadyReturned: number,
+  qty: number,
+): void {
+  const parts = db
+    .prepare(
+      "SELECT lot_id, qty FROM sale_item_lots WHERE sales_item_id = ? ORDER BY id DESC",
+    )
+    .all(salesItemId) as Array<{ lot_id: number | null; qty: number }>;
+  const restore = db.prepare(
+    "UPDATE stock_lots SET qty_remaining = qty_remaining + ? WHERE id = ?",
+  );
+  let skip = alreadyReturned;
+  let need = qty;
+  for (const part of parts) {
+    if (need === 0) break;
+    const skipped = Math.min(skip, part.qty);
+    skip -= skipped;
+    const take = Math.min(need, part.qty - skipped);
+    if (take <= 0) continue;
+    if (part.lot_id !== null) restore.run(take, part.lot_id);
+    need -= take;
+  }
+}

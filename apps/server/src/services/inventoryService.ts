@@ -158,7 +158,7 @@ export function updateProduct(
 
 export function deactivateProduct(db: Db, id: number) {
   if (!repo.findProduct(db, id)) throw Errors.productNotFound();
-  if (repo.productReferenceCount(db, id) > 0) throw Errors.productInUse();
+  // Deactivating only hides the product from sales/purchases; stock and history stay intact.
   db.transaction(() => repo.setProductActive(db, id, false))();
   return repo.findProduct(db, id);
 }

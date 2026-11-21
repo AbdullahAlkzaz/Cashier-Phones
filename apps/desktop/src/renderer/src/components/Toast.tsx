@@ -3,6 +3,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -39,33 +40,33 @@ const durations: Record<SoundKind, number> = {
 
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [items, setItems] = useState<Toast[]>([]);
+  const itemsRef = useRef<Toast[]>([]);
+  const nextIdRef = useRef(1);
   const [sound, setSoundState] = useState(getSoundSettings);
-  const [nextId, setNextId] = useState(1);
+  function commit(next: Toast[]) {
+    itemsRef.current = next;
+    setItems(next);
+  }
+  function remove(id: number) {
+    commit(itemsRef.current.filter((item) => item.id !== id));
+  }
   function toast(input: ToastInput) {
-    setItems((current) => {
-      if (
-        current.some(
-          (item) =>
-            item.kind === input.kind &&
-            item.title === input.title &&
-            item.message === input.message,
-        )
-      )
-        return current;
-      const item = {
-        ...input,
-        id: nextId,
-        duration: input.duration ?? durations[input.kind],
-      };
-      setNextId((id) => id + 1);
-      if (!input.persistent)
-        window.setTimeout(
-          () => setItems((list) => list.filter((x) => x.id !== item.id)),
-          item.duration,
-        );
-      playNotificationSound(input.kind, sound);
-      return [...current, item];
-    });
+    const duplicate = itemsRef.current.some(
+      (item) =>
+        item.kind === input.kind &&
+        item.title === input.title &&
+        item.message === input.message,
+    );
+    if (duplicate) return;
+    const item: Toast = {
+      ...input,
+      id: nextIdRef.current++,
+      duration: input.duration ?? durations[input.kind],
+    };
+    commit([...itemsRef.current, item]);
+    if (!input.persistent)
+      window.setTimeout(() => remove(item.id), item.duration);
+    playNotificationSound(input.kind, sound);
   }
   function setSound(value: SoundSettings) {
     setSoundState(value);
@@ -85,9 +86,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       {children}
       <ToastList
         items={items}
-        close={(id) =>
-          setItems((list) => list.filter((item) => item.id !== id))
-        }
+        close={remove}
       />
     </Context.Provider>
   );

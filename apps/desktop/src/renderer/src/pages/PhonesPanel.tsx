@@ -183,11 +183,10 @@ export function PhonesPanel() {
     setLoading(true);
     setError("");
     try {
-      setPhones(
-        await api<Phone[]>(
-          `/phones?page=1&page_size=40&search=${encodeURIComponent(search)}${status ? `&status=${status}` : ""}${condition ? `&condition=${condition}` : ""}`,
-        ),
+      const page = await api<{ items: Phone[]; total: number }>(
+        `/phones?page=1&page_size=40&search=${encodeURIComponent(search)}${status ? `&status=${status}` : ""}${condition ? `&condition=${condition}` : ""}`,
       );
+      setPhones(page.items);
     } catch (e) {
       setError(e instanceof ApiRequestError ? e.messageAr : ar.phones.error);
     } finally {
@@ -247,7 +246,7 @@ export function PhonesPanel() {
             <Select value={status} onChange={(e) => setStatus(e.target.value)}>
               {phoneStates.map((s) => (
                 <option key={s} value={s}>
-                  {s ? states[s] : "…"}
+                  {s ? (states[s] ?? s) : allConditions}
                 </option>
               ))}
             </Select>
@@ -516,6 +515,7 @@ function PhonesEditor({
     if (!valid || saving) return;
     setSaving(true);
     setError("");
+    const failedPhotos: string[] = [];
     try {
       await owner.run(async () => {
         if (modeToggle === "new") {
@@ -534,12 +534,17 @@ function PhonesEditor({
               })),
             },
           });
-          for (const [i, phone] of created.entries())
-            if (rows[i]!.files.length)
+          for (const [i, phone] of created.entries()) {
+            if (!rows[i]!.files.length) continue;
+            try {
               await apiMultipartList(
                 `/phones/${phone.id}/images`,
                 rows[i]!.files,
               );
+            } catch {
+              failedPhotos.push(rows[i]!.imei);
+            }
+          }
         } else {
           const created = await api<{ id: number }>("/phones/used", {
             method: "POST",
@@ -554,18 +559,31 @@ function PhonesEditor({
               condition_notes: notes || undefined,
             },
           });
-          if (rows[0]!.files.length)
-            await apiMultipartList(
-              `/phones/${created.id}/images`,
-              rows[0]!.files,
-            );
+          if (rows[0]!.files.length) {
+            try {
+              await apiMultipartList(
+                `/phones/${created.id}/images`,
+                rows[0]!.files,
+              );
+            } catch {
+              failedPhotos.push(rows[0]!.imei);
+            }
+          }
         }
       });
-      toast.toast({
-        kind: "success",
-        title: ar.phones.successSaved,
-        message: ar.phones.successSaved,
-      });
+      if (failedPhotos.length)
+        toast.toast({
+          kind: "warning",
+          title: "الهاتف اتسجل لكن الصور ما اترفعتش",
+          message: `افتح تفاصيل الهاتف وارفع الصور تاني. IMEI: ${failedPhotos.join("، ")}`,
+          persistent: true,
+        });
+      else
+        toast.toast({
+          kind: "success",
+          title: ar.phones.successSaved,
+          message: ar.phones.successSaved,
+        });
       onDone();
     } catch (e) {
       setError(e instanceof ApiRequestError ? e.messageAr : ar.phones.error);

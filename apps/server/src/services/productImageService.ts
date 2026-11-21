@@ -9,6 +9,7 @@ import * as repo from "../repositories/inventoryRepository.js";
 const MAX_BYTES = 5 * 1024 * 1024;
 const MAX_DIMENSION = 6000;
 const ALLOWED_FORMATS = new Set(["jpeg", "png", "webp"]);
+export const MAX_PHONE_IMAGES = 5;
 
 function safeStoredPath(
   value: string | null | undefined,
@@ -162,7 +163,7 @@ async function validateImageBuffer(input: Buffer): Promise<void> {
     throw Errors.imageInvalid();
 }
 
-/** Append multiple images to a phone: convert to WebP + thumbnail, store paths in phone_images. */
+/** Append images to a phone (max MAX_PHONE_IMAGES). All images are validated first; if anything fails nothing is kept. */
 export async function savePhoneImages(
   db: Db,
   phoneId: number,
@@ -174,50 +175,68 @@ export async function savePhoneImages(
   const phone = repo.findPhone(db, phoneId);
   if (!phone) throw Errors.phoneNotFound();
   const existing = repo.listPhoneImages(db, phoneId);
+  if (existing.length + parts.length > MAX_PHONE_IMAGES)
+    throw new AppError(
+      409,
+      "PHONE_IMAGES_LIMIT",
+      `الحد الأقصى ${MAX_PHONE_IMAGES} صور للهاتف`,
+    );
+  const inputs: Buffer[] = [];
+  for (const part of parts) {
+    const input = await part.toBuffer();
+    await validateImageBuffer(input);
+    inputs.push(input);
+  }
   const folder = path.join(imageDir, "phones");
   await fs.mkdir(folder, { recursive: true });
   const saved: Array<{ path: string; thumb_path: string; ordinal: number }> =
     [];
-  for (const part of parts) {
-    const input = await part.toBuffer();
-    await validateImageBuffer(input);
-    const id = randomUUID();
-    const fullName = `${id}.webp`;
-    const thumbName = `${id}-thumb.webp`;
-    const fullStored = path.posix.join("phones", fullName);
-    const thumbStored = path.posix.join("phones", thumbName);
-    const fullTemp = path.join(folder, `${id}.tmp.webp`);
-    const thumbTemp = path.join(folder, `${id}-thumb.tmp.webp`);
-    try {
-      await sharp(input, { failOn: "error" })
-        .rotate()
-        .webp({ quality: 85 })
-        .toFile(fullTemp);
-      await sharp(input, { failOn: "error" })
-        .rotate()
-        .resize({
-          width: 200,
-          height: 200,
-          fit: "inside",
-          withoutEnlargement: true,
-        })
-        .webp({ quality: 82 })
-        .toFile(thumbTemp);
-      await fs.rename(fullTemp, path.join(folder, fullName));
-      await fs.rename(thumbTemp, path.join(folder, thumbName));
+  try {
+    for (const input of inputs) {
+      const id = randomUUID();
+      const fullName = `${id}.webp`;
+      const thumbName = `${id}-thumb.webp`;
+      const fullTemp = path.join(folder, `${id}.tmp.webp`);
+      const thumbTemp = path.join(folder, `${id}-thumb.tmp.webp`);
+      try {
+        await sharp(input, { failOn: "error" })
+          .rotate()
+          .webp({ quality: 85 })
+          .toFile(fullTemp);
+        await sharp(input, { failOn: "error" })
+          .rotate()
+          .resize({
+            width: 200,
+            height: 200,
+            fit: "inside",
+            withoutEnlargement: true,
+          })
+          .webp({ quality: 82 })
+          .toFile(thumbTemp);
+        await fs.rename(fullTemp, path.join(folder, fullName));
+        await fs.rename(thumbTemp, path.join(folder, thumbName));
+      } catch (error) {
+        await fs.rm(fullTemp, { force: true });
+        await fs.rm(thumbTemp, { force: true });
+        await fs.rm(path.join(folder, fullName), { force: true });
+        await fs.rm(path.join(folder, thumbName), { force: true });
+        throw error;
+      }
       saved.push({
-        path: fullStored,
-        thumb_path: thumbStored,
+        path: path.posix.join("phones", fullName),
+        thumb_path: path.posix.join("phones", thumbName),
         ordinal: existing.length + saved.length,
       });
-    } catch (error) {
-      await fs.rm(fullTemp, { force: true });
-      await fs.rm(thumbTemp, { force: true });
-      if (error instanceof AppError) throw error;
-      throw new AppError(500, "IMAGE_SAVE_FAILED", "تعذر حفظ صورة الهاتف");
     }
+    db.transaction(() => repo.insertPhoneImages(db, phoneId, saved))();
+  } catch (error) {
+    for (const item of saved) {
+      await removeStoredFile(item.path, imageDir);
+      await removeStoredFile(item.thumb_path, imageDir);
+    }
+    if (error instanceof AppError) throw error;
+    throw new AppError(500, "IMAGE_SAVE_FAILED", "تعذر حفظ صورة الهاتف");
   }
-  repo.insertPhoneImages(db, phoneId, saved);
   return repo.listPhoneImages(db, phoneId);
 }
 

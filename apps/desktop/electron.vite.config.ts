@@ -30,7 +30,7 @@ export default defineConfig({
         exclude: ["@cashier/shared"],
         // Keep the native addon in its package so its platform prebuild is
         // resolved by Node instead of from the generated out/main directory.
-        include: ["better-sqlite3", "@node-rs/argon2", "sharp"],
+        include: ["better-sqlite3", "@node-rs/argon2", "sharp", "@resvg/resvg-js"],
       }),
     ],
   },

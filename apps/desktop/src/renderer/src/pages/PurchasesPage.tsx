@@ -1,3 +1,4 @@
+import { ReturnPanel, ReturnsList } from "../components/ReturnPanel";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { egpToPiasters, formatEGP } from "@cashier/shared";
 import {
@@ -5,7 +6,7 @@ import {
   apiBlob,
   apiDeleteWithBody,
   apiDownload,
-  apiUploadFile,
+  apiMultipartList, apiUploadFile,
   hasOwnerToken,
   onOwnerTokenChange,
   ApiRequestError,
@@ -71,6 +72,13 @@ type ProductLine = {
   sale_price?: string;
   barcode?: string;
 };
+// Arabic-Indic / Persian digits -> Western, and drop spaces (national id, IMEI)
+const toWesternDigits = (v: string) =>
+  v
+    .replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)))
+    .replace(/[۰-۹]/g, (d) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d)))
+    .replace(/\s+/g, "");
+
 type Category = { id: number; name: string; is_active?: number };
 type SellerLookup = {
   found: boolean;
@@ -98,6 +106,7 @@ type PhoneLine = {
   unit_cost: string;
   sale_price: string;
   min_sale_price: string;
+  files: File[];
 };
 
 const today = () => new Date().toISOString().slice(0, 10);
@@ -111,9 +120,15 @@ const normalizeEgPhone = (value: string) => {
   return digits;
 };
 
-export function PurchasesPage() {
+export function PurchasesPage({
+  prefillSupplierId = null,
+  onPrefillUsed,
+}: {
+  prefillSupplierId?: number | null;
+  onPrefillUsed?: () => void;
+} = {}) {
   const owner = useOwner();
-  const [mode, setMode] = useState<"list" | "create" | "individuals">("list");
+  const [mode, setMode] = useState<"list" | "create" | "individuals" | "returns">("list");
   const [list, setList] = useState<Page<Purchase> | null>(null);
   const [listSearch, setListSearch] = useState("");
   const [dateFrom, setDateFrom] = useState("");
@@ -122,6 +137,28 @@ export function PurchasesPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [detail, setDetail] = useState<PurchaseDetail | null>(null);
+  const [formSupplierId, setFormSupplierId] = useState<number | null>(null);
+
+  // Coming from a supplier page: open the create form with that supplier selected.
+  useEffect(() => {
+    if (prefillSupplierId == null) return;
+    let cancelled = false;
+    void owner.request().then((ok) => {
+      if (cancelled) return;
+      onPrefillUsed?.();
+      if (ok) {
+        setFormSupplierId(prefillSupplierId);
+        setMode("create");
+        setDetail(null);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [prefillSupplierId]);
+  useEffect(() => {
+    if (mode !== "create") setFormSupplierId(null);
+  }, [mode]);
 
   async function loadList() {
     setLoading(true);
@@ -169,7 +206,7 @@ export function PurchasesPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-3">
+      <div className="sticky -top-8 z-20 -mx-8 -mt-8 border-b border-slate-200 bg-surface px-8 pb-4 pt-8 flex flex-wrap items-end justify-between gap-3">
         <div className="flex items-center gap-3">
           <ShoppingCart className="h-7 w-7 text-brand" aria-hidden="true" />
           <div>
@@ -228,6 +265,23 @@ export function PurchasesPage() {
         >
           {mode === "individuals" ? "قائمة الفواتير" : "مشتريات الأفراد"}
         </Button>
+        <Button
+          variant="ghost"
+          onClick={() => {
+            if (mode === "returns") {
+              setMode("list");
+              return;
+            }
+            void owner.request().then((ok) => {
+              if (ok) {
+                setMode("returns");
+                setDetail(null);
+              }
+            });
+          }}
+        >
+          {mode === "returns" ? "قائمة الفواتير" : "مرتجعات الشراء"}
+        </Button>
         </div>
       </div>
       {error && (
@@ -237,8 +291,11 @@ export function PurchasesPage() {
       )}
       {mode === "individuals" ? (
         <IndividualPurchases />
+      ) : mode === "returns" ? (
+        <ReturnsList kind="purchase" />
       ) : mode === "create" ? (
         <PurchaseForm
+          initialSupplierId={formSupplierId}
           onSaved={(saved) => {
             setDetail(saved);
             setMode("list");
@@ -285,14 +342,18 @@ export function PurchasesPage() {
 
 function PurchaseForm({
   onSaved,
+  initialSupplierId,
 }: {
   onSaved: (purchase: PurchaseDetail) => void;
+  initialSupplierId?: number | null;
 }) {
   const owner = useOwner();
   const toast = useToast();
   const [kind, setKind] = useState<Kind>("products");
   const [date, setDate] = useState(today());
-  const [supplierId, setSupplierId] = useState("");
+  const [supplierId, setSupplierId] = useState(
+    initialSupplierId ? String(initialSupplierId) : "",
+  );
   const [newSupplier, setNewSupplier] = useState(false);
   const [supplierName, setSupplierName] = useState("");
   const [supplierPhone, setSupplierPhone] = useState("");
@@ -522,6 +583,30 @@ function PurchaseForm({
           message: `الفاتورة اتعتمدت. ارفع الملفات دي تاني من التفاصيل: ${failedFiles.join("، ")}`,
           persistent: true,
         });
+      if (kind === "phones") {
+        const failedPhotos: string[] = [];
+        for (const line of phoneLines) {
+          if (!line.files.length) continue;
+          const phoneId = saved.items.find(
+            (item) => item.phone_id && item.imei === line.imei.trim(),
+          )?.phone_id;
+          try {
+            if (!phoneId) throw new Error("phone not found in saved invoice");
+            await owner.run(() =>
+              apiMultipartList(`/phones/${phoneId}/images`, line.files),
+            );
+          } catch {
+            failedPhotos.push(`${line.brand} ${line.model}`.trim() || line.imei);
+          }
+        }
+        if (failedPhotos.length)
+          toast.toast({
+            kind: "warning",
+            title: "تعذر رفع بعض صور الأجهزة",
+            message: `الفاتورة اتعتمدت. ارفع الصور دي تاني من شاشة الهواتف: ${failedPhotos.join("، ")}`,
+            persistent: true,
+          });
+      }
       onSaved(saved);
       setMessage("تم اعتماد فاتورة الشراء");
       toast.toast({
@@ -662,7 +747,7 @@ function PurchaseForm({
                   pattern="[23][0-9]{13}"
                   title="الرقم القومي 14 رقم"
                   value={sellerNid}
-                  onChange={(e) => setSellerNid(e.target.value)}
+                  onChange={(e) => setSellerNid(toWesternDigits(e.target.value))}
                 />
               </Field>
             </div>
@@ -1215,6 +1300,77 @@ function ProductThumbnail({
   );
 }
 
+const MAX_PHONE_PHOTOS = 5;
+const PHOTO_MAX_BYTES = 5 * 1024 * 1024;
+const PHOTO_TYPES = ["image/jpeg", "image/png", "image/webp"];
+
+function PhonePhotos({
+  files,
+  onChange,
+}: {
+  files: File[];
+  onChange: (files: File[]) => void;
+}) {
+  const [urls, setUrls] = useState<string[]>([]);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    const next = files.map((file) => URL.createObjectURL(file));
+    setUrls(next);
+    return () => next.forEach((url) => URL.revokeObjectURL(url));
+  }, [files]);
+  return (
+    <Field label={`صور الهاتف (اختياري، حتى ${MAX_PHONE_PHOTOS})`}>
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="flex h-10 cursor-pointer items-center rounded-xl bg-white px-4 text-sm font-semibold text-slate-700 ring-1 ring-slate-300 hover:bg-slate-100">
+          إضافة صور
+          <input
+            type="file"
+            multiple
+            accept="image/jpeg,image/png,image/webp"
+            className="sr-only"
+            disabled={files.length >= MAX_PHONE_PHOTOS}
+            onChange={(e) => {
+              const picked = Array.from(e.target.files ?? []);
+              e.target.value = "";
+              const valid = picked.filter(
+                (f) => PHOTO_TYPES.includes(f.type) && f.size <= PHOTO_MAX_BYTES,
+              );
+              const room = MAX_PHONE_PHOTOS - files.length;
+              const next = valid.slice(0, room);
+              setError(
+                valid.length < picked.length
+                  ? "تم تجاهل بعض الملفات: المسموح JPG أو PNG أو WebP بحد أقصى 5 ميجا"
+                  : valid.length > room
+                    ? `الحد الأقصى ${MAX_PHONE_PHOTOS} صور`
+                    : "",
+              );
+              if (next.length) onChange([...files, ...next]);
+            }}
+          />
+        </label>
+        {urls.map((url, i) => (
+          <span key={url} className="relative">
+            <img
+              src={url}
+              alt=""
+              className="h-10 w-12 rounded-lg border border-slate-200 object-cover"
+            />
+            <button
+              type="button"
+              aria-label="حذف الصورة"
+              className="absolute -top-1 -right-1 grid h-4 w-4 place-items-center rounded-full bg-red-500 text-xs leading-none text-white hover:bg-red-600"
+              onClick={() => onChange(files.filter((_, index) => index !== i))}
+            >
+              ×
+            </button>
+          </span>
+        ))}
+        {error && <span className="text-xs text-red-600">{error}</span>}
+      </div>
+    </Field>
+  );
+}
+
 function PhoneLines({
   lines,
   setLines,
@@ -1242,6 +1398,7 @@ function PhoneLines({
     unit_cost: "",
     sale_price: "",
     min_sale_price: "",
+    files: [],
   });
   return (
     <div className="space-y-3">
@@ -1328,7 +1485,7 @@ function PhoneLines({
                   setLines(
                     lines.map((item) =>
                       item.localId === line.localId
-                        ? { ...item, imei: e.target.value }
+                        ? { ...item, imei: toWesternDigits(e.target.value) }
                         : item,
                     ),
                   )
@@ -1343,7 +1500,7 @@ function PhoneLines({
                   setLines(
                     lines.map((item) =>
                       item.localId === line.localId
-                        ? { ...item, imei2: e.target.value }
+                        ? { ...item, imei2: toWesternDigits(e.target.value) }
                         : item,
                     ),
                   )
@@ -1463,6 +1620,18 @@ function PhoneLines({
                 />
               </Field>
             )}
+            <div className="col-span-full">
+              <PhonePhotos
+                files={line.files}
+                onChange={(files) =>
+                  setLines(
+                    lines.map((item) =>
+                      item.localId === line.localId ? { ...item, files } : item,
+                    ),
+                  )
+                }
+              />
+            </div>
           </div>
         </Card>
       ))}
@@ -1606,6 +1775,8 @@ function PurchaseDetails({
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
 
+  const [returning, setReturning] = useState(false);
+
   function startEdit() {
     void owner.request().then((ok) => {
       if (!ok) return;
@@ -1659,6 +1830,11 @@ function PurchaseDetails({
           تفاصيل فاتورة الشراء #{purchase.number}
         </h2>
         <div className="flex gap-2">
+          {purchase.status === "posted" && !editing && !returning && (
+            <Button variant="ghost" onClick={() => setReturning(true)}>
+              مرتجع للمورد
+            </Button>
+          )}
           {purchase.status === "posted" && !editing && (
             <Button variant="ghost" onClick={startEdit}>
               تعديل
@@ -1777,6 +1953,15 @@ function PurchaseDetails({
           ))}
         </tbody>
       </Table>
+      {returning && (
+        <ReturnPanel
+          kind="purchase"
+          invoiceId={purchase.id}
+          invoiceNumber={purchase.number}
+          onClose={() => setReturning(false)}
+          onDone={() => setReturning(false)}
+        />
+      )}
       {purchase.status === "posted" && (
         <PurchaseAttachments purchaseId={purchase.id} />
       )}

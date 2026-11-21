@@ -8,6 +8,8 @@ import { InventoryPage } from "./pages/InventoryPage";
 import { PurchasesPage } from "./pages/PurchasesPage";
 import { SalesPage } from "./pages/SalesPage";
 import { SuppliersPage } from "./pages/SuppliersPage";
+import { RepairsPage } from "./pages/RepairsPage";
+import { SettingsPage } from "./pages/SettingsPage";
 import { Button } from "./components/ui";
 import { OwnerProvider } from "./lib/useOwner";
 import { ToastProvider } from "./components/Toast";
@@ -38,6 +40,9 @@ function AppContent() {
     localStorage.setItem("app.page", page);
   }, [page]);
   const bootInFlight = useRef<Promise<void> | null>(null);
+  const [purchaseSupplierId, setPurchaseSupplierId] = useState<number | null>(
+    null,
+  );
 
   const boot = useCallback(() => {
     if (bootInFlight.current) return bootInFlight.current;
@@ -82,11 +87,23 @@ function AppContent() {
       {page === "inventory" ? (
         <InventoryPage />
       ) : page === "purchases" ? (
-        <PurchasesPage />
+        <PurchasesPage
+          prefillSupplierId={purchaseSupplierId}
+          onPrefillUsed={() => setPurchaseSupplierId(null)}
+        />
       ) : page === "sales" ? (
         <SalesPage />
+      ) : page === "repairs" ? (
+        <RepairsPage />
+      ) : page === "settings" ? (
+        <SettingsPage />
       ) : page === "suppliers" ? (
-        <SuppliersPage />
+        <SuppliersPage
+          onNewPurchase={(supplierId) => {
+            setPurchaseSupplierId(supplierId);
+            setPage("purchases");
+          }}
+        />
       ) : (
         <HomePage page={page} shopName={state.shopName} />
       )}

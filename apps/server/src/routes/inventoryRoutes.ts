@@ -181,8 +181,10 @@ export function registerInventoryRoutes(
     { preHandler: requireOwner },
     async (request) => {
       const parts: Array<{ toBuffer: () => Promise<Buffer> }> = [];
-      for await (const part of request.files())
-        parts.push(part as unknown as { toBuffer: () => Promise<Buffer> });
+      for await (const part of request.files()) {
+        const buffer = await part.toBuffer();
+        parts.push({ toBuffer: async () => buffer });
+      }
       if (!parts.length) throw Errors.imageMissing();
       return imageService.savePhoneImages(db, id(request), parts, imageDir);
     },

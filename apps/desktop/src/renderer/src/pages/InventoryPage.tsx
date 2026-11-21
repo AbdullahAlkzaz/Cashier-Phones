@@ -637,18 +637,36 @@ function ProductTable({
   onReload: () => Promise<void>;
 }) {
   const owner = useOwner();
-  async function deactivate(product: Product) {
-    if (!window.confirm("هل تريد تعطيل هذا المنتج؟")) return;
+  const toast = useToast();
+  // Row tint: inactive = grey, out of stock = red, at or below min_qty = amber.
+  const rowTone = (product: Product) =>
+    product.is_active !== 1
+      ? "bg-slate-100 text-slate-400"
+      : product.current_qty <= 0
+        ? "bg-red-50"
+        : product.current_qty <= product.min_qty
+          ? "bg-amber-50"
+          : "";
+  async function setActive(product: Product, active: boolean) {
+    if (!active && !window.confirm("هل تريد تعطيل هذا المنتج؟")) return;
     try {
       if (!(await owner.request())) return;
       await owner.run(() =>
-        api(`/products/${product.id}/deactivate`, { method: "POST" }),
+        api(`/products/${product.id}/${active ? "activate" : "deactivate"}`, {
+          method: "POST",
+        }),
       );
       await onReload();
-    } catch {
-      /* reload state remains visible */
+    } catch (e) {
+      toast.toast({
+        kind: "error",
+        title: active ? "تعذر تفعيل المنتج" : "تعذر تعطيل المنتج",
+        message: e instanceof ApiRequestError ? e.messageAr : "تعذر تنفيذ العملية",
+        persistent: true,
+      });
     }
   }
+  const deactivate = (product: Product) => setActive(product, false);
   const pages = Math.max(1, Math.ceil(total / pageSize));
   return (
     <Card>
@@ -677,7 +695,7 @@ function ProductTable({
             </thead>
             <tbody>
               {data.map((product) => (
-                <tr key={product.id} className="border-t">
+                <tr key={product.id} className={`border-t ${rowTone(product)}`}>
                   <td className="p-3 font-semibold">
                     <div className="flex items-center gap-3">
                       <ProductThumbnail product={product} />
@@ -726,13 +744,21 @@ function ProductTable({
                       />
                       {ar.inventory.edit}
                     </Button>
-                    {product.is_active === 1 && (
+                    {product.is_active === 1 ? (
                       <Button
                         className="h-9 px-3"
                         variant="ghost"
                         onClick={() => void deactivate(product)}
                       >
                         {ar.inventory.deactivate}
+                      </Button>
+                    ) : (
+                      <Button
+                        className="h-9 px-3"
+                        variant="ghost"
+                        onClick={() => void setActive(product, true)}
+                      >
+                        تفعيل
                       </Button>
                     )}
                   </td>

@@ -1,9 +1,11 @@
+import { Undo2 } from "lucide-react";
+import { ReturnPanel, ReturnsList } from "../components/ReturnPanel";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { formatEGP } from "@cashier/shared";
 import { api, ApiRequestError } from "../lib/api";
 import { Button, Card, Field, Input, Select, Table } from "../components/ui";
 import { useToast } from "../components/Toast";
-import { CreditCard, FilePlus2, X } from "lucide-react";
+import { CreditCard, FilePlus2, Printer, X } from "lucide-react";
 
 type Kind = "products" | "phones";
 type Page<T> = { items: T[]; page: number; page_size: number; total: number };
@@ -30,6 +32,9 @@ type Sale = {
   tax: number;
   total: number;
   status: string;
+  returned_qty?: number;
+  returned_total?: number;
+  return_status?: "none" | "partial" | "full";
 };
 type Detail = Sale & {
   items: Array<{
@@ -63,7 +68,7 @@ const uid = () =>
   globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`;
 
 export function SalesPage() {
-  const [mode, setMode] = useState<"list" | "create">("list");
+  const [mode, setMode] = useState<"list" | "create" | "returns">("list");
   const [data, setData] = useState<Page<Sale> | null>(null);
   const [detail, setDetail] = useState<Detail | null>(null);
   const [page, setPage] = useState(1),
@@ -108,7 +113,7 @@ export function SalesPage() {
   }
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-3">
+      <div className="sticky -top-8 z-20 -mx-8 -mt-8 border-b border-slate-200 bg-surface px-8 pb-4 pt-8 flex flex-wrap items-end justify-between gap-3">
         <div className="flex items-center gap-3">
           <CreditCard className="h-7 w-7 text-brand" aria-hidden="true" />
           <div>
@@ -118,28 +123,40 @@ export function SalesPage() {
             </p>
           </div>
         </div>
-        <Button
-          variant={mode === "create" ? "ghost" : "success"}
-          onClick={() => {
-            setMode(mode === "create" ? "list" : "create");
-            setDetail(null);
-          }}
-        >
-          {mode === "create" ? (
-            <>
-              <X className="ml-2 inline-block h-4 w-4" aria-hidden="true" />
-              قائمة الفواتير
-            </>
-          ) : (
-            <>
-              <FilePlus2
-                className="ml-2 inline-block h-4 w-4"
-                aria-hidden="true"
-              />
-              فاتورة بيع جديدة
-            </>
-          )}
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant={mode === "create" ? "ghost" : "success"}
+            onClick={() => {
+              setMode(mode === "create" ? "list" : "create");
+              setDetail(null);
+            }}
+          >
+            {mode === "create" ? (
+              <>
+                <X className="ml-2 inline-block h-4 w-4" aria-hidden="true" />
+                قائمة الفواتير
+              </>
+            ) : (
+              <>
+                <FilePlus2
+                  className="ml-2 inline-block h-4 w-4"
+                  aria-hidden="true"
+                />
+                فاتورة بيع جديدة
+              </>
+            )}
+          </Button>
+          <Button
+            variant="ghost"
+            onClick={() => {
+              setMode(mode === "returns" ? "list" : "returns");
+              setDetail(null);
+            }}
+          >
+            <Undo2 className="ml-2 inline-block h-4 w-4" aria-hidden="true" />
+            {mode === "returns" ? "قائمة الفواتير" : "المرتجعات"}
+          </Button>
+        </div>
       </div>
       {error && (
         <div className="rounded-xl bg-red-50 border border-red-200 text-red-700 p-4">
@@ -154,6 +171,8 @@ export function SalesPage() {
             void load();
           }}
         />
+      ) : mode === "returns" ? (
+        <ReturnsList kind="sale" />
       ) : (
         <SaleList
           data={data}
@@ -601,6 +620,20 @@ function PhonePicker({
   );
 }
 
+function ReturnBadge({ status }: { status?: string }) {
+  if (status !== "partial" && status !== "full") return null;
+  const full = status === "full";
+  return (
+    <span
+      className={`mx-2 inline-block rounded-full px-2 py-0.5 text-xs font-semibold ${
+        full ? "bg-red-100 text-red-700" : "bg-orange-100 text-orange-700"
+      }`}
+    >
+      {full ? "مرتجع كلي" : "مرتجع جزئي"}
+    </span>
+  );
+}
+
 function SaleList({
   data,
   loading,
@@ -673,12 +706,22 @@ function SaleList({
             <tbody>
               {data.items.map((s) => (
                 <tr className="border-t" key={s.id}>
-                  <td className="p-3 font-bold">#{s.number}</td>
+                  <td className="p-3 font-bold">
+                    #{s.number}
+                    <ReturnBadge status={s.return_status} />
+                  </td>
                   <td className="p-3 ltr-num">{s.invoice_date}</td>
                   <td className="p-3">
                     {s.kind === "products" ? "منتجات" : "هواتف"}
                   </td>
-                  <td className="p-3">{formatEGP(s.total)}</td>
+                  <td className="p-3">
+                    {formatEGP(s.total)}
+                    {(s.returned_total ?? 0) > 0 && (
+                      <div className="text-xs text-slate-500">
+                        المرتجع: {formatEGP(s.returned_total ?? 0)}
+                      </div>
+                    )}
+                  </td>
                   <td className="p-3">
                     {s.status === "posted" ? "معتمدة" : s.status}
                   </td>
@@ -726,16 +769,61 @@ function SaleList({
 }
 
 function SaleDetails({ sale, close }: { sale: Detail; close: () => void }) {
+  const [returning, setReturning] = useState(false);
+  const [printing, setPrinting] = useState(false);
+  const toast = useToast();
+  async function printReceipt() {
+    if (printing) return;
+    setPrinting(true);
+    try {
+      await api(`/print/sales/${sale.id}`, { method: "POST" });
+      toast.toast({ kind: "success", title: "تم إرسال الفاتورة للطابعة", message: "" });
+    } catch (e) {
+      toast.toast({
+        kind: "error",
+        title: "تعذرت الطباعة",
+        message: e instanceof ApiRequestError ? e.messageAr : "حدث خطأ أثناء الطباعة",
+        persistent: true,
+      });
+    } finally {
+      setPrinting(false);
+    }
+  }
   return (
     <Card>
       <div className="flex justify-between items-center mb-4">
         <h2 className="text-xl font-bold">
           تفاصيل فاتورة البيع #{sale.number}
         </h2>
-        <Button variant="ghost" onClick={close}>
-          إغلاق
-        </Button>
+        <div className="flex gap-2">
+          {sale.status !== "void" && (
+            <Button variant="success" disabled={printing} onClick={() => void printReceipt()}>
+              <Printer className="ml-2 inline-block h-4 w-4" aria-hidden="true" />
+              {printing ? "جاري الطباعة…" : "طباعة"}
+            </Button>
+          )}
+          {sale.status === "posted" && !returning && (
+            <Button variant="ghost" onClick={() => setReturning(true)}>
+              مرتجع
+            </Button>
+          )}
+          <Button variant="ghost" onClick={close}>
+            إغلاق
+          </Button>
+        </div>
       </div>
+      {(sale.returned_total ?? 0) > 0 && (
+        <div className="mb-4 rounded-xl bg-orange-50 p-3 text-sm text-orange-800">
+          <strong>
+            {sale.return_status === "full"
+              ? "عليها مرتجع كلي"
+              : "عليها مرتجع جزئي"}
+          </strong>
+          {" — "}المرتجع: {formatEGP(sale.returned_total ?? 0)}
+          {" — "}الصافي بعد المرتجع:{" "}
+          {formatEGP(sale.total - (sale.returned_total ?? 0))}
+        </div>
+      )}
       <div className="grid grid-cols-2 md:grid-cols-5 gap-3 mb-5 text-sm">
         <div>
           التاريخ: <strong>{sale.invoice_date}</strong>
@@ -778,6 +866,15 @@ function SaleDetails({ sale, close }: { sale: Detail; close: () => void }) {
           ))}
         </tbody>
       </Table>
+      {returning && (
+        <ReturnPanel
+          kind="sale"
+          invoiceId={sale.id}
+          invoiceNumber={sale.number}
+          onClose={() => setReturning(false)}
+          onDone={() => setReturning(false)}
+        />
+      )}
     </Card>
   );
 }

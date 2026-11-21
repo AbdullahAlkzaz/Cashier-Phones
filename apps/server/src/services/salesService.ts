@@ -43,6 +43,7 @@ export function getSales(
     search: string;
     date_from?: string;
     date_to?: string;
+    return_filter?: "all" | "none" | "has_return";
     page: number;
     page_size: number;
   },
@@ -51,6 +52,7 @@ export function getSales(
     search: input.search,
     dateFrom: input.date_from,
     dateTo: input.date_to,
+    returnFilter: input.return_filter,
     page: input.page,
     pageSize: input.page_size,
   });

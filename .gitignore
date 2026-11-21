@@ -7,3 +7,5 @@ src_backup
 .vitest-cache
 apps/desktop/data
 apps/desktop/out
+apps/server/tests/.out/
+:memory:

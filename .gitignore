@@ -9,3 +9,4 @@ apps/desktop/data
 apps/desktop/out
 apps/server/tests/.out/
 :memory:
+apps/server/scripts/print-test.png

@@ -1,0 +1,189 @@
+import { useEffect, useState } from "react";
+import { Plus, Trash2 } from "lucide-react";
+import { egpToPiasters, formatEGP } from "@cashier/shared";
+import { api, ApiRequestError } from "../lib/api";
+import { Button, Field, Input, Select } from "./ui";
+
+export type PaymentMethod = {
+  code: string;
+  name: string;
+  type: "cash" | "wallet" | "instapay";
+  identifier: string | null;
+};
+export type PaymentSplit = { account: string; amount: number };
+export type PayRow = { id: string; account: string; text: string };
+export type PaymentEvaluation = {
+  splits: PaymentSplit[];
+  paid: number;
+  remaining: number;
+  valid: boolean;
+  error: string;
+};
+
+const uid = () => globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`;
+const plain = (piasters: number) =>
+  piasters % 100 === 0 ? String(piasters / 100) : (piasters / 100).toFixed(2);
+
+export const newPayRow = (account: string, text = ""): PayRow => ({ id: uid(), account, text });
+
+export const methodLabel = (m: PaymentMethod) =>
+  m.type === "cash" ? m.name : `${m.name}${m.identifier ? ` — ${m.identifier}` : ""}`;
+
+/** Where a payment of this activity may go. Staff get no balances. */
+export function usePaymentMethods(unit: "shop" | "repair") {
+  const [methods, setMethods] = useState<PaymentMethod[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let alive = true;
+    setLoading(true);
+    api<PaymentMethod[]>(`/accounts/payment-methods?unit=${unit}`)
+      .then((list) => {
+        if (!alive) return;
+        setMethods(list);
+        setError("");
+      })
+      .catch((e) => {
+        if (alive) setError(e instanceof ApiRequestError ? e.messageAr : "تعذر تحميل وسائل الدفع");
+      })
+      .finally(() => {
+        if (alive) setLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [unit]);
+  return { methods, loading, error };
+}
+
+/** One row = the whole total (no typing). Several rows = amounts must add up to the total exactly. */
+export function evaluatePayments(rows: PayRow[], total: number): PaymentEvaluation {
+  if (!rows.length || total <= 0) return { splits: [], paid: 0, remaining: total, valid: false, error: "" };
+  const first = rows[0]!;
+  if (rows.length === 1)
+    return {
+      splits: [{ account: first.account, amount: total }],
+      paid: total,
+      remaining: 0,
+      valid: Boolean(first.account),
+      error: "",
+    };
+  const splits: PaymentSplit[] = [];
+  const seen = new Set<string>();
+  let paid = 0;
+  let error = "";
+  for (const row of rows) {
+    const amount = egpToPiasters(row.text);
+    if (!row.account || amount === null || amount <= 0) {
+      error ||= "اكتب مبلغًا صحيحًا لكل وسيلة دفع";
+      continue;
+    }
+    if (seen.has(row.account)) error ||= "وسيلة الدفع مكررة";
+    seen.add(row.account);
+    splits.push({ account: row.account, amount });
+    paid += amount;
+  }
+  const remaining = total - paid;
+  return { splits, paid, remaining, valid: !error && remaining === 0, error };
+}
+
+export function PaymentPanel({
+  total,
+  methods,
+  rows,
+  setRows,
+}: {
+  total: number;
+  methods: PaymentMethod[];
+  rows: PayRow[];
+  setRows: (rows: PayRow[]) => void;
+}) {
+  const ev = evaluatePayments(rows, total);
+  const multi = rows.length > 1;
+  const used = new Set(rows.map((r) => r.account));
+  const free = methods.find((m) => !used.has(m.code));
+
+  function patch(id: string, change: Partial<PayRow>) {
+    setRows(rows.map((r) => (r.id === id ? { ...r, ...change } : r)));
+  }
+  function add() {
+    if (!free) return;
+    // Going from one row to two: the first row gets the full total to edit down.
+    const base = rows.length === 1 ? [{ ...rows[0]!, text: plain(total) }] : rows;
+    setRows([...base, newPayRow(free.code)]);
+  }
+  function remove(id: string) {
+    setRows(rows.filter((r) => r.id !== id));
+  }
+  function fillRemaining(row: PayRow) {
+    const current = egpToPiasters(row.text) ?? 0;
+    const next = ev.remaining + current;
+    if (next > 0) patch(row.id, { text: plain(next) });
+  }
+
+  return (
+    <div className="space-y-3">
+      {rows.map((row) => (
+        <div key={row.id} className="grid grid-cols-1 gap-3 md:grid-cols-[1fr_180px_auto_auto] items-end">
+          <Field label={multi ? "وسيلة الدفع" : "طريقة الدفع"}>
+            <Select value={row.account} onChange={(e) => patch(row.id, { account: e.target.value })}>
+              {methods.map((m) => (
+                <option key={m.code} value={m.code} disabled={m.code !== row.account && used.has(m.code)}>
+                  {methodLabel(m)}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          {multi ? (
+            <Field label="المبلغ (ج.م)">
+              <Input inputMode="decimal" value={row.text} onChange={(e) => patch(row.id, { text: e.target.value })} />
+            </Field>
+          ) : (
+            <div />
+          )}
+          {multi ? (
+            <Button type="button" variant="ghost" className="h-[46px] px-3" onClick={() => fillRemaining(row)}>
+              المتبقي
+            </Button>
+          ) : (
+            <div />
+          )}
+          {multi ? (
+            <Button
+              type="button"
+              variant="ghost"
+              className="h-[46px] w-[46px] px-0"
+              aria-label="حذف وسيلة الدفع"
+              onClick={() => remove(row.id)}
+            >
+              <Trash2 className="h-4 w-4" aria-hidden="true" />
+            </Button>
+          ) : (
+            <div />
+          )}
+        </div>
+      ))}
+      {free && rows.length < 5 && (
+        <Button type="button" variant="ghost" className="h-10" onClick={add}>
+          <Plus className="ml-2 inline-block h-4 w-4" aria-hidden="true" />
+          دفع بأكتر من وسيلة
+        </Button>
+      )}
+      <div className="rounded-xl bg-slate-50 p-3 text-sm space-y-1">
+        <div className="flex justify-between">
+          <span>المطلوب</span>
+          <strong>{formatEGP(total)}</strong>
+        </div>
+        <div className="flex justify-between">
+          <span>المدفوع</span>
+          <strong>{formatEGP(ev.paid)}</strong>
+        </div>
+        <div className={`flex justify-between ${ev.remaining === 0 ? "text-emerald-700" : "text-red-600"}`}>
+          <span>{ev.remaining < 0 ? "زيادة عن المطلوب" : "المتبقي"}</span>
+          <strong>{formatEGP(Math.abs(ev.remaining))}</strong>
+        </div>
+      </div>
+      {ev.error && <div className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{ev.error}</div>}
+    </div>
+  );
+}

@@ -179,7 +179,7 @@ export function createSale(db: Db, input: SaleInput): Record<string, unknown> {
       }
       const accountId = repo.findShopAccountId(db);
       if (accountId === undefined) throw Errors.shopAccountMissing();
-      const paid = postCash(db, {
+      const posted = postCash(db, {
         direction: "in",
         kind: "sale",
         unit: "shop",
@@ -199,7 +199,7 @@ export function createSale(db: Db, input: SaleInput): Record<string, unknown> {
           kind: input.kind,
           total: totals.total,
           item_count: input.items.length,
-          payments: paid.map((p) => ({ account: p.account, amount: p.amount })),
+          payments: posted.payments.map((p) => ({ account: p.account, amount: p.amount })),
         },
       });
       return detail(db, invoiceId);

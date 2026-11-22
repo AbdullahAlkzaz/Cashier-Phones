@@ -106,7 +106,11 @@ export function ExpensesTab({
     setError("");
     try {
       const res = await owner.run(() =>
-        api<{ id: number; balance: number }>("/accounts/expenses", {
+        api<{
+          id: number;
+          balance: number;
+          warning?: { code?: string; message_ar?: string } | null;
+        }>("/accounts/expenses", {
           method: "POST",
           body: {
             account,
@@ -116,6 +120,15 @@ export function ExpensesTab({
           },
         }),
       );
+      // A4: the drawer is short — non-blocking toast; the owner unlocked → no toast.
+      if (res.warning?.code === "DRAWER_LOW" && !owner.active)
+        toast({
+          kind: "warning",
+          title: "رصيد الدرج أقل من المبلغ",
+          message:
+            res.warning.message_ar ||
+            "مبلغ أكبر من الرصيد في الدرج. أكمل العملية بعد سداد الدرج أولاً.",
+        });
       toast({
         kind: "success",
         title: t.expenses.saved,

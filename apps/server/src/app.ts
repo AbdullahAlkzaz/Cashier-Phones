@@ -240,11 +240,11 @@ export async function buildApp({
     requireOwner,
     imageDir,
   });
-  registerPurchasesRoutes(app, { db, requireOwner });
+  registerPurchasesRoutes(app, { db, requireOwner, isOwner });
   registerSuppliersRoutes(app, { db, requireOwner });
   registerPurchaseAttachmentRoutes(app, { db, requireOwner, imageDir });
   registerSalesRoutes(app, db);
-  registerReturnsRoutes(app, { db, requireOwner });
+  registerReturnsRoutes(app, { db, requireOwner, isOwner });
   registerRepairsRoutes(app, { db, requireOwner });
   registerAccountsRoutes(app, { db, requireOwner, isOwner, deviceName });
   registerPrintRoutes(app, { db, imageDir });

@@ -17,7 +17,11 @@ function id(request: FastifyRequest): number {
 
 export function registerPurchasesRoutes(
   app: FastifyInstance,
-  deps: { db: Db; requireOwner: Guard },
+  deps: {
+    db: Db;
+    requireOwner: Guard;
+    isOwner: (req: FastifyRequest) => boolean;
+  },
 ): void {
   app.get("/api/v1/purchases", async (request) =>
     service.getPurchases(deps.db, purchaseListSchema.parse(request.query)),
@@ -45,6 +49,7 @@ export function registerPurchasesRoutes(
           service.createPurchase(
             deps.db,
             purchaseCreateSchema.parse(request.body),
+            { isOwner: deps.isOwner(request) },
           ),
         ),
   );

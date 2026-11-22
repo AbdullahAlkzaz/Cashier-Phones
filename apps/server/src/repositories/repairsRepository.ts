@@ -374,23 +374,6 @@ export function insertTransaction(
   return Number(result.lastInsertRowid);
 }
 
-export function findPartTransfers(
-  db: Db,
-  partId: number,
-): Array<{ id: number; account_id: number; direction: "in" | "out"; amount: number }> {
-  return db
-    .prepare(
-      `SELECT id, account_id, direction, amount FROM transactions
-       WHERE ref_type = 'repair_part' AND ref_id = ? AND kind = 'transfer' AND reverses_id IS NULL`,
-    )
-    .all(partId) as Array<{
-    id: number;
-    account_id: number;
-    direction: "in" | "out";
-    amount: number;
-  }>;
-}
-
 export function insertPayment(
   db: Db,
   input: {

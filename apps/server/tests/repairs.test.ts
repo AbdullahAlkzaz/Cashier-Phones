@@ -87,7 +87,7 @@ describe("repairs", () => {
     expect(one<Record<string, number>>("SELECT cost_total, unit_price FROM repair_parts")).toMatchObject({ cost_total: 0, unit_price: 9000 });
   });
 
-  it("takes a stock part via FIFO and moves its cost to the shop; only the owner can put it back", async () => {
+  it("takes a stock part via FIFO; its cost moves to no drawer (A1)", async () => {
     const product = addProduct("شاشة A15", 400, 5);
     const t = await create();
     const view = await addPart(t.id, { product_id: product, qty: 2 });
@@ -95,8 +95,8 @@ describe("repairs", () => {
     expect(movementSum(product)).toBe(3);
     expect(lotRemaining(product)).toBe(3);
     expect(one<Record<string, unknown>>("SELECT qty_change, reason, ref_type FROM stock_movements WHERE reason = 'repair_use'")).toMatchObject({ qty_change: -2, reason: "repair_use", ref_type: "repair_part" });
-    expect(balance("repair")).toBe(-800);
-    expect(balance("shop")).toBe(800);
+    expect(balance("repair")).toBe(0);
+    expect(balance("shop")).toBe(0);
 
     expect((await post(`/api/v1/repairs/${t.id}/parts`, { product_id: product, qty: 9 })).statusCode).toBe(409);
     expect(productQty(product)).toBe(3);
@@ -144,8 +144,8 @@ describe("repairs", () => {
     expect(json(done)).not.toHaveProperty("profit");
     expect(getRepairById(db, t.id)).toMatchObject({ parts_cost: 800, profit: 19200 });
     expect(one<{ amount: number }>("SELECT amount FROM repair_payments WHERE type = 'final'").amount).toBe(15000);
-    expect(balance("repair")).toBe(19200);
-    expect(balance("shop")).toBe(800);
+    expect(balance("repair")).toBe(20000);
+    expect(balance("shop")).toBe(0);
 
     expect((await post(`/api/v1/repairs/${t.id}/deliver`, { final_price: 20000 })).statusCode).toBe(409);
     expect((await post(`/api/v1/repairs/${t.id}/deposit`, { amount: 100 })).statusCode).toBe(409);
@@ -183,7 +183,7 @@ describe("repairs", () => {
     expect(lotRemaining(screen)).toBe(5);
     expect(productQty(glue)).toBe(3);
     expect(getRepairById(db, t.id)).toMatchObject({ status: "cancelled", parts_cost: 200 });
-    expect(balance("shop")).toBe(200);
-    expect(balance("repair")).toBe(-200);
+    expect(balance("shop")).toBe(0);
+    expect(balance("repair")).toBe(0);
   });
 });

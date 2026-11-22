@@ -17,9 +17,13 @@ function id(request: FastifyRequest): number {
 
 export function registerReturnsRoutes(
   app: FastifyInstance,
-  deps: { db: Db; requireOwner: Guard },
+  deps: {
+    db: Db;
+    requireOwner: Guard;
+    isOwner: (req: FastifyRequest) => boolean;
+  },
 ): void {
-  const { db, requireOwner } = deps;
+  const { db, requireOwner, isOwner } = deps;
 
   // Sales returns: staff operation (like sales), audit-logged.
   app.get("/api/v1/sales/:id/returnable", async (request) =>
@@ -66,6 +70,7 @@ export function registerReturnsRoutes(
           service.createPurchaseReturn(
             db,
             purchaseReturnCreateSchema.parse(request.body),
+            { isOwner: isOwner(request) },
           ),
         ),
   );

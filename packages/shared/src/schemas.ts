@@ -306,6 +306,16 @@ export const individualPurchaseListSchema = paginationSchema.extend({
 export const individualLookupSchema = z.object({
   phone: z.string().trim().regex(/^[0-9+\s-]{7,20}$/),
 });
+/** One slice of a (possibly split) payment: an account code and the piasters paid through it. */
+export const paymentSplitSchema = z.object({
+  account: z.string().trim().regex(/^[a-z0-9_]{2,40}$/, "وسيلة الدفع غير صحيحة"),
+  amount: z
+    .number()
+    .int("المبلغ غير صحيح")
+    .positive("المبلغ يجب أن يكون أكبر من صفر")
+    .max(Number.MAX_SAFE_INTEGER),
+});
+export const paymentsSchema = z.array(paymentSplitSchema).min(1).max(5).optional();
 export const purchaseCreateSchema = z.object({
   request_id: z.string().trim().min(1).max(100).optional(),
   kind: z.enum(["products", "phones"]),
@@ -326,6 +336,7 @@ export const purchaseCreateSchema = z.object({
     )
     .min(1)
     .max(100),
+  payments: paymentsSchema,
 });
 export const purchaseListSchema = paginationSchema.extend({
   search: z.string().trim().max(40).default(""),
@@ -350,16 +361,6 @@ export const salePhoneItemSchema = z.object({
   phone_id: z.number().int().positive(),
   unit_price: piasters.int().positive(),
 });
-/** One slice of a (possibly split) payment: an account code and the piasters paid through it. */
-export const paymentSplitSchema = z.object({
-  account: z.string().trim().regex(/^[a-z0-9_]{2,40}$/, "وسيلة الدفع غير صحيحة"),
-  amount: z
-    .number()
-    .int("المبلغ غير صحيح")
-    .positive("المبلغ يجب أن يكون أكبر من صفر")
-    .max(Number.MAX_SAFE_INTEGER),
-});
-export const paymentsSchema = z.array(paymentSplitSchema).min(1).max(5).optional();
 export const saleCreateSchema = z.object({
   request_id: z.string().trim().min(1).max(100).optional(),
   kind: z.enum(["products", "phones"]),

@@ -256,13 +256,7 @@ export function addRepairPart(db: Db, id: number, input: PartInput): Record<stri
         unit_cost: fifo.unitCost,
       });
       repo.adjustProductQty(db, input.product_id, -input.qty);
-      if (fifo.totalCost > 0) {
-        const acc = accounts(db);
-        const description = `تحويل تكلفة قطعة لتذكرة صيانة رقم ${ticket.number}`;
-        const base = { kind: "transfer", ref_type: "repair_part", ref_id: partId, amount: fifo.totalCost, description };
-        repo.insertTransaction(db, { ...base, account_id: acc.repair, direction: "out" });
-        repo.insertTransaction(db, { ...base, account_id: acc.shop, direction: "in" });
-      }
+      // A stock part's cost is shop business: no transaction rows move money here (0014).
     } else {
       const unitCost = input.unit_cost ?? 0;
       const costTotal = unitCost * input.qty;
@@ -288,8 +282,8 @@ export function addRepairPart(db: Db, id: number, input: PartInput): Record<stri
   })();
 }
 
-/** Puts a stock part back (lots, movement, projection) and reverses its cost transfer. */
-function voidPart(db: Db, part: repo.PartRow, ticketNumber: number): void {
+/** Puts a stock part back (lots, movement, projection); its cost never touched cash. */
+function voidPart(db: Db, part: repo.PartRow): void {
   if (part.product_id !== null) {
     repo.restorePartLots(db, part.id);
     repo.insertStockMovement(db, {
@@ -300,17 +294,6 @@ function voidPart(db: Db, part: repo.PartRow, ticketNumber: number): void {
       unit_cost: part.unit_cost,
     });
     repo.adjustProductQty(db, part.product_id, part.qty);
-    for (const original of repo.findPartTransfers(db, part.id))
-      repo.insertTransaction(db, {
-        account_id: original.account_id,
-        direction: original.direction === "in" ? "out" : "in",
-        amount: original.amount,
-        kind: "transfer",
-        ref_type: "repair_part_void",
-        ref_id: part.id,
-        description: `عكس تحويل تكلفة قطعة لتذكرة صيانة رقم ${ticketNumber}`,
-        reverses_id: original.id,
-      });
   }
   repo.markPartVoided(db, part.id);
 }
@@ -322,7 +305,7 @@ export function voidRepairPart(db: Db, id: number, partId: number): Record<strin
     const part = repo.getPart(db, partId);
     if (!part || part.ticket_id !== id || part.voided_at !== null) throw E.partNotFound();
     if (part.non_returnable && part.product_id !== null) throw E.partNonReturnable();
-    voidPart(db, part, ticket.number);
+    voidPart(db, part);
     audit(db, {
       action: "repair.part_void",
       entity: "repair_ticket",
@@ -361,7 +344,7 @@ export function addRepairDeposit(
       payments: input.payments,
     });
     // request_id is unique per ticket payment: it rides on the first slice only.
-    posted.forEach((p, index) =>
+    posted.payments.forEach((p, index) =>
       repo.insertPayment(db, {
         ticket_id: id,
         type: "deposit",
@@ -376,7 +359,7 @@ export function addRepairDeposit(
       entityId: id,
       after: {
         amount: input.amount,
-        payments: posted.map((p) => ({ account: p.account, amount: p.amount })),
+        payments: posted.payments.map((p) => ({ account: p.account, amount: p.amount })),
       },
     });
     return detail(db, id);
@@ -415,7 +398,7 @@ export function deliverRepair(
         total: due,
         payments: input.payments,
       });
-      for (const p of posted)
+      for (const p of posted.payments)
         repo.insertPayment(db, {
           ticket_id: id,
           type: "final",
@@ -472,7 +455,7 @@ export function cancelRepair(
       if (part.non_returnable && part.product_id !== null) throw E.partNonReturnable();
     }
     for (const part of active)
-      if (toReturn.has(part.id)) voidPart(db, part, ticket.number);
+      if (toReturn.has(part.id)) voidPart(db, part);
     let refunded: Array<{ account: string; amount: number }> = [];
     if (input.refund_amount > 0) {
       accounts(db);
@@ -490,7 +473,7 @@ export function cancelRepair(
           ? input.refund_payments
           : mirrorRefund(db, id, input.refund_amount),
       });
-      for (const p of posted)
+      for (const p of posted.payments)
         repo.insertPayment(db, {
           ticket_id: id,
           type: "refund",
@@ -498,7 +481,7 @@ export function cancelRepair(
           transaction_id: p.id,
           request_id: null,
         });
-      refunded = posted.map((p) => ({ account: p.account, amount: p.amount }));
+      refunded = posted.payments.map((p) => ({ account: p.account, amount: p.amount }));
     }
     repo.markCancelled(db, id, input.reason.trim());
     audit(db, {

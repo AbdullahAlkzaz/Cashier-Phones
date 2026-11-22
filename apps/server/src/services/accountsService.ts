@@ -17,6 +17,7 @@ import { AppError } from "../errors.js";
 import * as repo from "../repositories/accountsRepository.js";
 import { audit } from "./auditService.js";
 import { cairoDate, cairoDayRange } from "./cairoTime.js";
+import { drawerShortWarning } from "./paymentsService.js";
 
 type Input<T extends z.ZodType> = z.output<T>;
 export interface Ctx {
@@ -230,6 +231,8 @@ export function addExpense(db: Db, input: Input<typeof expenseCreateSchema>, ctx
     if (!category) throw E.categoryNotFound();
     const description = input.description ?? category.name;
     const unit = unitFor(acc, input.business_unit);
+    // A4: warn, do not block, when the expense leaves the account short.
+    const warning = drawerShortWarning(db, acc, input.amount);
     const id = repo.insertTransaction(db, {
       accountId: acc.id,
       direction: "out",
@@ -252,7 +255,7 @@ export function addExpense(db: Db, input: Input<typeof expenseCreateSchema>, ctx
         description,
       },
     });
-    return { id, balance: repo.balanceOf(db, acc.id) };
+    return { id, balance: repo.balanceOf(db, acc.id), ...(warning ? { warning } : {}) };
   })();
 }
 

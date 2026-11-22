@@ -1,5 +1,6 @@
 import type { Db } from "../db/index.js";
 import { AppError } from "../errors.js";
+import type { AccountRow } from "../repositories/accountsRepository.js";
 import * as accountsRepo from "../repositories/accountsRepository.js";
 import * as repo from "../repositories/cashRepository.js";
 
@@ -12,6 +13,12 @@ export interface PostedPayment {
   account: string;
   amount: number;
 }
+/** A drawer or cash account would go negative on a posted out-payment. */
+export type PaymentWarning = { code: "DRAWER_LOW"; message_ar: string };
+export interface PostCashResult {
+  payments: PostedPayment[];
+  warning?: PaymentWarning | undefined;
+}
 
 const E = {
   mismatch: () =>
@@ -22,10 +29,26 @@ const E = {
     new AppError(400, "PAYMENT_ACCOUNT_INVALID", "وسيلة الدفع غير صحيحة أو معطلة"),
 };
 
+/** Warn when a cash account (drawer) would go negative on an out-payment. */
+export function drawerShortWarning(
+  db: Db,
+  acc: AccountRow,
+  amount: number,
+): PaymentWarning | undefined {
+  if (acc.type !== "cash") return undefined;
+  if (accountsRepo.balanceOf(db, acc.id) >= amount) return undefined;
+  return {
+    code: "DRAWER_LOW",
+    message_ar: "مبلغ أكبر من الرصيد في الدرج. أكمل العملية بعد سداد الدرج أولاً.",
+  };
+}
+
 /**
  * Posts the cash side of a document. `payments` omitted = the whole amount goes to the activity's own
  * drawer. Allowed accounts: that drawer, or an active wallet / InstaPay account that is NOT part of the
- * wallet-service float. The main safe and the service boxes can never be used here.
+ * wallet-service float. The main safe and the service boxes can never be used here; the main safe is
+ * allowed for supplier payments only when `allowMainSafe` is set (owner unlocked).
+ * Returns the posted splits plus a DRAWER_LOW warning when an out-payment leaves a cash drawer short.
  * Must be called inside the caller's DB transaction.
  */
 export function postCash(
@@ -40,8 +63,9 @@ export function postCash(
     description: string;
     total: number;
     payments?: PaymentSplit[] | undefined;
+    allowMainSafe?: boolean | undefined;
   },
-): PostedPayment[] {
+): PostCashResult {
   if (!Number.isSafeInteger(input.total) || input.total <= 0) throw E.mismatch();
   const splits: PaymentSplit[] = input.payments?.length
     ? input.payments
@@ -57,12 +81,17 @@ export function postCash(
   }
   if (sum !== input.total) throw E.mismatch();
 
-  return splits.map((split) => {
+  const payments: PostedPayment[] = [];
+  let warning: PaymentWarning | undefined;
+  for (const split of splits) {
     const acc = accountsRepo.findAccount(db, split.account);
     if (!acc || acc.is_active !== 1) throw E.invalid();
     const ownDrawer = acc.code === input.defaultAccount;
     const channel = acc.type !== "cash" && acc.is_service !== 1;
-    if (!ownDrawer && !channel) throw E.invalid();
+    const mainSafe = acc.code === "main" && input.allowMainSafe === true;
+    if (!ownDrawer && !channel && !mainSafe) throw E.invalid();
+    if (input.direction === "out" && !warning)
+      warning = drawerShortWarning(db, acc, split.amount);
     const id = repo.insertCashTransaction(db, {
       accountId: acc.id,
       direction: input.direction,
@@ -74,6 +103,7 @@ export function postCash(
         splits.length > 1 ? `${input.description} (${acc.name})` : input.description,
       businessUnit: input.unit,
     });
-    return { id, account: acc.code, amount: split.amount };
-  });
+    payments.push({ id, account: acc.code, amount: split.amount });
+  }
+  return { payments, ...(warning ? { warning } : {}) };
 }

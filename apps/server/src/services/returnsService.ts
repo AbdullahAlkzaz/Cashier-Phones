@@ -245,6 +245,7 @@ export function getReturnablePurchaseItems(db: Db, invoiceId: number) {
 export function createPurchaseReturn(
   db: Db,
   input: PurchaseReturnInput,
+  ctx?: { isOwner?: boolean },
 ): Record<string, unknown> {
   const keys = input.items.map((item) => item.purchase_item_id);
   if (new Set(keys).size !== keys.length) throw Errors.duplicateReturnItem();
@@ -288,9 +289,6 @@ export function createPurchaseReturn(
       );
       if (!Number.isSafeInteger(totals.total) || totals.total <= 0)
         throw Errors.returnTotalInvalid();
-      const accountId = repo.findShopAccountId(db);
-      if (accountId === undefined) throw Errors.shopAccountMissing();
-
       const number = repo.nextReturnNumber(db, "purchase_return");
       const returnId = repo.insertPurchaseReturn(db, {
         number,
@@ -340,14 +338,16 @@ export function createPurchaseReturn(
         }
       }
 
-      repo.insertTransaction(db, {
-        accountId,
+      postCash(db, {
         direction: "in",
-        amount: totals.total,
         kind: "purchase_return",
+        unit: "shop",
+        defaultAccount: "shop",
         refType: "purchase_return",
         refId: returnId,
         description: `مرتجع شراء رقم ${number} (فاتورة ${invoice.number})`,
+        total: totals.total,
+        allowMainSafe: ctx?.isOwner === true,
       });
       audit(db, {
         action: "purchase_return.create",

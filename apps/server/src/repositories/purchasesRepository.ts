@@ -170,8 +170,8 @@ export function insertTransaction(
 ): void {
   db.prepare(
     `
-    INSERT INTO transactions(account_id, direction, amount, kind, ref_type, ref_id, description)
-    VALUES (?, 'out', ?, 'purchase', 'purchase_invoice', ?, ?)
+    INSERT INTO transactions(account_id, direction, amount, kind, ref_type, ref_id, description, business_unit)
+    VALUES (?, 'out', ?, 'purchase', 'purchase_invoice', ?, ?, 'shop')
   `,
   ).run(
     input.accountId,

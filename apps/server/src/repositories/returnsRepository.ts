@@ -46,8 +46,8 @@ export function insertTransaction(
   },
 ): void {
   db.prepare(
-    `INSERT INTO transactions(account_id, direction, amount, kind, ref_type, ref_id, description)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO transactions(account_id, direction, amount, kind, ref_type, ref_id, description, business_unit)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 'shop')`,
   ).run(
     input.accountId,
     input.direction,

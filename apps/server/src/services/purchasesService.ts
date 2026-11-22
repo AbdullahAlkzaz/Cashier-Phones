@@ -7,6 +7,7 @@ import * as suppliersRepo from "../repositories/suppliersRepository.js";
 import { audit } from "./auditService.js";
 import { insertStockLot, lastInsertRowid } from "./fifoService.js";
 import { getSetting } from "./settingsService.js";
+import { postCash, type PaymentSplit } from "./paymentsService.js";
 
 type ProductItem = {
   kind: "product";
@@ -48,6 +49,7 @@ type PurchaseInput = {
   invoice_date: string;
   notes?: string;
   items: Array<ProductItem | NewProductItem | PhoneItem>;
+  payments?: PaymentSplit[] | undefined;
 };
 
 function nullable(value: unknown): string | null {
@@ -142,6 +144,7 @@ export function getPurchaseById(db: Db, id: number) {
 export function createPurchase(
   db: Db,
   input: PurchaseInput,
+  ctx?: { isOwner?: boolean },
 ): Record<string, unknown> {
   if (
     input.items.some((item) =>
@@ -342,13 +345,17 @@ export function createPurchase(
         }
       }
 
-      const accountId = repo.findShopAccountId(db);
-      if (accountId === undefined) throw Errors.shopAccountMissing();
-      repo.insertTransaction(db, {
-        accountId,
-        amount: totals.total,
-        invoiceId,
-        invoiceNumber: number,
+      const posted = postCash(db, {
+        direction: "out",
+        kind: "purchase",
+        unit: "shop",
+        defaultAccount: "shop",
+        refType: "purchase_invoice",
+        refId: invoiceId,
+        description: `شراء فاتورة رقم ${number}`,
+        total: totals.total,
+        allowMainSafe: ctx?.isOwner === true,
+        payments: input.payments,
       });
       audit(db, {
         action: "purchase.create",
@@ -360,9 +367,11 @@ export function createPurchase(
           total: totals.total,
           item_count: items.length,
           individual: Boolean(input.seller),
+          payments: posted.payments.map((p) => ({ account: p.account, amount: p.amount })),
         },
       });
-      return detail(db, invoiceId);
+      const invoice = detail(db, invoiceId);
+      return posted.warning ? { ...invoice, warning: posted.warning } : invoice;
     })();
   } catch (error) {
     constraintError(error);

@@ -1,6 +1,13 @@
 import type { Db } from "../db/index.js";
 
-export type CashKind = "sale" | "sale_return" | "repair_deposit" | "repair_final" | "repair_refund";
+export type CashKind =
+  | "sale"
+  | "sale_return"
+  | "repair_deposit"
+  | "repair_final"
+  | "repair_refund"
+  | "purchase"
+  | "purchase_return";
 export type CashUnit = "shop" | "repair";
 
 /** One cash movement of a sale / return / repair payment. The ONLY writer for those documents. */

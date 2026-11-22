@@ -12,12 +12,19 @@ import {
   ApiRequestError,
 } from "../lib/api";
 import { Button, Card, Field, Input, Select, Table } from "../components/ui";
+import {
+  PaymentPanel,
+  evaluatePayments,
+  usePaymentMethods,
+  type PayRow,
+} from "../components/PaymentPanel";
 import { useOwner } from "../lib/useOwner";
 import { useToast } from "../components/Toast";
 import { FilePlus2, ShoppingCart, X } from "lucide-react";
 import { IndividualPurchases } from "./IndividualPurchases";
 
 type Kind = "products" | "phones";
+type Account = { code: string; name: string; type: string; identifier: string | null };
 type ProductOption = {
   id: number;
   name: string;
@@ -375,6 +382,13 @@ function PurchaseForm({
   const [fileError, setFileError] = useState("");
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
+  const [payRows, setPayRows] = useState<PayRow[]>([]);
+  const {
+    methods,
+    loading: methodsLoading,
+    error: methodsError,
+  } = usePaymentMethods("shop");
+  const [accounts, setAccounts] = useState<Account[]>([]);
 
   useEffect(() => {
     void api<Supplier[]>("/suppliers")
@@ -392,6 +406,12 @@ function PurchaseForm({
       })
       .catch(() => undefined);
   }, []);
+  useEffect(() => {
+    if (!owner.active) return;
+    void api<Account[]>("/accounts")
+      .then(setAccounts)
+      .catch(() => undefined);
+  }, [owner.active]);
   useEffect(() => {
     if (kind !== "products") return;
     const timer = window.setTimeout(() => {
@@ -450,6 +470,16 @@ function PurchaseForm({
   );
   const tax = taxEnabled ? Math.round((subtotal * taxRate) / 10000) : 0;
   const total = subtotal + tax;
+  const pay = evaluatePayments(payRows, total);
+  const mainAccount = accounts.find((a) => a.code === "main");
+  // The main safe joins the purchase payment methods only when the owner is unlocked (A3).
+  const paymentMethods =
+    owner.active && mainAccount && !methods.some((m) => m.code === "main")
+      ? [
+          ...methods,
+          { code: "main", name: mainAccount.name, type: "cash" as const, identifier: null },
+        ]
+      : methods;
 
   function addProduct(product: ProductOption) {
     const existing = productLines.find(
@@ -563,9 +593,24 @@ function PurchaseForm({
                 : undefined,
             notes,
             items,
+            payments: pay.splits.length ? pay.splits : undefined,
           },
         }),
       );
+      const warning = (
+        saved as PurchaseDetail & {
+          warning?: { code?: string; message_ar?: string } | null;
+        }
+      ).warning;
+      // A4: the drawer is short — non-blocking toast; the owner unlocked → no toast.
+      if (warning?.code === "DRAWER_LOW" && !owner.active)
+        toast.toast({
+          kind: "warning",
+          title: "رصيد الدرج أقل من المبلغ",
+          message:
+            warning.message_ar ||
+            "مبلغ أكبر من الرصيد في الدرج. أكمل العملية بعد سداد الدرج أولاً.",
+        });
       const failedFiles: string[] = [];
       for (const file of files) {
         try {
@@ -865,6 +910,25 @@ function PurchaseForm({
             <span>الإجمالي النهائي</span>
             <strong>{formatEGP(total)}</strong>
           </div>
+        </div>
+        <div>
+          <h3 className="mb-3 text-base font-bold">طريقة الدفع</h3>
+          {methodsLoading ? (
+            <div className="py-6 text-center text-slate-500">
+              جاري تحميل وسائل الدفع…
+            </div>
+          ) : methodsError ? (
+            <div className="rounded-xl bg-red-50 p-3 text-red-700">
+              {methodsError}
+            </div>
+          ) : (
+            <PaymentPanel
+              total={total}
+              methods={paymentMethods}
+              rows={payRows}
+              setRows={setPayRows}
+            />
+          )}
         </div>
         <div>
           {message && (

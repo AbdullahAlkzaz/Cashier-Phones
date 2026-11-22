@@ -350,6 +350,16 @@ export const salePhoneItemSchema = z.object({
   phone_id: z.number().int().positive(),
   unit_price: piasters.int().positive(),
 });
+/** One slice of a (possibly split) payment: an account code and the piasters paid through it. */
+export const paymentSplitSchema = z.object({
+  account: z.string().trim().regex(/^[a-z0-9_]{2,40}$/, "وسيلة الدفع غير صحيحة"),
+  amount: z
+    .number()
+    .int("المبلغ غير صحيح")
+    .positive("المبلغ يجب أن يكون أكبر من صفر")
+    .max(Number.MAX_SAFE_INTEGER),
+});
+export const paymentsSchema = z.array(paymentSplitSchema).min(1).max(5).optional();
 export const saleCreateSchema = z.object({
   request_id: z.string().trim().min(1).max(100).optional(),
   kind: z.enum(["products", "phones"]),
@@ -360,6 +370,7 @@ export const saleCreateSchema = z.object({
     .array(z.union([saleProductItemSchema, salePhoneItemSchema]))
     .min(1)
     .max(100),
+  payments: paymentsSchema,
 });
 export const saleListSchema = paginationSchema.extend({
   search: z.string().trim().max(40).default(""),
@@ -397,6 +408,7 @@ export const saleReturnCreateSchema = z.object({
   return_date: returnDate,
   reason: optionalText(300),
   items: z.array(saleReturnItemSchema).min(1).max(100),
+  payments: paymentsSchema,
 });
 export const purchaseReturnItemSchema = z.object({
   purchase_item_id: z.number().int().positive(),
@@ -459,6 +471,7 @@ export const repairPartSchema = z
     qty: z.number().int().positive().max(1000).default(1),
     unit_cost: repairMoney.optional(),
     unit_price: repairMoney.optional(),
+    non_returnable: z.boolean().optional(),
   })
   .refine(
     (value) => value.product_id !== undefined || !!value.description?.trim(),
@@ -467,18 +480,23 @@ export const repairPartSchema = z
 export const repairDepositSchema = z.object({
   request_id: z.string().trim().min(1).max(100).optional(),
   amount: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+  payments: paymentsSchema,
 });
 export const repairDeliverSchema = z.object({
   final_price: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
+  payments: paymentsSchema,
 });
 export const repairCancelSchema = z.object({
   reason: repairText(300).min(1),
   refund_amount: repairMoney.default(0),
   return_part_ids: z.array(z.number().int().positive()).max(100).default([]),
+  /** Omitted = refund through the channels the deposit came from. */
+  refund_payments: paymentsSchema,
 });
 
 // ───────────── Accounts: cashboxes, expenses, daily closing ─────────────
-const acctCode = z.enum(["shop", "repair"], { message: "الخزنة غير صحيحة" });
+const acctCode = z.string().trim().regex(/^[a-z0-9_]{2,40}$/, "الحساب غير صحيح");
+const acctUnit = z.enum(["shop", "repair"], { message: "النشاط غير صحيح" });
 const acctDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "تاريخ غير صحيح");
 const acctReason = (max: number) =>
   z.preprocess(
@@ -499,6 +517,7 @@ export const ledgerQuerySchema = z.object({
 export const expenseCreateSchema = z.object({
   account: acctCode,
   category_id: z.number().int().positive("اختر تصنيف المصروف"),
+  business_unit: acctUnit.optional(),
   amount: z.number().int("المبلغ غير صحيح").positive("المبلغ يجب أن يكون أكبر من صفر").max(Number.MAX_SAFE_INTEGER),
   description: acctReason(300),
 });
@@ -508,6 +527,7 @@ export const adjustmentCreateSchema = z.object({
   direction: z.enum(["in", "out"], { message: "الاتجاه غير صحيح" }),
   amount: z.number().int("المبلغ غير صحيح").positive("المبلغ يجب أن يكون أكبر من صفر").max(Number.MAX_SAFE_INTEGER),
   reason: z.string().trim().min(3, "اكتب سبب التسوية").max(300),
+  business_unit: acctUnit.optional(),
 });
 
 export const closingCreateSchema = z.object({
@@ -518,3 +538,67 @@ export const closingCreateSchema = z.object({
 
 export const closingListSchema = z.object({ page: acctPage, pageSize: acctPageSize });
 export const closingReviewSchema = z.object({ note: acctReason(300) });
+
+// ───────────── Payment channels (wallet / InstaPay accounts) + wallet-service closing ─────────────
+export const channelCreateSchema = z.object({
+  type: z.enum(["wallet", "instapay"], { message: "نوع القناة غير صحيح" }),
+  name: z.string().trim().min(2, "اسم القناة مطلوب").max(60),
+  identifier: z.string().trim().min(3, "اكتب الرقم أو العنوان").max(60),
+  is_service: z.boolean().default(false),
+});
+export const channelUpdateSchema = z
+  .object({
+    name: z.string().trim().min(2, "اسم القناة مطلوب").max(60).optional(),
+    identifier: z.string().trim().min(3, "اكتب الرقم أو العنوان").max(60).optional(),
+    is_active: z.boolean().optional(),
+    is_service: z.boolean().optional(),
+  })
+  .strict()
+  .refine((v) => Object.keys(v).length > 0, "لا يوجد تغيير");
+export const serviceClosingSchema = z.object({
+  entries: z
+    .array(
+      z.object({
+        account: acctCode,
+        actual: z
+          .number()
+          .int("المبلغ غير صحيح")
+          .nonnegative("المبلغ لا يمكن أن يكون سالباً")
+          .max(Number.MAX_SAFE_INTEGER),
+      }),
+    )
+    .min(1)
+    .max(30),
+  reason: acctReason(300),
+});
+export const transferCreateSchema = z.object({
+  from: acctCode,
+  to: acctCode,
+  amount: z.number().int("المبلغ غير صحيح").positive("المبلغ يجب أن يكون أكبر من صفر").max(Number.MAX_SAFE_INTEGER),
+  note: acctReason(300),
+});
+export const statementQuerySchema = z.object({ date: acctDate.optional() });
+/** Which activity is being paid for: decides which drawer comes first. */
+export const paymentMethodsQuerySchema = z.object({
+  unit: z.enum(["shop", "repair"], { message: "النشاط غير صحيح" }).default("shop"),
+});
+/** Staff hand-over: drawer -> main safe, one direction only. */
+export const drawerDepositSchema = z.object({
+  from: z.enum(["shop", "repair"], { message: "الدرج غير صحيح" }),
+  amount: z
+    .number()
+    .int("المبلغ غير صحيح")
+    .positive("المبلغ يجب أن يكون أكبر من صفر")
+    .max(Number.MAX_SAFE_INTEGER),
+  note: acctReason(300),
+});
+
+export const repairPriceRequestSchema = z.object({
+  new_price: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+  reason: repairText(300).min(1),
+});
+export const repairPriceDecisionSchema = z.object({
+  decision: z.enum(["approve", "reject"]),
+  channel: z.enum(["phone", "in_person", "message"]),
+  note: repairText(300).optional(),
+});

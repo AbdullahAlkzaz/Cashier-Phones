@@ -4,6 +4,7 @@ import { AppError, Errors } from "../errors.js";
 import * as repo from "../repositories/salesRepository.js";
 import { audit } from "./auditService.js";
 import { consumeFifo, lastInsertRowid, recordSaleLots } from "./fifoService.js";
+import { postCash, type PaymentSplit } from "./paymentsService.js";
 import { getSetting } from "./settingsService.js";
 
 type ProductItem = {
@@ -18,6 +19,7 @@ type SaleInput = {
   kind: "products" | "phones";
   invoice_date: string;
   items: Array<ProductItem | PhoneItem>;
+  payments?: PaymentSplit[] | undefined;
 };
 
 function constraintError(error: unknown): never {
@@ -34,7 +36,7 @@ function constraintError(error: unknown): never {
 function detail(db: Db, id: number): Record<string, unknown> {
   const invoice = repo.getSale(db, id);
   if (!invoice) throw Errors.saleNotFound();
-  return { ...invoice, items: repo.getSaleItems(db, id) };
+  return { ...invoice, items: repo.getSaleItems(db, id), payments: repo.getSalePayments(db, id) };
 }
 
 export function getSales(
@@ -177,11 +179,16 @@ export function createSale(db: Db, input: SaleInput): Record<string, unknown> {
       }
       const accountId = repo.findShopAccountId(db);
       if (accountId === undefined) throw Errors.shopAccountMissing();
-      repo.insertTransaction(db, {
-        accountId,
-        amount: totals.total,
-        invoiceId,
-        invoiceNumber: number,
+      const paid = postCash(db, {
+        direction: "in",
+        kind: "sale",
+        unit: "shop",
+        defaultAccount: "shop",
+        refType: "sales_invoice",
+        refId: invoiceId,
+        description: `بيع فاتورة رقم ${number}`,
+        total: totals.total,
+        payments: input.payments,
       });
       audit(db, {
         action: "sale.create",
@@ -192,6 +199,7 @@ export function createSale(db: Db, input: SaleInput): Record<string, unknown> {
           kind: input.kind,
           total: totals.total,
           item_count: input.items.length,
+          payments: paid.map((p) => ({ account: p.account, amount: p.amount })),
         },
       });
       return detail(db, invoiceId);

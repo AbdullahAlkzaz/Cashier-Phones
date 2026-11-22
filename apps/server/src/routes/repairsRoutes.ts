@@ -1,6 +1,8 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import {
   repairCancelSchema,
+  repairPriceDecisionSchema,
+  repairPriceRequestSchema,
   repairCreateSchema,
   repairDeliverSchema,
   repairDepositSchema,
@@ -14,7 +16,7 @@ import { Errors } from "../errors.js";
 import * as service from "../services/repairsService.js";
 
 type Guard = (request: FastifyRequest) => Promise<void>;
-function param(request: FastifyRequest, name: "id" | "partId"): number {
+function param(request: FastifyRequest, name: "id" | "partId" | "reqId"): number {
   const value = Number((request.params as Record<string, string>)[name]);
   if (!Number.isInteger(value) || value < 1) throw Errors.invalidId();
   return value;
@@ -89,6 +91,25 @@ export function registerRepairsRoutes(
     view(
       request,
       service.deliverRepair(db, param(request, "id"), repairDeliverSchema.parse(request.body ?? {})),
+    ),
+  );
+  app.post("/api/v1/repairs/:id/price-requests", async (request, reply) =>
+    reply.status(201).send(
+      await view(
+        request,
+        service.requestRepairPrice(db, param(request, "id"), repairPriceRequestSchema.parse(request.body)),
+      ),
+    ),
+  );
+  app.post("/api/v1/repairs/:id/price-requests/:reqId/decide", async (request) =>
+    view(
+      request,
+      service.decideRepairPrice(
+        db,
+        param(request, "id"),
+        param(request, "reqId"),
+        repairPriceDecisionSchema.parse(request.body),
+      ),
     ),
   );
   // Cancellation can refund cash and return parts: owner only.

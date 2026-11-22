@@ -37,6 +37,7 @@ export type PartRow = {
   unit_cost: number;
   cost_total: number;
   unit_price: number;
+  non_returnable: number;
   voided_at: string | null;
 };
 export type PaymentType = "deposit" | "final" | "refund";
@@ -226,7 +227,7 @@ export function listParts(
 ): Array<Record<string, unknown>> {
   return db
     .prepare(
-      `SELECT rp.id, rp.product_id, rp.description, rp.qty, rp.unit_cost, rp.cost_total, rp.unit_price, rp.voided_at,
+      `SELECT rp.id, rp.product_id, rp.description, rp.qty, rp.unit_cost, rp.cost_total, rp.unit_price, rp.non_returnable, rp.voided_at,
          p.name AS product_name
        FROM repair_parts rp LEFT JOIN products p ON p.id = rp.product_id
        WHERE rp.ticket_id = ? ${includeVoided ? "" : "AND rp.voided_at IS NULL"}
@@ -259,12 +260,13 @@ export function insertPart(
     unit_cost: number;
     cost_total: number;
     unit_price: number;
+    non_returnable: boolean;
   },
 ): number {
   const result = db
     .prepare(
-      `INSERT INTO repair_parts(ticket_id, product_id, description, qty, unit_cost, cost_total, unit_price)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO repair_parts(ticket_id, product_id, description, qty, unit_cost, cost_total, unit_price, non_returnable)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       input.ticket_id,
@@ -274,6 +276,7 @@ export function insertPart(
       input.unit_cost,
       input.cost_total,
       input.unit_price,
+      input.non_returnable ? 1 : 0,
     );
   return Number(result.lastInsertRowid);
 }
@@ -435,4 +438,78 @@ export function sumPayments(db: Db, ticketId: number, type: PaymentType): number
       )
       .get(ticketId, type) as { n: number }
   ).n;
+}
+
+// ───────── price requests (customer approval) ─────────
+export type PriceRequestRow = {
+  id: number;
+  ticket_id: number;
+  old_price: number | null;
+  new_price: number;
+  reason: string;
+  status: "pending" | "approved" | "rejected";
+  requested_at: string;
+  decided_at: string | null;
+  decision_channel: string | null;
+  decision_note: string | null;
+};
+
+export function listPriceRequests(db: Db, ticketId: number): PriceRequestRow[] {
+  return db
+    .prepare("SELECT * FROM repair_price_requests WHERE ticket_id = ? ORDER BY id")
+    .all(ticketId) as PriceRequestRow[];
+}
+export function getPriceRequest(db: Db, id: number): PriceRequestRow | undefined {
+  return db.prepare("SELECT * FROM repair_price_requests WHERE id = ?").get(id) as
+    | PriceRequestRow
+    | undefined;
+}
+export function findPendingPriceRequest(db: Db, ticketId: number): PriceRequestRow | undefined {
+  return db
+    .prepare("SELECT * FROM repair_price_requests WHERE ticket_id = ? AND status = 'pending'")
+    .get(ticketId) as PriceRequestRow | undefined;
+}
+export function insertPriceRequest(
+  db: Db,
+  input: { ticket_id: number; old_price: number | null; new_price: number; reason: string },
+): number {
+  const result = db
+    .prepare(
+      "INSERT INTO repair_price_requests(ticket_id, old_price, new_price, reason) VALUES (?, ?, ?, ?)",
+    )
+    .run(input.ticket_id, input.old_price, input.new_price, input.reason);
+  return Number(result.lastInsertRowid);
+}
+export function decidePriceRequest(
+  db: Db,
+  id: number,
+  status: "approved" | "rejected",
+  channel: string,
+  note: string | null,
+): void {
+  db.prepare(
+    `UPDATE repair_price_requests
+     SET status = ?, decided_at = datetime('now'), decision_channel = ?, decision_note = ?
+     WHERE id = ?`,
+  ).run(status, channel, note, id);
+}
+export function setFinalPrice(db: Db, id: number, price: number): void {
+  db.prepare("UPDATE repair_tickets SET final_price = ? WHERE id = ?").run(price, id);
+}
+
+/** Net deposit still held per payment account (deposits minus refunds), in the order they were first used. */
+export function heldByAccount(db: Db, ticketId: number): Array<{ account: string; held: number }> {
+  return db
+    .prepare(
+      `SELECT a.code AS account,
+              SUM(CASE p.type WHEN 'deposit' THEN p.amount WHEN 'refund' THEN -p.amount ELSE 0 END) AS held
+         FROM repair_payments p
+         JOIN transactions t ON t.id = p.transaction_id
+         JOIN accounts a ON a.id = t.account_id
+        WHERE p.ticket_id = ?
+        GROUP BY a.code
+       HAVING held > 0
+        ORDER BY MIN(p.id)`,
+    )
+    .all(ticketId) as Array<{ account: string; held: number }>;
 }

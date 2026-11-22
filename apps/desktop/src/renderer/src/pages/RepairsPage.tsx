@@ -1,3 +1,4 @@
+import { PaymentPanel, evaluatePayments, newPayRow, usePaymentMethods, type PayRow } from "../components/PaymentPanel";
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import {
   Ban,
@@ -14,7 +15,7 @@ import {
 import { formatEGP } from "@cashier/shared";
 import { api, ApiRequestError } from "../lib/api";
 import { useOwner } from "../lib/useOwner";
-import { Button, Card, Field, Input, Table } from "../components/ui";
+import { Button, Card, Field, Input, Select, Table } from "../components/ui";
 import { PageHeader } from "../components/PageHeader";
 import { Tabs, type TabItem } from "../components/Tabs";
 import { useToast } from "../components/Toast";
@@ -43,6 +44,7 @@ type Part = {
   unit_price: number;
   unit_cost?: number;
   cost_total?: number;
+  non_returnable: number;
   voided_at: string | null;
 };
 type Payment = {
@@ -50,6 +52,15 @@ type Payment = {
   type: "deposit" | "final" | "refund";
   amount: number;
   paid_at: string;
+};
+type PriceRequest = {
+  id: number;
+  old_price: number | null;
+  new_price: number;
+  reason: string;
+  status: "pending" | "approved" | "rejected";
+  requested_at: string;
+  decision_channel: string | null;
 };
 type Detail = Row & {
   accessories: string | null;
@@ -67,6 +78,7 @@ type Detail = Row & {
   profit?: number | null;
   parts: Part[];
   payments: Payment[];
+  price_requests: PriceRequest[];
 };
 type ProductRow = {
   id: number;
@@ -145,15 +157,8 @@ export function RepairsPage() {
   const [listVersion, setListVersion] = useState(0);
   const [openId, setOpenId] = useState<number | null>(null);
   const [detail, setDetail] = useState<Detail | null>(null);
-  const [shop, setShop] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
   const createRequestId = useRef(uid());
-
-  useEffect(() => {
-    api<Record<string, string>>("/settings")
-      .then(setShop)
-      .catch(() => undefined);
-  }, []);
 
   useEffect(() => {
     if (mode !== "list" || openId !== null) return;
@@ -304,7 +309,6 @@ export function RepairsPage() {
         detail ? (
           <TicketView
             ticket={detail}
-            shop={shop}
             onChange={(next) => {
               setDetail(next);
               setListVersion((v) => v + 1);
@@ -548,16 +552,14 @@ function TicketForm({
 }
 
 // ───────────────────────── ticket screen ─────────────────────────
-type Panel = null | "edit" | "deposit" | "deliver" | "cancel";
+type Panel = null | "edit" | "deposit" | "deliver" | "cancel" | "price";
 
 function TicketView({
   ticket,
-  shop,
   onChange,
   onClose,
 }: {
   ticket: Detail;
-  shop: Record<string, string>;
   onChange: (next: Detail) => void;
   onClose: () => void;
 }) {
@@ -574,7 +576,20 @@ function TicketView({
   );
   const [cancelReason, setCancelReason] = useState("");
   const [refundText, setRefundText] = useState("");
+  const [customRefund, setCustomRefund] = useState(false);
+  const { methods: payMethods, loading: payLoading, error: payError } = usePaymentMethods("repair");
+  const [payRows, setPayRows] = useState<PayRow[]>([]);
+  const defaultPayCode = (payMethods.find((m) => m.code === "repair") ?? payMethods[0])?.code;
+  // Every panel starts with one row on the repair cashbox; switching panels resets it.
+  useEffect(() => {
+    if (defaultPayCode) setPayRows([newPayRow(defaultPayCode)]);
+  }, [panel, defaultPayCode]);
   const [returnIds, setReturnIds] = useState<number[]>([]);
+  const [printing, setPrinting] = useState(false);
+  const [priceText, setPriceText] = useState("");
+  const [priceReason, setPriceReason] = useState("");
+  const [decideChannel, setDecideChannel] = useState("phone");
+  const [decideNote, setDecideNote] = useState("");
 
   const isOpen =
     ticket.status === "received" ||
@@ -585,6 +600,56 @@ function TicketView({
   const fullView = typeof ticket.parts_cost === "number";
   const activeParts = ticket.parts.filter((p) => !p.voided_at);
   const held = ticket.deposits_paid - ticket.refunded;
+  const pending = ticket.price_requests.find((r) => r.status === "pending");
+  // Suggested refund = the deposit minus the cost of parts that stay consumed (owner view only).
+  const keptCost = activeParts
+    .filter((p) => !returnIds.includes(p.id))
+    .reduce((sum, p) => sum + (p.cost_total ?? 0), 0);
+  const suggestedRefund = Math.max(held - keptCost, 0);
+
+  async function printReceipt() {
+    if (printing) return;
+    setPrinting(true);
+    try {
+      await api(`/print/repairs/${ticket.id}`, { method: "POST" });
+      toast.toast({ kind: "success", title: "تم إرسال الإيصال للطابعة", message: "" });
+    } catch (e) {
+      toast.toast({
+        kind: "error",
+        title: "تعذرت الطباعة",
+        message: errorText(e, "حدث خطأ أثناء الطباعة"),
+        persistent: true,
+      });
+    } finally {
+      setPrinting(false);
+    }
+  }
+
+  function requestPrice() {
+    const price = parseEGP(priceText);
+    if (price === null || price <= 0) {
+      setMessage("اكتب سعرًا جديدًا صحيحًا");
+      return;
+    }
+    if (!priceReason.trim()) {
+      setMessage("اكتب سبب تعديل السعر");
+      return;
+    }
+    void act(async () => {
+      const next = await post("/price-requests", { new_price: price, reason: priceReason.trim() });
+      setPriceText("");
+      setPriceReason("");
+      return next;
+    }, "تم تسجيل طلب تعديل السعر");
+  }
+
+  function decidePrice(decision: "approve" | "reject") {
+    if (!pending) return;
+    void act(
+      () => post(`/price-requests/${pending.id}/decide`, { decision, channel: decideChannel, note: decideNote.trim() || undefined }),
+      decision === "approve" ? "وافق العميل وتم تحديث السعر" : "تم تسجيل رفض العميل",
+    );
+  }
 
   async function act(fn: () => Promise<Detail>, success?: string) {
     if (busy) return;
@@ -634,7 +699,7 @@ function TicketView({
       return;
     }
     void act(async () => {
-      const next = await post("/deposit", { amount, request_id: depositRequestId.current });
+      const next = await post("/deposit", { amount, request_id: depositRequestId.current, payments: depositPay.splits });
       depositRequestId.current = uid();
       setDepositText("");
       return next;
@@ -643,12 +708,28 @@ function TicketView({
 
   const finalPrice = parseEGP(finalText);
   const due = finalPrice === null ? null : finalPrice - held;
+  const depositAmount = parseEGP(depositText);
+  const depositPay = evaluatePayments(payRows, depositAmount ?? 0);
+  const deliverPay = evaluatePayments(payRows, due !== null && due > 0 ? due : 0);
+  const refundAmount = refundText.trim() ? parseEGP(refundText) : 0;
+  const refundPay = evaluatePayments(payRows, refundAmount ?? 0);
+  const payPanel = (total: number) =>
+    payLoading ? (
+      <div className="text-sm text-slate-500">جاري تحميل وسائل الدفع…</div>
+    ) : payError || !payMethods.length ? (
+      <div className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{payError || "لا توجد وسيلة دفع متاحة"}</div>
+    ) : (
+      <PaymentPanel total={total} methods={payMethods} rows={payRows} setRows={setPayRows} />
+    );
   function deliver() {
     if (finalPrice === null || finalPrice <= 0) {
       setMessage("اكتب السعر النهائي");
       return;
     }
-    void act(() => post("/deliver", { final_price: finalPrice }), "تم تسليم الجهاز");
+    void act(
+      () => post("/deliver", { final_price: finalPrice, payments: due !== null && due > 0 ? deliverPay.splits : undefined }),
+      "تم تسليم الجهاز",
+    );
   }
 
   function cancelTicket() {
@@ -661,12 +742,17 @@ function TicketView({
       setMessage("مبلغ الإرجاع غير صحيح أو أكبر من العربون المدفوع");
       return;
     }
+    if (customRefund && refund > 0 && !refundPay.valid) {
+      setMessage(refundPay.error || "وزّع مبلغ الإرجاع على وسائل الدفع بالظبط");
+      return;
+    }
     void act(
       () =>
         owner.run(() =>
           post("/cancel", {
             reason: cancelReason.trim(),
             refund_amount: refund,
+            refund_payments: customRefund && refund > 0 ? refundPay.splits : undefined,
             return_part_ids: returnIds,
           }),
         ),
@@ -676,14 +762,6 @@ function TicketView({
 
   return (
     <div className="space-y-5">
-      <style>{`
-        .receipt-print { display: none; }
-        @media print {
-          body * { visibility: hidden; }
-          .receipt-print, .receipt-print * { visibility: visible; }
-          .receipt-print { display: block; position: absolute; top: 0; right: 0; width: 100%; padding: 16px; }
-        }
-      `}</style>
       <Card>
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
@@ -691,10 +769,12 @@ function TicketView({
             <StatusBadge status={ticket.status} />
           </div>
           <div className="flex flex-wrap gap-2">
-            <Button variant="ghost" onClick={() => window.print()}>
-              <Printer className="ml-2 h-4 w-4" aria-hidden="true" />
-              طباعة إيصال
-            </Button>
+            {ticket.status !== "cancelled" && (
+              <Button variant="success" disabled={printing} onClick={() => void printReceipt()}>
+                <Printer className="ml-2 h-4 w-4" aria-hidden="true" />
+                {printing ? "جاري الطباعة…" : "طباعة"}
+              </Button>
+            )}
             <Button variant="ghost" onClick={onClose}>
               رجوع للقائمة
             </Button>
@@ -733,18 +813,23 @@ function TicketView({
               </Button>
             )}
             {ticket.status === "in_progress" && (
-              <Button variant="success" disabled={busy} onClick={() => void act(() => post("/status", { status: "ready" }), "الجهاز جاهز للتسليم")}>
+              <Button variant="success" disabled={busy || Boolean(pending)} onClick={() => void act(() => post("/status", { status: "ready" }), "الجهاز جاهز للتسليم")}>
                 جاهز للتسليم
               </Button>
             )}
             {ticket.status === "ready" && (
-              <Button variant="success" onClick={() => setPanel(panel === "deliver" ? null : "deliver")}>
+              <Button variant="success" disabled={Boolean(pending)} onClick={() => setPanel(panel === "deliver" ? null : "deliver")}>
                 تسليم للعميل
               </Button>
             )}
             <Button variant="ghost" onClick={() => setPanel(panel === "deposit" ? null : "deposit")}>
               عربون
             </Button>
+            {!pending && (
+              <Button variant="ghost" onClick={() => setPanel(panel === "price" ? null : "price")}>
+                تعديل السعر (بموافقة العميل)
+              </Button>
+            )}
             <Button variant="ghost" onClick={() => setPanel(panel === "edit" ? null : "edit")}>
               تعديل البيانات
             </Button>
@@ -758,6 +843,50 @@ function TicketView({
             {message}
           </div>
         )}
+        {pending && (
+          <div className="mt-4 space-y-3 rounded-xl border border-amber-300 bg-amber-50 p-4">
+            <div className="font-bold text-amber-900">بانتظار موافقة العميل على تعديل السعر</div>
+            <div className="text-sm">
+              من <strong>{pending.old_price !== null ? formatEGP(pending.old_price) : "غير محدد"}</strong> إلى{" "}
+              <strong>{formatEGP(pending.new_price)}</strong> — السبب: {pending.reason}
+            </div>
+            <div className="flex flex-wrap items-end gap-3">
+              <Field label="طريقة الموافقة">
+                <Select value={decideChannel} onChange={(e) => setDecideChannel(e.target.value)}>
+                  <option value="phone">اتصال تليفوني</option>
+                  <option value="in_person">حضوري</option>
+                  <option value="message">رسالة</option>
+                </Select>
+              </Field>
+              <Field label="ملاحظة (اختياري)">
+                <Input maxLength={300} value={decideNote} onChange={(e) => setDecideNote(e.target.value)} />
+              </Field>
+              <Button variant="success" disabled={busy} onClick={() => decidePrice("approve")}>
+                العميل وافق
+              </Button>
+              <Button variant="ghost" className="text-red-700" disabled={busy} onClick={() => decidePrice("reject")}>
+                العميل رفض
+              </Button>
+            </div>
+            <div className="text-xs text-slate-600">لحد ما العميل يرد، مش هينفع تتحط «جاهز» ولا التسليم.</div>
+          </div>
+        )}
+        {panel === "price" && !pending && (
+          <div className="mt-4 space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
+            <p className="text-sm text-slate-600">كلّم العميل الأول. الطلب بيتسجل ومحتاج رده قبل ما السعر يتغير.</p>
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+              <Field label="السعر الجديد (ج)">
+                <Input inputMode="decimal" value={priceText} onChange={(e) => setPriceText(e.target.value)} />
+              </Field>
+              <Field label="سبب التعديل (مثلًا: قطعة إضافية، عطل جديد)">
+                <Input maxLength={300} value={priceReason} onChange={(e) => setPriceReason(e.target.value)} />
+              </Field>
+            </div>
+            <Button disabled={busy} onClick={requestPrice}>
+              تسجيل الطلب
+            </Button>
+          </div>
+        )}
         {panel === "edit" && (
           <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-4">
             <TicketForm initial={ticket} withFinal busy={busy} submitLabel="حفظ التعديلات" onSubmit={saveEdit} onCancel={() => setPanel(null)} />
@@ -768,8 +897,9 @@ function TicketView({
             <Field label="مبلغ العربون (ج)">
               <Input inputMode="decimal" value={depositText} onChange={(e) => setDepositText(e.target.value)} />
             </Field>
-            <Button variant="success" disabled={busy} onClick={deposit}>
-              تسجيل العربون (يدخل خزنة الصيانة)
+            <div className="w-full">{payPanel(depositAmount ?? 0)}</div>
+            <Button variant="success" disabled={busy || !depositPay.valid} onClick={deposit}>
+              تسجيل العربون
             </Button>
           </div>
         )}
@@ -792,7 +922,8 @@ function TicketView({
             {due !== null && due < 0 && (
               <div className="text-sm text-red-700">العربون أكبر من السعر النهائي. عدّل السعر أو ألغِ التذكرة مع إرجاع.</div>
             )}
-            <Button variant="success" disabled={busy || due === null || due < 0} onClick={deliver}>
+            {due !== null && due > 0 && payPanel(due)}
+            <Button variant="success" disabled={busy || due === null || due < 0 || (due > 0 && !deliverPay.valid)} onClick={deliver}>
               تأكيد التسليم وقبض المتبقي
             </Button>
           </div>
@@ -819,15 +950,39 @@ function TicketView({
                         type="checkbox"
                         className="size-5"
                         checked={returnIds.includes(p.id)}
+                        disabled={p.non_returnable === 1}
                         onChange={(e) =>
                           setReturnIds(e.target.checked ? [...returnIds, p.id] : returnIds.filter((x) => x !== p.id))
                         }
                       />
-                      {p.product_name ?? p.description} × {p.qty}
+                      {p.product_name ?? p.description} × {p.qty}{p.non_returnable === 1 ? " (غير قابلة للإرجاع)" : ""}
                     </label>
                   ))}
               </div>
             )}
+            <div className="space-y-2 rounded-xl border border-slate-200 bg-white p-3 text-sm">
+              <label className="flex items-center gap-2">
+                <input type="checkbox" className="size-5" checked={customRefund} onChange={(e) => setCustomRefund(e.target.checked)} />
+                اختيار وسيلة الإرجاع بنفسي (الافتراضي: يرجع بنفس وسيلة الدفع الأصلية)
+              </label>
+              {customRefund && refundAmount !== null && refundAmount > 0 && payPanel(refundAmount)}
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-white p-3 text-sm">
+              {fullView ? (
+                <div className="flex flex-wrap items-center gap-3">
+                  <span>
+                    المبلغ المقترح للإرجاع: <strong>{formatEGP(suggestedRefund)}</strong> (العربون {formatEGP(held)} ناقص تكلفة القطع اللي هتفضل: {formatEGP(keptCost)})
+                  </span>
+                  <Button variant="ghost" className="h-9 px-3" onClick={() => setRefundText(egpText(suggestedRefund))}>
+                    استخدم المبلغ المقترح
+                  </Button>
+                </div>
+              ) : (
+                <Button variant="ghost" className="h-9 px-3" onClick={() => void owner.request()}>
+                  عرض المبلغ المقترح (صلاحية المالك)
+                </Button>
+              )}
+            </div>
             <Button variant="ghost" className="text-red-700" disabled={busy} onClick={cancelTicket}>
               تأكيد الإلغاء
             </Button>
@@ -858,13 +1013,16 @@ function TicketView({
                     {p.product_name ?? p.description ?? "—"}
                     {p.product_id === null && <span className="mx-2 text-xs text-slate-500">(خارجية)</span>}
                     {p.voided_at && <span className="mx-2 text-xs no-underline">(مُرجعة)</span>}
+                    {!p.voided_at && p.non_returnable === 1 && p.product_id !== null && (
+                      <span className="mx-2 text-xs text-amber-700">(غير قابلة للإرجاع)</span>
+                    )}
                   </td>
                   <td className="p-3">{p.qty}</td>
                   <td className="p-3">{formatEGP(p.unit_price)}</td>
                   <td className="p-3">{formatEGP(p.unit_price * p.qty)}</td>
                   {fullView && <td className="p-3">{formatEGP(p.cost_total ?? 0)}</td>}
                   <td className="p-3">
-                    {partsEditable && !p.voided_at && (
+                    {partsEditable && !p.voided_at && !(p.non_returnable === 1 && p.product_id !== null) && (
                       <Button
                         variant="ghost"
                         className="h-9 px-3"
@@ -905,6 +1063,35 @@ function TicketView({
             </>
           )}
         </div>
+        {ticket.price_requests.length > 0 && (
+          <div className="mt-4">
+            <div className="mb-2 text-sm font-semibold">سجل تعديل السعر</div>
+            <Table>
+              <thead>
+                <tr>
+                  <th className="p-3">من</th>
+                  <th className="p-3">إلى</th>
+                  <th className="p-3">السبب</th>
+                  <th className="p-3">الحالة</th>
+                  <th className="p-3">الطريقة</th>
+                  <th className="p-3">التاريخ</th>
+                </tr>
+              </thead>
+              <tbody>
+                {ticket.price_requests.map((r) => (
+                  <tr className="border-t" key={r.id}>
+                    <td className="p-3">{r.old_price !== null ? formatEGP(r.old_price) : "—"}</td>
+                    <td className="p-3">{formatEGP(r.new_price)}</td>
+                    <td className="p-3">{r.reason}</td>
+                    <td className="p-3">{r.status === "approved" ? "وافق" : r.status === "rejected" ? "رفض" : "بانتظار الرد"}</td>
+                    <td className="p-3">{r.decision_channel === "phone" ? "اتصال" : r.decision_channel === "in_person" ? "حضوري" : r.decision_channel === "message" ? "رسالة" : "—"}</td>
+                    <td className="p-3 ltr-num">{r.requested_at.slice(0, 16)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </Table>
+          </div>
+        )}
         {ticket.payments.length > 0 && (
           <div className="mt-4">
             <Table>
@@ -929,7 +1116,6 @@ function TicketView({
         )}
       </Card>
 
-      <Receipt ticket={ticket} shop={shop} />
     </div>
   );
 }
@@ -953,6 +1139,7 @@ function AddPart({
   const [description, setDescription] = useState("");
   const [priceText, setPriceText] = useState("");
   const [costText, setCostText] = useState("");
+  const [nonReturnable, setNonReturnable] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
 
@@ -991,6 +1178,7 @@ function AddPart({
         return;
       }
       body.product_id = picked.id;
+      if (nonReturnable) body.non_returnable = true;
     } else {
       if (!description.trim()) {
         setMessage("اكتب وصف القطعة");
@@ -1023,6 +1211,7 @@ function AddPart({
       setDescription("");
       setPriceText("");
       setCostText("");
+      setNonReturnable(false);
       toast.toast({
         kind: "success",
         title: "تمت إضافة القطعة",
@@ -1107,6 +1296,12 @@ function AddPart({
           <Input type="number" min={1} value={qty} onChange={(e) => setQty(e.target.value)} />
         </Field>
       </div>
+      {mode === "stock" && (
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" className="size-5" checked={nonReturnable} onChange={(e) => setNonReturnable(e.target.checked)} />
+          غير قابلة للإرجاع للمخزون (القطعة اتفتحت أو اتطلبت مخصوص)
+        </label>
+      )}
       {picked && (
         <div className="text-sm text-slate-600">
           سعر القطعة للعميل: <strong>{formatEGP(picked.sale_price)}</strong> للوحدة
@@ -1120,35 +1315,6 @@ function AddPart({
       <Button disabled={busy} onClick={() => void submit()}>
         {busy ? "جاري الإضافة…" : "إضافة القطعة"}
       </Button>
-    </div>
-  );
-}
-
-// ───────────────────────── printed receipt ─────────────────────────
-function Receipt({ ticket, shop }: { ticket: Detail; shop: Record<string, string> }) {
-  return (
-    <div className="receipt-print" dir="rtl">
-      <div style={{ maxWidth: 420, margin: "0 auto", fontSize: 14, lineHeight: 1.8 }}>
-        <div style={{ textAlign: "center", fontWeight: 700, fontSize: 20 }}>{shop.shop_name || "كاشير"}</div>
-        {shop.shop_address && <div style={{ textAlign: "center" }}>{shop.shop_address}</div>}
-        {shop.shop_phone && <div style={{ textAlign: "center" }}>{shop.shop_phone}</div>}
-        <hr />
-        <div style={{ textAlign: "center", fontWeight: 700 }}>إيصال استلام جهاز للصيانة</div>
-        <div>رقم التذكرة: <strong>#{ticket.number}</strong></div>
-        <div>التاريخ: {ticket.received_at.slice(0, 16)}</div>
-        <div>العميل: {ticket.customer_name}</div>
-        <div>التليفون: {ticket.customer_phone}</div>
-        <div>الجهاز: {ticket.device_model}</div>
-        <div>العطل: {ticket.fault}</div>
-        {ticket.accessories && <div>الملحقات: {ticket.accessories}</div>}
-        <hr />
-        <div>السعر التقديري: {ticket.estimated_price !== null ? formatEGP(ticket.estimated_price) : "—"}</div>
-        <div>العربون المدفوع: {formatEGP(ticket.deposits_paid - ticket.refunded)}</div>
-        <hr />
-        <div style={{ textAlign: "center", fontSize: 12 }}>
-          {shop.receipt_footer || "برجاء إحضار هذا الإيصال عند استلام الجهاز"}
-        </div>
-      </div>
     </div>
   );
 }

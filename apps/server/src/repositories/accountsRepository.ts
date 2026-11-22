@@ -1,9 +1,18 @@
 import type { Db } from "../db/index.js";
 
+export type AccountType = "cash" | "wallet" | "instapay";
+export type BusinessUnit = "shop" | "repair" | "service";
+
 export interface AccountRow {
   id: number;
   code: string;
   name: string;
+  type: AccountType;
+  identifier: string | null;
+  is_active: number;
+  is_service: number;
+  parent_id: number | null;
+  closes_daily: number;
 }
 export interface LedgerRow {
   id: number;
@@ -15,6 +24,7 @@ export interface LedgerRow {
   ref_id: number | null;
   expense_category_id: number | null;
   expense_category: string | null;
+  business_unit: BusinessUnit | null;
   at: string;
   balance_after: number;
 }
@@ -23,6 +33,8 @@ export interface ClosingRow {
   account_id: number;
   account_code: string;
   account_name: string;
+  account_type: AccountType;
+  account_identifier: string | null;
   closing_date: string;
   expected_cash: number;
   actual_cash: number;
@@ -32,16 +44,34 @@ export interface ClosingRow {
   closed_by_owner: number;
   adjustment_tx_id: number | null;
   reviewed_at: string | null;
+  service_closing_id: number | null;
+  is_opening: number;
+}
+export interface ServiceClosingRow {
+  id: number;
+  closing_date: string;
+  net: number;
+  notes: string | null;
+  closed_by_owner: number;
+  closed_at: string;
+  reviewed_at: string | null;
 }
 
 const SIGNED = "CASE t.direction WHEN 'in' THEN t.amount ELSE -t.amount END";
+const ACCOUNT_COLS = "id, code, name, type, identifier, is_active, is_service, parent_id, closes_daily";
 
 export function findAccount(db: Db, code: string): AccountRow | undefined {
-  return db.prepare("SELECT id, code, name FROM accounts WHERE code = ?").get(code) as AccountRow | undefined;
+  return db.prepare(`SELECT ${ACCOUNT_COLS} FROM accounts WHERE code = ?`).get(code) as AccountRow | undefined;
 }
 
-export function listAccounts(db: Db): AccountRow[] {
-  return db.prepare("SELECT id, code, name FROM accounts ORDER BY id").all() as AccountRow[];
+export function listAccounts(db: Db, opts: { activeOnly?: boolean; service?: boolean; dailyOnly?: boolean } = {}): AccountRow[] {
+  const where: string[] = [];
+  if (opts.activeOnly) where.push("is_active = 1");
+  if (opts.service !== undefined) where.push(`is_service = ${opts.service ? 1 : 0}`);
+  if (opts.dailyOnly) where.push("closes_daily = 1");
+  return db
+    .prepare(`SELECT ${ACCOUNT_COLS} FROM accounts ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY id`)
+    .all() as AccountRow[];
 }
 
 /** The ONLY balance calculation: sum of transactions. */
@@ -71,24 +101,50 @@ export function sumByKind(
     .all(accountId, fromUtc, toUtc) as Array<{ kind: string; direction: "in" | "out"; total: number; count: number }>;
 }
 
+/** Day breakdown for the wallet statement: what moved, in which business, and why. */
+export function sumByKindUnit(
+  db: Db,
+  accountId: number,
+  fromUtc: string,
+  toUtc: string,
+): Array<{
+  kind: string;
+  ref_type: string | null;
+  business_unit: BusinessUnit | null;
+  direction: "in" | "out";
+  total: number;
+  count: number;
+}> {
+  return db
+    .prepare(
+      `SELECT t.kind, t.ref_type, t.business_unit, t.direction, SUM(t.amount) AS total, COUNT(*) AS count
+       FROM transactions t
+       WHERE t.account_id = ? AND datetime(t.at) >= ? AND datetime(t.at) < ?
+       GROUP BY t.kind, t.ref_type, t.business_unit, t.direction
+       ORDER BY t.business_unit, t.kind, t.ref_type, t.direction`,
+    )
+    .all(accountId, fromUtc, toUtc) as ReturnType<typeof sumByKindUnit>;
+}
+
 export function insertTransaction(
   db: Db,
   input: {
     accountId: number;
     direction: "in" | "out";
     amount: number;
-    kind: "expense" | "salary" | "adjustment";
+    kind: "expense" | "salary" | "adjustment" | "transfer";
     expenseCategoryId?: number | null;
     refType?: string | null;
     refId?: number | null;
     description: string;
+    businessUnit?: BusinessUnit | null;
     at?: string;
   },
 ): number {
   const result = db
     .prepare(
-      `INSERT INTO transactions(account_id, direction, amount, kind, expense_category_id, ref_type, ref_id, description, at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now')))`,
+      `INSERT INTO transactions(account_id, direction, amount, kind, expense_category_id, ref_type, ref_id, description, business_unit, at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now')))`,
     )
     .run(
       input.accountId,
@@ -99,9 +155,14 @@ export function insertTransaction(
       input.refType ?? null,
       input.refId ?? null,
       input.description,
+      input.businessUnit ?? null,
       input.at ?? null,
     );
   return Number(result.lastInsertRowid);
+}
+
+export function setTransactionRef(db: Db, id: number, refType: string, refId: number): void {
+  db.prepare("UPDATE transactions SET ref_type = ?, ref_id = ? WHERE id = ?").run(refType, refId, id);
 }
 
 export function listLedger(
@@ -126,7 +187,7 @@ export function listLedger(
   const whereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";
   const inner = `
     SELECT t.id, t.direction, t.amount, t.kind, t.description, t.ref_type, t.ref_id,
-           t.expense_category_id, c.name AS expense_category, t.at,
+           t.expense_category_id, c.name AS expense_category, t.business_unit, t.at,
            SUM(${SIGNED}) OVER (ORDER BY datetime(t.at), t.id) AS balance_after
     FROM transactions t LEFT JOIN expense_categories c ON c.id = t.expense_category_id
     WHERE t.account_id = ?`;
@@ -153,11 +214,73 @@ export function findExpenseCategory(db: Db, id: number): { id: number; name: str
     | undefined;
 }
 
+// ───────── payment channels (wallet / InstaPay accounts) ─────────
+export function insertChannel(
+  db: Db,
+  input: { type: "wallet" | "instapay"; name: string; identifier: string; isService: boolean },
+): number {
+  // The code embeds the row id, so it is set right after the insert.
+  const result = db
+    .prepare(
+      `INSERT INTO accounts(code, name, type, identifier, is_service)
+       VALUES ('tmp_' || hex(randomblob(8)), ?, ?, ?, ?)`,
+    )
+    .run(input.name, input.type, input.identifier, input.isService ? 1 : 0);
+  // Every wallet / InstaPay account hangs under the main cash box.
+  db.prepare("UPDATE accounts SET parent_id = (SELECT id FROM accounts WHERE code = 'main') WHERE id = ?").run(
+    Number(result.lastInsertRowid),
+  );
+  return Number(result.lastInsertRowid);
+}
+
+export function setAccountCode(db: Db, id: number, code: string): void {
+  db.prepare("UPDATE accounts SET code = ? WHERE id = ?").run(code, id);
+}
+
+export function findChannelByIdentifier(
+  db: Db,
+  type: string,
+  identifier: string,
+  excludeId?: number,
+): AccountRow | undefined {
+  return db
+    .prepare(`SELECT ${ACCOUNT_COLS} FROM accounts WHERE type = ? AND identifier = ? AND id != ?`)
+    .get(type, identifier, excludeId ?? 0) as AccountRow | undefined;
+}
+
+export function updateChannel(
+  db: Db,
+  id: number,
+  fields: { name?: string | undefined; identifier?: string | undefined; isActive?: boolean | undefined; isService?: boolean | undefined },
+): void {
+  const sets: string[] = [];
+  const params: Array<string | number> = [];
+  if (fields.name !== undefined) {
+    sets.push("name = ?");
+    params.push(fields.name);
+  }
+  if (fields.identifier !== undefined) {
+    sets.push("identifier = ?");
+    params.push(fields.identifier);
+  }
+  if (fields.isActive !== undefined) {
+    sets.push("is_active = ?");
+    params.push(fields.isActive ? 1 : 0);
+  }
+  if (fields.isService !== undefined) {
+    sets.push("is_service = ?");
+    params.push(fields.isService ? 1 : 0);
+  }
+  if (!sets.length) return;
+  db.prepare(`UPDATE accounts SET ${sets.join(", ")} WHERE id = ?`).run(...params, id);
+}
+
 // ───────── closings ─────────
 const CLOSING_SELECT = `
-  SELECT dc.id, dc.account_id, a.code AS account_code, a.name AS account_name, dc.closing_date,
+  SELECT dc.id, dc.account_id, a.code AS account_code, a.name AS account_name,
+         a.type AS account_type, a.identifier AS account_identifier, dc.closing_date,
          dc.expected_cash, dc.actual_cash, dc.difference, dc.notes, dc.closed_at,
-         dc.closed_by_owner, dc.adjustment_tx_id, dc.reviewed_at
+         dc.closed_by_owner, dc.adjustment_tx_id, dc.reviewed_at, dc.service_closing_id, dc.is_opening
   FROM daily_closings dc JOIN accounts a ON a.id = dc.account_id`;
 
 export function findClosing(db: Db, accountId: number, date: string): ClosingRow | undefined {
@@ -168,6 +291,10 @@ export function findClosing(db: Db, accountId: number, date: string): ClosingRow
 
 export function findClosingById(db: Db, id: number): ClosingRow | undefined {
   return db.prepare(`${CLOSING_SELECT} WHERE dc.id = ?`).get(id) as ClosingRow | undefined;
+}
+
+export function hasAnyClosing(db: Db, accountId: number): boolean {
+  return db.prepare("SELECT 1 FROM daily_closings WHERE account_id = ? LIMIT 1").get(accountId) !== undefined;
 }
 
 export function insertClosing(
@@ -181,12 +308,15 @@ export function insertClosing(
     notes: string | null;
     closedByOwner: boolean;
     reviewed: boolean;
+    serviceClosingId?: number | null;
+    isOpening?: boolean;
   },
 ): number {
   const result = db
     .prepare(
-      `INSERT INTO daily_closings(account_id, closing_date, expected_cash, actual_cash, difference, notes, closed_by_owner, reviewed_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, CASE WHEN ? = 1 THEN datetime('now') END)`,
+      `INSERT INTO daily_closings(account_id, closing_date, expected_cash, actual_cash, difference, notes, closed_by_owner,
+                                  reviewed_at, service_closing_id, is_opening)
+       VALUES (?, ?, ?, ?, ?, ?, ?, CASE WHEN ? = 1 THEN datetime('now') END, ?, ?)`,
     )
     .run(
       input.accountId,
@@ -197,6 +327,8 @@ export function insertClosing(
       input.notes,
       input.closedByOwner ? 1 : 0,
       input.reviewed ? 1 : 0,
+      input.serviceClosingId ?? null,
+      input.isOpening ? 1 : 0,
     );
   return Number(result.lastInsertRowid);
 }
@@ -212,16 +344,71 @@ export function markReviewed(db: Db, id: number): boolean {
   );
 }
 
+/** Regular (per-account) closings only; wallet-service closings are listed through service_closings. */
 export function listClosings(db: Db, limit: number, offset: number): { items: ClosingRow[]; total: number } {
-  const total = (db.prepare("SELECT COUNT(*) AS n FROM daily_closings").get() as { n: number }).n;
+  const total = (
+    db.prepare("SELECT COUNT(*) AS n FROM daily_closings WHERE service_closing_id IS NULL").get() as { n: number }
+  ).n;
   const items = db
-    .prepare(`${CLOSING_SELECT} ORDER BY dc.closing_date DESC, dc.id DESC LIMIT ? OFFSET ?`)
+    .prepare(
+      `${CLOSING_SELECT} WHERE dc.service_closing_id IS NULL
+       ORDER BY dc.closing_date DESC, dc.id DESC LIMIT ? OFFSET ?`,
+    )
     .all(limit, offset) as ClosingRow[];
   return { items, total };
 }
 
 export function listUnreviewed(db: Db): ClosingRow[] {
   return db
-    .prepare(`${CLOSING_SELECT} WHERE dc.reviewed_at IS NULL AND dc.difference != 0 ORDER BY dc.closed_at DESC, dc.id DESC`)
+    .prepare(
+      `${CLOSING_SELECT}
+       WHERE dc.reviewed_at IS NULL AND dc.difference != 0 AND dc.service_closing_id IS NULL
+       ORDER BY dc.closed_at DESC, dc.id DESC`,
+    )
     .all() as ClosingRow[];
+}
+
+// ───────── wallet-service closings ─────────
+export function insertServiceClosing(
+  db: Db,
+  input: { date: string; net: number; notes: string | null; closedByOwner: boolean; reviewed: boolean },
+): number {
+  const result = db
+    .prepare(
+      `INSERT INTO service_closings(closing_date, net, notes, closed_by_owner, reviewed_at)
+       VALUES (?, ?, ?, ?, CASE WHEN ? = 1 THEN datetime('now') END)`,
+    )
+    .run(input.date, input.net, input.notes, input.closedByOwner ? 1 : 0, input.reviewed ? 1 : 0);
+  return Number(result.lastInsertRowid);
+}
+
+export function findServiceClosingById(db: Db, id: number): ServiceClosingRow | undefined {
+  return db.prepare("SELECT * FROM service_closings WHERE id = ?").get(id) as ServiceClosingRow | undefined;
+}
+
+export function listServiceClosings(db: Db, limit: number, offset: number): { items: ServiceClosingRow[]; total: number } {
+  const total = (db.prepare("SELECT COUNT(*) AS n FROM service_closings").get() as { n: number }).n;
+  const items = db
+    .prepare("SELECT * FROM service_closings ORDER BY closing_date DESC, id DESC LIMIT ? OFFSET ?")
+    .all(limit, offset) as ServiceClosingRow[];
+  return { items, total };
+}
+
+export function listUnreviewedServiceClosings(db: Db): ServiceClosingRow[] {
+  return db
+    .prepare("SELECT * FROM service_closings WHERE reviewed_at IS NULL AND net < 0 ORDER BY closed_at DESC, id DESC")
+    .all() as ServiceClosingRow[];
+}
+
+export function markServiceReviewed(db: Db, id: number): boolean {
+  return (
+    db.prepare("UPDATE service_closings SET reviewed_at = datetime('now') WHERE id = ? AND reviewed_at IS NULL").run(id)
+      .changes === 1
+  );
+}
+
+export function listClosingsOfService(db: Db, serviceClosingId: number): ClosingRow[] {
+  return db
+    .prepare(`${CLOSING_SELECT} WHERE dc.service_closing_id = ? ORDER BY dc.id`)
+    .all(serviceClosingId) as ClosingRow[];
 }

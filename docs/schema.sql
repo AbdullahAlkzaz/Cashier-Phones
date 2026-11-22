@@ -161,9 +161,18 @@ CREATE INDEX idx_sci_count ON stock_count_items(count_id);
 
 -- ───────── Money accounts (two cashboxes) ─────────
 CREATE TABLE accounts (
-  id INTEGER PRIMARY KEY, code TEXT NOT NULL UNIQUE, name TEXT NOT NULL
+  id INTEGER PRIMARY KEY, code TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
+  type TEXT NOT NULL DEFAULT 'cash' CHECK (type IN ('cash','wallet','instapay')),   -- 0012
+  identifier TEXT,                       -- wallet number / InstaPay address
+  is_active INTEGER NOT NULL DEFAULT 1,
+  is_service INTEGER NOT NULL DEFAULT 0, -- 1 = part of the wallet-service float (closed together, see service_closings)
+  parent_id INTEGER REFERENCES accounts(id),   -- main cash box -> sub boxes / wallets
+  closes_daily INTEGER NOT NULL DEFAULT 1      -- 0 = a safe, not counted in the daily closing
 );
 INSERT INTO accounts(code,name) VALUES ('shop','خزنة المحل'),('repair','خزنة الصيانة');
+INSERT INTO accounts(code,name,type,closes_daily) VALUES ('main','الخزنة الرئيسية','cash',0);
+INSERT INTO accounts(code,name,type,is_service) VALUES ('services','خزنة الخدمات','cash',1);
+UPDATE accounts SET parent_id = (SELECT id FROM accounts WHERE code = 'main') WHERE code IN ('shop','repair','services');
 
 CREATE TABLE expense_categories (
   id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE,   -- إيجار، كهرباء، إنترنت، مرتبات، متنوعة
@@ -185,6 +194,7 @@ CREATE TABLE transactions (
   ref_type TEXT, ref_id INTEGER,
   description TEXT,
   reverses_id INTEGER REFERENCES transactions(id),   -- for voids
+  business_unit TEXT CHECK (business_unit IN ('shop','repair','service')),  -- 0012: which business, independent of the account
   at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX idx_tx_account_at ON transactions(account_id, at);
@@ -200,7 +210,20 @@ CREATE TABLE daily_closings (
   closed_by_owner INTEGER NOT NULL DEFAULT 0,        -- 0011: staff closings with a difference alert the owner
   adjustment_tx_id INTEGER REFERENCES transactions(id),
   reviewed_at TEXT,
+  service_closing_id INTEGER REFERENCES service_closings(id),  -- 0012
+  is_opening INTEGER NOT NULL DEFAULT 0,                       -- first closing of an account = opening balance, not profit
   UNIQUE(account_id, closing_date)
+);
+
+-- 0012: wallet-service reconciliation. net > 0 = fee profit, net < 0 = shortage.
+CREATE TABLE service_closings (
+  id INTEGER PRIMARY KEY,
+  closing_date TEXT NOT NULL,
+  net INTEGER NOT NULL,
+  notes TEXT,
+  closed_by_owner INTEGER NOT NULL DEFAULT 0,
+  closed_at TEXT NOT NULL DEFAULT (datetime('now')),
+  reviewed_at TEXT
 );
 
 -- ───────── Purchases ─────────

@@ -1,9 +1,15 @@
 import type {
   adjustmentCreateSchema,
+  channelCreateSchema,
+  channelUpdateSchema,
   closingCreateSchema,
   closingListSchema,
+  drawerDepositSchema,
   expenseCreateSchema,
   ledgerQuerySchema,
+  serviceClosingSchema,
+  statementQuerySchema,
+  transferCreateSchema,
 } from "@cashier/shared";
 import type { z } from "zod";
 import type { Db } from "../db/index.js";
@@ -18,11 +24,30 @@ export interface Ctx {
 }
 
 const E = {
-  accountMissing: () => new AppError(500, "ACCOUNT_MISSING", "الخزنة غير مهيأة"),
+  accountMissing: () => new AppError(400, "ACCOUNT_MISSING", "الخزنة غير صحيحة"),
+  noDailyClosing: () => new AppError(409, "NO_DAILY_CLOSING", "هذه الخزنة لا تُقفل يومياً"),
+  sameAccount: () => new AppError(400, "TRANSFER_SAME_ACCOUNT", "اختر حسابين مختلفين للتحويل"),
+  accountInactive: () => new AppError(409, "ACCOUNT_INACTIVE", "هذا الحساب معطل"),
   categoryNotFound: () => new AppError(404, "EXPENSE_CATEGORY_NOT_FOUND", "تصنيف المصروف غير موجود"),
   closingDone: () => new AppError(409, "CLOSING_ALREADY_DONE", "تم تقفيل هذه الخزنة اليوم بالفعل"),
   reasonRequired: () => new AppError(400, "CLOSING_REASON_REQUIRED", "في عجز في الخزنة. اكتب سبب العجز قبل التقفيل"),
   closingNotFound: () => new AppError(404, "CLOSING_NOT_FOUND", "التقفيل غير موجود"),
+  useServiceClosing: () =>
+    new AppError(409, "USE_SERVICE_CLOSING", "حسابات الخدمات بتتقفل من تقفيل الخدمات"),
+  noServiceAccounts: () => new AppError(409, "NO_SERVICE_ACCOUNTS", "لا توجد حسابات خدمات مفعّلة"),
+  serviceEntriesInvalid: () =>
+    new AppError(400, "SERVICE_ENTRIES_INVALID", "بيانات تقفيل الخدمات غير صحيحة أو فيها حساب مكرر"),
+  serviceEntryMissing: (name: string) =>
+    new AppError(400, "SERVICE_ENTRY_MISSING", `أدخل الرصيد الفعلي لـ ${name}`),
+  serviceReasonRequired: () =>
+    new AppError(400, "SERVICE_REASON_REQUIRED", "إجمالي الخدمات بالسالب (عجز). اكتب السبب قبل التقفيل"),
+  serviceClosingNotFound: () => new AppError(404, "SERVICE_CLOSING_NOT_FOUND", "تقفيل الخدمات غير موجود"),
+  channelExists: () => new AppError(409, "CHANNEL_EXISTS", "هذا الرقم مسجل من قبل"),
+  depositExceeds: () =>
+    new AppError(409, "DEPOSIT_EXCEEDS_DRAWER", "المبلغ أكبر من المتوفر في الدرج"),
+  notChannel: () => new AppError(409, "NOT_A_CHANNEL", "هذا الحساب لا يمكن تعديله من هنا"),
+  balanceNotZero: () =>
+    new AppError(409, "BALANCE_NOT_ZERO", "رصيد الحساب لازم يكون صفر قبل تعطيله. سوّي الرصيد أو حوّله أولاً"),
 };
 
 /** Expenses in this category are posted as kind 'salary' (the schema has a separate kind for it). */
@@ -32,6 +57,18 @@ function account(db: Db, code: string): repo.AccountRow {
   const row = repo.findAccount(db, code);
   if (!row) throw E.accountMissing();
   return row;
+}
+function activeAccount(db: Db, code: string): repo.AccountRow {
+  const row = account(db, code);
+  if (row.is_active !== 1) throw E.accountInactive();
+  return row;
+}
+
+/** Cash boxes keep their own business; a wallet payment says which business it belongs to (default: shop). */
+function unitFor(acc: repo.AccountRow, requested?: "shop" | "repair" | undefined): repo.BusinessUnit {
+  if (acc.code === "shop" || acc.code === "repair") return acc.code;
+  if (acc.code === "services") return "service";
+  return requested ?? "shop";
 }
 
 export interface ClosingView {
@@ -64,9 +101,79 @@ const toView = (c: repo.ClosingRow): ClosingView => ({
   reviewed_at: c.reviewed_at,
 });
 
+export interface ServiceClosingView {
+  id: number;
+  closing_date: string;
+  /** Sum of the per-account movements (opening rows excluded): > 0 fee profit, < 0 shortage. */
+  net: number;
+  result: "profit" | "shortage" | "balanced";
+  notes: string | null;
+  closed_at: string;
+  closed_by_owner: boolean;
+  reviewed_at: string | null;
+  accounts: Array<{
+    account: string;
+    account_name: string;
+    type: repo.AccountType;
+    identifier: string | null;
+    expected: number;
+    actual: number;
+    movement: number;
+    is_opening: boolean;
+  }>;
+}
+
+function serviceView(db: Db, row: repo.ServiceClosingRow): ServiceClosingView {
+  return {
+    id: row.id,
+    closing_date: row.closing_date,
+    net: row.net,
+    result: row.net === 0 ? "balanced" : row.net > 0 ? "profit" : "shortage",
+    notes: row.notes,
+    closed_at: row.closed_at,
+    closed_by_owner: row.closed_by_owner === 1,
+    reviewed_at: row.reviewed_at,
+    accounts: repo.listClosingsOfService(db, row.id).map((c) => ({
+      account: c.account_code,
+      account_name: c.account_name,
+      type: c.account_type,
+      identifier: c.account_identifier,
+      expected: c.expected_cash,
+      actual: c.actual_cash,
+      movement: c.difference,
+      is_opening: c.is_opening === 1,
+    })),
+  };
+}
+
 // ───────── balances & ledger (owner) ─────────
-export function getAccounts(db: Db): Array<{ code: string; name: string; balance: number }> {
-  return repo.listAccounts(db).map((a) => ({ code: a.code, name: a.name, balance: repo.balanceOf(db, a.id) }));
+export interface AccountView {
+  code: string;
+  name: string;
+  type: repo.AccountType;
+  identifier: string | null;
+  is_active: boolean;
+  is_service: boolean;
+  closes_daily: boolean;
+  /** Code of the parent box (the main cash box), or null for the root. */
+  parent: string | null;
+  balance: number;
+}
+
+const accountView = (db: Db, a: repo.AccountRow): AccountView => ({
+  code: a.code,
+  name: a.name,
+  type: a.type,
+  identifier: a.identifier,
+  is_active: a.is_active === 1,
+  is_service: a.is_service === 1,
+  closes_daily: a.closes_daily === 1,
+  parent: a.parent_id === null ? null : (repo.listAccounts(db).find((p) => p.id === a.parent_id)?.code ?? null),
+  balance: repo.balanceOf(db, a.id),
+});
+
+export function getAccounts(db: Db): AccountView[] {
+  return repo.listAccounts(db).map((a) => accountView(db, a));
 }
 
 export function getLedger(db: Db, code: string, q: Input<typeof ledgerQuerySchema>) {
@@ -82,17 +189,47 @@ export function getLedger(db: Db, code: string, q: Input<typeof ledgerQuerySchem
   return { items, total, page: q.page, pageSize: q.pageSize, balance: repo.balanceOf(db, acc.id) };
 }
 
+/**
+ * Daily statement of one account: opening, what moved (by business and reason), closing.
+ * For a shared wallet it separates sale / repair / expense money from the service movement.
+ */
+export function getStatement(db: Db, code: string, q: Input<typeof statementQuerySchema>, now?: Date) {
+  const acc = account(db, code);
+  const date = q.date ?? cairoDate(now);
+  const range = cairoDayRange(date);
+  return {
+    date,
+    account: { code: acc.code, name: acc.name, type: acc.type, identifier: acc.identifier },
+    opening_balance: repo.balanceOf(db, acc.id, range.from),
+    closing_balance: repo.balanceOf(db, acc.id, range.to),
+    lines: repo.sumByKindUnit(db, acc.id, range.from, range.to),
+  };
+}
+
 // ───────── expenses & manual adjustments (owner) ─────────
+/**
+ * Where a customer payment of this activity may go: its own drawer first, then plain wallets / InstaPay.
+ * Open to staff, so it carries no balances. Same rule as postCash.
+ */
+export function getPaymentMethods(db: Db, unit: "shop" | "repair") {
+  return repo
+    .listAccounts(db, { activeOnly: true })
+    .filter((a) => a.code === unit || (a.type !== "cash" && a.is_service !== 1))
+    .sort((a, b) => Number(b.code === unit) - Number(a.code === unit))
+    .map((a) => ({ code: a.code, name: a.name, type: a.type, identifier: a.identifier }));
+}
+
 export function getExpenseCategories(db: Db) {
   return repo.listExpenseCategories(db);
 }
 
 export function addExpense(db: Db, input: Input<typeof expenseCreateSchema>, ctx: Ctx) {
   return db.transaction(() => {
-    const acc = account(db, input.account);
+    const acc = activeAccount(db, input.account);
     const category = repo.findExpenseCategory(db, input.category_id);
     if (!category) throw E.categoryNotFound();
     const description = input.description ?? category.name;
+    const unit = unitFor(acc, input.business_unit);
     const id = repo.insertTransaction(db, {
       accountId: acc.id,
       direction: "out",
@@ -101,11 +238,19 @@ export function addExpense(db: Db, input: Input<typeof expenseCreateSchema>, ctx
       expenseCategoryId: category.id,
       refType: "expense",
       description,
+      businessUnit: unit,
     });
     audit(db, {
       action: "expense.create",
       deviceName: ctx.deviceName,
-      after: { transaction_id: id, account: acc.code, category: category.name, amount: input.amount, description },
+      after: {
+        transaction_id: id,
+        account: acc.code,
+        business_unit: unit,
+        category: category.name,
+        amount: input.amount,
+        description,
+      },
     });
     return { id, balance: repo.balanceOf(db, acc.id) };
   })();
@@ -113,7 +258,8 @@ export function addExpense(db: Db, input: Input<typeof expenseCreateSchema>, ctx
 
 export function addAdjustment(db: Db, input: Input<typeof adjustmentCreateSchema>, ctx: Ctx) {
   return db.transaction(() => {
-    const acc = account(db, input.account);
+    const acc = activeAccount(db, input.account);
+    const unit = unitFor(acc, input.business_unit);
     const id = repo.insertTransaction(db, {
       accountId: acc.id,
       direction: input.direction,
@@ -121,13 +267,121 @@ export function addAdjustment(db: Db, input: Input<typeof adjustmentCreateSchema
       kind: "adjustment",
       refType: "manual",
       description: `تسوية يدوية: ${input.reason}`,
+      businessUnit: unit,
     });
     audit(db, {
       action: "account.adjustment",
       deviceName: ctx.deviceName,
-      after: { transaction_id: id, account: acc.code, direction: input.direction, amount: input.amount, reason: input.reason },
+      after: {
+        transaction_id: id,
+        account: acc.code,
+        business_unit: unit,
+        direction: input.direction,
+        amount: input.amount,
+        reason: input.reason,
+      },
     });
     return { id, balance: repo.balanceOf(db, acc.id) };
+  })();
+}
+
+/** Moves money between two accounts (e.g. drawer -> main safe, main safe -> service box). Net effect on profit is zero. */
+export function addTransfer(db: Db, input: Input<typeof transferCreateSchema>, ctx: Ctx) {
+  return db.transaction(() => {
+    if (input.from === input.to) throw E.sameAccount();
+    const from = activeAccount(db, input.from);
+    const to = activeAccount(db, input.to);
+    const note = input.note ? `: ${input.note}` : "";
+    const outId = repo.insertTransaction(db, {
+      accountId: from.id,
+      direction: "out",
+      amount: input.amount,
+      kind: "transfer",
+      refType: "account_transfer",
+      description: `تحويل إلى ${to.name}${note}`,
+      businessUnit: unitFor(from),
+    });
+    const inId = repo.insertTransaction(db, {
+      accountId: to.id,
+      direction: "in",
+      amount: input.amount,
+      kind: "transfer",
+      refType: "account_transfer",
+      refId: outId,
+      description: `تحويل من ${from.name}${note}`,
+      businessUnit: unitFor(to),
+    });
+    repo.setTransactionRef(db, outId, "account_transfer", inId);
+    audit(db, {
+      action: "account.transfer",
+      deviceName: ctx.deviceName,
+      after: { from: from.code, to: to.code, amount: input.amount, note: input.note ?? null, out_tx: outId, in_tx: inId },
+    });
+    return {
+      from: { code: from.code, balance: repo.balanceOf(db, from.id) },
+      to: { code: to.code, balance: repo.balanceOf(db, to.id) },
+    };
+  })();
+}
+
+/**
+ * Staff hand-over of drawer cash to the main safe. One direction only (drawer -> main); the reverse,
+ * and every other transfer, stays owner-only. Never returns balances: staff must not see them.
+ */
+export function addDrawerDeposit(db: Db, input: Input<typeof drawerDepositSchema>, ctx: Ctx) {
+  return db.transaction(() => {
+    const from = activeAccount(db, input.from);
+    activeAccount(db, "main");
+    if (input.amount > repo.balanceOf(db, from.id)) throw E.depositExceeds();
+    addTransfer(db, { from: input.from, to: "main", amount: input.amount, note: input.note }, ctx);
+    return { from: input.from, to: "main", amount: input.amount };
+  })();
+}
+
+// ───────── payment channels (owner) ─────────
+export function createChannel(db: Db, input: Input<typeof channelCreateSchema>, ctx: Ctx): AccountView {
+  return db.transaction(() => {
+    if (repo.findChannelByIdentifier(db, input.type, input.identifier)) throw E.channelExists();
+    const id = repo.insertChannel(db, {
+      type: input.type,
+      name: input.name,
+      identifier: input.identifier,
+      isService: input.is_service,
+    });
+    const code = `${input.type}_${id}`;
+    repo.setAccountCode(db, id, code);
+    audit(db, {
+      action: "channel.create",
+      deviceName: ctx.deviceName,
+      after: { code, type: input.type, name: input.name, identifier: input.identifier, is_service: input.is_service },
+    });
+    return accountView(db, account(db, code));
+  })();
+}
+
+export function updateChannel(db: Db, code: string, input: Input<typeof channelUpdateSchema>, ctx: Ctx): AccountView {
+  return db.transaction(() => {
+    const acc = account(db, code);
+    // The cash boxes (shop / repair / services) are fixed; only wallets and InstaPay accounts are managed.
+    if (acc.type === "cash") throw E.notChannel();
+    if (input.identifier !== undefined && repo.findChannelByIdentifier(db, acc.type, input.identifier, acc.id))
+      throw E.channelExists();
+    // Hiding an account that still holds money would hide money from every closing.
+    if (input.is_active === false && acc.is_active === 1 && repo.balanceOf(db, acc.id) !== 0)
+      throw E.balanceNotZero();
+    repo.updateChannel(db, acc.id, {
+      name: input.name,
+      identifier: input.identifier,
+      isActive: input.is_active,
+      isService: input.is_service,
+    });
+    audit(db, {
+      action: "channel.update",
+      deviceName: ctx.deviceName,
+      before: { name: acc.name, identifier: acc.identifier, is_active: acc.is_active === 1, is_service: acc.is_service === 1 },
+      after: input,
+    });
+    return accountView(db, account(db, code));
   })();
 }
 
@@ -145,18 +399,35 @@ function daySummary(db: Db, acc: repo.AccountRow, date: string) {
 }
 
 /**
- * Staff see only whether each cashbox is closed (blind count): the expected amount stays hidden until
- * they have entered what is in the drawer. The owner also gets the expected amount and the day summary.
+ * Staff see only whether each account is closed (blind count): the expected amount stays hidden until
+ * they have entered what is really there. The owner also gets the expected amount and the day summary.
+ * `accounts` = regular accounts (cash boxes and non-service wallets); `service` = the wallet-service float,
+ * which is closed together in one step.
  */
 export function getClosingStatus(db: Db, opts: { isOwner: boolean; now?: Date }) {
   const date = cairoDate(opts.now);
+  const serviceAccounts = repo.listAccounts(db, { activeOnly: true, service: true }).map((acc) => {
+    const closing = repo.findClosing(db, acc.id, date);
+    return {
+      code: acc.code,
+      name: acc.name,
+      type: acc.type,
+      identifier: acc.identifier,
+      closed: closing !== undefined,
+      is_first: !repo.hasAnyClosing(db, acc.id),
+      closing: closing ? toView(closing) : null,
+      ...(opts.isOwner && !closing ? { expected_cash: repo.balanceOf(db, acc.id) } : {}),
+    };
+  });
   return {
     date,
-    accounts: repo.listAccounts(db).map((acc) => {
+    accounts: repo.listAccounts(db, { activeOnly: true, service: false, dailyOnly: true }).map((acc) => {
       const closing = repo.findClosing(db, acc.id, date);
       return {
         code: acc.code,
         name: acc.name,
+        type: acc.type,
+        identifier: acc.identifier,
         closed: closing !== undefined,
         closing: closing ? toView(closing) : null,
         ...(opts.isOwner && !closing
@@ -164,6 +435,10 @@ export function getClosingStatus(db: Db, opts: { isOwner: boolean; now?: Date })
           : {}),
       };
     }),
+    service: {
+      accounts: serviceAccounts,
+      closed: serviceAccounts.length > 0 && serviceAccounts.every((a) => a.closed),
+    },
   };
 }
 
@@ -173,7 +448,9 @@ export function createClosing(
   ctx: Ctx & { isOwner: boolean; now?: Date },
 ): ClosingView {
   return db.transaction(() => {
-    const acc = account(db, input.account);
+    const acc = activeAccount(db, input.account);
+    if (acc.is_service === 1) throw E.useServiceClosing();
+    if (acc.closes_daily !== 1) throw E.noDailyClosing();
     const date = cairoDate(ctx.now);
     if (repo.findClosing(db, acc.id, date)) throw E.closingDone();
 
@@ -192,7 +469,7 @@ export function createClosing(
       reviewed: difference === 0 || ctx.isOwner,
     });
     if (difference !== 0) {
-      // Keeps balance == sum(transactions) == what is really in the drawer.
+      // Keeps balance == sum(transactions) == what is really in the drawer / wallet.
       const txId = repo.insertTransaction(db, {
         accountId: acc.id,
         direction: difference < 0 ? "out" : "in",
@@ -201,6 +478,7 @@ export function createClosing(
         refType: "daily_closing",
         refId: closingId,
         description: `${difference < 0 ? "عجز" : "زيادة"} تقفيل ${date}${input.reason ? `: ${input.reason}` : ""}`,
+        businessUnit: unitFor(acc),
       });
       repo.setClosingAdjustment(db, closingId, txId);
     }
@@ -222,6 +500,118 @@ export function createClosing(
   })();
 }
 
+/**
+ * Wallet-service closing. Customer cash-in / cash-out operations are NOT recorded one by one: the shop
+ * enters, at the end of the day, what is really in the service cash box and in each service wallet.
+ * For every account  movement = actual - balance  (balance already contains every recorded sale, repair,
+ * expense and transfer), so the movement is pure service activity. The movements cancel each other except
+ * for the fees: the net is the day's service profit (or a shortage). The first closing of an account only
+ * sets its opening balance and is left out of the net.
+ */
+export function createServiceClosing(
+  db: Db,
+  input: Input<typeof serviceClosingSchema>,
+  ctx: Ctx & { isOwner: boolean; now?: Date },
+): ServiceClosingView {
+  return db.transaction(() => {
+    const date = cairoDate(ctx.now);
+    const active = repo.listAccounts(db, { activeOnly: true, service: true });
+    if (!active.length) throw E.noServiceAccounts();
+    const pending = active.filter((a) => repo.findClosing(db, a.id, date) === undefined);
+    if (!pending.length) throw E.closingDone();
+
+    const entered = new Map<string, number>();
+    for (const entry of input.entries) {
+      if (entered.has(entry.account)) throw E.serviceEntriesInvalid();
+      entered.set(entry.account, entry.actual);
+    }
+    for (const code of entered.keys()) if (!pending.some((a) => a.code === code)) throw E.serviceEntriesInvalid();
+
+    const rows = pending.map((acc) => {
+      const actual = entered.get(acc.code);
+      if (actual === undefined) throw E.serviceEntryMissing(acc.name);
+      const expected = repo.balanceOf(db, acc.id);
+      return { acc, expected, actual, movement: actual - expected, isOpening: !repo.hasAnyClosing(db, acc.id) };
+    });
+    const net = rows.filter((r) => !r.isOpening).reduce((n, r) => n + r.movement, 0);
+    if (net < 0 && !input.reason) throw E.serviceReasonRequired();
+
+    const serviceClosingId = repo.insertServiceClosing(db, {
+      date,
+      net,
+      notes: input.reason ?? null,
+      closedByOwner: ctx.isOwner,
+      reviewed: net >= 0 || ctx.isOwner,
+    });
+    for (const r of rows) {
+      const closingId = repo.insertClosing(db, {
+        accountId: r.acc.id,
+        date,
+        expected: r.expected,
+        actual: r.actual,
+        difference: r.movement,
+        notes: input.reason ?? null,
+        closedByOwner: ctx.isOwner,
+        reviewed: true, // alerts for service closings come from service_closings, not from each row
+        serviceClosingId,
+        isOpening: r.isOpening,
+      });
+      if (r.movement !== 0) {
+        const txId = repo.insertTransaction(db, {
+          accountId: r.acc.id,
+          direction: r.movement < 0 ? "out" : "in",
+          amount: Math.abs(r.movement),
+          kind: "adjustment",
+          refType: r.isOpening ? "opening_balance" : "service_settlement",
+          refId: closingId,
+          description: r.isOpening ? `رصيد افتتاحي ${r.acc.name}` : `حركة خدمات ${date}`,
+          businessUnit: "service",
+        });
+        repo.setClosingAdjustment(db, closingId, txId);
+      }
+    }
+    audit(db, {
+      action: net === 0 ? "service_closing.create" : net < 0 ? "service_closing.shortage" : "service_closing.profit",
+      deviceName: ctx.deviceName,
+      after: {
+        service_closing_id: serviceClosingId,
+        date,
+        net,
+        reason: input.reason ?? null,
+        closed_by_owner: ctx.isOwner,
+        accounts: rows.map((r) => ({
+          account: r.acc.code,
+          expected: r.expected,
+          actual: r.actual,
+          movement: r.movement,
+          opening: r.isOpening,
+        })),
+      },
+    });
+    return serviceView(db, repo.findServiceClosingById(db, serviceClosingId)!);
+  })();
+}
+
+export function listServiceClosings(db: Db, q: Input<typeof closingListSchema>) {
+  const { items, total } = repo.listServiceClosings(db, q.pageSize, (q.page - 1) * q.pageSize);
+  return { items: items.map((row) => serviceView(db, row)), total, page: q.page, pageSize: q.pageSize };
+}
+
+export function reviewServiceClosing(db: Db, id: number, note: string | undefined, ctx: Ctx): ServiceClosingView {
+  return db.transaction(() => {
+    const row = repo.findServiceClosingById(db, id);
+    if (!row) throw E.serviceClosingNotFound();
+    if (repo.markServiceReviewed(db, id)) {
+      audit(db, {
+        action: "service_closing.review",
+        deviceName: ctx.deviceName,
+        after: { service_closing_id: id, date: row.closing_date, net: row.net, note: note ?? null },
+      });
+    }
+    return serviceView(db, repo.findServiceClosingById(db, id)!);
+  })();
+}
+
 export function listClosings(db: Db, q: Input<typeof closingListSchema>) {
   const { items, total } = repo.listClosings(db, q.pageSize, (q.page - 1) * q.pageSize);
   return { items: items.map(toView), total, page: q.page, pageSize: q.pageSize };
@@ -230,7 +620,8 @@ export function listClosings(db: Db, q: Input<typeof closingListSchema>) {
 /** Closings with a difference that the owner has not looked at yet (closed by staff). */
 export function getClosingAlerts(db: Db) {
   const items = repo.listUnreviewed(db).map(toView);
-  return { count: items.length, items };
+  const serviceItems = repo.listUnreviewedServiceClosings(db).map((row) => serviceView(db, row));
+  return { count: items.length + serviceItems.length, items, service_items: serviceItems };
 }
 
 export function reviewClosing(db: Db, id: number, note: string | undefined, ctx: Ctx): ClosingView {

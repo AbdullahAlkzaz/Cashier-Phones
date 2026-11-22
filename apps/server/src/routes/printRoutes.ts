@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { Db } from "../db/index.js";
 import { Errors } from "../errors.js";
-import { printSaleReceipt, printTestReceipt } from "../services/print/printService.js";
+import { printRepairReceipt, printSaleReceipt, printTestReceipt } from "../services/print/printService.js";
 
 function id(request: FastifyRequest): number {
   const value = Number((request.params as { id: string }).id);
@@ -16,6 +16,9 @@ export function registerPrintRoutes(
   // Staff operations (no owner password): printing changes nothing in the books.
   app.post("/api/v1/print/sales/:id", async (request) =>
     printSaleReceipt(deps.db, id(request), { imageDir: deps.imageDir }),
+  );
+  app.post("/api/v1/print/repairs/:id", async (request) =>
+    printRepairReceipt(deps.db, id(request), { imageDir: deps.imageDir }),
   );
   app.post("/api/v1/print/test", async () =>
     printTestReceipt(deps.db, { imageDir: deps.imageDir }),

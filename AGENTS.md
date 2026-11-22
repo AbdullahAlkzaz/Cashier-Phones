@@ -4,15 +4,27 @@ Read this file fully before any task. Follow it strictly. Keep changes small and
 
 ## 1. Product summary
 Desktop app for a small mobile-phone shop (Egypt). UI is **Arabic only, RTL**. Modules:
-purchases, sales, inventory, repairs (separate cashbox), simple accounting, thermal printing.
+purchases, sales, inventory, repairs (separate cashbox), wallet services, accounting (cash + debts), thermal printing.
 Two PCs on one LAN: **Cashier PC = server + UI**, **Repair PC = UI client**. Owner phone/browser later.
-Cash only (no credit/installments). Repairs allow a deposit then balance on delivery.
+Cash is the default. **Credit is allowed** (see section 4c): supplier debts, customer balances, deposits.
+The owner is NOT an accountant. Every accounting screen must be understandable by a non-accountant:
+plain Arabic words ("باقي له", "باقي عليه", "سدّد دفعة", "استلم دفعة"), never "مدين/دائن" in the UI.
 
-## 1b. MVP SCOPE — build ONLY this first (stability over features)
-Goal: the smallest version a real shop can start with, with zero known defects. Do NOT build anything from the "Later" list until the owner asks.
-**v1 (build):** shop settings (name, phones, address, logo, receipt footer, optional QR) · owner password · products + phones inventory · purchases · sales · sales/purchase returns · stocktake (جرد) · repairs (intake, deposit, delivery) · two cashboxes + expenses (incl. salaries as an expense) · daily closing · thermal receipt + repair sticker printing · automatic backup.
-**Later (do not build now):** browser/mobile access, TLS, per-device pairing, employee profiles, customer ledger/debts, discounts/offers engine, tax (schema ready, switched off), multi-branch, FTS5 search tuning, advanced reports (v1 has only daily/monthly in-out + profit).
-Rule of thumb: if a feature is not in the v1 list, do not add it, not even "small" ones. Ask first.
+## 1b. SCOPE — current state and what is next
+**Already built (do not rebuild):** shop settings, owner password, products + phones inventory, FIFO cost lots,
+purchases (incl. individual sellers), sales, sales/purchase returns, repairs (intake, parts, deposit, delivery,
+price requests), drawers + main safe + wallet/InstaPay channels + service box, expenses/salaries, daily closing
+(blind count) + service closing, thermal receipt + repair sticker, backup.
+**Next (accounting v2), in this order — one task file per step in `docs/tasks/`:**
+1. Cashbox corrections (task 001).
+2. Supplier debts: partial payment, pay-later, supplier statement (task 001).
+3. Customer balances: deposit / pay-later on sales, collections, customer statement.
+4. "الديون" screen (total owed by us / owed to us) and a plain-Arabic financial position
+   (cash + stock value + receivables − payables = net worth) and profit report.
+5. Optional later: hidden double-entry journal. Not needed for 1–4.
+**Later (do not build now):** browser/mobile access, TLS, per-device pairing, employee profiles, discounts/offers engine,
+tax (schema ready, switched off), multi-branch, FTS5 tuning.
+Rule of thumb: if a feature is not in the list above, do not add it, not even "small" ones. Ask first.
 
 ## 2. Stack (do not change without asking)
 - Electron + React + TypeScript + Tailwind (RTL) — renderer
@@ -24,36 +36,66 @@ Rule of thumb: if a feature is not in the v1 list, do not add it, not even "smal
 - Run: `pnpm dev` (server + desktop), `pnpm test`, `pnpm typecheck`. Server alone: `pnpm dev:server`
 
 ## 3. Workflow rules (avoid wandering)
-1. Read `docs/schema.sql` and the relevant skill in `.agents/skills/` BEFORE coding.
+1. Read `docs/schema.sql`, the task file in `docs/tasks/`, and the relevant skill in `.agents/skills/` BEFORE coding.
 2. Plan in <= 5 bullets, then implement. No scope creep, no unrelated refactors.
 3. One module per task. Finish: code + validation + tests + short note of what changed.
 4. Never invent tables/columns. Schema change => new migration + update `docs/schema.sql`.
 5. Run `pnpm lint && pnpm typecheck && pnpm test` before declaring done. Fix, do not skip.
 6. If requirements are ambiguous, ask ONE short question; otherwise pick the simplest option and state it.
 7. Do not add dependencies without justification. Prefer what is already installed.
+8. **The database holds real shop data.** Before any migration: copy `cashier.db` to `cashier.db.bak-before-<migration>`.
+   Migrations never delete or rewrite old money rows; they only add. Corrections are new reversing rows.
+   Every data-changing migration ends with a verification query that aborts (throws) if the result is not as expected.
 
 ## 4. Money & data rules (critical)
 - Money = **integer piasters** (1 EGP = 100). Never floats. Format only in UI.
 - Saved invoices are immutable. Edit/delete after save = owner password + audit log + reversing stock/cash entries.
-- Every cash movement is a row in `transactions` with `account_id` (shop vs repair). Never compute balance from anything else.
+  An invoice that has payments (beyond the first) cannot be voided until those payments are reversed by the owner.
+- Every cash movement is a row in `transactions` with `account_id`. Never compute a balance from anything else.
+  **`account_id` = where the physical money is. `business_unit` = which business earned/spent it.** Never mix the two:
+  an event where no physical money moves (e.g. a stock part used in a repair) is NOT a `transactions` row.
+  Every `transactions` row must have `business_unit` set (never NULL).
 - Stock changes only through `stock_movements` inside a DB transaction together with the invoice write.
 - Phones are tracked per IMEI (unique). Selling a phone sets its status; it cannot be sold twice.
 - Invoice numbers are generated server-side from `counters` inside a transaction (no gaps, no client-generated numbers).
 - **Tax is disabled by default** (`settings.tax_enabled = 0`). When off: `tax = 0` and `tax_rate_bp = 0` on invoices and the UI hides tax rows. When owner enables it: rate from `settings.tax_rate_bp` (1400 = 14%) is **snapshotted onto each new invoice**, so old invoices never change. Tax is computed in ONE shared function (`packages/shared/tax.ts`), exclusive by default. Never hardcode 14%.
-- **Returns** (sales and purchase) are separate documents with their own numbers, never edits of the original invoice. Sales return = cash OUT of the shop account; purchase return = cash IN. Returned qty is capped at sold/purchased minus already returned. Restock only if `restock = 1` (damaged goods are not restocked). A returned phone goes back to `in_stock` (or `damaged`). Profit reports subtract returns using the cost snapshot.
-- **Repair customers are not a table.** Each visit is a NEW ticket (name + phone typed in). When the phone number is entered, show that number's previous tickets and prefill the name from the latest one. `related_ticket_id` optionally links a returning device/issue to its earlier ticket.
-- **Stocktake (جرد):** opening a session snapshots `system_qty`; counting never changes stock. Completing it requires the owner password and, in ONE transaction, posts `stock_movements` (reason `stocktake`) for each difference and marks missing phones (`damaged`/note). Completed sessions are immutable.
-- **Shop identity** lives in `settings` (shop_name, shop_phone, shop_phone2, shop_address, logo_path, receipt_footer, warranty_text, qr_*). The app name is **Cashier**. Print code reads these settings; never hardcode shop details. Logo is stored as a file (WebP/PNG, max 1 MB, auto-resized) and rendered at the top of the receipt in monochrome.
-- **QR on receipt:** only when `qr_enabled = 1` and `qr_value` is non-empty; prints the QR with `qr_caption` under it (WhatsApp/Facebook/Maps link). Sales receipt only (not the repair sticker).
+- **Returns** (sales and purchase) are separate documents with their own numbers, never edits of the original invoice. Returned qty is capped at sold/purchased minus already returned. Restock only if `restock = 1`. A returned phone goes back to `in_stock` (or `damaged`). Profit reports subtract returns using the cost snapshot.
+  **Returns and debts:** a return first reduces the remaining debt of its invoice (`debt_reduction`); only the rest is paid/received in cash.
+- **Repair customers are not a table.** Each visit is a NEW ticket (name + phone typed in). When the phone number is entered, show that number's previous tickets and prefill the name from the latest one. `related_ticket_id` optionally links a returning device/issue to its earlier ticket. Repair balances come from the ticket (`final_price` − payments), and appear in the debts screen by phone number.
+- **Stocktake (جرد):** opening a session snapshots `system_qty`; counting never changes stock. Completing it requires the owner password and, in ONE transaction, posts `stock_movements` (reason `stocktake`) for each difference. Completed sessions are immutable.
+- **Shop identity** lives in `settings`. The app name is **Cashier**. Print code reads these settings; never hardcode shop details.
+- **QR on receipt:** only when `qr_enabled = 1` and `qr_value` is non-empty. Sales receipt only.
 - Timestamps stored UTC ISO; displayed in Africa/Cairo.
+
+## 4b. Cashboxes (decided, do not redesign)
+Accounts are places that hold money: shop drawer, repair drawer, main safe (parent, not counted daily), service box, wallets/InstaPay.
+Two drawers stay: one per person/PC, so blind counting is accountable per person.
+- Customer money goes to the activity's own drawer or a non-service wallet/InstaPay.
+- **Supplier payments may come from: shop drawer, a non-service wallet, or the main safe (main safe = owner only).**
+- Closing differences are posted as `adjustment` rows so balance == sum(transactions) == real cash.
+- Transfers between accounts are two paired rows (kind `transfer`); net profit effect zero.
+- Profit by business unit is computed from documents (sales, repair prices, `repair_parts.cost_total`, expenses by `business_unit`), not from drawer transfers.
+
+## 4c. Debts model (suppliers and customers)
+- A document's debt is computed, never stored: `remaining = total − SUM(payment_allocations) − SUM(returns.debt_reduction)`.
+- Every payment = one `transactions` row (cash movement) + one `payment_allocations` row linking it to a document.
+  Payment at invoice time creates the same rows as a later payment.
+- Payments to suppliers reuse `kind='purchase'`, direction `out`, `ref_type='supplier_payment'`.
+  Collections from customers reuse `kind='sale'`, direction `in`, `ref_type='customer_payment'`.
+  (The `kind` CHECK constraint is NOT altered: rebuilding `transactions` on live data is not worth the risk.)
+- A free payment to a supplier/customer is allocated to the oldest open documents first; the UI shows the allocation before confirming. Overpayment is rejected.
+- Credit sale/purchase requires a named party (`customer_id` / `supplier_id`). Individual sellers (one-off) are always paid in full.
+- Statement per party: documents, payments, returns, remaining — each line with date and device name.
 
 ## 5. Auth model
 No usernames. Staff operations are open; sensitive operations need the **owner password**:
-price/cost edits, editing/deleting saved invoices, reports & profit, salaries/expenses, settings, backup/restore.
+price/cost edits, editing/deleting saved invoices, reports & profit, salaries/expenses, settings, backup/restore,
+**paying suppliers from the main safe, voiding payments, debt write-offs**.
 - Hash with argon2id. Never store/log plaintext. Rate-limit attempts (5 tries => 1 min lock).
 - Owner session unlocks for 10 minutes of inactivity, in server memory, per client.
 - Recovery via one-time recovery code generated at setup (stored hashed).
 - Every sensitive action is written to `audit_log`.
+- Staff may take a customer payment/deposit. Staff never see supplier balances or profit.
 
 ## 6. Architecture rules
 - UI never touches DB. UI -> REST API (Zod-validated) -> service layer -> repository -> DB.
@@ -70,16 +112,19 @@ Stored as files (not in DB) under `data/images/`. On upload: validate type/size,
 - Match the approved invoice screen style (sidebar right, cards, blue primary, green confirm).
 - Keyboard-first for the cashier: barcode scan, Enter to add, F-keys for save/print.
 - Every form: loading, empty, error states. No silent failures.
+- Debt screens: big plain numbers, "له" in green / "عليه" in red, one obvious button per row. No accounting jargon.
 - Follow `.agents/skills/shop-frontend-rtl`.
 
 ## 9. Printing
 Receipts: Xprinter XP-Q807K (80mm, ESC/POS, 576 dots). Repair sticker 3x4 cm: Xprinter XP-233B (TSPL, 203 dpi = 240x320 dots). LAN (TCP 9100) preferred, USB fallback via Windows RAW. All printer values come from `settings`. Print service lives in server, not UI. Follow `.agents/skills/shop-printing`.
+Sales receipt shows paid and remaining when remaining > 0.
 
 ## 10. Security baseline
 Follow `.agents/skills/shop-security`. Bind server to LAN IP only, require the shared LAN access key (set at install) from the repair PC, validate everything, parameterized queries only, no secrets in repo, daily automatic backup.
 
 ## 11. Testing baseline
 Follow `.agents/skills/shop-testing`. Every service function with money/stock logic needs tests. Bugs get a regression test first.
+Accounting invariants that must have tests: (a) balance of each account == sum of its transactions; (b) no `transactions` row with NULL `business_unit`; (c) for every document `0 <= remaining <= total`; (d) a return never makes remaining negative.
 
 ## 12. Definition of Done
-Typed, validated, transactional, tested, Arabic strings, RTL checked, audit-logged if sensitive, no TODOs left silently.
+Typed, validated, transactional, tested, Arabic strings, RTL checked, audit-logged if sensitive, no TODOs left silently, DB backed up before migrating.

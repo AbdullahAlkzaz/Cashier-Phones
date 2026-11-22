@@ -197,6 +197,60 @@ function tableRow(c: Canvas, cols: { x1: number; x2: number }[], item: ReceiptDa
   c.y = y0 + rowH;
 }
 
+/** Two-column table (label on the right, value on the left) for repair tickets. */
+function infoTable(c: Canvas, width: number, lines: Array<{ label: string; value: string }>) {
+  const right = width - MARGIN;
+  const left = MARGIN;
+  const split = right - Math.round((width - MARGIN * 2) * 0.28);
+  const lh = c.lineHeight(T.cell);
+  const valueW = split - left - PAD * 2;
+  c.hline(c.y + 4);
+  c.y += 4;
+  for (const line of lines) {
+    const valueLines = wrapText(line.value || "-", valueW, T.cell, false);
+    const rowH = PAD + valueLines.length * lh + Math.round(PAD / 2);
+    const y0 = c.y;
+    const first = y0 + Math.round(PAD / 2) + Math.round(lh * 0.74);
+    const labelSize = fitSize(line.label, right - split - PAD * 2, T.cell, true);
+    c.text(right - PAD, first, line.label, labelSize, "end", true);
+    valueLines.forEach((v, i) => c.text(split - PAD, first + i * lh, v, T.cell, "end", false));
+    c.hline(y0 + rowH, 1);
+    [right, split, left].forEach((x) => c.vline(x, y0, y0 + rowH));
+    c.y = y0 + rowH;
+  }
+}
+
+/** Used parts: name and quantity only. Customer receipts never show part prices. */
+function partsTable(c: Canvas, width: number, items: ReceiptData["items"]) {
+  const right = width - MARGIN;
+  const left = MARGIN;
+  const split = left + 110;
+  const mid = (left + split) / 2;
+  const lh = c.lineHeight(T.cell);
+  const headLh = c.lineHeight(T.head);
+  const nameW = right - split - PAD * 2;
+  const headH = headLh + PAD;
+  const y0 = c.y + 4;
+  const headBase = y0 + Math.round(PAD / 2) + Math.round(headLh * 0.74);
+  c.hline(y0);
+  c.text(right - PAD, headBase, "الصنف", T.head, "end", true);
+  c.text(mid, headBase, "الكمية", fitSize("الكمية", split - left - PAD * 2, T.head, true), "middle", true);
+  c.hline(y0 + headH);
+  [right, split, left].forEach((x) => c.vline(x, y0, y0 + headH));
+  c.y = y0 + headH;
+  for (const item of items) {
+    const nameLines = wrapText(item.name, nameW, T.cell, true);
+    const rowH = PAD + nameLines.length * lh + Math.round(PAD / 2);
+    const y1 = c.y;
+    const first = y1 + Math.round(PAD / 2) + Math.round(lh * 0.74);
+    nameLines.forEach((line, i) => c.text(right - PAD, first + i * lh, line, T.cell, "end", true));
+    c.text(mid, first, String(item.qty), T.cell, "middle", true);
+    c.hline(y1 + rowH, 1);
+    [right, split, left].forEach((x) => c.vline(x, y1, y1 + rowH));
+    c.y = y1 + rowH;
+  }
+}
+
 const money = (v: number) => `${formatPiasters(v)} ${CURRENCY}`;
 
 export function buildReceiptSvg(
@@ -220,16 +274,27 @@ export function buildReceiptSvg(
   c.rule(false);
 
   c.line(data.title ?? "فاتورة بيع", S.title, "center", true);
-  if (data.number > 0) c.pair(`رقم الفاتورة: ${data.number}`, data.dateText, S.base);
+  if (data.number > 0)
+    c.pair(`${data.numberLabel ?? "رقم الفاتورة"}: ${data.number}`, data.dateText, S.base);
   else c.line(data.dateText, S.base, "center");
   c.rule();
 
-  const cols = tableColumns(width);
-  tableHeader(c, cols);
-  for (const item of data.items) tableRow(c, cols, item);
+  if (data.infoLines?.length) {
+    infoTable(c, width, data.infoLines);
+    c.gap(10);
+  }
+  if (data.items.length > 0) {
+    if (data.itemsTitle) c.line(data.itemsTitle, S.base, "right", true);
+    if (data.itemsMode === "qty-only") partsTable(c, width, data.items);
+    else {
+      const cols = tableColumns(width);
+      tableHeader(c, cols);
+      for (const item of data.items) tableRow(c, cols, item);
+    }
+  }
   c.gap(8);
 
-  const showBreakdown = data.discount > 0 || data.taxRateBp > 0;
+  const showBreakdown = !data.summaryLines && (data.discount > 0 || data.taxRateBp > 0);
   if (showBreakdown) {
     c.pair("الإجمالي قبل الخصم والضريبة", money(data.subtotal), S.base);
     if (data.discount > 0) c.pair("الخصم", money(data.discount), S.base);
@@ -238,8 +303,19 @@ export function buildReceiptSvg(
       c.pair(`الضريبة (${Number.isInteger(pct) ? pct : pct.toFixed(2)}%)`, money(data.tax), S.base);
     }
   }
-  c.pair("الإجمالي", money(data.total), S.total, true);
-  c.line("الدفع: نقدًا", S.small, "right");
+  for (const l of data.summaryLines ?? [])
+    c.pair(l.label, l.value, l.bold ? S.total : S.base, Boolean(l.bold));
+  if (!data.summaryLines) c.pair("الإجمالي", money(data.total), S.total, true);
+  if (data.summaryLines) {
+    // repair receipts list their own lines; no sale payment line
+  } else if (data.payments?.length === 1) {
+    c.line(`الدفع: ${data.payments[0]!.label}`, S.small, "right");
+  } else if (data.payments && data.payments.length > 1) {
+    c.line("الدفع:", S.small, "right");
+    for (const p of data.payments) c.pair(p.label, money(p.amount), S.small);
+  } else {
+    c.line("الدفع: نقدًا", S.small, "right");
+  }
 
   if (data.warrantyDays > 0 || shop.warrantyText) {
     c.rule();

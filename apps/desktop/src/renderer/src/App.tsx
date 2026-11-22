@@ -10,6 +10,7 @@ import { SalesPage } from "./pages/SalesPage";
 import { SuppliersPage } from "./pages/SuppliersPage";
 import { RepairsPage } from "./pages/RepairsPage";
 import { SettingsPage } from "./pages/SettingsPage";
+import { AccountsPage } from "./pages/AccountsPage";
 import { Button } from "./components/ui";
 import { OwnerProvider } from "./lib/useOwner";
 import { ToastProvider } from "./components/Toast";
@@ -95,6 +96,8 @@ function AppContent() {
         <SalesPage />
       ) : page === "repairs" ? (
         <RepairsPage />
+      ) : page === "accounts" ? (
+        <AccountsPage />
       ) : page === "settings" ? (
         <SettingsPage />
       ) : page === "suppliers" ? (

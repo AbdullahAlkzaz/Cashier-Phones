@@ -4,6 +4,7 @@ import * as repo from "../repositories/repairsRepository.js";
 import * as sales from "../repositories/salesRepository.js";
 import { audit } from "./auditService.js";
 import { consumeFifo } from "./fifoService.js";
+import { postCash, type PaymentSplit } from "./paymentsService.js";
 
 const E = {
   notFound: () => new AppError(404, "REPAIR_NOT_FOUND", "تذكرة الصيانة غير موجودة"),
@@ -35,6 +36,20 @@ const E = {
     new AppError(409, "DUPLICATE_REPAIR_REQUEST", "رقم الطلب مستخدم في تذكرة أخرى"),
   accountMissing: () =>
     new AppError(500, "REPAIR_ACCOUNT_MISSING", "خزنة الصيانة أو المحل غير مهيأة"),
+  pricePending: () =>
+    new AppError(409, "REPAIR_PRICE_PENDING", "في طلب تعديل سعر بانتظار موافقة العميل"),
+  priceNeedsApproval: () =>
+    new AppError(409, "REPAIR_PRICE_NEEDS_APPROVAL", "زيادة السعر لازم بموافقة العميل. استخدم «تعديل السعر بموافقة العميل»"),
+  priceBelowPaid: () =>
+    new AppError(409, "REPAIR_PRICE_BELOW_PAID", "السعر أقل من المبلغ المدفوع"),
+  priceUnchanged: () =>
+    new AppError(400, "REPAIR_PRICE_UNCHANGED", "السعر الجديد مطابق للسعر الحالي"),
+  priceRequestNotFound: () =>
+    new AppError(404, "REPAIR_PRICE_REQUEST_NOT_FOUND", "طلب تعديل السعر غير موجود"),
+  priceRequestDecided: () =>
+    new AppError(409, "REPAIR_PRICE_REQUEST_DECIDED", "تم الرد على هذا الطلب من قبل"),
+  partNonReturnable: () =>
+    new AppError(409, "REPAIR_PART_NON_RETURNABLE", "هذه القطعة غير قابلة للإرجاع للمخزون"),
 };
 
 const clean = (value: string | null | undefined): string | null =>
@@ -48,6 +63,7 @@ function detail(db: Db, id: number): Record<string, unknown> {
     ...ticket,
     parts: repo.listParts(db, id, true),
     payments: repo.listPayments(db, id),
+    price_requests: repo.listPriceRequests(db, id),
     profit: finalPrice === null ? null : finalPrice - Number(ticket.parts_cost),
   };
 }
@@ -141,12 +157,25 @@ export function createRepair(db: Db, input: CreateInput): Record<string, unknown
 type UpdateInput = { [K in repo.UpdatableField]?: string | number | null | undefined };
 export function updateRepair(db: Db, id: number, input: UpdateInput): Record<string, unknown> {
   return db.transaction(() => {
-    needOpen(db, id);
+    const ticket = needOpen(db, id);
     const fields: Partial<Record<repo.UpdatableField, string | number | null>> = {};
     for (const key of repo.UPDATABLE) {
       const value = input[key];
       if (value === undefined) continue;
       fields[key] = typeof value === "string" ? clean(value) : value;
+    }
+    if (fields.estimated_price !== undefined || fields.final_price !== undefined) {
+      if (repo.findPendingPriceRequest(db, id)) throw E.pricePending();
+      const pick = (key: "estimated_price" | "final_price"): number | null => {
+        const value = fields[key];
+        return value === undefined ? ticket[key] : typeof value === "number" ? value : null;
+      };
+      const before = ticket.final_price ?? ticket.estimated_price;
+      const after = pick("final_price") ?? pick("estimated_price");
+      const held = repo.sumPayments(db, id, "deposit") - repo.sumPayments(db, id, "refund");
+      // Raising the price needs the customer's approval; lowering it does not.
+      if (after !== null && before !== null && after > before) throw E.priceNeedsApproval();
+      if (after !== null && after < held) throw E.priceBelowPaid();
     }
     // lock_code is sensitive: only the names of changed fields go to the audit log.
     repo.updateTicket(db, id, fields);
@@ -171,6 +200,7 @@ export function setRepairStatus(
       (ticket.status === "received" && status === "in_progress") ||
       (ticket.status === "in_progress" && status === "ready");
     if (!allowed) throw E.badTransition();
+    if (status === "ready" && repo.findPendingPriceRequest(db, id)) throw E.pricePending();
     if (status === "in_progress") repo.markInProgress(db, id);
     else repo.markReady(db, id);
     audit(db, {
@@ -191,6 +221,7 @@ type PartInput = {
   qty: number;
   unit_cost?: number | undefined;
   unit_price?: number | undefined;
+  non_returnable?: boolean | undefined;
 };
 
 export function addRepairPart(db: Db, id: number, input: PartInput): Record<string, unknown> {
@@ -214,6 +245,7 @@ export function addRepairPart(db: Db, id: number, input: PartInput): Record<stri
         unit_cost: fifo.unitCost,
         cost_total: fifo.totalCost,
         unit_price: product.sale_price,
+        non_returnable: Boolean(input.non_returnable),
       });
       repo.insertPartLots(db, partId, fifo.parts);
       repo.insertStockMovement(db, {
@@ -243,6 +275,7 @@ export function addRepairPart(db: Db, id: number, input: PartInput): Record<stri
         unit_cost: unitCost,
         cost_total: costTotal,
         unit_price: input.unit_price ?? 0,
+        non_returnable: false,
       });
     }
     audit(db, {
@@ -288,6 +321,7 @@ export function voidRepairPart(db: Db, id: number, partId: number): Record<strin
     if (ticket.status === "ready") throw E.partsLocked();
     const part = repo.getPart(db, partId);
     if (!part || part.ticket_id !== id || part.voided_at !== null) throw E.partNotFound();
+    if (part.non_returnable && part.product_id !== null) throw E.partNonReturnable();
     voidPart(db, part, ticket.number);
     audit(db, {
       action: "repair.part_void",
@@ -303,7 +337,7 @@ export function voidRepairPart(db: Db, id: number, partId: number): Record<strin
 export function addRepairDeposit(
   db: Db,
   id: number,
-  input: { request_id?: string | undefined; amount: number },
+  input: { request_id?: string | undefined; amount: number; payments?: PaymentSplit[] | undefined },
 ): Record<string, unknown> {
   return db.transaction(() => {
     if (input.request_id) {
@@ -314,28 +348,36 @@ export function addRepairDeposit(
       }
     }
     const ticket = needOpen(db, id);
-    const acc = accounts(db);
-    const txId = repo.insertTransaction(db, {
-      account_id: acc.repair,
+    accounts(db);
+    const posted = postCash(db, {
       direction: "in",
-      amount: input.amount,
       kind: "repair_deposit",
-      ref_type: "repair_ticket",
-      ref_id: id,
+      unit: "repair",
+      defaultAccount: "repair",
+      refType: "repair_ticket",
+      refId: id,
       description: `عربون صيانة تذكرة رقم ${ticket.number}`,
+      total: input.amount,
+      payments: input.payments,
     });
-    repo.insertPayment(db, {
-      ticket_id: id,
-      type: "deposit",
-      amount: input.amount,
-      transaction_id: txId,
-      request_id: input.request_id ?? null,
-    });
+    // request_id is unique per ticket payment: it rides on the first slice only.
+    posted.forEach((p, index) =>
+      repo.insertPayment(db, {
+        ticket_id: id,
+        type: "deposit",
+        amount: p.amount,
+        transaction_id: p.id,
+        request_id: index === 0 ? (input.request_id ?? null) : null,
+      }),
+    );
     audit(db, {
       action: "repair.deposit",
       entity: "repair_ticket",
       entityId: id,
-      after: { amount: input.amount },
+      after: {
+        amount: input.amount,
+        payments: posted.map((p) => ({ account: p.account, amount: p.amount })),
+      },
     });
     return detail(db, id);
   })();
@@ -344,35 +386,43 @@ export function addRepairDeposit(
 export function deliverRepair(
   db: Db,
   id: number,
-  input: { final_price?: number | undefined },
+  input: { final_price?: number | undefined; payments?: PaymentSplit[] | undefined },
 ): Record<string, unknown> {
   return db.transaction(() => {
     const ticket = needOpen(db, id);
     if (ticket.status !== "ready") throw E.notReady();
+    if (repo.findPendingPriceRequest(db, id)) throw E.pricePending();
     const finalPrice = input.final_price ?? ticket.final_price;
     if (finalPrice === null || !Number.isSafeInteger(finalPrice) || finalPrice <= 0)
       throw E.finalRequired();
+    // A price above what the customer agreed to needs his approval (price request), not a typed number.
+    // Lowering it (a discount) is allowed. With no agreed price yet, this is the first pricing.
+    const agreed = ticket.final_price ?? ticket.estimated_price;
+    if (agreed !== null && finalPrice > agreed) throw E.priceNeedsApproval();
     const paid = repo.sumPayments(db, id, "deposit") - repo.sumPayments(db, id, "refund");
     const due = finalPrice - paid;
     if (due < 0) throw E.depositExceeds();
     if (due > 0) {
-      const acc = accounts(db);
-      const txId = repo.insertTransaction(db, {
-        account_id: acc.repair,
+      accounts(db);
+      const posted = postCash(db, {
         direction: "in",
-        amount: due,
         kind: "repair_final",
-        ref_type: "repair_ticket",
-        ref_id: id,
+        unit: "repair",
+        defaultAccount: "repair",
+        refType: "repair_ticket",
+        refId: id,
         description: `سداد صيانة تذكرة رقم ${ticket.number}`,
+        total: due,
+        payments: input.payments,
       });
-      repo.insertPayment(db, {
-        ticket_id: id,
-        type: "final",
-        amount: due,
-        transaction_id: txId,
-        request_id: null,
-      });
+      for (const p of posted)
+        repo.insertPayment(db, {
+          ticket_id: id,
+          type: "final",
+          amount: p.amount,
+          transaction_id: p.id,
+          request_id: null,
+        });
     }
     repo.markDelivered(db, id, finalPrice);
     audit(db, {
@@ -385,10 +435,29 @@ export function deliverRepair(
   })();
 }
 
+/** Splits a refund over the accounts that still hold deposit money, in the order they were used. */
+function mirrorRefund(db: Db, id: number, amount: number): PaymentSplit[] {
+  let left = amount;
+  const splits: PaymentSplit[] = [];
+  for (const row of repo.heldByAccount(db, id)) {
+    if (left <= 0) break;
+    const take = Math.min(left, row.held);
+    splits.push({ account: row.account, amount: take });
+    left -= take;
+  }
+  if (left > 0) throw E.refundTooHigh();
+  return splits;
+}
+
 export function cancelRepair(
   db: Db,
   id: number,
-  input: { reason: string; refund_amount: number; return_part_ids: number[] },
+  input: {
+    reason: string;
+    refund_amount: number;
+    return_part_ids: number[];
+    refund_payments?: PaymentSplit[] | undefined;
+  },
 ): Record<string, unknown> {
   return db.transaction(() => {
     const ticket = needOpen(db, id);
@@ -397,28 +466,39 @@ export function cancelRepair(
     // Only the parts the owner lists go back; the rest stay consumed and charged to this ticket.
     const active = repo.activeParts(db, id);
     const toReturn = new Set(input.return_part_ids);
-    for (const partId of toReturn)
-      if (!active.some((part) => part.id === partId)) throw E.partNotFound();
+    for (const partId of toReturn) {
+      const part = active.find((candidate) => candidate.id === partId);
+      if (!part) throw E.partNotFound();
+      if (part.non_returnable && part.product_id !== null) throw E.partNonReturnable();
+    }
     for (const part of active)
       if (toReturn.has(part.id)) voidPart(db, part, ticket.number);
+    let refunded: Array<{ account: string; amount: number }> = [];
     if (input.refund_amount > 0) {
-      const acc = accounts(db);
-      const txId = repo.insertTransaction(db, {
-        account_id: acc.repair,
+      accounts(db);
+      // Default: the money goes back through the channels it came in by. The owner may override.
+      const posted = postCash(db, {
         direction: "out",
-        amount: input.refund_amount,
         kind: "repair_refund",
-        ref_type: "repair_ticket",
-        ref_id: id,
+        unit: "repair",
+        defaultAccount: "repair",
+        refType: "repair_ticket",
+        refId: id,
         description: `إرجاع عربون تذكرة صيانة رقم ${ticket.number}`,
+        total: input.refund_amount,
+        payments: input.refund_payments?.length
+          ? input.refund_payments
+          : mirrorRefund(db, id, input.refund_amount),
       });
-      repo.insertPayment(db, {
-        ticket_id: id,
-        type: "refund",
-        amount: input.refund_amount,
-        transaction_id: txId,
-        request_id: null,
-      });
+      for (const p of posted)
+        repo.insertPayment(db, {
+          ticket_id: id,
+          type: "refund",
+          amount: p.amount,
+          transaction_id: p.id,
+          request_id: null,
+        });
+      refunded = posted.map((p) => ({ account: p.account, amount: p.amount }));
     }
     repo.markCancelled(db, id, input.reason.trim());
     audit(db, {
@@ -426,7 +506,11 @@ export function cancelRepair(
       entity: "repair_ticket",
       entityId: id,
       before: { status: ticket.status },
-      after: { refund: input.refund_amount, returned_parts: input.return_part_ids.length },
+      after: {
+        refund: input.refund_amount,
+        refund_payments: refunded,
+        returned_parts: input.return_part_ids.length,
+      },
     });
     return detail(db, id);
   })();
@@ -445,4 +529,70 @@ export function redactForStaff(ticket: Record<string, unknown>): Record<string, 
       return row;
     });
   return copy;
+}
+
+// ───────── price changes with the customer's approval ─────────
+export function requestRepairPrice(
+  db: Db,
+  id: number,
+  input: { new_price: number; reason: string },
+): Record<string, unknown> {
+  return db.transaction(() => {
+    const ticket = needOpen(db, id);
+    if (repo.findPendingPriceRequest(db, id)) throw E.pricePending();
+    const current = ticket.final_price ?? ticket.estimated_price;
+    if (current !== null && input.new_price === current) throw E.priceUnchanged();
+    const held = repo.sumPayments(db, id, "deposit") - repo.sumPayments(db, id, "refund");
+    if (input.new_price < held) throw E.priceBelowPaid();
+    const requestId = repo.insertPriceRequest(db, {
+      ticket_id: id,
+      old_price: current,
+      new_price: input.new_price,
+      reason: input.reason.trim(),
+    });
+    audit(db, {
+      action: "repair.price_request",
+      entity: "repair_ticket",
+      entityId: id,
+      after: { request_id: requestId, old_price: current, new_price: input.new_price },
+    });
+    return detail(db, id);
+  })();
+}
+
+export function decideRepairPrice(
+  db: Db,
+  id: number,
+  requestId: number,
+  input: {
+    decision: "approve" | "reject";
+    channel: "phone" | "in_person" | "message";
+    note?: string | undefined;
+  },
+): Record<string, unknown> {
+  return db.transaction(() => {
+    needOpen(db, id);
+    const request = repo.getPriceRequest(db, requestId);
+    if (!request || request.ticket_id !== id) throw E.priceRequestNotFound();
+    if (request.status !== "pending") throw E.priceRequestDecided();
+    if (input.decision === "approve") {
+      const held = repo.sumPayments(db, id, "deposit") - repo.sumPayments(db, id, "refund");
+      if (request.new_price < held) throw E.priceBelowPaid();
+      repo.setFinalPrice(db, id, request.new_price);
+    }
+    repo.decidePriceRequest(
+      db,
+      requestId,
+      input.decision === "approve" ? "approved" : "rejected",
+      input.channel,
+      clean(input.note),
+    );
+    audit(db, {
+      action: input.decision === "approve" ? "repair.price_approved" : "repair.price_rejected",
+      entity: "repair_ticket",
+      entityId: id,
+      after: { request_id: requestId, channel: input.channel },
+    });
+    return detail(db, id);
+  })();
 }

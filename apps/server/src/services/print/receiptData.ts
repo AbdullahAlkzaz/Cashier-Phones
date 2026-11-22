@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import sharp from "sharp";
-import { formatCairoDateTime } from "./money.js";
+import { CURRENCY, formatCairoDateTime, formatPiasters } from "./money.js";
 import type { ReceiptData, ReceiptItem } from "./receiptTypes.js";
 
 export type Settings = Record<string, string | undefined>;
@@ -43,6 +43,13 @@ export function toReceiptData(settings: Settings, sale: Row): ReceiptData {
       lineTotal: int(it.line_total),
     };
   });
+  const rawPayments = Array.isArray(sale.payments) ? (sale.payments as Row[]) : [];
+  const payments = rawPayments
+    .map((p) => ({
+      label: str(p.type) === "cash" ? "نقدًا" : str(p.name) || "محفظة",
+      amount: int(p.amount),
+    }))
+    .filter((p) => p.amount > 0);
   return {
     shop: {
       name: str(settings.shop_name),
@@ -65,6 +72,7 @@ export function toReceiptData(settings: Settings, sale: Row): ReceiptData {
     tax: int(sale.tax),
     total: int(sale.total),
     warrantyDays: int(sale.warranty_days),
+    payments: payments.length ? payments : undefined,
   };
 }
 
@@ -119,5 +127,84 @@ export function buildTestSale(): Row {
       { product_name: "صنف تجريبي بسعر 500", qty: 2, unit_price: 50000, discount: 0, line_total: 100000 },
       { phone_brand: "Samsung", phone_model: "Galaxy A15 أسود", imei: "356938035643809", qty: 1, unit_price: 50000, discount: 0, line_total: 50000 },
     ],
+  };
+}
+
+const egp = (v: number): string => `${formatPiasters(v)} ${CURRENCY}`;
+const maybeInt = (v: unknown): number | null =>
+  v === null || v === undefined ? null : int(v);
+
+/**
+ * Repair ticket -> customer receipt. One sheet: device details, used parts (name and
+ * quantity only), and the account (agreed price, paid, remaining).
+ * Never includes the lock code, part prices, costs, warranty text or QR.
+ */
+export function toRepairReceiptData(settings: Settings, ticket: Row): ReceiptData {
+  const status = str(ticket.status);
+  const price = maybeInt(ticket.final_price) ?? maybeInt(ticket.estimated_price);
+  const paid = int(ticket.deposits_paid) - int(ticket.refunded) + int(ticket.final_paid);
+
+  const rawParts = Array.isArray(ticket.parts) ? (ticket.parts as Row[]) : [];
+  const partItems: ReceiptItem[] = rawParts
+    .filter((part) => !part.voided_at)
+    .map((part) => ({
+      name: firstText(part, ["product_name", "description"]) || "قطعة",
+      qty: Math.max(1, int(part.qty, 1)),
+      unitPrice: 0,
+      discount: 0,
+      lineTotal: 0,
+    }));
+
+  const infoLines = [
+    { label: "العميل", value: str(ticket.customer_name) },
+    { label: "التليفون", value: str(ticket.customer_phone) },
+    { label: "الجهاز", value: str(ticket.device_model) },
+    { label: "العطل", value: str(ticket.fault) },
+  ];
+  const accessories = str(ticket.accessories);
+  if (accessories) infoLines.push({ label: "الملحقات", value: accessories });
+
+  const summaryLines: Array<{ label: string; value: string; bold?: boolean }> = [];
+  const approved = (Array.isArray(ticket.price_requests) ? (ticket.price_requests as Row[]) : []).filter(
+    (request) => request.status === "approved",
+  );
+  const original = approved.length > 0 ? maybeInt(approved[0]!.old_price) : null;
+  if (price !== null && original !== null && original !== price) {
+    summaryLines.push({ label: "السعر الأصلي", value: egp(original) });
+    summaryLines.push({ label: "السعر بعد التعديل", value: egp(price) });
+  } else if (price !== null) summaryLines.push({ label: "السعر المتفق عليه", value: egp(price) });
+  else summaryLines.push({ label: "السعر", value: "يُحدد بعد الفحص" });
+  summaryLines.push({ label: "المدفوع", value: egp(paid) });
+  if (price !== null)
+    summaryLines.push({ label: "المتبقي", value: egp(Math.max(price - paid, 0)), bold: true });
+
+  const when = status === "delivered" ? str(ticket.delivered_at) : str(ticket.received_at);
+  return {
+    shop: {
+      name: str(settings.shop_name),
+      phone: str(settings.shop_phone),
+      phone2: str(settings.shop_phone2),
+      address: str(settings.shop_address),
+      footer: str(settings.receipt_footer),
+      warrantyText: "",
+      qrEnabled: settings.qr_enabled === "1",
+      qrValue: str(settings.qr_value),
+      qrCaption: str(settings.qr_caption),
+    },
+    title: status === "delivered" ? "إيصال تسليم صيانة" : "إيصال استلام صيانة",
+    numberLabel: "رقم التذكرة",
+    number: int(ticket.number),
+    dateText: formatCairoDateTime(when || str(ticket.received_at)),
+    items: partItems,
+    itemsMode: "qty-only",
+    itemsTitle: "القطع المستخدمة",
+    subtotal: 0,
+    discount: 0,
+    taxRateBp: 0,
+    tax: 0,
+    total: 0,
+    warrantyDays: 0,
+    infoLines,
+    summaryLines,
   };
 }

@@ -189,6 +189,21 @@ export function markPhoneSold(db: Db, phoneId: number): boolean {
   );
 }
 
+/** How an invoice was paid: one row per account that received money. */
+export function getSalePayments(
+  db: Db,
+  invoiceId: number,
+): Array<{ account: string; name: string; type: string; amount: number }> {
+  return db
+    .prepare(
+      `SELECT a.code AS account, a.name AS name, a.type AS type, t.amount AS amount
+       FROM transactions t JOIN accounts a ON a.id = t.account_id
+       WHERE t.ref_type = 'sales_invoice' AND t.ref_id = ? AND t.kind = 'sale' AND t.direction = 'in'
+       ORDER BY t.id`,
+    )
+    .all(invoiceId) as Array<{ account: string; name: string; type: string; amount: number }>;
+}
+
 export function findShopAccountId(db: Db): number | undefined {
   return (
     db.prepare("SELECT id FROM accounts WHERE code = 'shop'").get() as

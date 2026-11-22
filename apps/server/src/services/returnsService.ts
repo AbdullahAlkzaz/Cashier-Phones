@@ -4,6 +4,7 @@ import { AppError, Errors } from "../errors.js";
 import * as repo from "../repositories/returnsRepository.js";
 import { audit } from "./auditService.js";
 import { restoreSaleLots } from "./fifoService.js";
+import { postCash, type PaymentSplit } from "./paymentsService.js";
 
 type ListQuery = {
   search: string;
@@ -18,6 +19,7 @@ type SaleReturnInput = {
   return_date: string;
   reason?: string | null | undefined;
   items: Array<{ sales_item_id: number; qty: number; restock: boolean }>;
+  payments?: PaymentSplit[] | undefined;
 };
 type PurchaseReturnInput = {
   request_id?: string;
@@ -174,14 +176,16 @@ export function createSaleReturn(
         }
       }
 
-      repo.insertTransaction(db, {
-        accountId,
+      postCash(db, {
         direction: "out",
-        amount: totals.total,
         kind: "sale_return",
+        unit: "shop",
+        defaultAccount: "shop",
         refType: "sales_return",
         refId: returnId,
         description: `مرتجع بيع رقم ${number} (فاتورة ${invoice.number})`,
+        total: totals.total,
+        payments: input.payments,
       });
       audit(db, {
         action: "sale_return.create",

@@ -1,11 +1,18 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import {
   adjustmentCreateSchema,
+  channelCreateSchema,
+  channelUpdateSchema,
   closingCreateSchema,
   closingListSchema,
   closingReviewSchema,
+  drawerDepositSchema,
   expenseCreateSchema,
   ledgerQuerySchema,
+  paymentMethodsQuerySchema,
+  serviceClosingSchema,
+  statementQuerySchema,
+  transferCreateSchema,
 } from "@cashier/shared";
 import type { Db } from "../db/index.js";
 import { Errors } from "../errors.js";
@@ -28,11 +35,15 @@ export function registerAccountsRoutes(app: FastifyInstance, deps: AccountsRoute
   const { db, requireOwner, isOwner, deviceName } = deps;
   const owner = { preHandler: requireOwner };
   const P = "/api/v1/accounts";
+  const codeParam = (req: FastifyRequest) => (req.params as { code: string }).code;
 
   // Owner: balances, ledger, expenses, adjustments, review
   app.get(P, owner, async () => service.getAccounts(db));
   app.get(`${P}/:code/transactions`, owner, async (req) =>
-    service.getLedger(db, (req.params as { code: string }).code, ledgerQuerySchema.parse(req.query)),
+    service.getLedger(db, codeParam(req), ledgerQuerySchema.parse(req.query)),
+  );
+  app.get(`${P}/:code/statement`, owner, async (req) =>
+    service.getStatement(db, codeParam(req), statementQuerySchema.parse(req.query)),
   );
   app.get(`${P}/expense-categories`, owner, async () => service.getExpenseCategories(db));
   app.post(`${P}/expenses`, owner, async (req, reply) =>
@@ -45,6 +56,35 @@ export function registerAccountsRoutes(app: FastifyInstance, deps: AccountsRoute
       .status(201)
       .send(service.addAdjustment(db, adjustmentCreateSchema.parse(req.body), { deviceName: deviceName(req) })),
   );
+
+  app.post(`${P}/transfers`, owner, async (req, reply) =>
+    reply
+      .status(201)
+      .send(service.addTransfer(db, transferCreateSchema.parse(req.body), { deviceName: deviceName(req) })),
+  );
+
+  // Staff: where a payment may go (no balances)
+  app.get(`${P}/payment-methods`, async (req) =>
+    service.getPaymentMethods(db, paymentMethodsQuerySchema.parse(req.query).unit),
+  );
+
+  // Staff: hand drawer cash over to the main safe (drawer -> main only)
+  app.post(`${P}/deposits`, async (req, reply) =>
+    reply
+      .status(201)
+      .send(service.addDrawerDeposit(db, drawerDepositSchema.parse(req.body), { deviceName: deviceName(req) })),
+  );
+
+  // Owner: payment channels (wallet numbers / InstaPay accounts)
+  app.post(`${P}/channels`, owner, async (req, reply) =>
+    reply
+      .status(201)
+      .send(service.createChannel(db, channelCreateSchema.parse(req.body), { deviceName: deviceName(req) })),
+  );
+  app.patch(`${P}/channels/:code`, owner, async (req) =>
+    service.updateChannel(db, codeParam(req), channelUpdateSchema.parse(req.body), { deviceName: deviceName(req) }),
+  );
+
   app.get(`${P}/closings`, owner, async (req) => service.listClosings(db, closingListSchema.parse(req.query)));
   app.get(`${P}/closings/alerts`, owner, async () => service.getClosingAlerts(db));
   app.post(`${P}/closings/:id/review`, owner, async (req) =>
@@ -52,12 +92,28 @@ export function registerAccountsRoutes(app: FastifyInstance, deps: AccountsRoute
       deviceName: deviceName(req),
     }),
   );
+  app.get(`${P}/service-closings`, owner, async (req) =>
+    service.listServiceClosings(db, closingListSchema.parse(req.query)),
+  );
+  app.post(`${P}/service-closings/:id/review`, owner, async (req) =>
+    service.reviewServiceClosing(db, numericParam(req, "id"), closingReviewSchema.parse(req.body ?? {}).note, {
+      deviceName: deviceName(req),
+    }),
+  );
 
-  // Staff: blind daily closing
+  // Staff: blind daily closing (regular accounts, and the wallet-service float)
   app.get(`${P}/closing/today`, async (req) => service.getClosingStatus(db, { isOwner: isOwner(req) }));
   app.post(`${P}/closings`, async (req, reply) =>
     reply.status(201).send(
       service.createClosing(db, closingCreateSchema.parse(req.body), {
+        isOwner: isOwner(req),
+        deviceName: deviceName(req),
+      }),
+    ),
+  );
+  app.post(`${P}/service-closings`, async (req, reply) =>
+    reply.status(201).send(
+      service.createServiceClosing(db, serviceClosingSchema.parse(req.body), {
         isOwner: isOwner(req),
         deviceName: deviceName(req),
       }),

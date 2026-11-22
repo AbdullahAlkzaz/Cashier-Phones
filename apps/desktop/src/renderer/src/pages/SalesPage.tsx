@@ -1,10 +1,18 @@
 import { Undo2 } from "lucide-react";
 import { ReturnPanel, ReturnsList } from "../components/ReturnPanel";
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { formatEGP } from "@cashier/shared";
 import { api, ApiRequestError } from "../lib/api";
 import { Button, Card, Field, Input, Select, Table } from "../components/ui";
 import { useToast } from "../components/Toast";
+import {
+  PaymentPanel,
+  evaluatePayments,
+  newPayRow,
+  usePaymentMethods,
+  type PayRow,
+} from "../components/PaymentPanel";
+import { SaleReceipt } from "../components/SaleReceipt";
 import { CreditCard, FilePlus2, Printer, X } from "lucide-react";
 
 type Kind = "products" | "phones";
@@ -37,6 +45,7 @@ type Sale = {
   return_status?: "none" | "partial" | "full";
 };
 type Detail = Sale & {
+  payments?: Array<{ account: string; name: string; type: string; amount: number }>;
   items: Array<{
     id: number;
     product_name?: string;
@@ -71,6 +80,7 @@ export function SalesPage() {
   const [mode, setMode] = useState<"list" | "create" | "returns">("list");
   const [data, setData] = useState<Page<Sale> | null>(null);
   const [detail, setDetail] = useState<Detail | null>(null);
+  const [receipt, setReceipt] = useState<Detail | null>(null);
   const [page, setPage] = useState(1),
     [search, setSearch] = useState(""),
     [from, setFrom] = useState(""),
@@ -129,6 +139,7 @@ export function SalesPage() {
             onClick={() => {
               setMode(mode === "create" ? "list" : "create");
               setDetail(null);
+              setReceipt(null);
             }}
           >
             {mode === "create" ? (
@@ -164,13 +175,11 @@ export function SalesPage() {
         </div>
       )}
       {mode === "create" ? (
-        <SaleForm
-          onSaved={(saved) => {
-            setDetail(saved);
-            setMode("list");
-            void load();
-          }}
-        />
+        receipt ? (
+          <SaleReceipt sale={receipt} onNew={() => setReceipt(null)} />
+        ) : (
+          <SaleForm onSaved={(saved) => setReceipt(saved)} />
+        )
       ) : mode === "returns" ? (
         <ReturnsList kind="sale" />
       ) : (
@@ -216,6 +225,10 @@ function SaleForm({ onSaved }: { onSaved: (sale: Detail) => void }) {
     [taxRate, setTaxRate] = useState(0),
     [saving, setSaving] = useState(false),
     [message, setMessage] = useState("");
+  const [step, setStep] = useState<"items" | "pay">("items");
+  const [payRows, setPayRows] = useState<PayRow[]>([]);
+  const requestId = useRef(uid());
+  const { methods, loading: methodsLoading, error: methodsError } = usePaymentMethods("shop");
   useEffect(() => {
     void api<Record<string, string>>("/settings")
       .then((s) => {
@@ -254,6 +267,7 @@ function SaleForm({ onSaved }: { onSaved: (sale: Detail) => void }) {
   );
   const tax = taxEnabled ? Math.round((subtotal * taxRate) / 10000) : 0,
     total = subtotal + tax;
+  const pay = evaluatePayments(payRows, total);
   function selectKind(value: Kind) {
     setKind(value);
     setProductLines([]);
@@ -297,18 +311,23 @@ function SaleForm({ onSaved }: { onSaved: (sale: Detail) => void }) {
         },
       ]);
   }
-  async function submit(e: FormEvent) {
+  function goPay(e: FormEvent) {
     e.preventDefault();
-    if (saving || !ready) return;
-    if (!window.confirm("هل تريد اعتماد فاتورة البيع وتسجيل المقبوضات؟"))
-      return;
+    if (!ready) return;
+    setMessage("");
+    setPayRows([newPayRow(methods[0]?.code ?? "shop")]);
+    requestId.current = uid();
+    setStep("pay");
+  }
+  async function submit() {
+    if (saving || !ready || !pay.valid) return;
     setSaving(true);
     setMessage("");
     try {
       const saved = await api<Detail>("/sales", {
         method: "POST",
         body: {
-          request_id: uid(),
+          request_id: requestId.current,
           kind,
           invoice_date: date,
           items:
@@ -324,6 +343,7 @@ function SaleForm({ onSaved }: { onSaved: (sale: Detail) => void }) {
                   phone_id: x.phone_id,
                   unit_price: x.unit_price,
                 })),
+          payments: pay.splits,
         },
       });
       onSaved(saved);
@@ -358,9 +378,47 @@ function SaleForm({ onSaved }: { onSaved: (sale: Detail) => void }) {
             Number(x.qty) <= x.available,
         )
       : phoneLines.length > 0);
+  if (step === "pay")
+    return (
+      <Card className="mx-auto max-w-2xl space-y-5">
+        <h2 className="text-xl font-bold">الدفع</h2>
+        <div className="rounded-xl bg-blue-50 border border-blue-100 p-4 space-y-1">
+          <div className="flex justify-between text-sm text-slate-600">
+            <span>عدد الأصناف</span>
+            <span>{productLines.length + phoneLines.length}</span>
+          </div>
+          {taxEnabled && (
+            <div className="flex justify-between text-sm text-slate-600">
+              <span>الضريبة</span>
+              <span>{formatEGP(tax)}</span>
+            </div>
+          )}
+          <div className="flex justify-between text-2xl font-bold text-blue-800">
+            <span>الإجمالي المطلوب</span>
+            <strong>{formatEGP(total)}</strong>
+          </div>
+        </div>
+        {methodsLoading ? (
+          <div className="py-6 text-center text-slate-500">جاري تحميل وسائل الدفع…</div>
+        ) : methodsError || !methods.length ? (
+          <div className="rounded-xl bg-red-50 p-3 text-red-700">{methodsError || "لا توجد وسيلة دفع متاحة"}</div>
+        ) : (
+          <PaymentPanel total={total} methods={methods} rows={payRows} setRows={setPayRows} />
+        )}
+        {message && <div className="rounded-xl bg-red-50 text-red-700 p-3">{message}</div>}
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" variant="success" className="flex-1" disabled={saving || !pay.valid} onClick={() => void submit()}>
+            {saving ? "جاري الاعتماد…" : "تأكيد الدفع وإصدار الفاتورة"}
+          </Button>
+          <Button type="button" variant="ghost" disabled={saving} onClick={() => setStep("items")}>
+            رجوع للأصناف
+          </Button>
+        </div>
+      </Card>
+    );
   return (
     <Card>
-      <form onSubmit={submit} className="space-y-5">
+      <form onSubmit={goPay} className="space-y-5">
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
           <Field label="نوع البيع">
             <Select
@@ -421,8 +479,8 @@ function SaleForm({ onSaved }: { onSaved: (sale: Detail) => void }) {
         {message && (
           <div className="rounded-xl bg-red-50 text-red-700 p-3">{message}</div>
         )}
-        <Button type="submit" variant="success" disabled={saving || !ready}>
-          {saving ? "جاري الاعتماد…" : "اعتماد فاتورة البيع"}
+        <Button type="submit" variant="success" disabled={!ready}>
+          متابعة للدفع
         </Button>
       </form>
     </Card>
@@ -842,6 +900,17 @@ function SaleDetails({ sale, close }: { sale: Detail; close: () => void }) {
           الإجمالي: <strong>{formatEGP(sale.total)}</strong>
         </div>
       </div>
+      {sale.payments?.length ? (
+        <div className="mb-4 rounded-xl bg-slate-50 p-3 text-sm">
+          طريقة الدفع:{" "}
+          {sale.payments.map((p, i) => (
+            <span key={p.account}>
+              {i > 0 && " + "}
+              <strong>{p.type === "cash" ? "نقدًا" : p.name}</strong> {formatEGP(p.amount)}
+            </span>
+          ))}
+        </div>
+      ) : null}
       <Table>
         <thead>
           <tr>

@@ -4,6 +4,8 @@ export class AppError extends Error {
     public code: string,
     public messageAr: string,
     public details?: Record<string, unknown>,
+    /** Optional Zod-style path (e.g. "items.0.imei") — the UI shows this error on the field. */
+    public field?: string,
   ) {
     super(code);
   }
@@ -173,5 +175,5 @@ export const Errors = {
   purchasePaymentsExist: () =>
     new AppError(409, "PURCHASE_HAS_PAYMENTS", "الفاتورة له دفعات بعد الاستلام — لا يمكن إلغاؤها"),
   supplierDebtExceeded: () =>
-    new AppError(400, "SUPPLIER_DEBT_EXCEEDED", "المبلغ أكبر من دين المورد المتبقي"),
+    new AppError(400, "SUPPLIER_DEBT_EXCEEDED", "المبلغ أكبر من دين المورد المتبقي", undefined, "payAmount"),
 };

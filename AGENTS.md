@@ -102,7 +102,7 @@ price/cost edits, editing/deleting saved invoices, reports & profit, salaries/ex
 - Services contain business logic; routes are thin; repositories contain only queries.
 - All writes that touch more than one table run in ONE transaction.
 - Lists are paginated server-side (limit/offset or cursor), search is indexed. No "load all products".
-- API errors: `{ code, message_ar }`. User-facing messages in Arabic.
+- API errors: `{ code, message_ar, details? }`; أخطاء Zod: `{ code: "VALIDATION", message_ar, fields: [{ path, message_ar }] }` — الفورمات تعرض الأخطاء على الحقول (مكوّنات `components/forms/`، ترجمات عربية مشتركة في `apps/server/src/validationMessages.ts`).
 
 ## 7. Images
 Stored as files (not in DB) under `data/images/`. On upload: validate type/size, convert to WebP, create 200px thumbnail, store paths only. Lists use thumbnails.

@@ -1883,6 +1883,14 @@ function PurchaseList({
   );
 }
 
+/** Phone invoice edit form: حقل كل هاتف يحمل رقمه — paths: items.N.phone.* (server) → phone_{N+1} (UI). */
+const phoneEditSpecs = (count: number): FieldSpec[] => [
+  { id: "supplier_id", label: "المورد", path: "supplier_id" },
+  { id: "notes", label: "ملاحظات", path: "notes" },
+  { id: "reason", label: "سبب التعديل", path: "reason" },
+  ...Array.from({ length: count }, (_, i) => ({ id: `phone_${i + 1}`, label: `هاتف ${i + 1}`, path: `items.${i}` })),
+];
+
 function PurchaseDetails({
   purchase,
   close,
@@ -1903,6 +1911,7 @@ function PurchaseDetails({
   const [message, setMessage] = useState("");
 
   const [returning, setReturning] = useState(false);
+  const phoneEdit = useFormValidation();
 
   function startEdit() {
     void owner.request().then((ok) => {
@@ -1920,6 +1929,15 @@ function PurchaseDetails({
   async function saveEdit(e: FormEvent) {
     e.preventDefault();
     if (saving) return;
+    const specs = phoneEditSpecs(purchase.items.length);
+    const local: FormError[] = [];
+    if (!purchase.is_individual && !supplierId) local.push({ fieldId: "supplier_id", label: "المورد", message: "المورد مطلوب" });
+    if (reason.trim().length < 3) local.push({ fieldId: "reason", label: "سبب التعديل", message: "سبب التعديل مطلوب" });
+    const errs = phoneEdit.validate(specs, null, { supplier_id: supplierId, notes, reason }, local);
+    if (errs.length) {
+      phoneEdit.focusFirst();
+      return;
+    }
     setSaving(true);
     setMessage("");
     try {
@@ -1943,9 +1961,15 @@ function PurchaseDetails({
         message: "تم تسجيل التعديل وسببه في سجل التدقيق",
       });
     } catch (err) {
-      setMessage(
-        err instanceof ApiRequestError ? err.messageAr : "تعذر تعديل الفاتورة",
-      );
+      if (err instanceof ApiRequestError) {
+        const list = serverErrorsToFormErrors(err, phoneEditSpecs(purchase.items.length));
+        if (list.length) {
+          phoneEdit.setErrors(list);
+          phoneEdit.focusFirst();
+          return;
+        }
+      }
+      setMessage(err instanceof ApiRequestError ? err.messageAr : "تعذر تعديل الفاتورة");
     } finally {
       setSaving(false);
     }
@@ -1977,14 +2001,14 @@ function PurchaseDetails({
           onSubmit={saveEdit}
           className="mb-5 space-y-3 rounded-xl bg-slate-50 p-4"
         >
+          <ErrorSummary form={phoneEdit} />
           <p className="text-sm text-slate-600">
             يمكن تعديل المورد والملاحظات فقط. الكميات والأسعار لا تتغير.
           </p>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             {!purchase.is_individual && (
-            <Field label="المورد *">
+            <FormField id="supplier_id" label="المورد" form={phoneEdit}>
               <Select
-                required
                 value={supplierId}
                 onChange={(ev) => setSupplierId(ev.target.value)}
               >
@@ -1995,33 +2019,27 @@ function PurchaseDetails({
                   </option>
                 ))}
               </Select>
-            </Field>
+            </FormField>
             )}
-            <Field label="ملاحظات">
+            <FormField id="notes" label="ملاحظات" form={phoneEdit}>
               <Input
                 value={notes}
                 onChange={(ev) => setNotes(ev.target.value)}
               />
-            </Field>
-            <Field label="سبب التعديل *">
+            </FormField>
+            <FormField id="reason" label="سبب التعديل" form={phoneEdit}>
               <Input
-                required
-                minLength={3}
                 value={reason}
                 onChange={(ev) => setReason(ev.target.value)}
               />
-            </Field>
+            </FormField>
           </div>
           {message && <div className="text-sm text-red-700">{message}</div>}
           <div className="flex gap-2">
             <Button
               type="submit"
               variant="success"
-              disabled={
-                saving ||
-                (!purchase.is_individual && !supplierId) ||
-                reason.trim().length < 3
-              }
+              disabled={saving}
             >
               {saving ? "جاري الحفظ…" : "حفظ التعديل"}
             </Button>

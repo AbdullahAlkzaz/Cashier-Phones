@@ -99,6 +99,7 @@ export async function buildApp({
           code: err.code,
           message_ar: err.messageAr,
           ...(err.details ? { details: err.details } : {}),
+          ...(err.field ? { fields: [{ path: err.field, message_ar: err.messageAr }] } : {}),
         });
     if (err instanceof ZodError) {
       const fields = err.issues.map((issue) => ({

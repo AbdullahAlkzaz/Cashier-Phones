@@ -319,12 +319,10 @@ export function createPurchase(
         } else {
           const phone = item.phone;
           if (Number(phone.min_sale_price ?? 0) > Number(phone.sale_price ?? 0))
-            throw new AppError(
-              400,
-              "MIN_PRICE_ABOVE_SALE",
-              "الحد الأدنى للبيع يجب ألا يزيد عن سعر البيع",
-            );
-          const phoneId = inventoryRepo.insertPhone(db, {
+      throw new AppError(400, "MIN_PRICE_ABOVE_SALE", "الحد الأدنى للبيع يجب ألا يزيد عن سعر البيع", undefined, `items.${index}.phone.minSalePrice`);
+          let phoneId: number;
+          try {
+            phoneId = inventoryRepo.insertPhone(db, {
             brand: phone.brand,
             model: phone.model,
             storage: nullable(phone.storage),
@@ -337,7 +335,12 @@ export function createPurchase(
             cost_price: item.unit_cost,
             sale_price: phone.sale_price ?? 0,
             min_sale_price: phone.min_sale_price ?? 0,
-          });
+            });
+          } catch (error) {
+            if (error instanceof AppError && error.code === "DUPLICATE_IMEI")
+              throw new AppError(409, "DUPLICATE_IMEI", "رقم IMEI مسجل من قبل", undefined, `items.${index}.phone.imei`);
+            throw error;
+          }
           const purchaseItemId = repo.insertPhoneItem(db, {
             invoice_id: invoiceId,
             phone_id: phoneId,

@@ -209,6 +209,20 @@ export function RepairsPage() {
     };
   }, [openId, owner.active]);
 
+  async function printSticker(ticketId: number) {
+    try {
+      await api(`/print/repairs/${ticketId}/sticker`, { method: "POST" });
+      toast.toast({ kind: "success", title: "تمت طباعة الاستيكر", message: "" });
+    } catch (e) {
+      toast.toast({
+        kind: "error",
+        title: "تعذرت طباعة الاستيكر",
+        message: errorText(e, "حدث خطأ أثناء طباعة الاستيكر"),
+        persistent: true,
+      });
+    }
+  }
+
   async function createTicket(values: FormValues) {
     if (saving) return;
     setSaving(true);
@@ -236,6 +250,7 @@ export function RepairsPage() {
       setDetail(created);
       setOpenId(created.id);
       setListVersion((v) => v + 1);
+      void printSticker(created.id);
     } catch (e) {
       setError(errorText(e, "تعذر تسجيل التذكرة"));
     } finally {
@@ -608,6 +623,26 @@ function TicketView({
     .reduce((sum, p) => sum + (p.cost_total ?? 0), 0);
   const suggestedRefund = Math.max(held - keptCost, 0);
 
+  const [stickerPrinting, setStickerPrinting] = useState(false);
+
+  async function printStickerAgain() {
+    if (stickerPrinting) return;
+    setStickerPrinting(true);
+    try {
+      await api(`/print/repairs/${ticket.id}/sticker`, { method: "POST" });
+      toast.toast({ kind: "success", title: "تمت طباعة الاستيكر", message: "" });
+    } catch (e) {
+      toast.toast({
+        kind: "error",
+        title: "تعذرت طباعة الاستيكر",
+        message: errorText(e, "حدث خطأ أثناء طباعة الاستيكر"),
+        persistent: true,
+      });
+    } finally {
+      setStickerPrinting(false);
+    }
+  }
+
   async function printReceipt() {
     if (printing) return;
     setPrinting(true);
@@ -774,6 +809,12 @@ function TicketView({
               <Button variant="success" disabled={printing} onClick={() => void printReceipt()}>
                 <Printer className="ml-2 h-4 w-4" aria-hidden="true" />
                 {printing ? "جاري الطباعة…" : "طباعة"}
+              </Button>
+            )}
+            {ticket.status !== "cancelled" && (
+              <Button disabled={stickerPrinting} onClick={() => void printStickerAgain()}>
+                <Printer className="ml-2 h-4 w-4" aria-hidden="true" />
+                {stickerPrinting ? "جاري الطباعة…" : "طباعة الاستيكر"}
               </Button>
             )}
             <Button variant="ghost" onClick={onClose}>

@@ -9,6 +9,8 @@ import { receiptJob } from "./escpos.js";
 import { renderReceipt } from "./receiptRenderer.js";
 import { buildTestSale, paperDots, prepareLogo, str, toReceiptData, toRepairReceiptData, type Row } from "./receiptData.js";
 import { PrintErrors, defaultSender, resolvePrinter, type Sender } from "./transport.js";
+import { labelJob, labelSpec, mmToDots } from "./tspl.js";
+import { renderSticker } from "./stickerRenderer.js";
 
 export interface PrintDeps {
   send?: Sender;
@@ -78,6 +80,28 @@ export async function printRepairReceipt(db: Db, ticketId: number, deps: PrintDe
   const { settings, payload, png } = await buildRepairReceiptJob(db, ticketId, deps);
   dumpJob(`repair-${ticketId}`, payload, png);
   const target = resolvePrinter(settings, "receipt_printer");
+  await (deps.send ?? defaultSender)(target, payload);
+  return { ok: true as const, bytes: payload.length };
+}
+
+export async function buildRepairStickerJob(db: Db, ticketId: number) {
+  const settings = getPublicSettings(db);
+  const ticket = getRepairById(db, ticketId) as Row;
+  if (ticket.status === "cancelled")
+    throw new AppError(409, "REPAIR_CANCELLED", "لا يمكن طباعة استيكر تذكرة ملغاة");
+  const spec = labelSpec(settings);
+  const { bitmap, png } = renderSticker(
+    { number: Number(ticket.number), customerName: str(ticket.customer_name), fault: str(ticket.fault) },
+    mmToDots(spec.widthMm),
+    mmToDots(spec.heightMm),
+  );
+  return { settings, payload: labelJob(bitmap, spec), png };
+}
+
+export async function printRepairSticker(db: Db, ticketId: number, deps: PrintDeps = {}) {
+  const { settings, payload, png } = await buildRepairStickerJob(db, ticketId);
+  dumpJob(`sticker-${ticketId}`, payload, png);
+  const target = resolvePrinter(settings, "label_printer");
   await (deps.send ?? defaultSender)(target, payload);
   return { ok: true as const, bytes: payload.length };
 }

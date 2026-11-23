@@ -10,10 +10,11 @@ import { ClosingTab } from "./accounts/ClosingTab";
 import { CashboxTab } from "./accounts/CashboxTab";
 import { ExpensesTab } from "./accounts/ExpensesTab";
 import { ClosingsLogTab } from "./accounts/ClosingsLogTab";
+import { WalletsTab } from "./accounts/WalletsTab";
 import { ErrorBox, errorText, type Account } from "./accounts/shared";
 
 const t = ar.accounts;
-const TAB_KEYS = ["closing", "cashbox", "expenses", "log"] as const;
+const TAB_KEYS = ["closing", "cashbox", "expenses", "log", "wallets"] as const;
 type TabKey = (typeof TAB_KEYS)[number];
 const isTab = (key: string): key is TabKey =>
   (TAB_KEYS as readonly string[]).includes(key);
@@ -59,6 +60,7 @@ export function AccountsPage() {
       label: alertCount > 0 ? `${t.tabs.log} (${alertCount})` : t.tabs.log,
       icon: History,
     },
+    { key: "wallets", label: t.tabs.wallets, icon: Wallet },
   ];
 
   function onTab(key: string) {
@@ -107,6 +109,8 @@ export function AccountsPage() {
           <CashboxTab accounts={accounts} onChanged={() => void loadMeta()} />
         ) : tab === "expenses" ? (
           <ExpensesTab accounts={accounts} onChanged={() => void loadMeta()} />
+        ) : tab === "wallets" ? (
+          <WalletsTab accounts={accounts} onChanged={() => void loadMeta()} />
         ) : (
           <ClosingsLogTab onChanged={() => void loadMeta()} />
         )}

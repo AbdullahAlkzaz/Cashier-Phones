@@ -181,6 +181,48 @@ export function insertTransaction(
   );
 }
 
+/** The original (non-reversing) cash rows of a purchase invoice. */
+export function originalPurchaseTxs(
+  db: Db,
+  docId: number,
+): Array<{ id: number; account_id: number; direction: "in" | "out"; amount: number }> {
+  return db
+    .prepare(
+      "SELECT id, account_id, direction, amount FROM transactions WHERE ref_type = 'purchase_invoice' AND ref_id = ? AND reverses_id IS NULL",
+    )
+    .all(docId) as Array<{ id: number; account_id: number; direction: "in" | "out"; amount: number }>;
+}
+
+export function insertPurchaseReversal(
+  db: Db,
+  input: {
+    accountId: number;
+    direction: "in" | "out";
+    amount: number;
+    invoiceId: number;
+    reversesId: number;
+    description: string;
+  },
+): void {
+  db.prepare(
+    `INSERT INTO transactions(account_id, direction, amount, kind, ref_type, ref_id, description, reverses_id, business_unit)
+     VALUES (?, ?, ?, 'purchase', 'purchase_void', ?, ?, ?, 'shop')`,
+  ).run(
+    input.accountId,
+    input.direction,
+    input.amount,
+    input.invoiceId,
+    input.description,
+    input.reversesId,
+  );
+}
+
+export function markPurchaseVoid(db: Db, id: number): void {
+  db.prepare(
+    "UPDATE purchase_invoices SET status = 'void', voided_at = datetime('now') WHERE id = ?",
+  ).run(id);
+}
+
 export function listPurchases(
   db: Db,
   input: {

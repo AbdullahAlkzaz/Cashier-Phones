@@ -245,6 +245,27 @@ export const supplierTopProductsSchema = supplierReportRangeSchema.extend({
 export const supplierPhonesQuerySchema = paginationSchema.extend({
   search: z.string().trim().max(120).default(""),
 });
+/** One slice of a (possibly split) payment: an account code and the piasters paid through it. */
+export const paymentSplitSchema = z.object({
+  account: z.string().trim().regex(/^[a-z0-9_]{2,40}$/, "وسيلة الدفع غير صحيحة"),
+  amount: z
+    .number()
+    .int("المبلغ غير صحيح")
+    .positive("المبلغ يجب أن يكون أكبر من صفر")
+    .max(Number.MAX_SAFE_INTEGER),
+});
+export const paymentsSchema = z.array(paymentSplitSchema).min(1).max(5).optional();
+// Part B: paying a supplier debt from the shop drawer (or wallets).
+export const supplierPaymentCreateSchema = z.object({
+  amount: z
+    .number()
+    .int("المبلغ غير صحيح")
+    .positive("المبلغ يجب أن يكون أكبر من صفر")
+    .max(Number.MAX_SAFE_INTEGER),
+  payments: paymentsSchema,
+  note: optionalText(300),
+  dry_run: z.boolean().optional(),
+});
 
 export const purchaseProductItemSchema = z.object({
   kind: z.literal("product"),
@@ -306,16 +327,6 @@ export const individualPurchaseListSchema = paginationSchema.extend({
 export const individualLookupSchema = z.object({
   phone: z.string().trim().regex(/^[0-9+\s-]{7,20}$/),
 });
-/** One slice of a (possibly split) payment: an account code and the piasters paid through it. */
-export const paymentSplitSchema = z.object({
-  account: z.string().trim().regex(/^[a-z0-9_]{2,40}$/, "وسيلة الدفع غير صحيحة"),
-  amount: z
-    .number()
-    .int("المبلغ غير صحيح")
-    .positive("المبلغ يجب أن يكون أكبر من صفر")
-    .max(Number.MAX_SAFE_INTEGER),
-});
-export const paymentsSchema = z.array(paymentSplitSchema).min(1).max(5).optional();
 export const purchaseCreateSchema = z.object({
   request_id: z.string().trim().min(1).max(100).optional(),
   kind: z.enum(["products", "phones"]),
@@ -336,6 +347,8 @@ export const purchaseCreateSchema = z.object({
     )
     .min(1)
     .max(100),
+  // Part B: cash posted now (0..total); the rest is supplier debt.
+  paid_now: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
   payments: paymentsSchema,
 });
 export const purchaseListSchema = paginationSchema.extend({
@@ -541,21 +554,99 @@ export const closingListSchema = z.object({ page: acctPage, pageSize: acctPageSi
 export const closingReviewSchema = z.object({ note: acctReason(300) });
 
 // ───────────── Payment channels (wallet / InstaPay accounts) + wallet-service closing ─────────────
-export const channelCreateSchema = z.object({
-  type: z.enum(["wallet", "instapay"], { message: "نوع القناة غير صحيح" }),
-  name: z.string().trim().min(2, "اسم القناة مطلوب").max(60),
-  identifier: z.string().trim().min(3, "اكتب الرقم أو العنوان").max(60),
-  is_service: z.boolean().default(false),
-});
+export const walletBrandSchema = z.enum(
+  ["vodafone", "etisalat", "orange", "we", "instapay", "fawry", "other"],
+  { message: "الشركة غير صحيحة" },
+);
+
+// ───────── Wallet accounts: channel identifier normalization + holder name (0017) ─────────
+export const INSTAPAY_ADDRESS_RE = /^[a-z0-9._-]{2,40}@[a-z0-9.-]{2,30}$/;
+
+export function toAsciiDigits(value: string): string {
+  let out = "";
+  for (const ch of value) {
+    const code = ch.codePointAt(0) ?? 0;
+    out += code >= 0x0660 && code <= 0x0669 ? String.fromCharCode(code - 0x0660 + 0x30) : ch;
+  }
+  return out;
+}
+
+/** Egyptian mobile in canonical form: `0` + 10 digits (11 chars). Accepts spaces, Arabic digits, +/− prefixes. */
+export function normalizeEgyptMobile(value: string): string | null {
+  const v = toAsciiDigits(value).replace(/\D/g, "");
+  if (v.startsWith("0020")) return `0${v.slice(4)}`;
+  if (v.startsWith("20") && v.length === 12) return `0${v.slice(2)}`;
+  return /^0\d{10}$/.test(v) ? v : null;
+}
+
+export function isEgyptMobile(value: string): boolean {
+  return normalizeEgyptMobile(value) !== null;
+}
+
+/**
+ * Normalized channel identifier: wallet = Egyptian mobile; instapay = phone (same mobile rules)
+ * or address (lowercased). Returns the normalized value, or null when the value is invalid.
+ */
+export function normalizeChannelIdentifier(type: "wallet" | "instapay", value: string): string | null {
+  const v = value.trim();
+  if (type === "wallet") return normalizeEgyptMobile(v);
+  const cleaned = toAsciiDigits(v.replace(/\s/g, ""));
+  if (/^[0-9+\-]+$/.test(cleaned)) {
+    // Phone-shaped value: must be a valid Egyptian mobile.
+    const phone = normalizeEgyptMobile(v);
+    return phone ?? null;
+  }
+  const addr = v.toLowerCase();
+  return INSTAPAY_ADDRESS_RE.test(addr) ? addr : null;
+}
+
+export function channelIdentifierError(type: "wallet" | "instapay", value: string): string | null {
+  return normalizeChannelIdentifier(type, value) === null
+    ? type === "wallet"
+      ? "رقم الموبايل غير صحيح: اكتب رقم موبايل مصري مثل 01009993570"
+      : "أدخل رقم موبايل مصري أو عنوانًا بصيغة name@bank (مثال: متجري@instapay)"
+    : null;
+}
+
+const channelHolderNameSchema = z
+  .string()
+  .trim()
+  .max(60, "اسم صاحب الحساب طويل جداً")
+  .regex(/^[^\x00-\x1f\x7f]*$/, "اسم صاحب الحساب غير صحيح")
+  .nullable()
+  .optional();
+
+export const channelCreateSchema = z
+  .object({
+    type: z.enum(["wallet", "instapay"], { message: "نوع القناة غير صحيح" }),
+    name: z.string().trim().min(2, "اسم القناة مطلوب").max(60),
+    identifier: z.string().trim().min(3, "اكتب الرقم أو العنوان").max(60),
+    is_service: z.boolean().default(false),
+    brand: walletBrandSchema.optional(),
+    // Opening balance in piasters; posted as an adjustment transaction at creation.
+    opening_balance: z
+      .number()
+      .int("الرصيد الافتتاحي يجب أن يكون عدداً صحيحاً")
+      .min(0, "الرصيد الافتتاحي يجب أن يكون أكبر من أو يساوي الصفر")
+      .max(Number.MAX_SAFE_INTEGER)
+      .optional(),
+    holder_name: channelHolderNameSchema,
+  })
+  .superRefine((v, ctx) => {
+    const msg = channelIdentifierError(v.type, v.identifier);
+    if (msg) ctx.addIssue({ code: "custom", path: ["identifier"], message: msg });
+  });
 export const channelUpdateSchema = z
   .object({
     name: z.string().trim().min(2, "اسم القناة مطلوب").max(60).optional(),
     identifier: z.string().trim().min(3, "اكتب الرقم أو العنوان").max(60).optional(),
     is_active: z.boolean().optional(),
     is_service: z.boolean().optional(),
+    brand: walletBrandSchema.optional(),
+    holder_name: channelHolderNameSchema,
   })
   .strict()
-  .refine((v) => Object.keys(v).length > 0, "لا يوجد تغيير");
+  .refine((v) => Object.keys(v).length > 0, "لا يوجود تغيير");
 export const serviceClosingSchema = z.object({
   entries: z
     .array(

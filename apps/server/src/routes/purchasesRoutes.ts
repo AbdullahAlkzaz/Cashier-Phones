@@ -53,4 +53,10 @@ export function registerPurchasesRoutes(
           ),
         ),
   );
+  // Part B: void a posted purchase invoice (owner password; blocked while later payments exist).
+  app.post(
+    "/api/v1/purchases/:id/void",
+    { preHandler: deps.requireOwner },
+    async (request) => service.voidPurchase(deps.db, id(request)),
+  );
 }

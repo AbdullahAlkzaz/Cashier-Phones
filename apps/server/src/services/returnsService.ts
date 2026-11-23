@@ -5,6 +5,7 @@ import * as repo from "../repositories/returnsRepository.js";
 import { audit } from "./auditService.js";
 import { restoreSaleLots } from "./fifoService.js";
 import { postCash, type PaymentSplit } from "./paymentsService.js";
+import * as allocationsRepo from "../repositories/paymentAllocationsRepository.js";
 
 type ListQuery = {
   search: string;
@@ -338,17 +339,37 @@ export function createPurchaseReturn(
         }
       }
 
-      postCash(db, {
-        direction: "in",
-        kind: "purchase_return",
-        unit: "shop",
-        defaultAccount: "shop",
-        refType: "purchase_return",
-        refId: returnId,
-        description: `مرتجع شراء رقم ${number} (فاتورة ${invoice.number})`,
-        total: totals.total,
-        allowMainSafe: ctx?.isOwner === true,
-      });
+      // Part B: the return first reduces the invoice's remaining debt (debt_reduction);
+      // only the rest is paid/received in cash. If the cash refund is 0, post no cash row.
+      const allocations = allocationsRepo.allocationsOf(db, "purchase_invoice", invoice.id);
+      const alreadyReduced = (
+        db
+          .prepare(
+            "SELECT COALESCE(SUM(debt_reduction), 0) AS n FROM purchase_returns WHERE purchase_invoice_id = ?",
+          )
+          .get(invoice.id) as { n: number }
+      ).n;
+      const invoiceRemaining =
+        invoice.total - allocations.reduce((sum, a) => sum + a.amount, 0) - alreadyReduced;
+      const debtReduction = Math.max(0, Math.min(totals.total, invoiceRemaining));
+      const cashRefund = totals.total - debtReduction;
+      if (cashRefund > 0) {
+        postCash(db, {
+          direction: "in",
+          kind: "purchase_return",
+          unit: "shop",
+          defaultAccount: "shop",
+          refType: "purchase_return",
+          refId: returnId,
+          description: `مرتجع شراء رقم ${number} (فاتورة ${invoice.number})`,
+          total: cashRefund,
+          allowMainSafe: ctx?.isOwner === true,
+        });
+      }
+      db.prepare("UPDATE purchase_returns SET debt_reduction = ? WHERE id = ?").run(
+        debtReduction,
+        returnId,
+      );
       audit(db, {
         action: "purchase_return.create",
         entity: "purchase_return",

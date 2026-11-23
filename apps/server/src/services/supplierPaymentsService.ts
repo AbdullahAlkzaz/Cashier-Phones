@@ -1,0 +1,107 @@
+import type { Db } from "../db/index.js";
+import { AppError, Errors } from "../errors.js";
+import * as allocationsRepo from "../repositories/paymentAllocationsRepository.js";
+import * as repo from "../repositories/suppliersRepository.js";
+import { audit } from "./auditService.js";
+import { postCash, type PaymentSplit } from "./paymentsService.js";
+
+export interface SupplierPaymentInput {
+  amount: number;
+  payments?: PaymentSplit[] | undefined;
+  note?: string | null | undefined;
+  dry_run?: boolean;
+}
+
+export interface SupplierPaymentResult {
+  dry_run: boolean;
+  allocations: Array<{ doc_id: number; invoice_number: number; amount: number }>;
+  transaction_id?: number;
+}
+
+const E = {
+  amountInvalid: () =>
+    new AppError(400, "SUPPLIER_PAYMENT_AMOUNT", "المبلغ يجب أن يكون أكبر من صفر"),
+};
+
+function nullable(value: string | null | undefined): string | null {
+  return typeof value === "string" && value.trim() ? value.trim() : null;
+}
+
+/**
+ * Pays a supplier from the shop drawer (or wallets): allocates the amount to the supplier's open
+ * invoices, oldest first. `dry_run: true` returns the allocation plan without writing anything;
+ * the client calls again without dry_run to commit. Owner-only route (see suppliersRoutes).
+ */
+export function paySupplier(
+  db: Db,
+  supplierId: number,
+  input: SupplierPaymentInput,
+): SupplierPaymentResult {
+  return db.transaction(() => {
+    const supplier = repo.findSupplier(db, supplierId);
+    if (!supplier) throw Errors.supplierNotFound();
+    if (supplier.is_active !== 1) throw Errors.supplierInactive();
+    if (!Number.isSafeInteger(input.amount) || input.amount <= 0) throw E.amountInvalid();
+    const totalRemaining = allocationsRepo.supplierRemaining(db, supplierId);
+    if (input.amount > totalRemaining) throw Errors.supplierDebtExceeded();
+
+    // Allocate to the oldest open invoices first.
+    const plan: Array<{ doc_id: number; invoice_number: number; amount: number }> = [];
+    let left = input.amount;
+    for (const inv of allocationsRepo.openInvoicesBySupplier(db, supplierId)) {
+      if (left <= 0) break;
+      const take = Math.min(left, inv.remaining);
+      if (take > 0) {
+        plan.push({ doc_id: inv.id, invoice_number: inv.number, amount: take });
+        left -= take;
+      }
+    }
+    if (left !== 0) throw Errors.supplierDebtExceeded();
+
+    if (input.dry_run) return { dry_run: true, allocations: plan };
+
+    const posted = postCash(db, {
+      direction: "out",
+      kind: "purchase",
+      unit: "shop",
+      defaultAccount: "shop",
+      refType: "supplier_payment",
+      refId: supplierId,
+      description: `دفع دين المورد ${supplier.name}`,
+      total: input.amount,
+      payments: input.payments,
+      allowMainSafe: true,
+    });
+    const transactionId = posted.payments[0]!.id;
+    for (const row of plan)
+      allocationsRepo.insertAllocation(db, {
+        partyType: "supplier",
+        docType: "purchase_invoice",
+        docId: row.doc_id,
+        transactionId,
+        amount: row.amount,
+      });
+    audit(db, {
+      action: "supplier.payment",
+      entity: "supplier",
+      entityId: supplierId,
+      after: { amount: input.amount, allocations: plan, note: nullable(input.note) },
+    });
+    return { dry_run: false, allocations: plan, transaction_id: transactionId };
+  })();
+}
+
+/** Supplier statement: invoices, payments, returns, running remaining per invoice. */
+export function getSupplierStatement(db: Db, supplierId: number) {
+  assertSupplier(db, supplierId);
+  return allocationsRepo.supplierStatement(db, supplierId);
+}
+
+/** Suppliers with debt, largest first, with the oldest open invoice date. */
+export function getSupplierDebts(db: Db) {
+  return allocationsRepo.supplierDebts(db);
+}
+
+function assertSupplier(db: Db, id: number): void {
+  if (!repo.findSupplier(db, id)) throw Errors.supplierNotFound();
+}

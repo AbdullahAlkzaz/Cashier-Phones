@@ -4,6 +4,7 @@ import { AppError, Errors } from "../errors.js";
 import * as inventoryRepo from "../repositories/inventoryRepository.js";
 import * as repo from "../repositories/purchasesRepository.js";
 import * as suppliersRepo from "../repositories/suppliersRepository.js";
+import * as allocationsRepo from "../repositories/paymentAllocationsRepository.js";
 import { audit } from "./auditService.js";
 import { insertStockLot, lastInsertRowid } from "./fifoService.js";
 import { getSetting } from "./settingsService.js";
@@ -50,6 +51,8 @@ type PurchaseInput = {
   notes?: string;
   items: Array<ProductItem | NewProductItem | PhoneItem>;
   payments?: PaymentSplit[] | undefined;
+  // Part B: how much of the purchase is paid in cash now (0..total); the rest becomes supplier debt.
+  paid_now?: number | undefined;
 };
 
 function nullable(value: unknown): string | null {
@@ -345,18 +348,43 @@ export function createPurchase(
         }
       }
 
-      const posted = postCash(db, {
-        direction: "out",
-        kind: "purchase",
-        unit: "shop",
-        defaultAccount: "shop",
-        refType: "purchase_invoice",
-        refId: invoiceId,
-        description: `شراء فاتورة رقم ${number}`,
-        total: totals.total,
-        allowMainSafe: ctx?.isOwner === true,
-        payments: input.payments,
-      });
+      // Part B: paid_now = cash posted now (0..total); the rest becomes supplier debt.
+      let paidNow = totals.total;
+      if (input.paid_now !== undefined) {
+        if (
+          !Number.isSafeInteger(input.paid_now) ||
+          input.paid_now < 0 ||
+          input.paid_now > totals.total
+        )
+          throw Errors.paidNowInvalid();
+        if (supplierId === null && input.paid_now !== totals.total)
+          throw Errors.paidNowIndividual();
+        paidNow = input.paid_now;
+      }
+
+      const posted =
+        paidNow > 0
+          ? postCash(db, {
+              direction: "out",
+              kind: "purchase",
+              unit: "shop",
+              defaultAccount: "shop",
+              refType: "purchase_invoice",
+              refId: invoiceId,
+              description: `شراء فاتورة رقم ${number}`,
+              total: paidNow,
+              allowMainSafe: ctx?.isOwner === true,
+              payments: input.payments,
+            })
+          : null;
+      for (const p of posted?.payments ?? [])
+        allocationsRepo.insertAllocation(db, {
+          partyType: "supplier",
+          docType: "purchase_invoice",
+          docId: invoiceId,
+          transactionId: p.id,
+          amount: p.amount,
+        });
       audit(db, {
         action: "purchase.create",
         entity: "purchase_invoice",
@@ -365,17 +393,54 @@ export function createPurchase(
           number,
           kind: input.kind,
           total: totals.total,
+          paid_now: paidNow,
           item_count: items.length,
           individual: Boolean(input.seller),
-          payments: posted.payments.map((p) => ({ account: p.account, amount: p.amount })),
+          payments: (posted?.payments ?? []).map((p) => ({
+            account: p.account,
+            amount: p.amount,
+          })),
         },
       });
       const invoice = detail(db, invoiceId);
-      return posted.warning ? { ...invoice, warning: posted.warning } : invoice;
+      return posted?.warning ? { ...invoice, warning: posted.warning } : invoice;
     })();
   } catch (error) {
     constraintError(error);
   }
+}
+
+export function voidPurchase(db: Db, id: number): Record<string, unknown> {
+  return db.transaction(() => {
+    const invoice = repo.getPurchase(db, id);
+    if (!invoice) throw Errors.purchaseNotFound();
+    const invId = Number(invoice.id);
+    if (invoice.status !== "posted") throw Errors.purchaseVoided();
+    // Blocked while allocations exist beyond the first payment (e.g., supplier payments).
+    if (allocationsRepo.hasLaterAllocations(db, "purchase_invoice", invId))
+      throw Errors.purchasePaymentsExist();
+    // Reverse the original cash rows.
+    for (const tx of repo.originalPurchaseTxs(db, invId))
+      repo.insertPurchaseReversal(db, {
+        accountId: tx.account_id,
+        direction: tx.direction === "in" ? "out" : "in",
+        amount: tx.amount,
+        invoiceId: id,
+        reversesId: tx.id,
+        description: `عكس شراء فاتورة رقم ${invoice.number}`,
+      });
+    // Allocations are bookkeeping only (amounts are always positive): drop them.
+    allocationsRepo.deleteForDoc(db, "purchase_invoice", invId);
+    repo.markPurchaseVoid(db, id);
+    audit(db, {
+      action: "purchase.void",
+      entity: "purchase_invoice",
+      entityId: id,
+      before: { status: invoice.status },
+      after: { status: "void" },
+    });
+    return repo.getPurchase(db, id)!;
+  })();
 }
 
 export function updatePurchase(

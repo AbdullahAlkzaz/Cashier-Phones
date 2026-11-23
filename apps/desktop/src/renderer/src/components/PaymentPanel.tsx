@@ -3,12 +3,15 @@ import { Plus, Trash2 } from "lucide-react";
 import { egpToPiasters, formatEGP } from "@cashier/shared";
 import { api, ApiRequestError } from "../lib/api";
 import { Button, Field, Input, Select } from "./ui";
+import { WalletIcon } from "./WalletIcon";
 
 export type PaymentMethod = {
   code: string;
   name: string;
   type: "cash" | "wallet" | "instapay";
   identifier: string | null;
+  brand: string | null;
+  holder_name: string | null;
 };
 export type PaymentSplit = { account: string; amount: number };
 export type PayRow = { id: string; account: string; text: string };
@@ -129,7 +132,13 @@ export function PaymentPanel({
             <Select value={row.account} onChange={(e) => patch(row.id, { account: e.target.value })}>
               {methods.map((m) => (
                 <option key={m.code} value={m.code} disabled={m.code !== row.account && used.has(m.code)}>
+                  {m.brand ? (
+                    <WalletIcon brand={m.brand} size={14} className="mr-2 inline-block align-[-3px]" />
+                  ) : null}
                   {methodLabel(m)}
+                  {m.holder_name ? (
+                    <span className="block text-xs text-slate-400">{m.holder_name}</span>
+                  ) : null}
                 </option>
               ))}
             </Select>

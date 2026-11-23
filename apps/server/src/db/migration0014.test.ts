@@ -49,6 +49,10 @@ function repairPartNet(db: Db, originalId: number): number {
   ).net;
 }
 
+function accountId(db: Db, code: string): number {
+  return (db.prepare("SELECT id FROM accounts WHERE code = ?").get(code) as { id: number }).id;
+}
+
 function copyBackupToTemp(): string {
   const dir = mkdtempSync(path.join(tmpdir(), "cashier-0014-"));
   const file = path.join(dir, "cashier.db");
@@ -128,15 +132,15 @@ describe.skipIf(!backupExists)("0014 verification aborts on bad data (backup pre
     const file = copyBackupToTemp();
     const db = openDb(file);
     try {
-      const shop = accountsRepo.findAccount(db, "shop")!;
+      const shop = accountId(db, "shop");
       const orig = db
         .prepare(
           "INSERT INTO transactions(account_id, direction, amount, kind, ref_type, ref_id, description, business_unit) VALUES (?, 'out', 100, 'transfer', 'repair_part', 99999, 'planted', 'repair')",
         )
-        .run(shop.id).lastInsertRowid as number;
+        .run(shop).lastInsertRowid as number;
       db.prepare(
         "INSERT INTO transactions(account_id, direction, amount, kind, ref_type, ref_id, description, reverses_id, business_unit) VALUES (?, 'in', 50, 'transfer', 'repair_part_void', 99999, 'planted rev', ?, 'repair')",
-      ).run(shop.id, orig);
+      ).run(shop, orig);
       expect(() => migrate(db)).toThrow();
     } finally {
       db.close();
@@ -147,10 +151,10 @@ describe.skipIf(!backupExists)("0014 verification aborts on bad data (backup pre
     const file = copyBackupToTemp();
     const db = openDb(file);
     try {
-      const shop = accountsRepo.findAccount(db, "shop")!;
+      const shop = accountId(db, "shop");
       db.prepare(
         "INSERT INTO transactions(account_id, direction, amount, kind, ref_type, ref_id, description) VALUES (?, 'out', 100, 'expense', 'planted', 99999, 'planted')",
-      ).run(shop.id);
+      ).run(shop);
       expect(() => migrate(db)).toThrow();
     } finally {
       db.close();

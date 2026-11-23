@@ -19,6 +19,7 @@ import { Button, Card, Field, Input, Select, Table } from "../components/ui";
 import { PageHeader } from "../components/PageHeader";
 import { Tabs, type TabItem } from "../components/Tabs";
 import { useToast } from "../components/Toast";
+import { formatDateTime } from "./accounts/shared";
 
 type Status = "received" | "in_progress" | "ready" | "delivered" | "cancelled";
 type Paged<T> = { items: T[]; page: number; page_size: number; total: number };
@@ -799,7 +800,7 @@ function TicketView({
               "—"
             )}
           </div>
-          <div>الاستلام: <strong className="ltr-num">{ticket.received_at.slice(0, 16)}</strong></div>
+          <div>الاستلام: <strong className="ltr-num">{formatDateTime(ticket.received_at)}</strong></div>
           {ticket.notes && <div className="md:col-span-3">ملاحظات: <strong>{ticket.notes}</strong></div>}
           {ticket.cancel_reason && (
             <div className="md:col-span-3 text-red-700">سبب الإلغاء: <strong>{ticket.cancel_reason}</strong></div>
@@ -1085,7 +1086,7 @@ function TicketView({
                     <td className="p-3">{r.reason}</td>
                     <td className="p-3">{r.status === "approved" ? "وافق" : r.status === "rejected" ? "رفض" : "بانتظار الرد"}</td>
                     <td className="p-3">{r.decision_channel === "phone" ? "اتصال" : r.decision_channel === "in_person" ? "حضوري" : r.decision_channel === "message" ? "رسالة" : "—"}</td>
-                    <td className="p-3 ltr-num">{r.requested_at.slice(0, 16)}</td>
+                    <td className="p-3 ltr-num">{formatDateTime(r.requested_at)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -1107,7 +1108,7 @@ function TicketView({
                   <tr className="border-t" key={pay.id}>
                     <td className="p-3">{pay.type === "deposit" ? "عربون" : pay.type === "final" ? "سداد نهائي" : "إرجاع عربون"}</td>
                     <td className="p-3">{pay.type === "refund" ? "−" : ""}{formatEGP(pay.amount)}</td>
-                    <td className="p-3 ltr-num">{pay.paid_at.slice(0, 16)}</td>
+                    <td className="p-3 ltr-num">{formatDateTime(pay.paid_at)}</td>
                   </tr>
                 ))}
               </tbody>

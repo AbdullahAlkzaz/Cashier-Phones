@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import {
   supplierCreateSchema,
   supplierListSchema,
+  supplierPaymentCreateSchema,
   supplierStatusSchema,
   supplierPurchasesQuerySchema,
   supplierReportRangeSchema,
@@ -12,6 +13,7 @@ import {
 import type { Db } from "../db/index.js";
 import { Errors } from "../errors.js";
 import * as service from "../services/suppliersService.js";
+import * as supplierPayments from "../services/supplierPaymentsService.js";
 import { registerIndividualPurchasesRoutes } from "./individualPurchasesRoutes.js";
 
 type Guard = (request: FastifyRequest) => Promise<void>;
@@ -100,6 +102,28 @@ export function registerSuppliersRoutes(
         id(request),
         supplierPhonesQuerySchema.parse(request.query),
       ),
+  );
+
+  // Part B: pay supplier debt + statement. Staff never see supplier balances.
+  app.post(
+    "/api/v1/suppliers/:id/payments",
+    { preHandler: requireOwner },
+    async (request) =>
+      supplierPayments.paySupplier(
+        db,
+        id(request),
+        supplierPaymentCreateSchema.parse(request.body),
+      ),
+  );
+  app.get(
+    "/api/v1/suppliers/:id/statement",
+    { preHandler: requireOwner },
+    async (request) => supplierPayments.getSupplierStatement(db, id(request)),
+  );
+  app.get(
+    "/api/v1/suppliers/debts",
+    { preHandler: requireOwner },
+    async () => supplierPayments.getSupplierDebts(db),
   );
 
   // Registered here so app.ts does not need to change; can be moved later.

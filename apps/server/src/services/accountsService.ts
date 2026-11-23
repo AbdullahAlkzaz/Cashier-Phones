@@ -11,6 +11,7 @@ import type {
   statementQuerySchema,
   transferCreateSchema,
 } from "@cashier/shared";
+import { channelIdentifierError, normalizeChannelIdentifier } from "@cashier/shared";
 import type { z } from "zod";
 import type { Db } from "../db/index.js";
 import { AppError } from "../errors.js";
@@ -44,6 +45,8 @@ const E = {
     new AppError(400, "SERVICE_REASON_REQUIRED", "إجمالي الخدمات بالسالب (عجز). اكتب السبب قبل التقفيل"),
   serviceClosingNotFound: () => new AppError(404, "SERVICE_CLOSING_NOT_FOUND", "تقفيل الخدمات غير موجود"),
   channelExists: () => new AppError(409, "CHANNEL_EXISTS", "هذا الرقم مسجل من قبل"),
+  channelBadIdentifier: (type: "wallet" | "instapay", value: string) =>
+    new AppError(400, "CHANNEL_IDENTIFIER_INVALID", channelIdentifierError(type, value) ?? "تأكد من صيغة الرقم أو العنوان"),
   depositExceeds: () =>
     new AppError(409, "DEPOSIT_EXCEEDS_DRAWER", "المبلغ أكبر من المتوفر في الدرج"),
   notChannel: () => new AppError(409, "NOT_A_CHANNEL", "هذا الحساب لا يمكن تعديله من هنا"),
@@ -153,6 +156,8 @@ export interface AccountView {
   name: string;
   type: repo.AccountType;
   identifier: string | null;
+  brand: string | null;
+  holder_name: string | null;
   is_active: boolean;
   is_service: boolean;
   closes_daily: boolean;
@@ -166,6 +171,8 @@ const accountView = (db: Db, a: repo.AccountRow): AccountView => ({
   name: a.name,
   type: a.type,
   identifier: a.identifier,
+  brand: a.brand,
+  holder_name: a.holder_name ?? null,
   is_active: a.is_active === 1,
   is_service: a.is_service === 1,
   closes_daily: a.closes_daily === 1,
@@ -217,7 +224,7 @@ export function getPaymentMethods(db: Db, unit: "shop" | "repair") {
     .listAccounts(db, { activeOnly: true })
     .filter((a) => a.code === unit || (a.type !== "cash" && a.is_service !== 1))
     .sort((a, b) => Number(b.code === unit) - Number(a.code === unit))
-    .map((a) => ({ code: a.code, name: a.name, type: a.type, identifier: a.identifier }));
+    .map((a) => ({ code: a.code, name: a.name, type: a.type, identifier: a.identifier, brand: a.brand, holder_name: a.holder_name ?? null }));
 }
 
 export function getExpenseCategories(db: Db) {
@@ -344,19 +351,44 @@ export function addDrawerDeposit(db: Db, input: Input<typeof drawerDepositSchema
 // ───────── payment channels (owner) ─────────
 export function createChannel(db: Db, input: Input<typeof channelCreateSchema>, ctx: Ctx): AccountView {
   return db.transaction(() => {
-    if (repo.findChannelByIdentifier(db, input.type, input.identifier)) throw E.channelExists();
+    // The stored identifier is always the normalized one (wallet = Egyptian mobile, instapay = phone or address).
+    const identifier = normalizeChannelIdentifier(input.type, input.identifier);
+    if (!identifier) throw E.channelBadIdentifier(input.type, input.identifier);
+    if (repo.findChannelByIdentifier(db, input.type, identifier)) throw E.channelExists();
+    const holderName = input.holder_name?.trim() || null;
     const id = repo.insertChannel(db, {
       type: input.type,
       name: input.name,
-      identifier: input.identifier,
+      identifier,
       isService: input.is_service,
+      brand: input.brand ?? null,
+      holder_name: holderName,
     });
     const code = `${input.type}_${id}`;
     repo.setAccountCode(db, id, code);
+    // Opening balance: one adjustment transaction (direction in) in the same transaction.
+    const openingBalance = input.opening_balance ?? 0;
+    if (openingBalance > 0) {
+      repo.insertTransaction(db, {
+        accountId: id,
+        direction: "in",
+        amount: openingBalance,
+        kind: "adjustment",
+        refType: "opening_balance",
+        refId: id,
+        description: `رصيد افتتاحي ${input.name}`,
+        businessUnit: input.is_service ? "service" : "shop",
+      });
+      audit(db, {
+        action: "channel.opening_balance",
+        deviceName: ctx.deviceName,
+        after: { code, account: input.name, amount: openingBalance, business_unit: input.is_service ? "service" : "shop" },
+      });
+    }
     audit(db, {
       action: "channel.create",
       deviceName: ctx.deviceName,
-      after: { code, type: input.type, name: input.name, identifier: input.identifier, is_service: input.is_service },
+      after: { code, type: input.type, name: input.name, identifier, is_service: input.is_service, brand: input.brand ?? null, holder_name: holderName, opening_balance: openingBalance },
     });
     return accountView(db, account(db, code));
   })();
@@ -367,22 +399,39 @@ export function updateChannel(db: Db, code: string, input: Input<typeof channelU
     const acc = account(db, code);
     // The cash boxes (shop / repair / services) are fixed; only wallets and InstaPay accounts are managed.
     if (acc.type === "cash") throw E.notChannel();
-    if (input.identifier !== undefined && repo.findChannelByIdentifier(db, acc.type, input.identifier, acc.id))
-      throw E.channelExists();
+    // The stored identifier is always the normalized one (wallet = Egyptian mobile, instapay = phone or address).
+    let identifier: string | undefined;
+    if (input.identifier !== undefined) {
+      const normalized = normalizeChannelIdentifier(acc.type, input.identifier);
+      if (!normalized) throw E.channelBadIdentifier(acc.type, input.identifier);
+      if (repo.findChannelByIdentifier(db, acc.type, normalized, acc.id)) throw E.channelExists();
+      identifier = normalized;
+    }
     // Hiding an account that still holds money would hide money from every closing.
     if (input.is_active === false && acc.is_active === 1 && repo.balanceOf(db, acc.id) !== 0)
       throw E.balanceNotZero();
+    const holderName = input.holder_name === undefined ? undefined : (input.holder_name?.trim() || null);
+    if (input.holder_name !== undefined && holderName !== (acc.holder_name ?? null)) {
+      audit(db, {
+        action: "channel.update_holder_name",
+        deviceName: ctx.deviceName,
+        before: { account: acc.code, holder_name: acc.holder_name ?? null },
+        after: { account: acc.code, holder_name: holderName },
+      });
+    }
     repo.updateChannel(db, acc.id, {
       name: input.name,
-      identifier: input.identifier,
+      identifier,
       isActive: input.is_active,
       isService: input.is_service,
+      brand: input.brand,
+      holder_name: holderName,
     });
     audit(db, {
       action: "channel.update",
       deviceName: ctx.deviceName,
-      before: { name: acc.name, identifier: acc.identifier, is_active: acc.is_active === 1, is_service: acc.is_service === 1 },
-      after: input,
+      before: { name: acc.name, identifier: acc.identifier, is_active: acc.is_active === 1, is_service: acc.is_service === 1, brand: acc.brand, holder_name: acc.holder_name ?? null },
+      after: { ...input, identifier, holder_name: holderName },
     });
     return accountView(db, account(db, code));
   })();

@@ -287,6 +287,7 @@ export type PurchaseInvoiceRow = {
   status: string;
   tax_rate_bp: number;
   supplier_id: number | null;
+  total: number;
 };
 export type PurchaseItemRow = {
   id: number;
@@ -303,7 +304,7 @@ export function getPurchaseInvoice(
 ): PurchaseInvoiceRow | undefined {
   return db
     .prepare(
-      "SELECT id, number, status, tax_rate_bp, supplier_id FROM purchase_invoices WHERE id = ?",
+      "SELECT id, number, status, tax_rate_bp, supplier_id, total FROM purchase_invoices WHERE id = ?",
     )
     .get(id) as PurchaseInvoiceRow | undefined;
 }

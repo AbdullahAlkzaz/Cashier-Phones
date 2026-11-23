@@ -20,6 +20,7 @@ import {
   type Ledger,
   type LedgerItem,
 } from "./shared";
+import { WalletIcon } from "../../components/WalletIcon";
 
 const t = ar.accounts;
 const PAGE_SIZE = 25;
@@ -102,7 +103,12 @@ export function CashboxTab({
             onClick={() => selectAccount(a.code)}
             className={`rounded-[20px] border bg-white p-5 text-start shadow-sm transition focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 ${a.code === code ? "border-brand ring-2 ring-brand/20" : "border-slate-200 hover:border-slate-300"}`}
           >
-            <div className="text-sm font-semibold text-slate-500">{a.name}</div>
+            <div className="text-sm font-semibold text-slate-500 flex items-center gap-2">
+              {(a.type === "wallet" || a.type === "instapay") && (
+                <WalletIcon brand={a.brand ?? null} />
+              )}
+              {a.name}
+            </div>
             <div className="mt-2 text-2xl font-bold text-slate-900">
               <Money value={a.balance} tone="auto" />
             </div>

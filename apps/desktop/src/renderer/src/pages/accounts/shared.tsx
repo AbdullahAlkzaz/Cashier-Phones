@@ -6,7 +6,17 @@ import { IconButton } from "../../components/ui";
 
 const t = ar.accounts;
 
-export type Account = { code: string; name: string; balance: number };
+export type Account = {
+  code: string;
+  name: string;
+  balance: number;
+  brand?: string | null;
+  identifier?: string | null;
+  holder_name?: string | null;
+  type?: "cash" | "wallet" | "instapay";
+  is_active?: boolean;
+  is_service?: boolean;
+};
 export type ClosingResult = "balanced" | "shortage" | "surplus";
 export type ClosingView = {
   id: number;

@@ -165,4 +165,13 @@ export const Errors = {
     new AppError(400, "IMAGE_INVALID", "نوع الصورة أو أبعادها غير صالحة"),
   imageTooLarge: () =>
     new AppError(413, "IMAGE_TOO_LARGE", "حجم الصورة أكبر من الحد المسموح"),
+  // ── Task 001 Part B ──
+  paidNowInvalid: () =>
+    new AppError(400, "PAID_NOW_INVALID", "المبلغ المدفوع يجب أن يكون من صفر إلى إجمالي الفاتورة"),
+  paidNowIndividual: () =>
+    new AppError(400, "PAID_NOW_INDIVIDUAL", "فاتورة فرد: يجب أن يساوي المبلغ المدفوع الإجمالي"),
+  purchasePaymentsExist: () =>
+    new AppError(409, "PURCHASE_HAS_PAYMENTS", "الفاتورة له دفعات بعد الاستلام — لا يمكن إلغاؤها"),
+  supplierDebtExceeded: () =>
+    new AppError(400, "SUPPLIER_DEBT_EXCEEDED", "المبلغ أكبر من دين المورد المتبقي"),
 };

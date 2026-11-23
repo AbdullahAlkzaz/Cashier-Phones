@@ -9,6 +9,8 @@ export interface AccountRow {
   name: string;
   type: AccountType;
   identifier: string | null;
+  brand: string | null;
+  holder_name: string | null;
   is_active: number;
   is_service: number;
   parent_id: number | null;
@@ -58,7 +60,7 @@ export interface ServiceClosingRow {
 }
 
 const SIGNED = "CASE t.direction WHEN 'in' THEN t.amount ELSE -t.amount END";
-const ACCOUNT_COLS = "id, code, name, type, identifier, is_active, is_service, parent_id, closes_daily";
+const ACCOUNT_COLS = "id, code, name, type, identifier, brand, holder_name, is_active, is_service, parent_id, closes_daily";
 
 export function findAccount(db: Db, code: string): AccountRow | undefined {
   return db.prepare(`SELECT ${ACCOUNT_COLS} FROM accounts WHERE code = ?`).get(code) as AccountRow | undefined;
@@ -217,15 +219,15 @@ export function findExpenseCategory(db: Db, id: number): { id: number; name: str
 // ───────── payment channels (wallet / InstaPay accounts) ─────────
 export function insertChannel(
   db: Db,
-  input: { type: "wallet" | "instapay"; name: string; identifier: string; isService: boolean },
+  input: { type: "wallet" | "instapay"; name: string; identifier: string; isService: boolean; brand: string | null; holder_name: string | null },
 ): number {
   // The code embeds the row id, so it is set right after the insert.
   const result = db
     .prepare(
-      `INSERT INTO accounts(code, name, type, identifier, is_service)
-       VALUES ('tmp_' || hex(randomblob(8)), ?, ?, ?, ?)`,
+      `INSERT INTO accounts(code, name, type, identifier, brand, holder_name, is_service)
+       VALUES ('tmp_' || hex(randomblob(8)), ?, ?, ?, ?, ?, ?)`,
     )
-    .run(input.name, input.type, input.identifier, input.isService ? 1 : 0);
+    .run(input.name, input.type, input.identifier, input.brand, input.holder_name, input.isService ? 1 : 0);
   // Every wallet / InstaPay account hangs under the main cash box.
   db.prepare("UPDATE accounts SET parent_id = (SELECT id FROM accounts WHERE code = 'main') WHERE id = ?").run(
     Number(result.lastInsertRowid),
@@ -251,10 +253,17 @@ export function findChannelByIdentifier(
 export function updateChannel(
   db: Db,
   id: number,
-  fields: { name?: string | undefined; identifier?: string | undefined; isActive?: boolean | undefined; isService?: boolean | undefined },
+  fields: {
+    name?: string | undefined;
+    identifier?: string | undefined;
+    isActive?: boolean | undefined;
+    isService?: boolean | undefined;
+    brand?: string | null | undefined;
+    holder_name?: string | null | undefined;
+  },
 ): void {
   const sets: string[] = [];
-  const params: Array<string | number> = [];
+  const params: Array<string | number | null> = [];
   if (fields.name !== undefined) {
     sets.push("name = ?");
     params.push(fields.name);
@@ -270,6 +279,14 @@ export function updateChannel(
   if (fields.isService !== undefined) {
     sets.push("is_service = ?");
     params.push(fields.isService ? 1 : 0);
+  }
+  if (fields.brand !== undefined) {
+    sets.push("brand = ?");
+    params.push(fields.brand);
+  }
+  if (fields.holder_name !== undefined) {
+    sets.push("holder_name = ?");
+    params.push(fields.holder_name);
   }
   if (!sets.length) return;
   db.prepare(`UPDATE accounts SET ${sets.join(", ")} WHERE id = ?`).run(...params, id);

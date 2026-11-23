@@ -42,6 +42,7 @@ export const ar = {
       cashbox: "الخزنة",
       expenses: "المصروفات",
       log: "سجل التقفيل",
+      wallets: "المحافظ",
     },
     locked: {
       title: "هذا القسم يحتاج صلاحية المالك",

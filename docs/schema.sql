@@ -164,6 +164,8 @@ CREATE TABLE accounts (
   id INTEGER PRIMARY KEY, code TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
   type TEXT NOT NULL DEFAULT 'cash' CHECK (type IN ('cash','wallet','instapay')),   -- 0012
   identifier TEXT,                       -- wallet number / InstaPay address
+  brand TEXT,                            -- 0016: optional brand (vodafone/etisalat/orange/we/instapay/fawry/other)
+  holder_name TEXT,                      -- 0017: optional holder name (wallets / InstaPay)
   is_active INTEGER NOT NULL DEFAULT 1,
   is_service INTEGER NOT NULL DEFAULT 0, -- 1 = part of the wallet-service float (closed together, see service_closings)
   parent_id INTEGER REFERENCES accounts(id),   -- main cash box -> sub boxes / wallets
@@ -401,3 +403,18 @@ CREATE TABLE sale_item_lots (
 );
 CREATE INDEX idx_sale_item_lots_item ON sale_item_lots(sales_item_id);
 -- sales_items.cost_total INTEGER (added by 0008): exact cost of the line; unit_cost is a rounded average.
+-- ───────── Supplier debts (Part B) ─────────
+CREATE TABLE payment_allocations (
+  id INTEGER PRIMARY KEY,
+  party_type TEXT NOT NULL CHECK (party_type IN ('supplier','customer')),
+  doc_type TEXT NOT NULL CHECK (doc_type IN ('purchase_invoice','sales_invoice')),
+  doc_id INTEGER NOT NULL,
+  transaction_id INTEGER NOT NULL REFERENCES transactions(id),
+  amount INTEGER NOT NULL CHECK (amount > 0),
+  at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX idx_alloc_doc ON payment_allocations(doc_type, doc_id);
+CREATE INDEX idx_alloc_tx  ON payment_allocations(transaction_id);
+-- 0015: a return first reduces the invoice's remaining debt; the rest is cash.
+ALTER TABLE purchase_returns ADD COLUMN debt_reduction INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE sales_returns    ADD COLUMN debt_reduction INTEGER NOT NULL DEFAULT 0;

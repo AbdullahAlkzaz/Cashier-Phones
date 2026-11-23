@@ -2,7 +2,7 @@ import { Fragment, useEffect, useState } from "react";
 import { api, ApiRequestError } from "../lib/api";
 import { useOwner } from "../lib/useOwner";
 import { Button, Card, Field, IconButton, Input, Table } from "../components/ui";
-import { formatEGP } from "@cashier/shared";
+import { egpToPiasters, formatEGP } from "@cashier/shared";
 import { ArrowRight, FilePlus2, Pencil } from "lucide-react";
 
 type SupplierInfo = {
@@ -63,7 +63,25 @@ type PhoneRow = {
   invoice_date: string;
   invoice_status: string;
 };
-type Tab = "invoices" | "products" | "phones";
+type Tab = "invoices" | "products" | "phones" | "statement";
+
+type StatementInvoice = {
+  id: number;
+  number: number;
+  invoice_date: string;
+  total: number;
+  paid: number;
+  returned: number;
+  remaining: number;
+};
+type Statement = {
+  supplier: { id: number; name: string };
+  invoices: StatementInvoice[];
+  total_remaining: number;
+};
+type SupplierPaymentPlan = {
+  allocations: Array<{ doc_id: number; invoice_number: number; amount: number }>;
+};
 
 const money = formatEGP;
 
@@ -72,6 +90,7 @@ const TABS: Array<{ key: Tab; label: string }> = [
   { key: "invoices", label: "فواتير الشراء" },
   { key: "products", label: "الأصناف المشتراة" },
   { key: "phones", label: "الهواتف" },
+  { key: "statement", label: "الحساب" },
 ];
 const INVOICE_STATUS: Record<string, { label: string; cls: string }> = {
   posted: { label: "معتمدة", cls: "bg-emerald-50 text-emerald-700" },
@@ -176,11 +195,93 @@ export function SupplierDetails({
   const [invoiceErrors, setInvoiceErrors] = useState<Record<number, string>>(
     {},
   );
+  // Part B: supplier debt statement + the payment entry (dry-run plan, then commit).
+  const [panel, setPanel] = useState<"pay" | null>(null);
+  const [statement, setStatement] = useState<Statement | null>(null);
+  const [payAmount, setPayAmount] = useState("");
+  const [payNote, setPayNote] = useState("");
+  const [payPlan, setPayPlan] = useState<SupplierPaymentPlan["allocations"] | null>(null);
+  const [payBusy, setPayBusy] = useState(false);
+  const [payError, setPayError] = useState("");
 
   const rangeKey = join(
     from ? `date_from=${from}` : "",
     to ? `date_to=${to}` : "",
   );
+
+  useEffect(() => {
+    let cancelled = false;
+    setStatement(null);
+    if (owner.active) {
+      void api<Statement>(`/suppliers/${supplier.id}/statement`)
+        .then((result) => {
+          if (!cancelled) setStatement(result);
+        })
+        .catch((error) => {
+          if (!cancelled) setMessage(errorText(error));
+        });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [owner.active, supplier.id]);
+
+  async function reloadStatement() {
+    try {
+      setStatement(await api<Statement>(`/suppliers/${supplier.id}/statement`));
+    } catch (error) {
+      setMessage(errorText(error));
+    }
+  }
+
+  // Part B: dry-run the allocation first, then commit with the same amount.
+  async function payDebt() {
+    const amount = egpToPiasters(payAmount);
+    if (!amount || amount <= 0) {
+      setPayError("أدخل المبلغ الذي تريد سداده");
+      return;
+    }
+    setPayBusy(true);
+    setPayError("");
+    setPayPlan(null);
+    try {
+      const result = await owner.run(() =>
+        api<SupplierPaymentPlan>(`/suppliers/${supplier.id}/payments`, {
+          method: "POST",
+          body: { amount, note: payNote.trim() || undefined, dry_run: true },
+        }),
+      );
+      setPayPlan(result.allocations);
+    } catch (error) {
+      setPayError(errorText(error));
+    } finally {
+      setPayBusy(false);
+    }
+  }
+
+  async function commitPayment() {
+    if (!payPlan) return;
+    const amount = payPlan.reduce((sum, row) => sum + row.amount, 0);
+    setPayBusy(true);
+    setPayError("");
+    try {
+      await owner.run(() =>
+        api<SupplierPaymentPlan>(`/suppliers/${supplier.id}/payments`, {
+          method: "POST",
+          body: { amount, note: payNote.trim() || undefined },
+        }),
+      );
+      setPayPlan(null);
+      setPayAmount("");
+      setPayNote("");
+      setPanel(null);
+      await reloadStatement();
+    } catch (error) {
+      setPayError(errorText(error));
+    } finally {
+      setPayBusy(false);
+    }
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -395,6 +496,94 @@ export function SupplierDetails({
           </div>
         </div>
       </Card>
+
+      <Card className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <div className="text-xs text-slate-500">باقي له</div>
+          <div className="mt-1 text-xl font-bold text-slate-900">
+            {statement ? money(statement.total_remaining) : "—"}
+          </div>
+        </div>
+        <Button
+          type="button"
+          variant="success"
+          disabled={statement === null || statement.total_remaining === 0}
+          onClick={() => setPanel(panel === "pay" ? null : "pay")}
+        >
+          سدّد دفعة
+        </Button>
+      </Card>
+
+      {panel === "pay" && (
+        <Card className="space-y-3">
+          <div className="font-semibold">سدّد دفعة</div>
+          <div className="grid gap-3 md:grid-cols-2">
+            <Field label="المبلغ (ج.م)">
+              <Input
+                inputMode="decimal"
+                dir="ltr"
+                value={payAmount}
+                onChange={(event) => setPayAmount(event.target.value)}
+              />
+            </Field>
+            <Field label="ملاحظة (اختياري)">
+              <Input
+                maxLength={300}
+                value={payNote}
+                onChange={(event) => setPayNote(event.target.value)}
+              />
+            </Field>
+          </div>
+          {payError && (
+            <div role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">
+              {payError}
+            </div>
+          )}
+          {payPlan && payPlan.length > 0 && (
+            <div className="rounded-xl bg-white border border-slate-200 p-3 space-y-2">
+              <div className="font-semibold">التحصيل المتوقع:</div>
+              <ul className="space-y-1">
+                {payPlan.map((row) => (
+                  <li key={row.doc_id} className="flex justify-between gap-3">
+                    <span>فاتورة #{row.invoice_number}</span>
+                    <strong className="ltr-num">{money(row.amount)}</strong>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          <div className="flex flex-wrap gap-2">
+            <Button
+              type="button"
+              variant="success"
+              disabled={payBusy || !payAmount.trim()}
+              onClick={() => void payDebt()}
+            >
+              {payBusy ? "جاري التحقق…" : "احسب التحصيل"}
+            </Button>
+            {payPlan && payPlan.length > 0 && (
+              <Button
+                type="button"
+                disabled={payBusy}
+                onClick={() => void commitPayment()}
+              >
+                تأكيد الدفع
+              </Button>
+            )}
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => {
+                setPanel(null);
+                setPayError("");
+                setPayPlan(null);
+              }}
+            >
+              إلغاء
+            </Button>
+          </div>
+        </Card>
+      )}
 
       <div className="flex gap-2">
         {TABS.map((item) => (
@@ -636,6 +825,44 @@ export function SupplierDetails({
               onChange={setPhonePage}
             />
           )}
+        </Card>
+      )}
+
+      {tab === "statement" && (
+        <Card>
+          <Table>
+            <thead>
+              <tr>
+                <th className="p-3">رقم الفاتورة</th>
+                <th className="p-3">التاريخ</th>
+                <th className="p-3">الإجمالي</th>
+                <th className="p-3">المدفوع</th>
+                <th className="p-3">المرتجع</th>
+                <th className="p-3">باقي</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(!statement?.invoices.length) && (
+                <tr>
+                  <td colSpan={6} className="p-6 text-center text-slate-500">
+                    {statement ? "لا توجد فواتير بقي عليها" : "جاري التحميل…"}
+                  </td>
+                </tr>
+              )}
+              {statement?.invoices.map((inv) => (
+                <tr key={inv.id} className="border-t border-slate-100">
+                  <td className="p-3 font-semibold">#{inv.number}</td>
+                  <td className="p-3">{inv.invoice_date}</td>
+                  <td className="p-3">{money(inv.total)}</td>
+                  <td className="p-3">{money(inv.paid)}</td>
+                  <td className="p-3">{money(inv.returned)}</td>
+                  <td className="p-3">
+                    <span className="text-emerald-700">{money(inv.remaining)}</span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
         </Card>
       )}
     </div>

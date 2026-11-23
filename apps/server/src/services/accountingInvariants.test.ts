@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import * as accountsRepo from "../repositories/accountsRepository.js";
+import * as allocationsRepo from "../repositories/paymentAllocationsRepository.js";
 import * as inventoryRepo from "../repositories/inventoryRepository.js";
 import * as purchasesRepo from "../repositories/purchasesRepository.js";
 import { lastInsertRowid } from "./fifoService.js";
@@ -41,7 +42,7 @@ function seed(db: Db): void {
     notes: null,
   });
 
-  // Purchase invoice: A2 — business_unit 'shop' on the purchase row.
+  // Purchase invoice (Part B): total 200 — paid_now 100 (allocation 100) → remaining 100.
   const purchaseNumber = purchasesRepo.nextPurchaseNumber(db);
   const purchaseId = purchasesRepo.insertInvoice(db, {
     number: purchaseNumber,
@@ -71,20 +72,23 @@ function seed(db: Db): void {
   });
   purchasesRepo.insertTransaction(db, {
     accountId: shopId,
-    amount: 200,
+    amount: 100,
     invoiceId: purchaseId,
     invoiceNumber: purchaseNumber,
   });
+  allocationsRepo.insertAllocation(db, {
+    partyType: "supplier",
+    docType: "purchase_invoice",
+    docId: purchaseId,
+    transactionId: lastInsertRowid(db),
+    amount: 100,
+  });
 
-  // Purchase return: refund into the shop (A2: purchase_return row is 'shop').
+  // Purchase return on the half-paid invoice: debt_reduction = min(60, 100) = 60, no cash row.
   const purchaseReturnNumber = nextNumber(db, "purchase_returns");
   db.prepare(
-    "INSERT INTO purchase_returns(number, purchase_invoice_id, supplier_id, return_date, subtotal, total_refund) VALUES (?, ?, ?, '2026-11-22', 150, 150)",
+    "INSERT INTO purchase_returns(number, purchase_invoice_id, supplier_id, return_date, subtotal, total_refund, debt_reduction) VALUES (?, ?, ?, '2026-11-22', 60, 60, 60)",
   ).run(purchaseReturnNumber, purchaseId, supplierId);
-  const purchaseReturnId = selectOne(db, "SELECT id FROM purchase_returns ORDER BY id DESC LIMIT 1").id as number;
-  db.prepare(
-    "INSERT INTO transactions(account_id, direction, amount, kind, ref_type, ref_id, description, business_unit) VALUES (?, 'in', 150, 'purchase_return', 'purchase_return', ?, 'مرتجع شراء', 'shop')",
-  ).run(shopId, purchaseReturnId);
 
   // Sale invoice + sale return (refund out of the shop).
   db.prepare(
@@ -94,11 +98,18 @@ function seed(db: Db): void {
   db.prepare(
     "INSERT INTO sales_items(invoice_id, product_id, qty, unit_price, unit_cost, line_total) VALUES (?, ?, 2, 250, 100, 500)",
   ).run(saleId, productId);
-  db.prepare(
+  const saleTx = db.prepare(
     "INSERT INTO transactions(account_id, direction, amount, kind, ref_type, ref_id, description, business_unit) VALUES (?, 'in', 500, 'sale', 'sales_invoice', ?, 'بيع', 'shop')",
   ).run(shopId, saleId);
+  allocationsRepo.insertAllocation(db, {
+    partyType: "customer",
+    docType: "sales_invoice",
+    docId: saleId,
+    transactionId: Number(saleTx.lastInsertRowid),
+    amount: 500,
+  });
   db.prepare(
-    "INSERT INTO sales_returns(number, sales_invoice_id, return_date, subtotal, total_refund) VALUES (?, ?, '2026-11-22', 200, 200)",
+    "INSERT INTO sales_returns(number, sales_invoice_id, return_date, subtotal, total_refund, debt_reduction) VALUES (?, ?, '2026-11-22', 200, 200, 0)",
   ).run(nextNumber(db, "sales_returns"), saleId);
   const saleReturnId = selectOne(db, "SELECT id FROM sales_returns ORDER BY id DESC LIMIT 1").id as number;
   db.prepare(
@@ -145,21 +156,29 @@ describe("accounting invariants over a populated test database", () => {
     seed(db);
     const sales = db
       .prepare(
-        "SELECT si.total AS total, COALESCE((SELECT SUM(sr.total_refund) FROM sales_returns sr WHERE sr.sales_invoice_id = si.id), 0) AS returned FROM sales_invoices si",
+        `SELECT si.total AS total,
+                COALESCE((SELECT SUM(a.amount) FROM payment_allocations a WHERE a.doc_type = 'sales_invoice' AND a.doc_id = si.id), 0) AS paid,
+                COALESCE((SELECT SUM(sr.debt_reduction) FROM sales_returns sr WHERE sr.sales_invoice_id = si.id), 0) AS reduced
+         FROM sales_invoices si`,
       )
-      .all() as Array<{ total: number; returned: number }>;
+      .all() as Array<{ total: number; paid: number; reduced: number }>;
     for (const s of sales) {
-      expect(s.total - s.returned).toBeGreaterThanOrEqual(0);
-      expect(s.total - s.returned).toBeLessThanOrEqual(s.total);
+      const remaining = s.total - s.paid - s.reduced;
+      expect(remaining).toBeGreaterThanOrEqual(0);
+      expect(remaining).toBeLessThanOrEqual(s.total);
     }
     const purchases = db
       .prepare(
-        "SELECT pi.total AS total, COALESCE((SELECT SUM(pr.total_refund) FROM purchase_returns pr WHERE pr.purchase_invoice_id = pi.id), 0) AS returned FROM purchase_invoices pi",
+        `SELECT pi.total AS total,
+                COALESCE((SELECT SUM(a.amount) FROM payment_allocations a WHERE a.doc_type = 'purchase_invoice' AND a.doc_id = pi.id), 0) AS paid,
+                COALESCE((SELECT SUM(pr.debt_reduction) FROM purchase_returns pr WHERE pr.purchase_invoice_id = pi.id), 0) AS reduced
+         FROM purchase_invoices pi`,
       )
-      .all() as Array<{ total: number; returned: number }>;
+      .all() as Array<{ total: number; paid: number; reduced: number }>;
     for (const p of purchases) {
-      expect(p.total - p.returned).toBeGreaterThanOrEqual(0);
-      expect(p.total - p.returned).toBeLessThanOrEqual(p.total);
+      const remaining = p.total - p.paid - p.reduced;
+      expect(remaining).toBeGreaterThanOrEqual(0);
+      expect(remaining).toBeLessThanOrEqual(p.total);
     }
     const tickets = db
       .prepare(

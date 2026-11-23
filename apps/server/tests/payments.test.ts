@@ -205,7 +205,7 @@ describe("payment methods for staff", () => {
     expect(repair.map((m) => m.code)).toEqual(["repair", "w1"]);
     const shop = await list("/api/v1/accounts/payment-methods");
     expect(shop.map((m) => m.code)).toEqual(["shop", "w1"]);
-    for (const m of shop) expect(Object.keys(m).sort()).toEqual(["code", "identifier", "name", "type"]);
+    for (const m of shop) expect(Object.keys(m).sort()).toEqual(["brand", "code", "holder_name", "identifier", "name", "type"]);
   });
 
   it("rejects an unknown activity", async () => {

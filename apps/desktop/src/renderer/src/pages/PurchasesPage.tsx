@@ -347,6 +347,20 @@ export function PurchasesPage({
   );
 }
 
+/**
+ * Part B: "المدفوع الآن" — the cash posted now, 0..total; the rest is the supplier's debt.
+ * Individual sellers always pay the full amount (server-side: paid_now must equal the total).
+ * The field is the default = total; the user may type 0 or a partial amount.
+ */
+export function resolvePaidNow(input: {
+  isIndividual: boolean;
+  total: number;
+  paidNowStr: string;
+}): number {
+  if (input.isIndividual) return input.total;
+  return egpToPiasters(input.paidNowStr) ?? input.total;
+}
+
 function PurchaseForm({
   onSaved,
   initialSupplierId,
@@ -389,6 +403,7 @@ function PurchaseForm({
     error: methodsError,
   } = usePaymentMethods("shop");
   const [accounts, setAccounts] = useState<Account[]>([]);
+  const [paidNowStr, setPaidNowStr] = useState("");
 
   useEffect(() => {
     void api<Supplier[]>("/suppliers")
@@ -471,13 +486,20 @@ function PurchaseForm({
   const tax = taxEnabled ? Math.round((subtotal * taxRate) / 10000) : 0;
   const total = subtotal + tax;
   const pay = evaluatePayments(payRows, total);
+  // Part B: "المدفوع الآن" — the cash posted now (0..total); the rest is the supplier's debt.
+  const isIndividual = source === "individual";
+  const paidNowPiasters = resolvePaidNow({ isIndividual, total, paidNowStr });
+  const debtPiasters = Math.max(0, total - paidNowPiasters);
+  const splitsMismatch =
+    pay.splits.length > 0 &&
+    pay.splits.reduce((sum, split) => sum + split.amount, 0) !== paidNowPiasters;
   const mainAccount = accounts.find((a) => a.code === "main");
   // The main safe joins the purchase payment methods only when the owner is unlocked (A3).
   const paymentMethods =
     owner.active && mainAccount && !methods.some((m) => m.code === "main")
       ? [
           ...methods,
-          { code: "main", name: mainAccount.name, type: "cash" as const, identifier: null },
+          { code: "main", name: mainAccount.name, type: "cash" as const, identifier: null, brand: null, holder_name: null },
         ]
       : methods;
 
@@ -593,7 +615,8 @@ function PurchaseForm({
                 : undefined,
             notes,
             items,
-            payments: pay.splits.length ? pay.splits : undefined,
+            paid_now: paidNowPiasters,
+            payments: paidNowPiasters > 0 && pay.splits.length ? pay.splits : undefined,
           },
         }),
       );
@@ -910,26 +933,49 @@ function PurchaseForm({
             <span>الإجمالي النهائي</span>
             <strong>{formatEGP(total)}</strong>
           </div>
-        </div>
-        <div>
-          <h3 className="mb-3 text-base font-bold">طريقة الدفع</h3>
-          {methodsLoading ? (
-            <div className="py-6 text-center text-slate-500">
-              جاري تحميل وسائل الدفع…
-            </div>
-          ) : methodsError ? (
-            <div className="rounded-xl bg-red-50 p-3 text-red-700">
-              {methodsError}
-            </div>
-          ) : (
-            <PaymentPanel
-              total={total}
-              methods={paymentMethods}
-              rows={payRows}
-              setRows={setPayRows}
+          <div className="flex items-center justify-between gap-3">
+            <span>المدفوع الآن</span>
+            <Input
+              type="number"
+              inputMode="decimal"
+              min="0"
+              step="0.01"
+              dir="ltr"
+              className="w-44"
+              disabled={isIndividual}
+              value={isIndividual ? formatEGP(total) : paidNowStr}
+              placeholder={formatEGP(total)}
+              onChange={(e) => setPaidNowStr(e.target.value)}
             />
+          </div>
+          {!isIndividual && (
+            <div className="flex justify-between border-t border-blue-200 pt-2">
+              <span>الباقي للمورد</span>
+              <strong className="ltr-num">{formatEGP(debtPiasters)}</strong>
+            </div>
           )}
         </div>
+        {paidNowPiasters > 0 && (
+          <div>
+            <h3 className="mb-3 text-base font-bold">طريقة الدفع</h3>
+            {methodsLoading ? (
+              <div className="py-6 text-center text-slate-500">
+                جاري تحميل وسائل الدفع…
+              </div>
+            ) : methodsError ? (
+              <div className="rounded-xl bg-red-50 p-3 text-red-700">
+                {methodsError}
+              </div>
+            ) : (
+              <PaymentPanel
+                total={paidNowPiasters}
+                methods={paymentMethods}
+                rows={payRows}
+                setRows={setPayRows}
+              />
+            )}
+          </div>
+        )}
         <div>
           {message && (
             <div className="mt-2 text-sm text-slate-700">{message}</div>
@@ -947,7 +993,8 @@ function PurchaseForm({
                 ? !supplierName.trim()
                 : !supplierId) ||
             !itemsReady(kind, productLines, phoneLines) ||
-            total <= 0
+            total <= 0 ||
+            splitsMismatch
           }
         >
           {saving ? "جاري الاعتماد…" : "اعتماد فاتورة الشراء"}

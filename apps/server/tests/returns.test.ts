@@ -99,7 +99,11 @@ describe("sales returns", () => {
 
 function addPurchase(kind: "products" | "phones", total: number): number {
   const supplier = Number(db.prepare("INSERT INTO suppliers(name) VALUES ('مورد')").run().lastInsertRowid);
-  return Number(db.prepare("INSERT INTO purchase_invoices(number, kind, supplier_id, invoice_date, subtotal, total, status) VALUES ((SELECT COALESCE(MAX(number), 0) + 1 FROM purchase_invoices), ?, ?, ?, ?, ?, 'posted')").run(kind, supplier, date, total, total).lastInsertRowid);
+  const invoice = Number(db.prepare("INSERT INTO purchase_invoices(number, kind, supplier_id, invoice_date, subtotal, total, status) VALUES ((SELECT COALESCE(MAX(number), 0) + 1 FROM purchase_invoices), ?, ?, ?, ?, ?, 'posted')").run(kind, supplier, date, total, total).lastInsertRowid);
+  // A paid purchase: one cash row + one allocation (the Part B model).
+  const txId = Number(db.prepare("INSERT INTO transactions(account_id, direction, amount, kind, ref_type, ref_id, description, business_unit) VALUES ((SELECT id FROM accounts WHERE code = 'shop'), 'out', ?, 'purchase', 'purchase_invoice', ?, 'شراء', 'shop')").run(total, invoice).lastInsertRowid);
+  db.prepare("INSERT INTO payment_allocations(party_type, doc_type, doc_id, transaction_id, amount) VALUES ('supplier', 'purchase_invoice', ?, ?, ?)").run(invoice, txId, total);
+  return invoice;
 }
 function codeOf(fn: () => unknown): string {
   try { fn(); } catch (error) { return (error as AppError).code; }

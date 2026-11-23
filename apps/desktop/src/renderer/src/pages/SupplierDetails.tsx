@@ -4,6 +4,10 @@ import { useOwner } from "../lib/useOwner";
 import { Button, Card, Field, IconButton, Input, Table } from "../components/ui";
 import { egpToPiasters, formatEGP } from "@cashier/shared";
 import { ArrowRight, FilePlus2, Pencil } from "lucide-react";
+import { ErrorSummary } from "../components/forms/ErrorSummary";
+import { FormField } from "../components/forms/FormField";
+import { serverErrorsToFormErrors } from "../components/forms/serverErrors";
+import { useFormValidation, type FieldSpec, type FormError } from "../components/forms/useFormValidation";
 
 type SupplierInfo = {
   id: number;
@@ -196,6 +200,8 @@ export function SupplierDetails({
     {},
   );
   // Part B: supplier debt statement + the payment entry (dry-run plan, then commit).
+  const form = useFormValidation();
+  const SUPPLIER_PAY_SPECS: FieldSpec[] = [{ id: "payAmount", label: "المبلغ (ج.م)", path: "payAmount" }];
   const [panel, setPanel] = useState<"pay" | null>(null);
   const [statement, setStatement] = useState<Statement | null>(null);
   const [payAmount, setPayAmount] = useState("");
@@ -238,9 +244,11 @@ export function SupplierDetails({
   async function payDebt() {
     const amount = egpToPiasters(payAmount);
     if (!amount || amount <= 0) {
-      setPayError("أدخل المبلغ الذي تريد سداده");
+      form.setErrors([{ fieldId: "payAmount", label: "المبلغ (ج.م)", message: "أدخل المبلغ الذي تريد سداده" }]);
+      form.focusFirst();
       return;
     }
+    form.setErrors([]);
     setPayBusy(true);
     setPayError("");
     setPayPlan(null);
@@ -260,7 +268,11 @@ export function SupplierDetails({
   }
 
   async function commitPayment() {
-    if (!payPlan) return;
+    if (!payPlan) {
+      form.setErrors([{ fieldId: "payAmount", label: "المبلغ (ج.م)", message: "احسب التحصيل أولاً" }]);
+      form.focusFirst();
+      return;
+    }
     const amount = payPlan.reduce((sum, row) => sum + row.amount, 0);
     setPayBusy(true);
     setPayError("");
@@ -516,23 +528,24 @@ export function SupplierDetails({
 
       {panel === "pay" && (
         <Card className="space-y-3">
+          <ErrorSummary form={form} />
           <div className="font-semibold">سدّد دفعة</div>
           <div className="grid gap-3 md:grid-cols-2">
-            <Field label="المبلغ (ج.م)">
+            <FormField id="payAmount" label="المبلغ (ج.م)" form={form}>
               <Input
                 inputMode="decimal"
                 dir="ltr"
                 value={payAmount}
                 onChange={(event) => setPayAmount(event.target.value)}
               />
-            </Field>
-            <Field label="ملاحظة (اختياري)">
+            </FormField>
+            <FormField id="payNote" label="ملاحظة (اختياري)" form={form}>
               <Input
                 maxLength={300}
                 value={payNote}
                 onChange={(event) => setPayNote(event.target.value)}
               />
-            </Field>
+            </FormField>
           </div>
           {payError && (
             <div role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">
@@ -556,7 +569,7 @@ export function SupplierDetails({
             <Button
               type="button"
               variant="success"
-              disabled={payBusy || !payAmount.trim()}
+              disabled={payBusy}
               onClick={() => void payDebt()}
             >
               {payBusy ? "جاري التحقق…" : "احسب التحصيل"}

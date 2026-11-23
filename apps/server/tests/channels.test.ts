@@ -1,6 +1,13 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { openDb, migrate, type Db } from "../src/db/index.js";
-import { createChannel, getPaymentMethods, updateChannel } from "../src/services/accountsService.js";
+import {
+  activateChannel,
+  createChannel,
+  getPaymentMethods,
+  updateChannel,
+} from "../src/services/accountsService.js";
+import { buildApp } from "../src/app.js";
+import { OwnerSessions } from "../src/auth/ownerSession.js";
 import { normalizeEgyptMobile } from "@cashier/shared";
 import { signedSum } from "../src/testUtils.js";
 import * as accountsRepo from "../src/repositories/accountsRepository.js";
@@ -9,6 +16,15 @@ import { AppError } from "../src/errors.js";
 let db: Db;
 
 const ctx = {};
+
+function capture(fn: () => void): AppError | undefined {
+  try {
+    fn();
+  } catch (e) {
+    return e as AppError;
+  }
+  return undefined;
+}
 const one = <T>(sql: string, ...params: unknown[]): T => db.prepare(sql).get(...params) as T;
 const auditOf = (action: string) =>
   one<{ before_json: string | null; after_json: string | null } | undefined>(
@@ -124,5 +140,54 @@ describe("payment channels (wallets) + holder name (0017)", () => {
     expect(m?.holder_name).toBe("عبدالله");
     expect(m?.identifier).toBe("01009993570");
     expect("balance" in (m ?? {})).toBe(false);
+  });
+  it("createChannel: duplicate identifier on a DISABLED wallet → CHANNEL_ACTIVATE_INSTEAD + reactivate code", () => {
+    const a = createChannel(db, { type: "wallet", name: "فودافون", identifier: M, is_service: false, brand: "vodafone" }, ctx);
+    updateChannel(db, a.code, { is_active: false }, ctx);
+    const err = capture(() =>
+      createChannel(db, { type: "wallet", name: "فودافون جديد", identifier: M, is_service: false }, ctx),
+    );
+    expect(err?.code).toBe("CHANNEL_ACTIVATE_INSTEAD");
+    expect((err?.details as { code?: string } | undefined)?.code).toBe(a.code);
+    expect(err?.messageAr).toContain("معطلة");
+  });
+
+  it("activateChannel: reactivates + audit_log", () => {
+    const a = createChannel(db, { type: "wallet", name: "فودافون", identifier: M, is_service: false, holder_name: "عبدالله" }, ctx);
+    updateChannel(db, a.code, { is_active: false }, ctx);
+    const view = activateChannel(db, a.code, ctx);
+    expect(view.is_active).toBe(true);
+    expect(view.holder_name).toBe("عبدالله");
+    const audit = one<{ action: string; after_json: string | null }>(
+      "SELECT action, after_json FROM audit_log WHERE action = 'channel.activate' ORDER BY id DESC LIMIT 1",
+    );
+    expect(audit.action).toBe("channel.activate");
+    expect(JSON.parse(audit.after_json!)).toMatchObject({ code: a.code, is_active: 1 });
+  });
+
+  it("activateChannel: rejects when another ACTIVE account has the same identifier", () => {
+    const a = createChannel(db, { type: "wallet", name: "أ", identifier: M, is_service: false }, ctx);
+    updateChannel(db, a.code, { is_active: false }, ctx);
+    // Another active wallet with the same identifier (inserted directly, bypassing createChannel's dup check).
+    const bId = accountsRepo.insertChannel(db, { type: "wallet", name: "ب", identifier: M, isService: false, brand: null, holder_name: null });
+    accountsRepo.setAccountCode(db, bId, `wallet_${bId}`);
+    expect(capture(() => activateChannel(db, a.code, ctx))?.code).toBe("CHANNEL_EXISTS");
+  });
+
+  it("disabled wallet not in getPaymentMethods (المعطّلة لا تظهر في اختيار طريقة الدفع)", () => {
+    const a = createChannel(db, { type: "wallet", name: "فودافون", identifier: M, is_service: false, holder_name: "عبدالله" }, ctx);
+    updateChannel(db, a.code, { is_active: false }, ctx);
+    expect(getPaymentMethods(db, "shop").map((m) => m.code)).not.toContain(a.code);
+  });
+
+  it("route: activate endpoint blocked for staff (OWNER_REQUIRED — الموظف ممنوع)", async () => {
+    const sessions = new OwnerSessions(() => 0);
+    const app = await buildApp({ db, sessions });
+    const w = createChannel(db, { type: "wallet", name: "فودافون", identifier: M, is_service: false }, ctx);
+    updateChannel(db, w.code, { is_active: false }, ctx);
+    const res = await app.inject({ method: "POST", url: `/api/v1/accounts/channels/${w.code}/activate`, payload: {} });
+    expect(res.statusCode).toBe(403);
+    expect(res.json().code).toBe("OWNER_REQUIRED");
+    await app.close();
   });
 });

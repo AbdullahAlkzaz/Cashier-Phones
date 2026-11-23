@@ -13,6 +13,7 @@ export class ApiRequestError extends Error {
     public code: string,
     public messageAr: string,
     public details?: Record<string, unknown>,
+    public fields?: Array<{ path: string; message_ar: string }>,
   ) {
     super(code);
   }
@@ -89,6 +90,7 @@ export async function api<T>(
       data.code ?? "ERROR",
       data.message_ar ?? "حدث خطأ",
       (data as { details?: Record<string, unknown> }).details,
+      (data as { fields?: Array<{ path: string; message_ar: string }> }).fields,
     );
   return data;
 }

@@ -3,7 +3,7 @@ import { Plus, Trash2 } from "lucide-react";
 import { egpToPiasters, formatEGP } from "@cashier/shared";
 import { api, ApiRequestError } from "../lib/api";
 import { Button, Field, Input, Select } from "./ui";
-import { WalletIcon } from "./WalletIcon";
+import { WalletIcon } from "../components/WalletIcon";
 
 export type PaymentMethod = {
   code: string;
@@ -24,7 +24,7 @@ export type PaymentEvaluation = {
 };
 
 const uid = () => globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`;
-const plain = (piasters: number) =>
+export const plain = (piasters: number) =>
   piasters % 100 === 0 ? String(piasters / 100) : (piasters / 100).toFixed(2);
 
 export const newPayRow = (account: string, text = ""): PayRow => ({ id: uid(), account, text });
@@ -90,74 +90,199 @@ export function evaluatePayments(rows: PayRow[], total: number): PaymentEvaluati
   return { splits, paid, remaining, valid: !error && remaining === 0, error };
 }
 
+/**
+ * Payment-section logic (PurchasesPage — normal + split modes). Pure, for tests:
+ * - normal mode (no split rows): the whole paidNow goes to the chosen method.
+ * - split mode: rows must sum to paidNow; the last row is auto-filled with the remainder.
+ */
+export function resolvePaymentPlan(input: {
+  total: number;
+  paidNow: number;
+  methodsLoaded: boolean;
+  activeMethod: string;
+  splitRows: PayRow[];
+}): {
+  showMethod: boolean;
+  isSplit: boolean;
+  splits: PaymentSplit[];
+  splitSum: number;
+  buttonDisabled: boolean;
+  disabledReason: string | null;
+} {
+  const { total, paidNow, methodsLoaded, activeMethod, splitRows } = input;
+  const isSplit = splitRows.length > 0;
+  const showMethod = paidNow > 0;
+  if (!isSplit) {
+    const noMethod = showMethod && !activeMethod;
+    const splits: PaymentSplit[] = activeMethod ? [{ account: activeMethod, amount: paidNow }] : [];
+    return {
+      showMethod,
+      isSplit: false,
+      splits,
+      splitSum: paidNow,
+      buttonDisabled: noMethod || !methodsLoaded,
+      disabledReason: noMethod ? "اختر طريقة الدفع" : null,
+    };
+  }
+  const splits = splitRows.map((r) => ({ account: r.account, amount: egpToPiasters(r.text) ?? 0 }));
+  const splitSum = splits.reduce((s, x) => s + x.amount, 0);
+  const rowsInvalid = splitRows.some(
+    (r) => !r.account || egpToPiasters(r.text) === null || (egpToPiasters(r.text) ?? 0) <= 0,
+  );
+  const mismatch = splitSum !== paidNow;
+  return {
+    showMethod,
+    isSplit: true,
+    splits,
+    splitSum,
+    buttonDisabled: rowsInvalid || mismatch || !methodsLoaded,
+    disabledReason: rowsInvalid
+      ? "كل صف يجب أن يختار وسيلة دفع ومبلغ"
+      : mismatch
+        ? "مجموع التوزيع يجب أن يساوي المدفوع الآن"
+        : null,
+  };
+}
+
 export function PaymentPanel({
   total,
   methods,
   rows,
   setRows,
+  normal = false,
+  selectedMethod = "",
+  onSelectMethod,
+  onMethodUsed,
+  methodsLoading = false,
+  methodsError = "",
 }: {
   total: number;
   methods: PaymentMethod[];
   rows: PayRow[];
   setRows: (rows: PayRow[]) => void;
+  /** PurchasesPage: method Select + split button in normal mode; replaces the summary block. */
+  normal?: boolean;
+  selectedMethod?: string;
+  onSelectMethod?: (code: string) => void;
+  onMethodUsed?: (code: string) => void;
+  methodsLoading?: boolean;
+  methodsError?: string;
 }) {
   const ev = evaluatePayments(rows, total);
   const multi = rows.length > 1;
+  const showAmounts = multi || (normal && rows.length > 1);
+  const showRemove = multi || normal;
   const used = new Set(rows.map((r) => r.account));
   const free = methods.find((m) => !used.has(m.code));
+  const rowsSum = rows.reduce((s, r) => s + (egpToPiasters(r.text) ?? 0), 0);
+  const equal = rowsSum === total;
 
   function patch(id: string, change: Partial<PayRow>) {
     setRows(rows.map((r) => (r.id === id ? { ...r, ...change } : r)));
-  }
-  function add() {
-    if (!free) return;
-    // Going from one row to two: the first row gets the full total to edit down.
-    const base = rows.length === 1 ? [{ ...rows[0]!, text: plain(total) }] : rows;
-    setRows([...base, newPayRow(free.code)]);
-  }
-  function remove(id: string) {
-    setRows(rows.filter((r) => r.id !== id));
   }
   function fillRemaining(row: PayRow) {
     const current = egpToPiasters(row.text) ?? 0;
     const next = ev.remaining + current;
     if (next > 0) patch(row.id, { text: plain(next) });
   }
+  function remove(id: string) {
+    setRows(rows.filter((r) => r.id !== id));
+  }
+  function setAccount(id: string, code: string) {
+    patch(id, { account: code });
+    onSelectMethod?.(code);
+    onMethodUsed?.(code);
+  }
+  function startSplit() {
+    const method = selectedMethod || methods[0]?.code;
+    if (method) {
+      setRows([newPayRow(method, plain(total))]);
+      onMethodUsed?.(method);
+    }
+  }
+  function add() {
+    if (!free) return;
+    if (normal) {
+      // آخر صف يُملأ تلقائيًا بالبقية من المدفوع الآن
+      const sumOthers = rows.reduce((s, r) => s + (egpToPiasters(r.text) ?? 0), 0);
+      const remainder = total - sumOthers;
+      setRows([...rows, newPayRow(free.code, remainder > 0 ? plain(remainder) : "")]);
+    } else {
+      const base = rows.length === 1 ? [{ ...rows[0]!, text: plain(total) }] : rows;
+      setRows([...base, newPayRow(free.code)]);
+    }
+  }
+
+  const methodOption = (m: PaymentMethod, disabled: boolean) => (
+    <option key={m.code} value={m.code} disabled={disabled}>
+      {m.brand ? (
+        <WalletIcon brand={m.brand} size={14} className="mr-2 inline-block align-[-3px]" />
+      ) : null}
+      {methodLabel(m)}
+      {m.holder_name ? <span className="block text-xs text-slate-400">{m.holder_name}</span> : null}
+    </option>
+  );
 
   return (
     <div className="space-y-3">
+      {normal && rows.length === 0 && (
+        <div className="space-y-2">
+          {methodsLoading ? (
+            <div className="py-6 text-center text-slate-500">جاري تحميل وسائل الدفع…</div>
+          ) : methodsError ? (
+            <div className="rounded-xl bg-red-50 p-3 text-red-700">{methodsError}</div>
+          ) : (
+            <div className="flex items-end gap-3">
+              <Field label="طريقة الدفع">
+                <Select value={selectedMethod} onChange={(e) => onSelectMethod?.(e.target.value)}>
+                  {methods.map((m) => (
+                    <option key={m.code} value={m.code}>
+                      {m.brand ? (
+                        <WalletIcon brand={m.brand} size={14} className="mr-2 inline-block align-[-3px]" />
+                      ) : null}
+                      {methodLabel(m)}
+                      {m.holder_name ? (
+                        <span className="block text-xs text-slate-400">{m.holder_name}</span>
+                      ) : null}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+              <Button
+                type="button"
+                variant="ghost"
+                className="h-[46px]"
+                onClick={startSplit}
+                disabled={!methods.length}
+              >
+                تقسيم على أكثر من وسيلة
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
       {rows.map((row) => (
         <div key={row.id} className="grid grid-cols-1 gap-3 md:grid-cols-[1fr_180px_auto_auto] items-end">
           <Field label={multi ? "وسيلة الدفع" : "طريقة الدفع"}>
-            <Select value={row.account} onChange={(e) => patch(row.id, { account: e.target.value })}>
-              {methods.map((m) => (
-                <option key={m.code} value={m.code} disabled={m.code !== row.account && used.has(m.code)}>
-                  {m.brand ? (
-                    <WalletIcon brand={m.brand} size={14} className="mr-2 inline-block align-[-3px]" />
-                  ) : null}
-                  {methodLabel(m)}
-                  {m.holder_name ? (
-                    <span className="block text-xs text-slate-400">{m.holder_name}</span>
-                  ) : null}
-                </option>
-              ))}
+            <Select value={row.account} onChange={(e) => setAccount(row.id, e.target.value)}>
+              {methods.map((m) => methodOption(m, m.code !== row.account && used.has(m.code)))}
             </Select>
           </Field>
-          {multi ? (
-            <Field label="المبلغ (ج.م)">
+          {showAmounts ? (
+            <Field label="المبلغ">
               <Input inputMode="decimal" value={row.text} onChange={(e) => patch(row.id, { text: e.target.value })} />
             </Field>
           ) : (
             <div />
           )}
-          {multi ? (
+          {showRemove ? (
             <Button type="button" variant="ghost" className="h-[46px] px-3" onClick={() => fillRemaining(row)}>
               المتبقي
             </Button>
           ) : (
             <div />
           )}
-          {multi ? (
+          {showRemove ? (
             <Button
               type="button"
               variant="ghost"
@@ -172,27 +297,37 @@ export function PaymentPanel({
           )}
         </div>
       ))}
-      {free && rows.length < 5 && (
-        <Button type="button" variant="ghost" className="h-10" onClick={add}>
-          <Plus className="ml-2 inline-block h-4 w-4" aria-hidden="true" />
-          دفع بأكتر من وسيلة
-        </Button>
+      {normal && rows.length > 0 && (
+        <div className="flex items-center justify-between text-sm">
+          <span>
+            موزّع {formatEGP(rowsSum)} من {formatEGP(total)}
+          </span>
+          <span className={equal ? "text-emerald-700 font-semibold" : "text-red-600"}>
+            {equal ? "✓" : ""}
+          </span>
+        </div>
       )}
-      <div className="rounded-xl bg-slate-50 p-3 text-sm space-y-1">
-        <div className="flex justify-between">
-          <span>المطلوب</span>
-          <strong>{formatEGP(total)}</strong>
+      <Button type="button" variant="ghost" className="h-10" onClick={add} disabled={!free}>
+        <Plus className="ml-2 inline-block h-4 w-4" aria-hidden="true" />
+        {normal ? "إضافة صرف آخر" : "دفع بأكثر من وسيلة"}
+      </Button>
+      {!normal && (
+        <div className="rounded-xl bg-slate-50 p-3 text-sm space-y-1">
+          <div className="flex justify-between">
+            <span>المطلوب</span>
+            <strong>{formatEGP(total)}</strong>
+          </div>
+          <div className="flex justify-between">
+            <span>المدفوع</span>
+            <strong>{formatEGP(ev.paid)}</strong>
+          </div>
+          <div className={`flex justify-between ${ev.remaining === 0 ? "text-emerald-700" : "text-red-600"}`}>
+            <span>{ev.remaining < 0 ? "زيادة عن المطلوب" : "المتبقي"}</span>
+            <strong>{formatEGP(Math.abs(ev.remaining))}</strong>
+          </div>
+          {ev.error && <div className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{ev.error}</div>}
         </div>
-        <div className="flex justify-between">
-          <span>المدفوع</span>
-          <strong>{formatEGP(ev.paid)}</strong>
-        </div>
-        <div className={`flex justify-between ${ev.remaining === 0 ? "text-emerald-700" : "text-red-600"}`}>
-          <span>{ev.remaining < 0 ? "زيادة عن المطلوب" : "المتبقي"}</span>
-          <strong>{formatEGP(Math.abs(ev.remaining))}</strong>
-        </div>
-      </div>
-      {ev.error && <div className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{ev.error}</div>}
+      )}
     </div>
   );
 }

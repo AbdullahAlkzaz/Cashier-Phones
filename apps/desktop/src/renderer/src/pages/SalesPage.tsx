@@ -14,6 +14,10 @@ import {
 } from "../components/PaymentPanel";
 import { SaleReceipt } from "../components/SaleReceipt";
 import { CreditCard, FilePlus2, Printer, X } from "lucide-react";
+import { ErrorSummary } from "../components/forms/ErrorSummary";
+import { FormField } from "../components/forms/FormField";
+import { serverErrorsToFormErrors } from "../components/forms/serverErrors";
+import { useFormValidation, type FieldSpec, type FormError } from "../components/forms/useFormValidation";
 
 type Kind = "products" | "phones";
 type Page<T> = { items: T[]; page: number; page_size: number; total: number };
@@ -75,6 +79,11 @@ type PhoneLine = {
 const today = () => new Date().toISOString().slice(0, 10);
 const uid = () =>
   globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`;
+
+const SALES_SPECS: FieldSpec[] = [
+  { id: "kind", label: "نوع البيع", path: "kind" },
+  { id: "date", label: "تاريخ الفاتورة", path: "date" },
+];
 
 export function SalesPage() {
   const [mode, setMode] = useState<"list" | "create" | "returns">("list");
@@ -268,6 +277,7 @@ function SaleForm({ onSaved }: { onSaved: (sale: Detail) => void }) {
   const tax = taxEnabled ? Math.round((subtotal * taxRate) / 10000) : 0,
     total = subtotal + tax;
   const pay = evaluatePayments(payRows, total);
+  const form = useFormValidation();
   function selectKind(value: Kind) {
     setKind(value);
     setProductLines([]);
@@ -313,14 +323,28 @@ function SaleForm({ onSaved }: { onSaved: (sale: Detail) => void }) {
   }
   function goPay(e: FormEvent) {
     e.preventDefault();
-    if (!ready) return;
+    // Unified form validation: focus the first field and do not advance.
+    const local: FormError[] = [];
+    if (!ready) local.push({ fieldId: "items", label: "البنود", message: "لازم تكون البنود متوفرة" });
+    const errs = form.validate(SALES_SPECS, null, { kind, date }, local);
+    if (errs.length) {
+      form.focusFirst();
+      return;
+    }
     setMessage("");
     setPayRows([newPayRow(methods[0]?.code ?? "shop")]);
     requestId.current = uid();
     setStep("pay");
   }
   async function submit() {
-    if (saving || !ready || !pay.valid) return;
+    if (saving) return;
+    const local: FormError[] = [];
+    if (!pay.valid) local.push({ fieldId: "pay", label: "وسائل الدفع", message: "مجموع التوزيع يجب أن يساوي الإجمالي" });
+    const errs = form.validate(SALES_SPECS, null, { kind, date }, local);
+    if (errs.length) {
+      form.focusFirst();
+      return;
+    }
     setSaving(true);
     setMessage("");
     try {
@@ -382,6 +406,7 @@ function SaleForm({ onSaved }: { onSaved: (sale: Detail) => void }) {
     return (
       <Card className="mx-auto max-w-2xl space-y-5">
         <h2 className="text-xl font-bold">الدفع</h2>
+        <ErrorSummary form={form} />
         <div className="rounded-xl bg-blue-50 border border-blue-100 p-4 space-y-1">
           <div className="flex justify-between text-sm text-slate-600">
             <span>عدد الأصناف</span>
@@ -407,7 +432,7 @@ function SaleForm({ onSaved }: { onSaved: (sale: Detail) => void }) {
         )}
         {message && <div className="rounded-xl bg-red-50 text-red-700 p-3">{message}</div>}
         <div className="flex flex-wrap gap-2">
-          <Button type="button" variant="success" className="flex-1" disabled={saving || !pay.valid} onClick={() => void submit()}>
+          <Button type="button" variant="success" className="flex-1" disabled={saving} onClick={() => void submit()}>
             {saving ? "جاري الاعتماد…" : "تأكيد الدفع وإصدار الفاتورة"}
           </Button>
           <Button type="button" variant="ghost" disabled={saving} onClick={() => setStep("items")}>
@@ -419,8 +444,9 @@ function SaleForm({ onSaved }: { onSaved: (sale: Detail) => void }) {
   return (
     <Card>
       <form onSubmit={goPay} className="space-y-5">
+        <ErrorSummary form={form} />
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-          <Field label="نوع البيع">
+          <FormField id="kind" label="نوع البيع" form={form}>
             <Select
               value={kind}
               onChange={(e) => selectKind(e.target.value as Kind)}
@@ -428,15 +454,14 @@ function SaleForm({ onSaved }: { onSaved: (sale: Detail) => void }) {
               <option value="products">منتجات وقطع غيار</option>
               <option value="phones">هواتف</option>
             </Select>
-          </Field>
-          <Field label="تاريخ الفاتورة">
+          </FormField>
+          <FormField id="date" label="تاريخ الفاتورة" form={form}>
             <Input
               type="date"
-              required
               value={date}
               onChange={(e) => setDate(e.target.value)}
             />
-          </Field>
+          </FormField>
           <div className="rounded-xl bg-slate-50 p-3 text-sm self-end">
             السعر المعروض هو سعر البيع المسجل، ولا يمكن تغييره داخل الفاتورة.
           </div>
@@ -479,7 +504,7 @@ function SaleForm({ onSaved }: { onSaved: (sale: Detail) => void }) {
         {message && (
           <div className="rounded-xl bg-red-50 text-red-700 p-3">{message}</div>
         )}
-        <Button type="submit" variant="success" disabled={!ready}>
+        <Button type="submit" variant="success" disabled={false}>
           متابعة للدفع
         </Button>
       </form>

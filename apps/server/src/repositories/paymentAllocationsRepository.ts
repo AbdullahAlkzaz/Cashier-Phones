@@ -59,14 +59,16 @@ export function allocationsOf(
     .all(docType, docId) as PaymentAllocationRow[];
 }
 
-/** Signed document debt: total − Σ allocations − Σ return reductions. Never stored — computed. */
+/** Signed document debt: total − Σ allocations − Σ return reductions. Never stored — computed.
+ * Cancelled documents are excluded: their allocations stay in history but don't count. */
 export function invoiceRemaining(db: Db, docType: DocType, docId: number): number {
   const doc = (
     docType === "purchase_invoice"
-      ? db.prepare("SELECT total FROM purchase_invoices WHERE id = ?").get(docId)
-      : db.prepare("SELECT total FROM sales_invoices WHERE id = ?").get(docId)
-  ) as { total: number } | undefined;
+      ? db.prepare("SELECT total, status FROM purchase_invoices WHERE id = ?").get(docId)
+      : db.prepare("SELECT total, status FROM sales_invoices WHERE id = ?").get(docId)
+  ) as { total: number; status: string } | undefined;
   if (!doc) return 0;
+  if (doc.status === "void") return 0;
   const allocated = (
     db
       .prepare(
@@ -226,8 +228,4 @@ export function hasLaterAllocations(db: Db, docType: DocType, docId: number): bo
       )
       .get(docType, docId, docType) !== undefined
   );
-}
-
-export function deleteForDoc(db: Db, docType: DocType, docId: number): void {
-  db.prepare("DELETE FROM payment_allocations WHERE doc_type = ? AND doc_id = ?").run(docType, docId);
 }

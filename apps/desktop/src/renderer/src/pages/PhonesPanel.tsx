@@ -7,6 +7,8 @@ import { useOwner } from "../lib/useOwner";
 import { useToast } from "../components/Toast";
 import { Button, Card, Field, Input, Select, Table } from "../components/ui";
 import { Plus, Smartphone, Trash2, Upload, X } from "lucide-react";
+import { ErrorSummary } from "../components/forms/ErrorSummary";
+import { useFormValidation, type FieldSpec, type FormError } from "../components/forms/useFormValidation";
 
 type Phone = {
   id: number;
@@ -459,6 +461,11 @@ function FileEditor({
   );
 }
 
+const PHONES_SPECS: FieldSpec[] = [
+  { id: "modelName", label: "اسم الموديل" },
+  { id: "rows", label: "الهواتف المحفوظة" },
+];
+
 function PhonesEditor({
   mode,
   modelName: modelNameProp,
@@ -507,12 +514,21 @@ function PhonesEditor({
         (modeToggle !== "used" ||
           (mins[i] !== null && mins[i]! > 0 && mins[i]! <= sales[i]!)),
     );
+  const editorForm = useFormValidation();
   function setRow(i: number, key: keyof Row, value: Row[keyof Row]) {
     setRows((rs) => rs.map((r, j) => (j === i ? { ...r, [key]: value } : r)));
   }
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (!valid || saving) return;
+    if (saving) return;
+    const local: FormError[] = [];
+    if (!valid)
+      local.push({ fieldId: "modelName", label: "اسم الموديل", message: "اسم الموديل، IMEI والأسعار مطلوبة" });
+    const errs = editorForm.validate(PHONES_SPECS, null, { modelName, rows: rows.map((r) => r.imei) }, local);
+    if (errs.length) {
+      editorForm.focusFirst();
+      return;
+    }
     setSaving(true);
     setError("");
     const failedPhotos: string[] = [];
@@ -599,6 +615,7 @@ function PhonesEditor({
   }
   return (
     <form onSubmit={submit} className="space-y-4">
+      <ErrorSummary form={editorForm} />
       <div
         role="note"
         className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800"
@@ -763,7 +780,7 @@ function PhonesEditor({
         </div>
       )}
       <div className="flex gap-2">
-        <Button type="submit" disabled={!valid || saving}>
+        <Button type="submit" disabled={saving}>
           <Upload className="me-2 inline-block h-4 w-4" aria-hidden />
           {saving ? ar.phones.save : ar.phones.save}
         </Button>

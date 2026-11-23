@@ -250,6 +250,18 @@ export function findChannelByIdentifier(
     .get(type, identifier, excludeId ?? 0) as AccountRow | undefined;
 }
 
+/** Like findChannelByIdentifier but only for ACTIVE accounts (used by activation to reject duplicates). */
+export function findActiveChannelByIdentifier(
+  db: Db,
+  type: string,
+  identifier: string,
+  excludeId?: number,
+): AccountRow | undefined {
+  return db
+    .prepare(`SELECT ${ACCOUNT_COLS} FROM accounts WHERE type = ? AND identifier = ? AND is_active = 1 AND id != ?`)
+    .get(type, identifier, excludeId ?? 0) as AccountRow | undefined;
+}
+
 export function updateChannel(
   db: Db,
   id: number,

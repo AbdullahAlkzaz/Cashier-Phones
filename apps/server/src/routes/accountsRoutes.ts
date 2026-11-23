@@ -81,6 +81,9 @@ export function registerAccountsRoutes(app: FastifyInstance, deps: AccountsRoute
       .status(201)
       .send(service.createChannel(db, channelCreateSchema.parse(req.body), { deviceName: deviceName(req) })),
   );
+  app.post(`${P}/channels/:code/activate`, owner, async (req) =>
+    service.activateChannel(db, codeParam(req), { deviceName: deviceName(req) }),
+  );
   app.patch(`${P}/channels/:code`, owner, async (req) =>
     service.updateChannel(db, codeParam(req), channelUpdateSchema.parse(req.body), { deviceName: deviceName(req) }),
   );

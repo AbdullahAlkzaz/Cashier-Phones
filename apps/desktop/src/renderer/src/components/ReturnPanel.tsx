@@ -4,6 +4,10 @@ import { api, ApiRequestError } from "../lib/api";
 import { useOwner } from "../lib/useOwner";
 import { Button, Card, Field, Input, Table } from "./ui";
 import { useToast } from "./Toast";
+import { ErrorSummary } from "./forms/ErrorSummary";
+import { FormField } from "./forms/FormField";
+import { serverErrorsToFormErrors } from "./forms/serverErrors";
+import { useFormValidation, type FieldSpec, type FormError } from "./forms/useFormValidation";
 
 type Kind = "sale" | "purchase";
 type Paged<T> = { items: T[]; page: number; page_size: number; total: number };
@@ -45,6 +49,11 @@ type Line = Names & {
 type Returnable = { invoice: { id: number; number: number }; items: Line[] };
 type Picked = { qty: string; damaged: boolean };
 
+const RETURN_SPECS: FieldSpec[] = [
+  { id: "items", label: "البنود", path: "items" },
+  { id: "reason", label: "سبب المرتجع", path: "reason" },
+];
+
 export function ReturnPanel({
   kind,
   invoiceId,
@@ -70,6 +79,7 @@ export function ReturnPanel({
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
   const [loadError, setLoadError] = useState("");
+  const form = useFormValidation();
 
   useEffect(() => {
     let cancelled = false;
@@ -109,8 +119,12 @@ export function ReturnPanel({
     event.preventDefault();
     if (saving || !data) return;
     const chosen = lines.filter((l) => qtyOf(l) > 0);
-    if (!chosen.length) {
-      setMessage("اختر صنفاً واحداً على الأقل للإرجاع");
+    const local: FormError[] = [];
+    if (!chosen.length)
+      local.push({ fieldId: "items", label: "البنود", message: "اختر صنفاً واحداً على الأقل للإرجاع" });
+    const errs = form.validate(RETURN_SPECS, null, { reason: reason.trim() }, local);
+    if (errs.length) {
+      form.focusFirst();
       return;
     }
     setSaving(true);
@@ -156,6 +170,14 @@ export function ReturnPanel({
       });
       onDone();
     } catch (error) {
+      if (error instanceof ApiRequestError) {
+        const list = serverErrorsToFormErrors(error, RETURN_SPECS);
+        if (list.length) {
+          form.setErrors(list);
+          form.focusFirst();
+          return;
+        }
+      }
       setMessage(errorText(error, "تعذر تسجيل المرتجع"));
     } finally {
       setSaving(false);
@@ -167,6 +189,7 @@ export function ReturnPanel({
       onSubmit={(e) => void submit(e)}
       className="mt-5 space-y-4 rounded-xl border border-amber-200 bg-amber-50/60 p-4"
     >
+      <ErrorSummary form={form} />
       <div>
         <h3 className="text-lg font-bold text-slate-900">
           {kind === "sale"
@@ -267,13 +290,13 @@ export function ReturnPanel({
             </tbody>
           </Table>
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-            <Field label="سبب المرتجع (اختياري)">
+            <FormField id="reason" label="سبب المرتجع (اختياري)" form={form}>
               <Input
                 maxLength={300}
                 value={reason}
                 onChange={(e) => setReason(e.target.value)}
               />
-            </Field>
+            </FormField>
             <div className="self-end text-lg">
               الإجمالي المتوقع (قبل الضريبة):{" "}
               <strong>{formatEGP(total)}</strong>
@@ -290,7 +313,7 @@ export function ReturnPanel({
         <Button
           type="submit"
           variant="success"
-          disabled={saving || total <= 0}
+          disabled={saving}
         >
           {saving ? "جاري الحفظ…" : "اعتماد المرتجع"}
         </Button>

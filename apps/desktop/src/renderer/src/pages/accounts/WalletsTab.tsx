@@ -1,11 +1,30 @@
 import { normalizeChannelIdentifier, toAsciiDigits } from "@cashier/shared";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { api } from "../../lib/api";
+import { ApiRequestError, api } from "../../lib/api";
+import { ErrorSummary } from "../../components/forms/ErrorSummary";
+import { FormField } from "../../components/forms/FormField";
+import { serverErrorsToFormErrors } from "../../components/forms/serverErrors";
+import { useFormValidation, type FieldSpec, type FormError } from "../../components/forms/useFormValidation";
 import { useOwner } from "../../lib/useOwner";
 import { useToast } from "../../components/Toast";
 import { Button, Card, Field, Input, Select, Table } from "../../components/ui";
 import { WalletIcon } from "../../components/WalletIcon";
 import { ErrorBox, errorText, Money, parseEgp, moneyText, type Account } from "./shared";
+
+const ADD_SPECS: FieldSpec[] = [
+  { id: "form.company", label: "الشركة (اختيار)", path: "form.company" },
+  { id: "form.name", label: "اسم المحفظة", path: "form.name" },
+  { id: "form.identifier", label: "رقم الموبايل / عنوان InstaPay", path: "form.identifier" },
+  { id: "form.type", label: "النوع", path: "form.type" },
+  { id: "form.opening", label: "الرصيد الحالي", path: "form.opening" },
+  { id: "form.holderName", label: "اسم صاحب الحساب (كما يظهر للعميل عند التحويل)", path: "form.holderName" },
+];
+const EDIT_SPECS: FieldSpec[] = [
+  { id: "editForm.name", label: "اسم المحفظة", path: "editForm.name" },
+  { id: "editForm.identifier", label: "رقم الموبايل / عنوان InstaPay", path: "editForm.identifier" },
+  { id: "editForm.company", label: "الشركة (اختيار)", path: "editForm.company" },
+  { id: "editForm.holderName", label: "اسم صاحب الحساب", path: "editForm.holderName" },
+];
 
 type WalletRow = {
   code: string;
@@ -61,6 +80,10 @@ export function WalletsTab({
   const [editing, setEditing] = useState<WalletRow | null>(null);
   const [editForm, setEditForm] = useState({ name: "", identifier: "", holderName: "", company: "" });
   const [busy, setBusy] = useState<string | null>(null);
+  const createForm = useFormValidation();
+  const editValidation = useFormValidation();
+  const [showDisabled, setShowDisabled] = useState(false);
+  const [activateInsteadCode, setActivateInsteadCode] = useState("");
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -116,21 +139,23 @@ export function WalletsTab({
     if (saving) return;
     const name = form.name.trim();
     const identifier = form.identifier.trim();
-    if (!name) {
-      setFormError("اسم المحفظة مطلوب");
-      return;
-    }
-    if (!identifier) {
-      setFormError("الرقم أو العنوان مطلوب");
-      return;
-    }
+    const local: FormError[] = [];
+    if (!name) local.push({ fieldId: "form.name", label: "اسم المحفظة", message: "اسم المحفظة مطلوب" });
+    if (!identifier) local.push({ fieldId: "form.identifier", label: "رقم الموبايل / عنوان InstaPay", message: "الرقم أو العنوان مطلوب" });
     const opening = parseEgp(form.opening);
-    if (opening !== null && opening < 0) {
-      setFormError("الرصيد الافتتاحي يجب أن يكون أكبر من أو يساوي الصفر");
+    if (opening !== null && opening < 0)
+      local.push({ fieldId: "form.opening", label: "الرصيد الحالي", message: "الرصيد الافتتاحي يجب أن يكون أكبر من أو يساوي الصفر" });
+    const errs = createForm.validate(
+      ADD_SPECS,
+      null,
+      { name, identifier, opening: form.opening, type: form.isService ? "instapay" : "wallet", holderName: form.holderName },
+      local,
+    );
+    if (errs.length) {
+      createForm.focusFirst();
       return;
     }
     setSaving(true);
-    setFormError("");
     try {
       await owner.run(() =>
         api("/accounts/channels", {
@@ -155,7 +180,20 @@ export function WalletsTab({
       await refresh();
       onChanged();
     } catch (err) {
-      setFormError(errorText(err));
+      if (err instanceof ApiRequestError) {
+        const list = serverErrorsToFormErrors(err, ADD_SPECS);
+        if (list.length) {
+          createForm.setErrors(list);
+          createForm.focusFirst();
+          return;
+        }
+        if (err.code === "CHANNEL_ACTIVATE_INSTEAD") {
+          createForm.setErrors([{ fieldId: "form", label: "المحفظة", message: err.messageAr }]);
+          setActivateInsteadCode(String((err.details as { code?: string } | undefined)?.code ?? ""));
+          return;
+        }
+      }
+      createForm.setErrors([{ fieldId: "form", label: "المحفظة", message: errorText(err) }]);
     } finally {
       setSaving(false);
     }
@@ -164,6 +202,14 @@ export function WalletsTab({
   async function saveEdit(e: FormEvent) {
     e.preventDefault();
     if (!editing || busy === editing.code) return;
+    const local: FormError[] = [];
+    if (!editForm.name.trim()) local.push({ fieldId: "editForm.name", label: "اسم المحفظة", message: "اسم المحفظة مطلوب" });
+    if (!editForm.identifier.trim()) local.push({ fieldId: "editForm.identifier", label: "رقم الموبايل / عنوان InstaPay", message: "الرقم أو العنوان مطلوب" });
+    const errs = editValidation.validate(EDIT_SPECS, null, { name: editForm.name, identifier: editForm.identifier, holderName: editForm.holderName, company: editForm.company }, local);
+    if (errs.length) {
+      editValidation.focusFirst();
+      return;
+    }
     setBusy(editing.code);
     setError("");
     try {
@@ -182,6 +228,14 @@ export function WalletsTab({
       await refresh();
       onChanged();
     } catch (err) {
+      if (err instanceof ApiRequestError) {
+        const list = serverErrorsToFormErrors(err, EDIT_SPECS);
+        if (list.length) {
+          editValidation.setErrors(list);
+          editValidation.focusFirst();
+          return;
+        }
+      }
       setError(errorText(err));
     } finally {
       setBusy(null);
@@ -207,7 +261,23 @@ export function WalletsTab({
     }
   }
 
+  async function activateWallet(code: string) {
+    setBusy(code);
+    setError("");
+    setActivateInsteadCode("");
+    try {
+      await owner.run(() => api(`/accounts/channels/${code}/activate`, { method: "POST", body: {} }));
+      await refresh();
+      onChanged();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(null);
+    }
+  }
+
   const brands = Object.keys(BRAND_NAMES) as Array<keyof typeof BRAND_NAMES>;
+  const visible = (rows ?? []).filter((r): r is WalletRow => showDisabled || r.is_active);
 
   return (
     <div className="space-y-6">
@@ -216,8 +286,9 @@ export function WalletsTab({
       <Card>
         <form className="space-y-4" onSubmit={(e) => void createWallet(e)}>
           <h2 className="text-lg font-bold">إضافة محفظة</h2>
+          <ErrorSummary form={createForm} />
           <div className="grid gap-3 md:grid-cols-3">
-            <Field label="الشركة (اختيار)">
+            <FormField id="form.company" label="الشركة (اختيار)" form={createForm}>
               <Select
                 value={form.company}
                 onChange={(e) => setForm({ ...form, company: e.target.value })}
@@ -229,25 +300,23 @@ export function WalletsTab({
                   </option>
                 ))}
               </Select>
-            </Field>
-            <Field label="الاسم">
+            </FormField>
+            <FormField id="form.name" label="اسم المحفظة" form={createForm}>
               <Input
-                required
                 maxLength={60}
                 value={form.name}
                 onChange={(e) => setForm({ ...form, name: e.target.value })}
               />
-            </Field>
-            <Field label={form.isService ? "رقم أو عنوان إنستاباي" : "رقم الموبايل"}>
+            </FormField>
+            <FormField id="form.identifier" label={form.isService ? "رقم أو عنوان إنستاباي" : "رقم الموبايل"} form={createForm}>
               <Input
-                required
                 maxLength={60}
                 dir="ltr"
                 value={form.identifier}
                 onChange={(e) => setForm({ ...form, identifier: e.target.value })}
               />
-            </Field>
-            <Field label="النوع">
+            </FormField>
+            <FormField id="form.type" label="النوع" form={createForm}>
               <Select
                 value={form.isService ? "service" : "payment"}
                 onChange={(e) => setForm({ ...form, isService: e.target.value === "service" })}
@@ -259,27 +328,41 @@ export function WalletsTab({
                   محفظة خدمات (تحويلات العملاء بعمولة)
                 </option>
               </Select>
-            </Field>
-            <Field label="الرصيد الحالي">
+            </FormField>
+            <FormField id="form.opening" label="الرصيد الحالي" form={createForm}>
               <Input
                 inputMode="decimal"
                 placeholder="0.00"
                 value={form.opening}
                 onChange={(e) => setForm({ ...form, opening: e.target.value })}
               />
-            </Field>
-            <Field label="اسم صاحب الحساب (كما يظهر للعميل عند التحويل)">
+            </FormField>
+            <FormField id="form.holderName" label="اسم صاحب الحساب (كما يظهر للعميل عند التحويل)" form={createForm}>
               <Input
                 maxLength={60}
                 value={form.holderName}
                 onChange={(e) => setForm({ ...form, holderName: e.target.value })}
               />
-            </Field>
+            </FormField>
           </div>
           {form.isService && instapayHint(form.identifier) && (
             <p className="text-xs text-slate-400">{instapayHint(form.identifier)}</p>
           )}
-          {formError && <ErrorBox>{formError}</ErrorBox>}
+          {createForm.errors.length > 0 && activateInsteadCode && (
+            <ErrorBox>
+              <div>{createForm.errors.map((e) => `${e.label}: ${e.message}`).join("\n")}</div>
+              <div className="mt-2">
+                <Button
+                  type="button"
+                  variant="success"
+                  onClick={() => void activateWallet(activateInsteadCode)}
+                  disabled={busy === activateInsteadCode}
+                >
+                  إعادة تفعيل
+                </Button>
+              </div>
+            </ErrorBox>
+          )}
           <Button type="submit" variant="success" disabled={saving}>
             {saving ? "جاري الإضافة…" : "إضافة محفظة"}
           </Button>
@@ -290,25 +373,24 @@ export function WalletsTab({
         <Card>
           <form className="space-y-4" onSubmit={(e) => void saveEdit(e)}>
             <h3 className="font-bold">تعديل: {editing.name}</h3>
+            <ErrorSummary form={editValidation} />
             <div className="grid gap-3 md:grid-cols-3">
-              <Field label="الاسم">
+              <FormField id="editForm.name" label="اسم المحفظة" form={editValidation}>
                 <Input
-                  required
                   maxLength={60}
                   value={editForm.name}
                   onChange={(e) => setEditForm({ ...editForm, name: e.target.value })}
                 />
-              </Field>
-              <Field label={editing.is_service ? "رقم أو عنوان إنستاباي" : "رقم الموبايل"}>
+              </FormField>
+              <FormField id="editForm.identifier" label={editing.is_service ? "رقم أو عنوان إنستاباي" : "رقم الموبايل"} form={editValidation}>
                 <Input
-                  required
                   maxLength={60}
                   dir="ltr"
                   value={editForm.identifier}
                   onChange={(e) => setEditForm({ ...editForm, identifier: e.target.value })}
                 />
-              </Field>
-              <Field label="الشركة (اختيار)">
+              </FormField>
+              <FormField id="editForm.company" label="الشركة (اختيار)" form={editValidation}>
                 <Select
                   value={editForm.company}
                   onChange={(e) => setEditForm({ ...editForm, company: e.target.value })}
@@ -320,14 +402,14 @@ export function WalletsTab({
                     </option>
                   ))}
                 </Select>
-              </Field>
-              <Field label="اسم صاحب الحساب (كما يظهر للعميل عند التحويل)">
+              </FormField>
+              <FormField id="editForm.holderName" label="اسم صاحب الحساب (كما يظهر للعميل عند التحويل)" form={editValidation}>
                 <Input
                   maxLength={60}
                   value={editForm.holderName}
                   onChange={(e) => setEditForm({ ...editForm, holderName: e.target.value })}
                 />
-              </Field>
+              </FormField>
             </div>
             {editing.is_service && instapayHint(editForm.identifier) && (
               <p className="text-xs text-slate-400">{instapayHint(editForm.identifier)}</p>
@@ -345,8 +427,13 @@ export function WalletsTab({
         </Card>
       )}
 
+      <label className="flex items-center gap-2 text-sm text-slate-700">
+        <input type="checkbox" checked={showDisabled} onChange={(e) => setShowDisabled(e.target.checked)} />
+        إظهار المعطّلة
+      </label>
+
       <Card>
-        <h2 className="mb-4 text-lg font-bold">المحافظ ({rows?.length ?? 0})</h2>
+        <h2 className="mb-4 text-lg font-bold">المحافظ ({visible.length})</h2>
         {!rows && <p className="text-slate-500">جاري التحميل…</p>}
         {rows && (
           <Table>
@@ -361,14 +448,14 @@ export function WalletsTab({
               </tr>
             </thead>
             <tbody>
-              {rows.length === 0 && (
+              {visible.length === 0 && (
                 <tr>
                   <td colSpan={6} className="p-6 text-center text-slate-500">
                     لا توجد محفظة
                   </td>
                 </tr>
               )}
-              {rows.map((row) => (
+              {visible.map((row) => (
                 <tr key={row.code} className="border-t border-slate-100">
                   <td className="p-3">
                     <div className="flex items-center gap-2">
@@ -385,33 +472,45 @@ export function WalletsTab({
                   </td>
                   <td className="p-3">{row.is_active ? "نشطة" : "معطلة"}</td>
                   <td className="p-3">
-                    <div className="flex gap-2">
+                    {!row.is_active ? (
                       <Button
                         type="button"
                         variant="ghost"
-                        className="h-9 px-3 text-sm"
-                        onClick={() => {
-                          setEditing(row);
-                          setEditForm({
-                            name: row.name,
-                            identifier: row.identifier ?? "",
-                            holderName: row.holder_name ?? "",
-                            company: row.brand ?? "",
-                          });
-                        }}
+                        className="h-9 px-3 text-sm text-emerald-700"
+                        disabled={busy === row.code}
+                        onClick={() => void activateWallet(row.code)}
                       >
-                        تعديل
+                        إعادة تفعيل
                       </Button>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        className="h-9 px-3 text-sm text-red-700"
-                        disabled={row.is_active === false}
-                        onClick={() => void disableWallet(row)}
-                      >
-                        تعطيل
-                      </Button>
-                    </div>
+                    ) : (
+                      <div className="flex gap-2">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          className="h-9 px-3 text-sm"
+                          onClick={() => {
+                            setEditing(row);
+                            setEditForm({
+                              name: row.name,
+                              identifier: row.identifier ?? "",
+                              holderName: row.holder_name ?? "",
+                              company: row.brand ?? "",
+                            });
+                          }}
+                        >
+                          تعديل
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          className="h-9 px-3 text-sm text-red-700"
+                          disabled={!row.is_active}
+                          onClick={() => void disableWallet(row)}
+                        >
+                          تعطيل
+                        </Button>
+                      </div>
+                    )}
                   </td>
                 </tr>
               ))}

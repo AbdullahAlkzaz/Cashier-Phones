@@ -14,7 +14,7 @@ import {
 import { Button, Card, Field, Input, Select, Table } from "../components/ui";
 import {
   PaymentPanel,
-  evaluatePayments,
+  resolvePaymentPlan,
   usePaymentMethods,
   type PayRow,
 } from "../components/PaymentPanel";
@@ -22,6 +22,10 @@ import { useOwner } from "../lib/useOwner";
 import { useToast } from "../components/Toast";
 import { FilePlus2, ShoppingCart, X } from "lucide-react";
 import { IndividualPurchases } from "./IndividualPurchases";
+import { ErrorSummary } from "../components/forms/ErrorSummary";
+import { FormField } from "../components/forms/FormField";
+import { serverErrorsToFormErrors } from "../components/forms/serverErrors";
+import { useFormValidation, type FieldSpec, type FormError } from "../components/forms/useFormValidation";
 
 type Kind = "products" | "phones";
 type Account = { code: string; name: string; type: string; identifier: string | null };
@@ -361,6 +365,18 @@ export function resolvePaidNow(input: {
   return egpToPiasters(input.paidNowStr) ?? input.total;
 }
 
+const PURCHASE_SPECS: FieldSpec[] = [
+  { id: "kind", label: "نوع الفاتورة", path: "kind" },
+  { id: "source", label: "مصدر الشراء", path: "source" },
+  { id: "date", label: "تاريخ الفاتورة", path: "date" },
+  { id: "supplier_id", label: "المورد", path: "supplier_id" },
+  { id: "new_supplier", label: "اسم المورد الجديد", path: "new_supplier" },
+  { id: "new_supplier_phone", label: "هاتف المورد", path: "new_supplier_phone" },
+  { id: "seller.name", label: "اسم صاحب المبيع", path: "seller.name" },
+  { id: "seller.phone", label: "رقم التليفون", path: "seller.phone" },
+  { id: "seller.national_id", label: "الرقم القومي", path: "seller.national_id" },
+];
+
 function PurchaseForm({
   onSaved,
   initialSupplierId,
@@ -404,6 +420,8 @@ function PurchaseForm({
   } = usePaymentMethods("shop");
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [paidNowStr, setPaidNowStr] = useState("");
+  const [selectedMethod, setSelectedMethod] = useState("");
+  const [lastUsedMethod, setLastUsedMethod] = useState("");
 
   useEffect(() => {
     void api<Supplier[]>("/suppliers")
@@ -485,14 +503,10 @@ function PurchaseForm({
   );
   const tax = taxEnabled ? Math.round((subtotal * taxRate) / 10000) : 0;
   const total = subtotal + tax;
-  const pay = evaluatePayments(payRows, total);
   // Part B: "المدفوع الآن" — the cash posted now (0..total); the rest is the supplier's debt.
   const isIndividual = source === "individual";
   const paidNowPiasters = resolvePaidNow({ isIndividual, total, paidNowStr });
   const debtPiasters = Math.max(0, total - paidNowPiasters);
-  const splitsMismatch =
-    pay.splits.length > 0 &&
-    pay.splits.reduce((sum, split) => sum + split.amount, 0) !== paidNowPiasters;
   const mainAccount = accounts.find((a) => a.code === "main");
   // The main safe joins the purchase payment methods only when the owner is unlocked (A3).
   const paymentMethods =
@@ -502,6 +516,26 @@ function PurchaseForm({
           { code: "main", name: mainAccount.name, type: "cash" as const, identifier: null, brand: null, holder_name: null },
         ]
       : methods;
+
+  const onSelectMethod = (code: string) => {
+    setSelectedMethod(code);
+    setLastUsedMethod(code);
+  };
+  const onMethodUsed = (code: string) => setLastUsedMethod(code);
+  // Auto-select when methods load: the last method the user used, else the shop/main safe (first).
+  useEffect(() => {
+    if (methodsLoading || methodsError) return;
+    if (!payRows.length && !selectedMethod && paymentMethods.length > 0)
+      setSelectedMethod(lastUsedMethod || paymentMethods[0]!.code);
+  }, [methodsLoading, methodsError, paymentMethods, payRows, selectedMethod, lastUsedMethod]);
+  const paymentPlan = resolvePaymentPlan({
+    total,
+    paidNow: paidNowPiasters,
+    methodsLoaded: !methodsLoading && !methodsError && paymentMethods.length > 0,
+    activeMethod: selectedMethod,
+    splitRows: payRows,
+  });
+  const form = useFormValidation();
 
   function addProduct(product: ProductOption) {
     const existing = productLines.find(
@@ -531,17 +565,20 @@ function PurchaseForm({
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (saving) return;
+    // Unified form validation: local rules + shared Zod rules; on errors, focus the first field and do not send.
+    const local: FormError[] = [];
     if (source === "individual") {
-      if (
-        sellerName.trim().length < 2 ||
-        normalizeEgPhone(sellerPhone).length < 7 ||
-        !/^[23]\d{13}$/.test(sellerNid.trim())
-      ) {
-        setMessage("بيانات البائع ناقصة: الاسم والتليفون والرقم القومي (14 رقم) مطلوبين");
-        return;
-      }
+      if (sellerName.trim().length < 2) local.push({ fieldId: "seller.name", label: "اسم البائع", message: "بيانات البائع ناقصة: الاسم مطلوب" });
+      if (normalizeEgPhone(sellerPhone).length < 7) local.push({ fieldId: "seller.phone", label: "رقم التليفون", message: "بيانات البائع ناقصة: التليفون مطلوب" });
+      if (!/^[23]\d{13}$/.test(sellerNid.trim())) local.push({ fieldId: "seller.national_id", label: "الرقم القومي", message: "بيانات البائع ناقصة: الرقم القومي (14 رقم) مطلوب" });
     } else if (newSupplier ? !supplierName.trim() : !supplierId) {
-      setMessage("يجب اختيار المورد قبل اعتماد الفاتورة");
+      local.push({ fieldId: "supplier_id", label: "المورد", message: "يجب اختيار المورد قبل اعتماد الفاتورة" });
+    }
+    if (!itemsReady(kind, productLines, phoneLines))
+      local.push({ fieldId: "items", label: "البنود", message: "لازم تكون البنود متوفرة" });
+    const errs = form.validate(PURCHASE_SPECS, null, { kind, source, date, supplierId, newSupplier, sellerName, sellerPhone, sellerNid }, local);
+    if (errs.length) {
+      form.focusFirst();
       return;
     }
     setSaving(true);
@@ -616,7 +653,7 @@ function PurchaseForm({
             notes,
             items,
             paid_now: paidNowPiasters,
-            payments: paidNowPiasters > 0 && pay.splits.length ? pay.splits : undefined,
+            payments: paidNowPiasters > 0 && paymentPlan.splits.length ? paymentPlan.splits : undefined,
           },
         }),
       );
@@ -683,6 +720,14 @@ function PurchaseForm({
         message: "تم تحديث المخزون وخزينة المحل",
       });
     } catch (e) {
+      if (e instanceof ApiRequestError) {
+        const list = serverErrorsToFormErrors(e, PURCHASE_SPECS);
+        if (list.length) {
+          form.setErrors(list);
+          form.focusFirst();
+          return;
+        }
+      }
       const message =
         e instanceof ApiRequestError
           ? e.messageAr
@@ -701,8 +746,9 @@ function PurchaseForm({
   return (
     <Card className="space-y-5">
       <form onSubmit={submit} className="space-y-5">
+        <ErrorSummary form={form} />
         <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
-          <Field label="نوع الفاتورة">
+          <FormField id="kind" label="نوع الفاتورة" form={form}>
             <Select
               value={kind}
               onChange={(e) => {
@@ -715,9 +761,9 @@ function PurchaseForm({
               <option value="products">منتجات وقطع غيار</option>
               <option value="phones">هواتف</option>
             </Select>
-          </Field>
+          </FormField>
           {kind === "phones" && (
-            <Field label="مصدر الشراء">
+            <FormField id="source" label="مصدر الشراء" form={form}>
               <Select
                 value={source}
                 onChange={(e) =>
@@ -727,20 +773,18 @@ function PurchaseForm({
                 <option value="supplier">مورد</option>
                 <option value="individual">فرد (هاتف مستعمل)</option>
               </Select>
-            </Field>
+            </FormField>
           )}
-          <Field label="تاريخ الفاتورة">
+          <FormField id="date" label="تاريخ الفاتورة" form={form}>
             <Input
-              required
               type="date"
               value={date}
               onChange={(e) => setDate(e.target.value)}
             />
-          </Field>
+          </FormField>
           <div className={source === "individual" ? "hidden" : "space-y-2"}>
-            <Field label="المورد *">
+            <FormField id="supplier_id" label="المورد" form={form}>
               <Select
-                required={!newSupplier && source !== "individual"}
                 value={newSupplier ? "" : supplierId}
                 disabled={newSupplier}
                 onChange={(e) => setSupplierId(e.target.value)}
@@ -752,7 +796,7 @@ function PurchaseForm({
                   </option>
                 ))}
               </Select>
-            </Field>
+            </FormField>
             <label className="flex items-center gap-2 text-sm">
               <input
                 type="checkbox"
@@ -770,54 +814,48 @@ function PurchaseForm({
         )}
         {source !== "individual" && newSupplier && (
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3 rounded-xl bg-slate-50 p-4">
-            <Field label="اسم المورد">
+            <FormField id="new_supplier" label="اسم المورد" form={form}>
               <Input
-                required
                 value={supplierName}
                 onChange={(e) => setSupplierName(e.target.value)}
               />
-            </Field>
-            <Field label="هاتف المورد">
+            </FormField>
+            <FormField id="new_supplier_phone" label="هاتف المورد" form={form}>
               <Input
                 value={supplierPhone}
                 onChange={(e) => setSupplierPhone(e.target.value)}
               />
-            </Field>
+            </FormField>
           </div>
         )}
         {source === "individual" && (
           <div className="space-y-3 rounded-xl border border-amber-200 bg-amber-50/50 p-4">
             <div className="font-semibold">بيانات البائع (فرد)</div>
             <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-              <Field label="رقم التليفون *">
+              <FormField id="seller.phone" label="رقم التليفون" form={form}>
                 <Input
                   dir="ltr"
                   inputMode="tel"
-                  required
                   value={sellerPhone}
                   onChange={(e) => setSellerPhone(e.target.value)}
                 />
-              </Field>
-              <Field label="اسم البائع *">
+              </FormField>
+              <FormField id="seller.name" label="اسم البائع" form={form}>
                 <Input
-                  required
                   minLength={2}
                   value={sellerName}
                   onChange={(e) => setSellerName(e.target.value)}
                 />
-              </Field>
-              <Field label="الرقم القومي (14 رقم) *">
+              </FormField>
+              <FormField id="seller.national_id" label="الرقم القومي (14 رقم)" form={form}>
                 <Input
                   dir="ltr"
                   inputMode="numeric"
-                  required
                   maxLength={14}
-                  pattern="[23][0-9]{13}"
-                  title="الرقم القومي 14 رقم"
                   value={sellerNid}
                   onChange={(e) => setSellerNid(toWesternDigits(e.target.value))}
                 />
-              </Field>
+              </FormField>
             </div>
             {sellerHistory?.found && (
               <div className="text-sm text-emerald-800">
@@ -918,10 +956,10 @@ function PurchaseForm({
             </ul>
           )}
         </div>
-        <div className="rounded-xl bg-blue-50 border border-blue-100 p-4 space-y-2">
-          <div className="flex justify-between">
-            <span>الإجمالي قبل الضريبة</span>
-            <strong>{formatEGP(subtotal)}</strong>
+        <div className="rounded-xl bg-blue-50 border border-blue-100 p-4 space-y-3">
+          <div className="flex justify-between text-lg font-bold text-blue-800 border-b border-blue-200 pb-2">
+            <span>إجمالي الفاتورة</span>
+            <strong>{formatEGP(total)}</strong>
           </div>
           {taxEnabled && (
             <div className="flex justify-between">
@@ -929,10 +967,6 @@ function PurchaseForm({
               <strong>{formatEGP(tax)}</strong>
             </div>
           )}
-          <div className="flex justify-between text-lg font-bold text-blue-800 border-t border-blue-200 pt-2">
-            <span>الإجمالي النهائي</span>
-            <strong>{formatEGP(total)}</strong>
-          </div>
           <div className="flex items-center justify-between gap-3">
             <span>المدفوع الآن</span>
             <Input
@@ -948,34 +982,27 @@ function PurchaseForm({
               onChange={(e) => setPaidNowStr(e.target.value)}
             />
           </div>
+          {paidNowPiasters > 0 && (
+            <PaymentPanel
+              total={paidNowPiasters}
+              methods={paymentMethods}
+              rows={payRows}
+              setRows={setPayRows}
+              normal
+              selectedMethod={selectedMethod}
+              onSelectMethod={onSelectMethod}
+              onMethodUsed={onMethodUsed}
+              methodsLoading={methodsLoading}
+              methodsError={methodsError}
+            />
+          )}
           {!isIndividual && (
             <div className="flex justify-between border-t border-blue-200 pt-2">
-              <span>الباقي للمورد</span>
-              <strong className="ltr-num">{formatEGP(debtPiasters)}</strong>
+              <span>الباقي للمود</span>
+              <strong className="ltr-num text-amber-700">{formatEGP(debtPiasters)}</strong>
             </div>
           )}
         </div>
-        {paidNowPiasters > 0 && (
-          <div>
-            <h3 className="mb-3 text-base font-bold">طريقة الدفع</h3>
-            {methodsLoading ? (
-              <div className="py-6 text-center text-slate-500">
-                جاري تحميل وسائل الدفع…
-              </div>
-            ) : methodsError ? (
-              <div className="rounded-xl bg-red-50 p-3 text-red-700">
-                {methodsError}
-              </div>
-            ) : (
-              <PaymentPanel
-                total={paidNowPiasters}
-                methods={paymentMethods}
-                rows={payRows}
-                setRows={setPayRows}
-              />
-            )}
-          </div>
-        )}
         <div>
           {message && (
             <div className="mt-2 text-sm text-slate-700">{message}</div>
@@ -984,18 +1011,7 @@ function PurchaseForm({
         <Button
           type="submit"
           variant="success"
-          disabled={
-            saving ||
-            !date ||
-            (source === "individual"
-              ? !sellerName.trim() || !sellerPhone.trim() || !sellerNid.trim()
-              : newSupplier
-                ? !supplierName.trim()
-                : !supplierId) ||
-            !itemsReady(kind, productLines, phoneLines) ||
-            total <= 0 ||
-            splitsMismatch
-          }
+          disabled={saving}
         >
           {saving ? "جاري الاعتماد…" : "اعتماد فاتورة الشراء"}
         </Button>

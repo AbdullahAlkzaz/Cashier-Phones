@@ -198,10 +198,31 @@ describe("Part B: supplier debts", () => {
     const committed = paySupplier(db, supplier, { amount: 30 });
     expect(committed.dry_run).toBe(false);
     expect(committed.transaction_id).toBeTruthy();
+    expect(committed.allocations).toEqual(plan.allocations);
     expect(first(db, "SELECT COUNT(*) AS n FROM transactions WHERE kind = 'purchase' AND ref_type = 'supplier_payment'")).toMatchObject({ n: 1 });
     expect(allocationsRepo.supplierRemaining(db, supplier)).toBe(70);
     const auditCount = (db.prepare("SELECT COUNT(*) AS n FROM audit_log").get() as { n: number }).n;
     expect(auditCount).toBeGreaterThan(0);
+  });
+
+  test("voidPurchase keeps payment_allocations rows; debt ignores the voided invoice", () => {
+    const db = freshDb();
+    const supplier = seedSupplier(db);
+    const product = seedProduct(db);
+    const invoice = createPurchase(db, product, supplier, { paid_now: 50 });
+    const rowsBefore = allocationsRepo.allocationsOf(db, "purchase_invoice", invoice.id).map((a) => ({ ...a }));
+    expect(rowsBefore.length).toBeGreaterThan(0);
+    const result = purchasesService.voidPurchase(db, invoice.id);
+    expect(result.status).toBe("void");
+    // Allocation rows stay after the void — no history rewriting.
+    expect(allocationsRepo.allocationsOf(db, "purchase_invoice", invoice.id)).toEqual(rowsBefore);
+    expect(first(db, "SELECT COUNT(*) AS n FROM payment_allocations WHERE doc_id = ?", [invoice.id])).toMatchObject({ n: rowsBefore.length });
+    // Debt excludes the voided invoice everywhere.
+    expect(allocationsRepo.invoiceRemaining(db, "purchase_invoice", invoice.id)).toBe(0);
+    expect(allocationsRepo.supplierRemaining(db, supplier)).toBe(0);
+    expect(allocationsRepo.openInvoicesBySupplier(db, supplier)).toEqual([]);
+    expect(getSupplierStatement(db, supplier).total_remaining).toBe(0);
+    expect(getSupplierDebts(db).some((d) => d.id === supplier)).toBe(false);
   });
 
   test("supplier statement: invoices with paid/returned/remaining", () => {

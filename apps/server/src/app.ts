@@ -9,6 +9,7 @@ import {
   resetSchema,
   updateSettingsSchema,
 } from "@cashier/shared";
+import { arabicZodMessage } from "./validationMessages.js";
 import type { Db } from "./db/index.js";
 import { AppError, Errors } from "./errors.js";
 import { OwnerSessions } from "./auth/ownerSession.js";
@@ -89,7 +90,7 @@ export async function buildApp({
     ],
   });
 
-  // Errors: { code, message_ar }
+  // Errors: { code, message_ar, details?, fields? } — أخطاء Zod: { code: "VALIDATION", message_ar, fields: [{ path, message_ar }] }
   app.setErrorHandler((err, _req, reply) => {
     if (err instanceof AppError)
       return reply
@@ -100,11 +101,16 @@ export async function buildApp({
           ...(err.details ? { details: err.details } : {}),
         });
     if (err instanceof ZodError) {
+      const fields = err.issues.map((issue) => ({
+        path: (issue.path ?? []).map((p) => String(p)).join("."),
+        message_ar: arabicZodMessage(issue.message),
+      }));
       return reply
         .status(400)
         .send({
           code: "VALIDATION",
-          message_ar: err.issues[0]?.message ?? "بيانات غير صحيحة",
+          message_ar: fields[0]?.message_ar ?? "بيانات غير صحيحة",
+          fields,
         });
     }
     console.error("Cashier API error", {

@@ -47,6 +47,13 @@ const E = {
   channelExists: () => new AppError(409, "CHANNEL_EXISTS", "هذا الرقم مسجل من قبل"),
   channelBadIdentifier: (type: "wallet" | "instapay", value: string) =>
     new AppError(400, "CHANNEL_IDENTIFIER_INVALID", channelIdentifierError(type, value) ?? "تأكد من صيغة الرقم أو العنوان"),
+  channelActivateInstead: (code: string) =>
+    new AppError(
+      409,
+      "CHANNEL_ACTIVATE_INSTEAD",
+      "الرقم موجود على محفظة معطلة — أعد تفعيلها بدلاً من الإضافة",
+      { code },
+    ),
   depositExceeds: () =>
     new AppError(409, "DEPOSIT_EXCEEDS_DRAWER", "المبلغ أكبر من المتوفر في الدرج"),
   notChannel: () => new AppError(409, "NOT_A_CHANNEL", "هذا الحساب لا يمكن تعديله من هنا"),
@@ -354,7 +361,12 @@ export function createChannel(db: Db, input: Input<typeof channelCreateSchema>, 
     // The stored identifier is always the normalized one (wallet = Egyptian mobile, instapay = phone or address).
     const identifier = normalizeChannelIdentifier(input.type, input.identifier);
     if (!identifier) throw E.channelBadIdentifier(input.type, input.identifier);
-    if (repo.findChannelByIdentifier(db, input.type, identifier)) throw E.channelExists();
+    const dup = repo.findChannelByIdentifier(db, input.type, identifier);
+    if (dup) {
+      // The number belongs to a disabled wallet — reactivation is the better option than adding a new one.
+      if (dup.is_active === 1) throw E.channelExists();
+      throw E.channelActivateInstead(dup.code);
+    }
     const holderName = input.holder_name?.trim() || null;
     const id = repo.insertChannel(db, {
       type: input.type,
@@ -433,6 +445,26 @@ export function updateChannel(db: Db, code: string, input: Input<typeof channelU
       before: { name: acc.name, identifier: acc.identifier, is_active: acc.is_active === 1, is_service: acc.is_service === 1, brand: acc.brand, holder_name: acc.holder_name ?? null },
       after: { ...input, identifier, holder_name: holderName },
     });
+    return accountView(db, account(db, code));
+  })();
+}
+
+export function activateChannel(db: Db, code: string, ctx: Ctx): AccountView {
+  return db.transaction(() => {
+    const acc = account(db, code);
+    if (acc.type === "cash") throw E.notChannel();
+    // Reject when another ACTIVE account of the same type + identifier exists (duplicate).
+    const dup = repo.findActiveChannelByIdentifier(db, acc.type, acc.identifier ?? "", acc.id);
+    if (dup) throw E.channelExists();
+    if (acc.is_active !== 1) {
+      repo.updateChannel(db, acc.id, { isActive: true });
+      audit(db, {
+        action: "channel.activate",
+        deviceName: ctx.deviceName,
+        before: { code: acc.code, is_active: 0 },
+        after: { code: acc.code, is_active: 1 },
+      });
+    }
     return accountView(db, account(db, code));
   })();
 }

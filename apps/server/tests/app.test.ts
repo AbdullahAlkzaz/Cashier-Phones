@@ -442,3 +442,18 @@ describe("setup + owner auth", () => {
     ).toBe(200);
   });
 });
+
+describe("VALIDATION errors (stage 2)", () => {
+  it("returns translated fields for Zod failures", async () => {
+    const app = await make();
+    const res = await app.inject({ method: "POST", url: "/api/v1/accounts/expenses", payload: {}, headers: { "x-owner-token": sessions.create().token } });
+    expect(res.statusCode).toBe(400);
+    const body = res.json();
+    expect(body.code).toBe("VALIDATION");
+    expect(Array.isArray(body.fields)).toBe(true);
+    expect(body.fields.length).toBeGreaterThan(0);
+    expect(body.fields[0]).toMatchObject({ path: expect.any(String), message_ar: expect.any(String) });
+    expect(typeof body.message_ar).toBe("string");
+    await app.close();
+  });
+});

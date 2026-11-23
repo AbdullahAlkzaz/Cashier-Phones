@@ -27,10 +27,37 @@ function nullable(value: string | null | undefined): string | null {
   return typeof value === "string" && value.trim() ? value.trim() : null;
 }
 
+/** One planned allocation: document id, invoice number, piasters to apply. */
+type PlanRow = { doc_id: number; invoice_number: number; amount: number };
+
+/** Oldest-first allocation plan for `amount` over the supplier's open invoices; `left` is the unpaid remainder. */
+function allocationPlan(db: Db, supplierId: number, amount: number): { plan: PlanRow[]; left: number } {
+  const plan: PlanRow[] = [];
+  let left = amount;
+  for (const inv of allocationsRepo.openInvoicesBySupplier(db, supplierId)) {
+    if (left <= 0) break;
+    const take = Math.min(left, inv.remaining);
+    if (take > 0) {
+      plan.push({ doc_id: inv.id, invoice_number: inv.number, amount: take });
+      left -= take;
+    }
+  }
+  return { plan, left };
+}
+
+function sameAllocations(a: PlanRow[], b: PlanRow[]): boolean {
+  return (
+    a.length === b.length &&
+    a.every((row, i) => row.doc_id === b[i]!.doc_id && row.invoice_number === b[i]!.invoice_number && row.amount === b[i]!.amount)
+  );
+}
+
 /**
  * Pays a supplier from the shop drawer (or wallets): allocates the amount to the supplier's open
  * invoices, oldest first. `dry_run: true` returns the allocation plan without writing anything;
- * the client calls again without dry_run to commit. Owner-only route (see suppliersRoutes).
+ * the client calls again without dry_run to commit. At commit the distribution is recomputed
+ * inside the same transaction — if it differs from the last dry_run plan, the payment is
+ * rejected with an Arabic error. Owner-only route (see suppliersRoutes).
  */
 export function paySupplier(
   db: Db,
@@ -45,20 +72,17 @@ export function paySupplier(
     const totalRemaining = allocationsRepo.supplierRemaining(db, supplierId);
     if (input.amount > totalRemaining) throw Errors.supplierDebtExceeded();
 
-    // Allocate to the oldest open invoices first.
-    const plan: Array<{ doc_id: number; invoice_number: number; amount: number }> = [];
-    let left = input.amount;
-    for (const inv of allocationsRepo.openInvoicesBySupplier(db, supplierId)) {
-      if (left <= 0) break;
-      const take = Math.min(left, inv.remaining);
-      if (take > 0) {
-        plan.push({ doc_id: inv.id, invoice_number: inv.number, amount: take });
-        left -= take;
-      }
-    }
+    // Allocate to the oldest open invoices first (the plan the client saw in the dry_run).
+    const { plan, left } = allocationPlan(db, supplierId, input.amount);
     if (left !== 0) throw Errors.supplierDebtExceeded();
 
     if (input.dry_run) return { dry_run: true, allocations: plan };
+
+    // Commit: recompute the distribution inside the same transaction and reject with an Arabic
+    // error if it differs from the plan the client got in the last dry_run.
+    const recomputed = allocationPlan(db, supplierId, input.amount).plan;
+    if (!sameAllocations(plan, recomputed))
+      throw new AppError(409, "SUPPLIER_PAYMENT_PLAN_MISMATCH", "تغيّرت توزيعات الدفع أثناء الدفع — أعد المحاولة");
 
     const posted = postCash(db, {
       direction: "out",

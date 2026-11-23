@@ -429,8 +429,9 @@ export function voidPurchase(db: Db, id: number): Record<string, unknown> {
         reversesId: tx.id,
         description: `عكس شراء فاتورة رقم ${invoice.number}`,
       });
-    // Allocations are bookkeeping only (amounts are always positive): drop them.
-    allocationsRepo.deleteForDoc(db, "purchase_invoice", invId);
+    // Allocations stay: voiding must not rewrite history. The debt computations
+    // (supplierRemaining / openInvoicesBySupplier / supplierStatement / supplierDebts
+    // and invoiceRemaining) already exclude void invoices, so they stop counting here.
     repo.markPurchaseVoid(db, id);
     audit(db, {
       action: "purchase.void",

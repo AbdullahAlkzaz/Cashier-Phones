@@ -114,6 +114,7 @@ Stored as files (not in DB) under `data/images/`. On upload: validate type/size,
 - Every form: loading, empty, error states. No silent failures.
 - Debt screens: big plain numbers, "له" in green / "عليه" in red, one obvious button per row. No accounting jargon.
 - Follow `.agents/skills/shop-frontend-rtl`.
+- أزرار الاعتماد لا تُعطَّل بصمت. أي خطأ إدخال يظهر في الحقل وفي ملخص أخطاء قابل للضغط.
 
 ## 9. Printing
 Receipts: Xprinter XP-Q807K (80mm, ESC/POS, 576 dots). Repair sticker 3x4 cm: Xprinter XP-233B (TSPL, 203 dpi = 240x320 dots). LAN (TCP 9100) preferred, USB fallback via Windows RAW. All printer values come from `settings`. Print service lives in server, not UI. Follow `.agents/skills/shop-printing`.

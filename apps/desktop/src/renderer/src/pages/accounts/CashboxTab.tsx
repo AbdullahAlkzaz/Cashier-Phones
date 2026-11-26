@@ -28,6 +28,33 @@ const PAGE_SIZE = 25;
 type Filters = { kind: string; from: string; to: string };
 const NO_FILTERS: Filters = { kind: "", from: "", to: "" };
 
+type GroupKey = "shop" | "repair" | "wallets" | "services" | "main";
+type CashGroup = { key: GroupKey; title: string; accounts: Account[] };
+
+/** One group per view; balances are summed here from GET /accounts, never stored. */
+export function groupAccounts(accounts: Account[]): CashGroup[] {
+  const coded = (code: string) => accounts.filter((a) => a.code === code);
+  const wallets = accounts.filter(
+    (a) => a.is_active !== false && a.type !== "cash" && a.is_service !== true,
+  );
+  const seen = new Set<string>();
+  const services = accounts.filter((a) => {
+    if (a.code !== "services" && a.is_service !== true) return false;
+    if (seen.has(a.code)) return false;
+    seen.add(a.code);
+    return true;
+  });
+  return [
+    { key: "shop", title: t.cashbox.groups.shop, accounts: coded("shop") },
+    { key: "repair", title: t.cashbox.groups.repair, accounts: coded("repair") },
+    { key: "wallets", title: t.cashbox.groups.wallets, accounts: wallets },
+    { key: "services", title: t.cashbox.groups.services, accounts: services },
+    { key: "main", title: t.cashbox.groups.main, accounts: coded("main") },
+  ];
+}
+
+const sumOf = (accounts: Account[]) => accounts.reduce((sum, a) => sum + a.balance, 0);
+
 function rowText(row: LedgerItem): string {
   const category = row.expense_category;
   const description = row.description;
@@ -43,16 +70,23 @@ export function CashboxTab({
   accounts: Account[];
   onChanged: () => void;
 }) {
-  const [code, setCode] = useState("shop");
+  const [groupKey, setGroupKey] = useState<GroupKey | null>(null);
+  const [code, setCode] = useState<string | null>(null);
   const [page, setPage] = useState(1);
   const [filters, setFilters] = useState<Filters>(NO_FILTERS);
   const [data, setData] = useState<Ledger | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [tick, setTick] = useState(0);
   const [adjusting, setAdjusting] = useState(false);
 
   useEffect(() => {
+    if (!code) {
+      setData(null);
+      setLoading(false);
+      setError("");
+      return;
+    }
     let cancelled = false;
     void (async () => {
       setLoading(true);
@@ -78,48 +112,118 @@ export function CashboxTab({
     };
   }, [code, page, filters, tick]);
 
+  const groups = groupAccounts(accounts);
+  const group = groups.find((g) => g.key === groupKey) ?? null;
+  const current = accounts.find((a) => a.code === code) ?? null;
+  const hasFilters = filters.kind !== "" || filters.from !== "" || filters.to !== "";
+
+  function resetLedger() {
+    setPage(1);
+    setFilters(NO_FILTERS);
+    setData(null);
+    setError("");
+    setAdjusting(false);
+  }
+  function openGroup(next: CashGroup) {
+    setGroupKey(next.key);
+    setCode(next.accounts.length === 1 ? (next.accounts[0]?.code ?? null) : null);
+    resetLedger();
+  }
+  function chooseAccount(next: Account) {
+    setCode(next.code);
+    resetLedger();
+  }
+  function back() {
+    if (code && group && group.accounts.length > 1) setCode(null);
+    else {
+      setGroupKey(null);
+      setCode(null);
+    }
+    resetLedger();
+  }
   function changeFilters(next: Filters) {
     setFilters(next);
     setPage(1);
   }
-  function selectAccount(next: string) {
-    setCode(next);
-    setPage(1);
-  }
-  const current = accounts.find((a) => a.code === code);
-  const hasFilters = filters.kind !== "" || filters.from !== "" || filters.to !== "";
 
-  return (
-    <div className="space-y-6">
+  if (accounts.length === 0)
+    return <p className="text-slate-500">{ar.common.loading}</p>;
+
+  if (!groupKey)
+    return (
       <div className="grid gap-4 sm:grid-cols-2">
-        {accounts.length === 0 && (
-          <p className="text-slate-500">{ar.common.loading}</p>
-        )}
-        {accounts.map((a) => (
+        {groups.map((g) => (
           <button
-            key={a.code}
+            key={g.key}
             type="button"
-            aria-pressed={a.code === code}
-            onClick={() => selectAccount(a.code)}
-            className={`rounded-[20px] border bg-white p-5 text-start shadow-sm transition focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 ${a.code === code ? "border-brand ring-2 ring-brand/20" : "border-slate-200 hover:border-slate-300"}`}
+            aria-pressed={g.key === groupKey}
+            onClick={() => openGroup(g)}
+            className="rounded-[20px] border border-slate-200 bg-white p-5 text-start shadow-sm transition hover:border-slate-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/40"
           >
-            <div className="text-sm font-semibold text-slate-500 flex items-center gap-2">
-              {(a.type === "wallet" || a.type === "instapay") && (
-                <WalletIcon brand={a.brand ?? null} />
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-sm font-semibold text-slate-500">{g.title}</span>
+              {g.accounts.length > 1 && (
+                <span className="text-xs font-semibold text-slate-500">
+                  <span dir="ltr">{g.accounts.length}</span> {t.cashbox.count}
+                </span>
               )}
-              {a.name}
             </div>
             <div className="mt-2 text-2xl font-bold text-slate-900">
-              <Money value={a.balance} tone="auto" />
+              <Money value={sumOf(g.accounts)} tone="auto" />
             </div>
           </button>
         ))}
       </div>
+    );
 
-      <div className="flex items-center justify-between gap-3">
-        <h2 className="text-lg font-bold text-slate-900">
-          {t.cashbox.ledger} {current ? `— ${current.name}` : ""}
-        </h2>
+  if (group && !code)
+    return (
+      <Card>
+        <div className="mb-4 flex items-center justify-between gap-3">
+          <h2 className="text-lg font-bold text-slate-900">{group.title}</h2>
+          <Button variant="ghost" onClick={back}>
+            {t.cashbox.back}
+          </Button>
+        </div>
+        <div className="space-y-2">
+          {group.accounts.map((a) => (
+            <button
+              key={a.code}
+              type="button"
+              aria-pressed={a.code === code}
+              onClick={() => chooseAccount(a)}
+              className="flex w-full items-center gap-3 rounded-xl border border-slate-200 bg-white p-3 text-start transition hover:border-slate-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/40"
+            >
+              <WalletIcon brand={a.brand ?? null} />
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-sm font-bold text-slate-900">{a.name}</div>
+                <div className="truncate text-xs text-slate-500" dir="ltr">
+                  {a.identifier ?? "—"}
+                </div>
+                <div className="mt-1 text-xs text-slate-500">
+                  {a.holder_name ?? "—"}
+                </div>
+              </div>
+              <Badge tone={a.is_service ? "amber" : "slate"}>
+                {a.is_service ? t.cashbox.service : t.cashbox.payment}
+              </Badge>
+              <div className="text-base font-bold">
+                <Money value={a.balance} tone="auto" />
+              </div>
+            </button>
+          ))}
+        </div>
+      </Card>
+    );
+
+  if (!current) return <p className="text-slate-500">{ar.common.loading}</p>;
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <Button variant="ghost" onClick={back}>
+          {t.cashbox.back}
+        </Button>
         <Button
           variant="ghost"
           onClick={() => setAdjusting((v) => !v)}
@@ -134,7 +238,11 @@ export function CashboxTab({
         </Button>
       </div>
 
-      {adjusting && current && (
+      <h2 className="text-lg font-bold text-slate-900">
+        {t.cashbox.ledger} {`— ${current.name}`}
+      </h2>
+
+      {adjusting && (
         <AdjustmentForm
           account={current}
           onClose={() => setAdjusting(false)}

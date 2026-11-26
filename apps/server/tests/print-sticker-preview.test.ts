@@ -7,7 +7,6 @@ import { mmToDots } from "../src/services/print/tspl.js";
 
 const data = {
   number: 10258,
-  customerName: "أحمد محمد",
   fault: "شاشة لا تعمل وتحتاج فحص",
 };
 

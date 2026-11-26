@@ -53,7 +53,8 @@ INSERT INTO settings(key,value) VALUES
  ('label_printer_connection','lan'), ('label_printer_host',''), ('label_printer_port','9100'),
  ('label_printer_usb_name',''),
  ('label_width_mm','30'), ('label_height_mm','40'), ('label_gap_mm','2'),  -- repair sticker 3x4 cm
- ('label_density','8'), ('label_speed','4');
+ ('label_density','8'), ('label_speed','4'), ('label_direction','0'),  -- 0018: TSPL DENSITY/SPEED/DIRECTION
+ ('label_offset_x','0'), ('label_offset_y','0');  -- 0018: TSPL REFERENCE signed dots, -80..80
 
 -- ───────── Master data ─────────
 CREATE TABLE categories (
@@ -214,8 +215,11 @@ CREATE TABLE daily_closings (
   reviewed_at TEXT,
   service_closing_id INTEGER REFERENCES service_closings(id),  -- 0012
   is_opening INTEGER NOT NULL DEFAULT 0,                       -- first closing of an account = opening balance, not profit
-  UNIQUE(account_id, closing_date)
+  denominations TEXT,                                          -- 0019: JSON from the denomination counter, nullable
+  voided_at TEXT                                               -- 0019: reopened closing kept as history
 );
+CREATE UNIQUE INDEX idx_closings_active_day ON daily_closings(account_id, closing_date)
+  WHERE voided_at IS NULL;                                     -- 0019: one active closing per day
 
 -- 0012: wallet-service reconciliation. net > 0 = fee profit, net < 0 = shortage.
 CREATE TABLE service_closings (

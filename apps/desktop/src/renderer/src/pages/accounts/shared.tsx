@@ -31,6 +31,8 @@ export type ClosingView = {
   closed_at: string;
   closed_by_owner: boolean;
   reviewed_at: string | null;
+  denominations?: Record<string, number> | null;
+  voided_at?: string | null;
 };
 export type LedgerItem = {
   id: number;

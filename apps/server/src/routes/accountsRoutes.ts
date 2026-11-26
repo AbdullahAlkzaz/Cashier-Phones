@@ -5,6 +5,7 @@ import {
   channelUpdateSchema,
   closingCreateSchema,
   closingListSchema,
+  closingReopenSchema,
   closingReviewSchema,
   drawerDepositSchema,
   expenseCreateSchema,
@@ -92,6 +93,12 @@ export function registerAccountsRoutes(app: FastifyInstance, deps: AccountsRoute
   app.get(`${P}/closings/alerts`, owner, async () => service.getClosingAlerts(db));
   app.post(`${P}/closings/:id/review`, owner, async (req) =>
     service.reviewClosing(db, numericParam(req, "id"), closingReviewSchema.parse(req.body ?? {}).note, {
+      deviceName: deviceName(req),
+    }),
+  );
+  app.post(`${P}/closings/:id/reopen`, owner, async (req) =>
+    service.reopenClosing(db, numericParam(req, "id"), closingReopenSchema.parse(req.body ?? {}).reason, {
+      isOwner: true,
       deviceName: deviceName(req),
     }),
   );

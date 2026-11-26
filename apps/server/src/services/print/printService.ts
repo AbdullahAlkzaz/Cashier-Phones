@@ -91,20 +91,47 @@ export async function buildRepairStickerJob(db: Db, ticketId: number, imageDir?:
     throw new AppError(409, "REPAIR_CANCELLED", "لا يمكن طباعة استيكر تذكرة ملغاة");
   if (ticket.status === "delivered")
     throw new AppError(409, "REPAIR_DELIVERED", "تم تسليم هذا الجهاز، لا يُطبع استيكر لتذكرة مسلّمة");
-  console.info(`[label] ticket id=${ticketId} number=${String(ticket.number)} fault=${str(ticket.fault)}`);
+  // Log ids only; never user text, lock code, or customer data.
+  console.info("[label] printing sticker", { ticketId });
   const spec = labelSpecFromSettings(settings);
   const w = mmToDots(spec.widthMm);
   const h = mmToDots(spec.heightMm);
   const logo = await prepareLogo(str(settings.logo_path), imageDir, stickerLogoPaperWidth(w, h));
   const { bitmap, png } = renderSticker(
-    { number: Number(ticket.number), customerName: str(ticket.customer_name), fault: str(ticket.fault), ...logo },
+    { number: Number(ticket.number), fault: str(ticket.fault), ...logo },
     w,
     h,
   );
   return { settings, payload: labelJob(bitmap, spec), png };
 }
 
-export async function printRepairSticker(db: Db, ticketId: number, deps: PrintDeps = {}) {
+export type StickerPrintResult = { ok: true; bytes: number };
+
+/** Single-print guard: a second request for the same ticket within 3 s returns the first result. */
+const STICKER_DUPLICATE_WINDOW_MS = 3000;
+const recentStickerPrints = new Map<number, { at: number; result: Promise<StickerPrintResult> }>();
+
+export function resetStickerPrintGuard(): void {
+  recentStickerPrints.clear();
+}
+
+export async function printRepairSticker(db: Db, ticketId: number, deps: PrintDeps = {}): Promise<StickerPrintResult> {
+  const now = Date.now();
+  const existing = recentStickerPrints.get(ticketId);
+  if (existing && now - existing.at < STICKER_DUPLICATE_WINDOW_MS) return existing.result;
+
+  const result: Promise<StickerPrintResult> = printRepairStickerInner(db, ticketId, deps);
+  recentStickerPrints.set(ticketId, { at: now, result });
+  try {
+    return await result;
+  } catch (e) {
+    const current = recentStickerPrints.get(ticketId);
+    if (current?.result === result) recentStickerPrints.delete(ticketId);
+    throw e;
+  }
+}
+
+async function printRepairStickerInner(db: Db, ticketId: number, deps: PrintDeps): Promise<StickerPrintResult> {
   const { settings, payload, png } = await buildRepairStickerJob(db, ticketId, deps.imageDir);
   dumpJob(`sticker-${ticketId}`, payload, png);
   const target = resolvePrinter(settings, "label_printer");
@@ -119,9 +146,10 @@ export async function printTestSticker(db: Db, deps: PrintDeps = {}) {
   const h = mmToDots(spec.heightMm);
   const logo = await prepareLogo(str(settings.logo_path), deps.imageDir, stickerLogoPaperWidth(w, h));
   const { bitmap, png } = renderSticker(
-    { number: 123, customerName: "اسم العميل التجريبي", fault: "هذا استيكر تجربة للتأكد من الطباعة", ...logo },
+    { number: 123, fault: "هذا استيكر تجربة للتأكد من الطباعة", ...logo },
     w,
     h,
+    { calibration: true },
   );
   const payload = labelJob(bitmap, spec);
   dumpJob("sticker-test", payload, png);
@@ -137,6 +165,16 @@ function labelSpecFromSettings(settings: Record<string, string | undefined>) {
   if (!(w > 0) || !(h > 0))
     throw new AppError(400, "LABEL_SIZE_NOT_SET", "حدّد عرض وارتفاع الاستيكر في الإعدادات");
   const spec = labelSpec(settings);
-  console.info(`[label] size=${spec.widthMm}x${spec.heightMm}mm gap=${spec.gapMm}mm`);
+  // Numeric only; no user text.
+  console.info("[label] sticker size", {
+    widthMm: spec.widthMm,
+    heightMm: spec.heightMm,
+    gapMm: spec.gapMm,
+    density: spec.density,
+    speed: spec.speed,
+    direction: spec.direction,
+    offsetX: spec.offsetX,
+    offsetY: spec.offsetY,
+  });
   return spec;
 }

@@ -3,8 +3,6 @@ import { rasterize, type Bitmap1 } from "./receiptRenderer.js";
 
 export interface StickerData {
   number: number;
-  /** Not printed on the sticker (kept so callers do not need to change). */
-  customerName?: string;
   fault: string;
   /** Prepared by prepareLogo(); optional. */
   logoPng?: Buffer;
@@ -12,7 +10,16 @@ export interface StickerData {
   logoHeight?: number;
 }
 
-const M = 12; // outer margin
+export interface StickerRenderOptions {
+  /** Calibration test sticker: border at safe-area edge, center crosshair, sticker size. */
+  calibration?: boolean;
+  calibrationLabel?: string;
+}
+
+/** Safe margin on every side; no black pixel may exceed it. Rounded border sits inside. */
+export const STICKER_SAFE_MARGIN = 16;
+const BORDER_STROKE = 2;
+const CONTENT_PAD = 4;
 const GAP = 8;
 const lineH = (size: number) => Math.round(size * 1.5);
 
@@ -34,23 +41,31 @@ function fitBox(w: number, h: number, maxW: number, maxH: number) {
 
 /** Largest font size (down to minSize) at which the text fits the box; cuts with "…" as a last resort. */
 function fitLines(text: string, maxW: number, maxH: number, bold: boolean, startSize: number, minSize: number) {
+  const safeW = Math.max(1, maxW);
+  const safeH = Math.max(1, maxH);
   for (let s = startSize; s >= minSize; s--) {
-    const lines = wrapText(text, maxW, s, bold);
-    if (lines.length * lineH(s) <= maxH) return { lines, size: s };
+    const lines = wrapText(text, safeW, s, bold);
+    if (lines.length * lineH(s) <= safeH) return { lines, size: s };
   }
   const s = minSize;
-  const maxLines = Math.max(1, Math.floor(maxH / lineH(s)));
-  const lines = wrapText(text, maxW, s, bold);
+  const maxLines = Math.max(1, Math.floor(safeH / lineH(s)));
+  const lines = wrapText(text, safeW, s, bold);
   if (lines.length <= maxLines) return { lines, size: s };
   const out = lines.slice(0, maxLines);
   let last = out[out.length - 1]!;
-  while (last && measureText(`${last}…`, s, bold) > maxW) last = last.slice(0, -1);
+  while (last && measureText(`${last}…`, s, bold) > safeW) last = last.slice(0, -1);
   out[out.length - 1] = `${last}…`;
   return { lines: out, size: s };
 }
 
-export function buildStickerSvg(data: StickerData, width: number, height: number): string {
+export function buildStickerSvg(
+  data: StickerData,
+  width: number,
+  height: number,
+  options: StickerRenderOptions = {},
+): string {
   const parts: string[] = [];
+  // Centered horizontally; anchor middle. `x` is computed per content area.
   const text = (
     x: number,
     base: number,
@@ -64,76 +79,100 @@ export function buildStickerSvg(data: StickerData, width: number, height: number
         `font-weight="${bold ? 700 : 400}" fill="#000">${escapeXml(rtl(value))}</text>`,
     );
 
+  const safeLeft = STICKER_SAFE_MARGIN;
+  const safeRight = width - STICKER_SAFE_MARGIN;
+  const safeTop = STICKER_SAFE_MARGIN;
+  const safeBottom = height - STICKER_SAFE_MARGIN;
+  const safeW = Math.max(1, safeRight - safeLeft);
+  const safeH = Math.max(1, safeBottom - safeTop);
+
+  // Rounded border inside safe area; stroke fully visible.
+  const borderX = safeLeft + BORDER_STROKE;
+  const borderY = safeTop + BORDER_STROKE;
+  const borderW = Math.max(1, safeW - BORDER_STROKE * 2);
+  const borderH = Math.max(1, safeH - BORDER_STROKE * 2);
+  parts.push(
+    `<rect x="${borderX}" y="${borderY}" width="${borderW}" height="${borderH}" rx="10" fill="none" ` +
+      `stroke="#000" stroke-width="${BORDER_STROKE}"/>`,
+  );
+
+  const innerLeft = safeLeft + BORDER_STROKE + CONTENT_PAD;
+  const innerRight = safeRight - BORDER_STROKE - CONTENT_PAD;
+  const innerTop = safeTop + BORDER_STROKE + CONTENT_PAD;
+  const innerBottom = safeBottom - BORDER_STROKE - CONTENT_PAD;
+  const innerW = Math.max(1, innerRight - innerLeft);
+  const innerH = Math.max(1, innerBottom - innerTop);
+
   const logo =
     data.logoPng && data.logoWidth && data.logoHeight
-      ? {
-          uri: `data:image/png;base64,${data.logoPng.toString("base64")}`,
-          w: data.logoWidth,
-          h: data.logoHeight,
-        }
+      ? { uri: `data:image/png;base64,${data.logoPng.toString("base64")}`, w: data.logoWidth, h: data.logoHeight }
       : null;
   const wide = isWideSticker(width, height);
   const sideLogo = Boolean(logo) && wide;
   const topLogo = Boolean(logo) && !wide;
 
-  const iconW = sideLogo ? Math.round(width * 0.2) : 0;
-  const sepX = sideLogo ? width - M - iconW - 4 : width;
-  const contentRight = sideLogo ? sepX - GAP : width - M;
-  const bandH = topLogo ? Math.round(height * 0.18) : 0;
-  const contentTop = M + (topLogo ? bandH + 4 : 0);
+  const iconW = sideLogo ? Math.min(Math.round(width * 0.2), Math.max(1, innerW - 40)) : 0;
+  const sepX = innerRight - iconW - GAP;
+  const textLeft = innerLeft;
+  const textRight = sideLogo ? sepX : innerRight;
+  const textW = Math.max(1, textRight - textLeft);
+  const cx = (textLeft + textRight) / 2;
 
-  // Rounded border (remove this line if the printer clips the edges).
-  parts.push(
-    `<rect x="3" y="3" width="${width - 6}" height="${height - 6}" rx="14" fill="none" stroke="#000" stroke-width="3"/>`,
-  );
+  // Optional logo: wide => side column, narrow => top. Centered.
+  const maxLogoH = topLogo ? Math.min(Math.round(innerH * 0.18), innerW) : 0;
 
-  const total = height - contentTop - M;
-  const h0 = Math.round(total * 0.38);
-  const heights = [h0, total - h0];
-  const rows = [
-    { label: "ID", value: String(data.number), start: 38 },
-    { label: "", value: data.fault, start: 26 },
-  ];
+  // Ticket number + fault only (no customer name, no lock code). Keep sticker content as-is.
+  const idText = `ID: ${data.number}`;
+  const idMaxH = Math.max(12, Math.min(Math.round(innerH * 0.34), innerH));
+  const idFit = fitLines(idText, textW - 4, idMaxH, true, 38, 12);
+  const idLh = lineH(idFit.size);
+  const idH = idFit.lines.length * idLh;
+
+  const topLogoH = topLogo ? maxLogoH : 0;
+  const faultMaxH = Math.max(12, innerH - idH - GAP - (topLogo ? topLogoH + GAP : 0));
+  const faultFit = fitLines(data.fault || "-", textW - 4, faultMaxH, true, 26, 12);
+  const faultLh = lineH(faultFit.size);
+  const faultH = faultFit.lines.length * faultLh;
+
+  const totalH = (topLogo ? topLogoH + GAP : 0) + idH + GAP + faultH;
+  const contentTop = innerTop + Math.max(0, Math.round((innerH - totalH) / 2));
 
   let y = contentTop;
-  rows.forEach((r, i) => {
-    const h = heights[i]!;
-    const labelSize = Math.max(14, Math.min(20, Math.round(h * 0.34)));
-    const labelText = r.label ? `${r.label}:` : "";
-    const labelW = labelText ? measureText(labelText, labelSize, true) : 0;
-    if (labelText)
-      text(contentRight, y + Math.round(h / 2 + labelSize * 0.36), labelText, labelSize, "end", true);
+  if (topLogo && logo) {
+    const box = fitBox(logo.w, logo.h, Math.round(textW * 0.5), topLogoH);
+    parts.push(`<image x="${cx - box.w / 2}" y="${y}" width="${box.w}" height="${box.h}" href="${logo.uri}"/>`);
+    y += topLogoH + GAP;
+  }
 
-    // Value sits right next to the label, no background.
-    const valueRight = contentRight - (labelText ? labelW + GAP : 0);
-    const valueW = Math.max(40, valueRight - M);
-    const boxTop = y + 3;
-    const boxH = h - 6;
-    const fit = fitLines(r.value, valueW - 4, boxH - 4, true, r.start, 12);
-    const lh = lineH(fit.size);
-    const first = boxTop + Math.round((boxH - fit.lines.length * lh) / 2);
-    fit.lines.forEach((line, k) =>
-      text(valueRight, first + k * lh + Math.round(lh * 0.74), line, fit.size, "end", true),
-    );
+  // ID centered horizontally; group vertically centered inside safe area.
+  const idTop = y;
+  idFit.lines.forEach((line, k) => text(cx, idTop + k * idLh + Math.round(idLh * 0.74), line, idFit.size, "middle", true));
+  y = idTop + idH + GAP;
 
-    y += h;
-    if (i < rows.length - 1)
-      parts.push(`<line x1="${M}" y1="${y}" x2="${contentRight}" y2="${y}" stroke="#000" stroke-width="2"/>`);
-  });
+  // Fault centered horizontally; group vertically centered inside safe area.
+  const faultTop = y;
+  faultFit.lines.forEach((line, k) => text(cx, faultTop + k * faultLh + Math.round(faultLh * 0.74), line, faultFit.size, "middle", true));
 
-  if (logo && sideLogo) {
-    parts.push(
-      `<line x1="${sepX}" y1="${M + 4}" x2="${sepX}" y2="${height - M - 4}" stroke="#000" stroke-width="2"/>`,
-    );
-    const box = fitBox(logo.w, logo.h, iconW, height - M * 2 - 8);
-    const lx = width - M - iconW + Math.round((iconW - box.w) / 2);
-    const ly = Math.round((height - box.h) / 2);
+  if (sideLogo && logo) {
+    const box = fitBox(logo.w, logo.h, iconW, innerH);
+    const lx = innerRight - iconW + Math.round((iconW - box.w) / 2);
+    const ly = innerTop + Math.round((innerH - box.h) / 2);
+    parts.push(`<line x1="${sepX}" y1="${innerTop + 4}" x2="${sepX}" y2="${innerBottom - 4}" stroke="#000" stroke-width="2"/>`);
     parts.push(`<image x="${lx}" y="${ly}" width="${box.w}" height="${box.h}" href="${logo.uri}"/>`);
   }
-  if (logo && topLogo) {
-    const box = fitBox(logo.w, logo.h, Math.round(width * 0.5), bandH);
-    const lx = Math.round((width - box.w) / 2);
-    parts.push(`<image x="${lx}" y="${M}" width="${box.w}" height="${box.h}" href="${logo.uri}"/>`);
+
+  if (options.calibration) {
+    // Border at safe-area edge (fully inside sticker), hairline, no fill.
+    parts.push(
+      `<rect x="${safeLeft + 0.5}" y="${safeTop + 0.5}" width="${Math.max(1, safeW - 1)}" height="${Math.max(1, safeH - 1)}" ` +
+        `fill="none" stroke="#000" stroke-width="1"/>`,
+    );
+    const ccx = width / 2;
+    const ccy = height / 2;
+    parts.push(`<line x1="${ccx - 8}" y1="${ccy}" x2="${ccx + 8}" y2="${ccy}" stroke="#000" stroke-width="1"/>`);
+    parts.push(`<line x1="${ccx}" y1="${ccy - 8}" x2="${ccx}" y2="${ccy + 8}" stroke="#000" stroke-width="1"/>`);
+    const sizeText = options.calibrationLabel ?? `${width}x${height}`;
+    text(ccx, safeBottom - 3, sizeText, 12, "middle", false);
   }
 
   return (
@@ -146,7 +185,8 @@ export function renderSticker(
   data: StickerData,
   width: number,
   height: number,
+  options: StickerRenderOptions = {},
 ): { svg: string; png: Buffer; bitmap: Bitmap1 } {
-  const svg = buildStickerSvg(data, width, height);
+  const svg = buildStickerSvg(data, width, height, options);
   return { svg, ...rasterize(svg, width) };
 }

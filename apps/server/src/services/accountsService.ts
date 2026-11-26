@@ -11,7 +11,7 @@ import type {
   statementQuerySchema,
   transferCreateSchema,
 } from "@cashier/shared";
-import { channelIdentifierError, normalizeChannelIdentifier } from "@cashier/shared";
+import { channelIdentifierError, isCashVariance, normalizeChannelIdentifier } from "@cashier/shared";
 import type { z } from "zod";
 import type { Db } from "../db/index.js";
 import { AppError } from "../errors.js";
@@ -34,6 +34,7 @@ const E = {
   closingDone: () => new AppError(409, "CLOSING_ALREADY_DONE", "تم تقفيل هذه الخزنة اليوم بالفعل"),
   reasonRequired: () => new AppError(400, "CLOSING_REASON_REQUIRED", "في عجز في الخزنة. اكتب سبب العجز قبل التقفيل"),
   closingNotFound: () => new AppError(404, "CLOSING_NOT_FOUND", "التقفيل غير موجود"),
+  ownerRequired: () => new AppError(403, "OWNER_REQUIRED", "هذا الإجراء للمالك فقط"),
   useServiceClosing: () =>
     new AppError(409, "USE_SERVICE_CLOSING", "حسابات الخدمات بتتقفل من تقفيل الخدمات"),
   noServiceAccounts: () => new AppError(409, "NO_SERVICE_ACCOUNTS", "لا توجد حسابات خدمات مفعّلة"),
@@ -95,6 +96,20 @@ export interface ClosingView {
   closed_at: string;
   closed_by_owner: boolean;
   reviewed_at: string | null;
+  denominations: Record<string, number> | null;
+  voided_at: string | null;
+}
+
+function parseDenominations(raw: string | null): Record<string, number> | null {
+  if (!raw) return null;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, number>)
+      : null;
+  } catch {
+    return null;
+  }
 }
 
 const toView = (c: repo.ClosingRow): ClosingView => ({
@@ -110,6 +125,8 @@ const toView = (c: repo.ClosingRow): ClosingView => ({
   closed_at: c.closed_at,
   closed_by_owner: c.closed_by_owner === 1,
   reviewed_at: c.reviewed_at,
+  denominations: parseDenominations(c.denominations),
+  voided_at: c.voided_at,
 });
 
 export interface ServiceClosingView {
@@ -538,9 +555,16 @@ export function createClosing(
     const date = cairoDate(ctx.now);
     if (repo.findClosing(db, acc.id, date)) throw E.closingDone();
 
+    const isOpening = !repo.hasAnyClosing(db, acc.id);
     const expected = repo.balanceOf(db, acc.id);
     const difference = input.actual_cash - expected;
-    if (difference < 0 && !input.reason) throw E.reasonRequired();
+    // The first count sets the opening balance: no shortage alert and no reason needed.
+    if (difference < 0 && !input.reason && !isOpening) throw E.reasonRequired();
+    const refType = isOpening
+      ? "opening_balance"
+      : difference < 0
+        ? "cash_shortage"
+        : "cash_surplus";
 
     const closingId = repo.insertClosing(db, {
       accountId: acc.id,
@@ -550,7 +574,9 @@ export function createClosing(
       difference,
       notes: input.reason ?? null,
       closedByOwner: ctx.isOwner,
-      reviewed: difference === 0 || ctx.isOwner,
+      reviewed: isOpening || difference === 0 || ctx.isOwner,
+      isOpening,
+      denominations: input.denominations ? JSON.stringify(input.denominations) : null,
     });
     if (difference !== 0) {
       // Keeps balance == sum(transactions) == what is really in the drawer / wallet.
@@ -559,15 +585,21 @@ export function createClosing(
         direction: difference < 0 ? "out" : "in",
         amount: Math.abs(difference),
         kind: "adjustment",
-        refType: "daily_closing",
+        refType,
         refId: closingId,
-        description: `${difference < 0 ? "عجز" : "زيادة"} تقفيل ${date}${input.reason ? `: ${input.reason}` : ""}`,
+        description: isOpening
+          ? `رصيد افتتاحي ${acc.name} ${date}`
+          : `${difference < 0 ? "عجز" : "زيادة"} تقفيل ${date}${input.reason ? `: ${input.reason}` : ""}`,
         businessUnit: unitFor(acc),
       });
       repo.setClosingAdjustment(db, closingId, txId);
     }
     audit(db, {
-      action: difference === 0 ? "closing.create" : "closing.difference",
+      action: isOpening
+        ? "closing.opening"
+        : difference === 0
+          ? "closing.create"
+          : "closing.difference",
       deviceName: ctx.deviceName,
       after: {
         closing_id: closingId,
@@ -578,6 +610,9 @@ export function createClosing(
         difference,
         reason: input.reason ?? null,
         closed_by_owner: ctx.isOwner,
+        is_opening: isOpening,
+        ref_type: difference === 0 ? null : refType,
+        denominations: input.denominations ?? null,
       },
     });
     return toView(repo.findClosingById(db, closingId)!);
@@ -719,6 +754,57 @@ export function reviewClosing(db: Db, id: number, note: string | undefined, ctx:
         after: { closing_id: id, account: closing.account_code, date: closing.closing_date, difference: closing.difference, note: note ?? null },
       });
     }
+    return toView(repo.findClosingById(db, id)!);
+  })();
+}
+
+/**
+ * Owner-only reopening of a closing. The original rows stay untouched: the adjustment is reversed by an
+ * exact paired transaction (`reverses_id`) and the closing is marked void, so the same day can be closed again.
+ */
+export function reopenClosing(
+  db: Db,
+  id: number,
+  reason: string,
+  ctx: Ctx & { isOwner: boolean },
+): ClosingView {
+  if (!ctx.isOwner) throw E.ownerRequired();
+  return db.transaction(() => {
+    const closing = repo.findClosingById(db, id);
+    if (!closing || closing.voided_at !== null) throw E.closingNotFound();
+    let reversingTxId: number | null = null;
+    let originalRefType: string | null = null;
+    if (closing.adjustment_tx_id !== null) {
+      const original = repo.findTransactionById(db, closing.adjustment_tx_id);
+      if (!original) throw E.closingNotFound();
+      originalRefType = original.ref_type;
+      reversingTxId = repo.insertTransaction(db, {
+        accountId: original.account_id,
+        direction: original.direction === "in" ? "out" : "in",
+        amount: original.amount,
+        kind: original.kind as "adjustment",
+        expenseCategoryId: null,
+        refType: original.ref_type,
+        refId: original.ref_id,
+        description: `عكس تقفيل ${closing.closing_date}`,
+        businessUnit: original.business_unit,
+        reversesId: original.id,
+      });
+    }
+    repo.voidClosing(db, id);
+    audit(db, {
+      action: "closing.reopen",
+      deviceName: ctx.deviceName,
+      entity: "closing",
+      entityId: id,
+      before: {
+        account: closing.account_code,
+        date: closing.closing_date,
+        difference: closing.difference,
+        adjustment_tx_id: closing.adjustment_tx_id,
+      },
+      after: { reason, reversing_tx_id: reversingTxId, was_cash_variance: isCashVariance(originalRefType) },
+    });
     return toView(repo.findClosingById(db, id)!);
   })();
 }

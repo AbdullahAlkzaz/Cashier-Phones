@@ -244,7 +244,11 @@ export function RepairsPage() {
     };
   }, [openId, owner.active]);
 
+  // Single-print UI busy-guard (mirrors SaleReceipt): ignore re-entry while a print is in flight.
+  const stickerBusy = useRef(false);
   async function printSticker(ticketId: number) {
+    if (stickerBusy.current) return;
+    stickerBusy.current = true;
     try {
       await api(`/print/repairs/${ticketId}/sticker`, { method: "POST" });
       toast.toast({ kind: "success", title: "تمت طباعة الاستيكر", message: "" });
@@ -255,6 +259,8 @@ export function RepairsPage() {
         message: errorText(e, "حدث خطأ أثناء طباعة الاستيكر"),
         persistent: true,
       });
+    } finally {
+      stickerBusy.current = false;
     }
   }
 

@@ -40,8 +40,13 @@ export const EDITABLE_SETTING_KEYS = [
   "label_gap_mm",
   "label_density",
   "label_speed",
+  "label_direction",
+  "label_offset_x",
+  "label_offset_y",
 ] as const;
 export type EditableSettingKey = (typeof EDITABLE_SETTING_KEYS)[number];
+
+const INT_RE = /^-?\d+$/;
 
 export const updateSettingsSchema = z
   .record(z.string(), z.string().max(500))
@@ -53,7 +58,39 @@ export const updateSettingsSchema = z
     {
       message: "مفتاح إعداد غير مسموح",
     },
-  );
+  )
+  .superRefine((obj, ctx) => {
+    // Sticker alignment offsets: integer dots, signed, -80..80.
+    for (const key of ["label_offset_x", "label_offset_y"] as const) {
+      const v = obj[key];
+      if (v === undefined) continue;
+      const trimmed = v.trim();
+      const n = Number(trimmed);
+      if (!INT_RE.test(trimmed) || !Number.isInteger(n) || n < -80 || n > 80) {
+        ctx.addIssue({ code: "custom", path: [key], message: "الإزاحة يجب أن تكون عددًا صحيحًا من -80 إلى 80" });
+      }
+    }
+    const direction = obj.label_direction;
+    if (direction !== undefined && direction !== "0" && direction !== "1") {
+      ctx.addIssue({ code: "custom", path: ["label_direction"], message: "الاتجاه يجب أن يكون 0 أو 1" });
+    }
+    const density = obj.label_density;
+    if (density !== undefined) {
+      const trimmed = density.trim();
+      const n = Number(trimmed);
+      if (!INT_RE.test(trimmed) || !Number.isInteger(n) || n < 0 || n > 15) {
+        ctx.addIssue({ code: "custom", path: ["label_density"], message: "الكثافة يجب أن تكون عددًا صحيحًا من 0 إلى 15" });
+      }
+    }
+    const speed = obj.label_speed;
+    if (speed !== undefined) {
+      const trimmed = speed.trim();
+      const n = Number(trimmed);
+      if (!INT_RE.test(trimmed) || !Number.isInteger(n) || n < 1 || n > 6) {
+        ctx.addIssue({ code: "custom", path: ["label_speed"], message: "السرعة يجب أن تكون عددًا صحيحًا من 1 إلى 6" });
+      }
+    }
+  });
 
 export interface ApiError {
   code: string;
@@ -544,14 +581,20 @@ export const adjustmentCreateSchema = z.object({
   business_unit: acctUnit.optional(),
 });
 
+export const denominationsSchema = z.record(z.string(), z.number().int().nonnegative()).nullable();
+
 export const closingCreateSchema = z.object({
   account: acctCode,
   actual_cash: z.number().int("المبلغ غير صحيح").nonnegative("المبلغ لا يمكن أن يكون سالباً").max(Number.MAX_SAFE_INTEGER),
   reason: acctReason(300),
+  denominations: denominationsSchema.optional(),
 });
 
 export const closingListSchema = z.object({ page: acctPage, pageSize: acctPageSize });
 export const closingReviewSchema = z.object({ note: acctReason(300) });
+export const closingReopenSchema = z.object({
+  reason: z.string().trim().min(3, "اكتب سبب إعادة الفتح").max(300),
+});
 
 // ───────────── Payment channels (wallet / InstaPay accounts) + wallet-service closing ─────────────
 export const walletBrandSchema = z.enum(

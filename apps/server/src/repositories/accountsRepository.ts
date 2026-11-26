@@ -48,6 +48,8 @@ export interface ClosingRow {
   reviewed_at: string | null;
   service_closing_id: number | null;
   is_opening: number;
+  denominations: string | null;
+  voided_at: string | null;
 }
 export interface ServiceClosingRow {
   id: number;
@@ -141,12 +143,13 @@ export function insertTransaction(
     description: string;
     businessUnit?: BusinessUnit | null;
     at?: string;
+    reversesId?: number | null;
   },
 ): number {
   const result = db
     .prepare(
-      `INSERT INTO transactions(account_id, direction, amount, kind, expense_category_id, ref_type, ref_id, description, business_unit, at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now')))`,
+      `INSERT INTO transactions(account_id, direction, amount, kind, expense_category_id, ref_type, ref_id, description, business_unit, at, reverses_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now')), ?)`,
     )
     .run(
       input.accountId,
@@ -159,8 +162,29 @@ export function insertTransaction(
       input.description,
       input.businessUnit ?? null,
       input.at ?? null,
+      input.reversesId ?? null,
     );
   return Number(result.lastInsertRowid);
+}
+
+export interface TransactionRow {
+  id: number;
+  account_id: number;
+  direction: "in" | "out";
+  amount: number;
+  kind: string;
+  ref_type: string | null;
+  ref_id: number | null;
+  description: string | null;
+  business_unit: BusinessUnit | null;
+}
+
+export function findTransactionById(db: Db, id: number): TransactionRow | undefined {
+  return db
+    .prepare(
+      "SELECT id, account_id, direction, amount, kind, ref_type, ref_id, description, business_unit FROM transactions WHERE id = ?",
+    )
+    .get(id) as TransactionRow | undefined;
 }
 
 export function setTransactionRef(db: Db, id: number, refType: string, refId: number): void {
@@ -309,11 +333,12 @@ const CLOSING_SELECT = `
   SELECT dc.id, dc.account_id, a.code AS account_code, a.name AS account_name,
          a.type AS account_type, a.identifier AS account_identifier, dc.closing_date,
          dc.expected_cash, dc.actual_cash, dc.difference, dc.notes, dc.closed_at,
-         dc.closed_by_owner, dc.adjustment_tx_id, dc.reviewed_at, dc.service_closing_id, dc.is_opening
+         dc.closed_by_owner, dc.adjustment_tx_id, dc.reviewed_at, dc.service_closing_id, dc.is_opening,
+         dc.denominations, dc.voided_at
   FROM daily_closings dc JOIN accounts a ON a.id = dc.account_id`;
 
 export function findClosing(db: Db, accountId: number, date: string): ClosingRow | undefined {
-  return db.prepare(`${CLOSING_SELECT} WHERE dc.account_id = ? AND dc.closing_date = ?`).get(accountId, date) as
+  return db.prepare(`${CLOSING_SELECT} WHERE dc.account_id = ? AND dc.closing_date = ? AND dc.voided_at IS NULL`).get(accountId, date) as
     | ClosingRow
     | undefined;
 }
@@ -339,13 +364,14 @@ export function insertClosing(
     reviewed: boolean;
     serviceClosingId?: number | null;
     isOpening?: boolean;
+    denominations?: string | null;
   },
 ): number {
   const result = db
     .prepare(
       `INSERT INTO daily_closings(account_id, closing_date, expected_cash, actual_cash, difference, notes, closed_by_owner,
-                                  reviewed_at, service_closing_id, is_opening)
-       VALUES (?, ?, ?, ?, ?, ?, ?, CASE WHEN ? = 1 THEN datetime('now') END, ?, ?)`,
+                                  reviewed_at, service_closing_id, is_opening, denominations)
+       VALUES (?, ?, ?, ?, ?, ?, ?, CASE WHEN ? = 1 THEN datetime('now') END, ?, ?, ?)`,
     )
     .run(
       input.accountId,
@@ -358,8 +384,14 @@ export function insertClosing(
       input.reviewed ? 1 : 0,
       input.serviceClosingId ?? null,
       input.isOpening ? 1 : 0,
+      input.denominations ?? null,
     );
   return Number(result.lastInsertRowid);
+}
+
+/** Keeps a reopened closing as history; a new closing for the same day is allowed after this. */
+export function voidClosing(db: Db, id: number): void {
+  db.prepare("UPDATE daily_closings SET voided_at = datetime('now') WHERE id = ? AND voided_at IS NULL").run(id);
 }
 
 export function setClosingAdjustment(db: Db, closingId: number, txId: number): void {
@@ -392,6 +424,7 @@ export function listUnreviewed(db: Db): ClosingRow[] {
     .prepare(
       `${CLOSING_SELECT}
        WHERE dc.reviewed_at IS NULL AND dc.difference != 0 AND dc.service_closing_id IS NULL
+         AND dc.voided_at IS NULL AND dc.is_opening = 0
        ORDER BY dc.closed_at DESC, dc.id DESC`,
     )
     .all() as ClosingRow[];

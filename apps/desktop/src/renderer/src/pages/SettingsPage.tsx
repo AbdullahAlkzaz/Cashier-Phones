@@ -29,6 +29,11 @@ const KEYS = [
   "label_width_mm",
   "label_height_mm",
   "label_gap_mm",
+  "label_density",
+  "label_speed",
+  "label_direction",
+  "label_offset_x",
+  "label_offset_y",
 ] as const;
 
 const errorText = (e: unknown, fallback: string) =>
@@ -408,6 +413,60 @@ export function SettingsPage() {
               inputMode="decimal"
               value={text("label_gap_mm")}
               onChange={(e) => set("label_gap_mm", e.target.value.replace(/[^\d.]/g, ""))}
+            />
+          </Field>
+          <Field label="كثافة الطباعة (0-15)">
+            <Input
+              dir="ltr"
+              inputMode="numeric"
+              type="number"
+              min={0}
+              max={15}
+              step={1}
+              value={text("label_density") || "8"}
+              onChange={(e) => set("label_density", e.target.value)}
+            />
+          </Field>
+          <Field label="سرعة الطباعة (1-6)">
+            <Input
+              dir="ltr"
+              inputMode="numeric"
+              type="number"
+              min={1}
+              max={6}
+              step={1}
+              value={text("label_speed") || "4"}
+              onChange={(e) => set("label_speed", e.target.value)}
+            />
+          </Field>
+          <Field label="اتجاه الاستيكر">
+            <Select value={text("label_direction") === "1" ? "1" : "0"} onChange={(e) => set("label_direction", e.target.value)}>
+              <option value="0">اتجاه عادي</option>
+              <option value="1">اتجاه معكوس</option>
+            </Select>
+          </Field>
+          <Field label="إزاحة أفقية (نقطة، من -80 إلى 80)">
+            <Input
+              dir="ltr"
+              inputMode="numeric"
+              type="number"
+              min={-80}
+              max={80}
+              step={1}
+              value={text("label_offset_x")}
+              onChange={(e) => set("label_offset_x", e.target.value)}
+            />
+          </Field>
+          <Field label="إزاحة رأسية (نقطة، من -80 إلى 80)">
+            <Input
+              dir="ltr"
+              inputMode="numeric"
+              type="number"
+              min={-80}
+              max={80}
+              step={1}
+              value={text("label_offset_y")}
+              onChange={(e) => set("label_offset_y", e.target.value)}
             />
           </Field>
         </div>

@@ -107,6 +107,11 @@ describe("expenses and adjustments", () => {
 });
 
 describe("daily closing", () => {
+  // The first-ever closing sets the opening balance; later tests need a second day to exercise shortages.
+  const nextDay = { isOwner: false, now: new Date("2026-11-22T18:00:00Z") };
+  const openFirst = (code = "shop") =>
+    svc.createClosing(db, { account: code, actual_cash: balance(code) }, staff);
+
   it("exact count: no adjustment, nothing for the owner to review", () => {
     tx("shop", "in", 100_000);
     const c = svc.createClosing(db, { account: "shop", actual_cash: 100_000 }, staff);
@@ -119,14 +124,15 @@ describe("daily closing", () => {
 
   it("shortage needs a reason; with a reason it is posted as cash OUT and the owner is alerted", () => {
     tx("shop", "in", 100_000);
-    expect(codeOf(() => svc.createClosing(db, { account: "shop", actual_cash: 95_000 }, staff))).toBe("CLOSING_REASON_REQUIRED");
-    expect(db.prepare("SELECT COUNT(*) AS n FROM daily_closings").get()).toEqual({ n: 0 }); // rolled back
+    openFirst();
+    expect(codeOf(() => svc.createClosing(db, { account: "shop", actual_cash: 95_000 }, nextDay))).toBe("CLOSING_REASON_REQUIRED");
+    expect(db.prepare("SELECT COUNT(*) AS n FROM daily_closings").get()).toEqual({ n: 1 }); // rolled back
 
-    const c = svc.createClosing(db, { account: "shop", actual_cash: 95_000, reason: "رد فكة لزبون" }, staff);
+    const c = svc.createClosing(db, { account: "shop", actual_cash: 95_000, reason: "رد فكة لزبون" }, nextDay);
     expect(c).toMatchObject({ result: "shortage", expected_cash: 100_000, actual_cash: 95_000, difference: -5_000, closed_by_owner: false, reviewed_at: null });
     expect(balance("shop")).toBe(95_000); // system now equals the drawer
     const adj = db.prepare("SELECT direction, amount, kind, ref_type, ref_id FROM transactions WHERE kind = 'adjustment'").get();
-    expect(adj).toEqual({ direction: "out", amount: 5_000, kind: "adjustment", ref_type: "daily_closing", ref_id: c.id });
+    expect(adj).toEqual({ direction: "out", amount: 5_000, kind: "adjustment", ref_type: "cash_shortage", ref_id: c.id });
 
     const alerts = svc.getClosingAlerts(db);
     expect(alerts.count).toBe(1);
@@ -135,7 +141,8 @@ describe("daily closing", () => {
 
   it("surplus is accepted without a reason, posted as cash IN, and still alerts the owner", () => {
     tx("shop", "in", 100_000);
-    const c = svc.createClosing(db, { account: "shop", actual_cash: 100_700 }, staff);
+    openFirst();
+    const c = svc.createClosing(db, { account: "shop", actual_cash: 100_700 }, nextDay);
     expect(c).toMatchObject({ result: "surplus", difference: 700, notes: null });
     expect(balance("shop")).toBe(100_700);
     expect(db.prepare("SELECT direction FROM transactions WHERE kind = 'adjustment'").get()).toEqual({ direction: "in" });
@@ -144,7 +151,8 @@ describe("daily closing", () => {
 
   it("owner reviewing clears the alert, and the review is audited once", () => {
     tx("shop", "in", 100_000);
-    const c = svc.createClosing(db, { account: "shop", actual_cash: 99_000, reason: "x y z" }, staff);
+    openFirst();
+    const c = svc.createClosing(db, { account: "shop", actual_cash: 99_000, reason: "x y z" }, nextDay);
     const reviewed = svc.reviewClosing(db, c.id, "تم التأكد", { deviceName: "المالك" });
     expect(reviewed.reviewed_at).not.toBeNull();
     expect(svc.getClosingAlerts(db).count).toBe(0);
@@ -155,8 +163,10 @@ describe("daily closing", () => {
 
   it("when the owner closes, a difference is recorded but is not an alert; shortage still needs a reason", () => {
     tx("shop", "in", 100_000);
-    expect(codeOf(() => svc.createClosing(db, { account: "shop", actual_cash: 90_000 }, owner))).toBe("CLOSING_REASON_REQUIRED");
-    const c = svc.createClosing(db, { account: "shop", actual_cash: 90_000, reason: "سحب المالك" }, owner);
+    openFirst();
+    const ownerNextDay = { isOwner: true, now: nextDay.now };
+    expect(codeOf(() => svc.createClosing(db, { account: "shop", actual_cash: 90_000 }, ownerNextDay))).toBe("CLOSING_REASON_REQUIRED");
+    const c = svc.createClosing(db, { account: "shop", actual_cash: 90_000, reason: "سحب المالك" }, ownerNextDay);
     expect(c.closed_by_owner).toBe(true);
     expect(svc.getClosingAlerts(db).count).toBe(0);
   });
@@ -194,8 +204,9 @@ describe("daily closing", () => {
 
   it("closing is audited with who/what/why", () => {
     tx("shop", "in", 1_000);
-    svc.createClosing(db, { account: "shop", actual_cash: 500, reason: "سبب" }, { ...staff, deviceName: "كاشير" });
-    const log = db.prepare("SELECT action, device_name, after_json FROM audit_log").get() as Record<string, string>;
+    openFirst();
+    svc.createClosing(db, { account: "shop", actual_cash: 500, reason: "سبب" }, { ...nextDay, deviceName: "كاشير" });
+    const log = db.prepare("SELECT action, device_name, after_json FROM audit_log WHERE action = 'closing.difference'").get() as Record<string, string>;
     expect(log.action).toBe("closing.difference");
     expect(log.device_name).toBe("كاشير");
     expect(JSON.parse(log.after_json!)).toMatchObject({ expected_cash: 1_000, actual_cash: 500, difference: -500, reason: "سبب" });
@@ -259,6 +270,7 @@ describe("HTTP access rules and validation", () => {
   it("shortage without a reason is a 400 with a clear message", async () => {
     const app = await server();
     tx("shop", "in", 5_000);
+    svc.createClosing(db, { account: "shop", actual_cash: 5_000 }, staff);
     const r = await app.inject({ method: "POST", url: "/api/v1/accounts/closings", payload: { account: "shop", actual_cash: 4_000, reason: "   " } });
     expect(r.statusCode).toBe(400);
     expect(r.json().code).toBe("CLOSING_REASON_REQUIRED");

@@ -1,9 +1,14 @@
-import { useCallback, useEffect, useState } from "react";
-import { api } from "../../lib/api";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { api, ApiRequestError } from "../../lib/api";
 import { ar } from "../../lib/ar";
 import { useOwner } from "../../lib/useOwner";
 import { useToast } from "../../components/Toast";
-import { Button, Card, Field, Input } from "../../components/ui";
+import { Button, Card, Input } from "../../components/ui";
+import { CashCounter, type CashCount } from "../../components/CashCounter";
+import { ErrorSummary } from "../../components/forms/ErrorSummary";
+import { FormField } from "../../components/forms/FormField";
+import { serverErrorsToFormErrors } from "../../components/forms/serverErrors";
+import { useFormValidation, type FieldSpec, type FormError } from "../../components/forms/useFormValidation";
 import {
   Badge,
   ErrorBox,
@@ -18,6 +23,7 @@ import {
 } from "./shared";
 
 const t = ar.accounts;
+type AccountType = "cash" | "wallet" | "instapay";
 
 type DaySummary = {
   opening_balance: number;
@@ -27,12 +33,29 @@ type DaySummary = {
 type StatusAccount = {
   code: string;
   name: string;
+  type?: AccountType;
+  identifier?: string | null;
   closed: boolean;
   closing: ClosingView | null;
   expected_cash?: number;
   day?: DaySummary;
 };
-type Status = { date: string; accounts: StatusAccount[] };
+type ServiceAccount = {
+  code: string;
+  name: string;
+  type?: AccountType;
+  identifier?: string | null;
+  closed: boolean;
+};
+type Status = {
+  date: string;
+  accounts: StatusAccount[];
+  service?: { accounts: ServiceAccount[]; closed: boolean };
+};
+
+/** Integer piasters -> plain EGP input text (no thousands separator, no currency label). */
+const egpInput = (piasters: number) => (piasters / 100).toFixed(2);
+const isCashAccount = (type: AccountType | undefined) => type === "cash" || type === undefined;
 
 export function ClosingTab({ onChanged }: { onChanged: () => void }) {
   const owner = useOwner();
@@ -68,6 +91,10 @@ export function ClosingTab({ onChanged }: { onChanged: () => void }) {
         </div>
       </Card>
     );
+  const done = () => {
+    void load();
+    onChanged();
+  };
   return (
     <div className="space-y-4">
       <p className="text-sm text-slate-500">
@@ -76,17 +103,12 @@ export function ClosingTab({ onChanged }: { onChanged: () => void }) {
       {error && <ErrorBox>{error}</ErrorBox>}
       <div className="grid gap-6 lg:grid-cols-2">
         {status.accounts.map((acc) => (
-          <ClosingCard
-            key={acc.code}
-            acc={acc}
-            isOwner={owner.active}
-            onDone={() => {
-              void load();
-              onChanged();
-            }}
-          />
+          <ClosingCard key={acc.code} acc={acc} isOwner={owner.active} onDone={done} />
         ))}
       </div>
+      {status.service && status.service.accounts.length > 0 && (
+        <ServiceClosingCard service={status.service} onDone={done} />
+      )}
     </div>
   );
 }
@@ -100,19 +122,69 @@ function ClosingCard({
   isOwner: boolean;
   onDone: () => void;
 }) {
+  const owner = useOwner();
   const { toast } = useToast();
+  const isCash = isCashAccount(acc.type);
   const [actual, setActual] = useState("");
   const [reason, setReason] = useState("");
+  const [denominations, setDenominations] = useState<CashCount["denominations"]>(null);
+  const [countedTotal, setCountedTotal] = useState<number | null>(null);
+  const [mode, setMode] = useState<"notes" | "direct">(isCash ? "notes" : "direct");
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const amount = parseEgp(actual);
+  const [reopening, setReopening] = useState(false);
+  const [reopenReason, setReopenReason] = useState("");
+  const [reopenBusy, setReopenBusy] = useState(false);
+  const busyRef = useRef(false);
+  const reopenBusyRef = useRef(false);
+  const form = useFormValidation();
+  const reopenForm = useFormValidation();
+
+  const actualId = `closing-actual-${acc.code}`;
+  const reasonId = `closing-reason-${acc.code}`;
+  const reopenId = `closing-reopen-${acc.code}`;
+  const specs: FieldSpec[] = [
+    { id: actualId, label: isCash ? t.closing.actualLabel : t.closing.walletActualLabel, path: "actual_cash" },
+    { id: reasonId, label: t.closing.reasonLabel, path: "reason" },
+  ];
+  const reopenSpecs: FieldSpec[] = [{ id: reopenId, label: t.closing.reopenReason }];
+  const amount = isCash && mode === "notes" ? countedTotal : parseEgp(actual);
   const expected = acc.expected_cash;
-  const diff =
-    amount !== null && expected !== undefined ? amount - expected : null;
+  const diff = amount !== null && expected !== undefined ? amount - expected : null;
+  const amountLabel = isCash ? t.closing.actualLabel : t.closing.walletActualLabel;
+  const submitLabel = isCash ? t.closing.submit : t.closing.submitAccount;
+  const confirmText = isCash ? t.closing.confirmText : t.closing.confirmTextAccount;
+  const reasonMessage = isCash ? t.closing.reasonRequired : t.closing.reasonRequiredAccount;
+  const doneTitle = isCash ? t.closing.doneTitle : t.closing.doneTitleAccount;
+  const doneBalanced = isCash ? t.closing.doneBalanced : t.closing.doneBalancedAccount;
+
+  function showServerError(e: unknown, fields: FieldSpec[]) {
+    if (e instanceof ApiRequestError && e.fields?.length) {
+      form.setErrors(serverErrorsToFormErrors(e, fields));
+      form.focusFirst();
+    } else setError(errorText(e));
+  }
+
+  function start(event: FormEvent) {
+    event.preventDefault();
+    if (busyRef.current || confirming) return;
+    const local: FormError[] = [];
+    if (amount === null)
+      local.push({ fieldId: actualId, label: amountLabel, message: t.closing.invalidAmount });
+    else if (expected !== undefined && amount < expected && !reason.trim())
+      local.push({ fieldId: reasonId, label: t.closing.reasonLabel, message: reasonMessage });
+    const errs = form.validate(specs, null, {}, local);
+    if (errs.length) {
+      form.focusFirst();
+      return;
+    }
+    setConfirming(true);
+  }
 
   async function submit() {
-    if (amount === null || busy) return;
+    if (busyRef.current || amount === null) return;
+    busyRef.current = true;
     setBusy(true);
     setError("");
     try {
@@ -122,22 +194,56 @@ function ClosingCard({
           account: acc.code,
           actual_cash: amount,
           reason: reason.trim() || undefined,
+          denominations: mode === "notes" ? denominations : null,
         },
       });
       toast({
         kind: res.result === "balanced" ? "success" : "warning",
-        title: t.closing.doneTitle,
+        title: doneTitle,
         message:
           res.result === "balanced"
-            ? t.closing.doneBalanced
+            ? doneBalanced
             : `${res.result === "shortage" ? t.result.shortage : t.result.surplus}: ${moneyText(Math.abs(res.difference))}`,
       });
       onDone();
     } catch (e) {
-      setError(errorText(e));
+      showServerError(e, specs);
     } finally {
+      busyRef.current = false;
       setBusy(false);
       setConfirming(false);
+    }
+  }
+
+  async function reopen() {
+    if (reopenBusyRef.current || !acc.closing) return;
+    const local: FormError[] = reopenReason.trim()
+      ? []
+      : [{ fieldId: reopenId, label: t.closing.reopenReason, message: t.closing.reasonRequired }];
+    const errs = reopenForm.validate(reopenSpecs, null, {}, local);
+    if (errs.length) {
+      reopenForm.focusFirst();
+      return;
+    }
+    reopenBusyRef.current = true;
+    setReopenBusy(true);
+    setError("");
+    try {
+      await owner.run(() =>
+        api<ClosingView>(`/accounts/closings/${acc.closing!.id}/reopen`, {
+          method: "POST",
+          body: { reason: reopenReason.trim() },
+        }),
+      );
+      onDone();
+    } catch (e) {
+      if (e instanceof ApiRequestError && e.fields?.length) {
+        reopenForm.setErrors(serverErrorsToFormErrors(e, reopenSpecs));
+        reopenForm.focusFirst();
+      } else setError(errorText(e));
+    } finally {
+      reopenBusyRef.current = false;
+      setReopenBusy(false);
     }
   }
 
@@ -174,6 +280,38 @@ function ClosingCard({
               {c.notes}
             </p>
           )}
+          {isOwner && (
+            <div className="space-y-3 border-t border-line pt-3">
+              {!reopening ? (
+                <Button type="button" variant="ghost" onClick={() => setReopening(true)}>
+                  {t.closing.reopen}
+                </Button>
+              ) : (
+                <div className="space-y-3">
+                  <FormField id={reopenId} label={t.closing.reopenReason} form={reopenForm}>
+                    <Input
+                      maxLength={300}
+                      value={reopenReason}
+                      disabled={reopenBusy}
+                      onChange={(event) => {
+                        setReopenReason(event.target.value);
+                        if (reopenForm.has(reopenId)) reopenForm.clear(reopenId);
+                      }}
+                    />
+                  </FormField>
+                  <ErrorSummary form={reopenForm} />
+                  <div className="flex gap-2">
+                    <Button type="button" variant="success" disabled={reopenBusy} onClick={() => void reopen()}>
+                      {reopenBusy ? ar.common.loading : t.closing.reopenConfirm}
+                    </Button>
+                    <Button type="button" variant="ghost" disabled={reopenBusy} onClick={() => setReopening(false)}>
+                      {ar.common.cancel}
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </Card>
     );
@@ -181,13 +319,7 @@ function ClosingCard({
 
   return (
     <Card>
-      <form
-        className="space-y-4"
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (amount !== null) setConfirming(true);
-        }}
-      >
+      <form className="space-y-4" onSubmit={start}>
         <div className="flex items-center justify-between gap-3">
           <h2 className="text-lg font-bold text-slate-900">{acc.name}</h2>
           <Badge tone="amber">{t.closing.open}</Badge>
@@ -209,64 +341,274 @@ function ClosingCard({
           </div>
         ) : (
           <p className="rounded-xl bg-slate-50 p-3 text-sm text-slate-600">
-            {t.closing.blind}
+            {isCash ? t.closing.blind : t.closing.walletBlind}
           </p>
         )}
-        <Field
-          label={t.closing.actualLabel}
-          error={actual && amount === null ? t.closing.invalidAmount : undefined}
-        >
-          <Input
-            inputMode="decimal"
-            placeholder="0.00"
-            value={actual}
-            disabled={confirming || busy}
-            onChange={(event) => setActual(event.target.value)}
-          />
-        </Field>
+        {isCash && mode === "notes" && (
+          <>
+            <CashCounter
+              disabled={confirming || busy}
+              onChange={(count) => {
+                setDenominations(count.denominations);
+                setCountedTotal(count.total);
+                setActual(egpInput(count.total));
+                if (form.has(actualId)) form.clear(actualId);
+              }}
+            />
+            <FormField id={actualId} label={t.closing.actualLabel} form={form}>
+              <Input type="text" inputMode="decimal" dir="ltr" readOnly value={actual} />
+            </FormField>
+            <button
+              type="button"
+              className="text-sm font-semibold text-brand underline underline-offset-4 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/40"
+              onClick={() => {
+                setMode("direct");
+                setDenominations(null);
+                setCountedTotal(null);
+                setActual("");
+                form.clear(actualId);
+              }}
+            >
+              {t.closing.directEntry}
+            </button>
+          </>
+        )}
+        {(!isCash || mode === "direct") && (
+          <>
+            {isCash && (
+              <button
+                type="button"
+                className="text-sm font-semibold text-brand underline underline-offset-4 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/40"
+                onClick={() => {
+                  setMode("notes");
+                  setDenominations(null);
+                  setCountedTotal(null);
+                  setActual("");
+                  form.clear(actualId);
+                }}
+              >
+                {t.closing.backToCounter}
+              </button>
+            )}
+            <FormField id={actualId} label={amountLabel} form={form}>
+              <Input
+                type="text"
+                inputMode="decimal"
+                placeholder="0.00"
+                dir="ltr"
+                value={actual}
+                disabled={confirming || busy}
+                onChange={(event) => {
+                  setActual(event.target.value);
+                  setCountedTotal(null);
+                  setDenominations(null);
+                  if (form.has(actualId)) form.clear(actualId);
+                }}
+              />
+            </FormField>
+          </>
+        )}
         {diff !== null && (
           <p className="text-sm text-slate-600">
             {t.closing.difference}: <Money value={diff} tone="auto" />
           </p>
         )}
-        <Field label={t.closing.reasonLabel}>
+        <FormField id={reasonId} label={t.closing.reasonLabel} form={form}>
           <Input
             maxLength={300}
             value={reason}
             disabled={confirming || busy}
-            onChange={(event) => setReason(event.target.value)}
+            onChange={(event) => {
+              setReason(event.target.value);
+              if (form.has(reasonId)) form.clear(reasonId);
+            }}
           />
-        </Field>
+        </FormField>
         {error && <ErrorBox>{error}</ErrorBox>}
+        <ErrorSummary form={form} />
         {confirming && amount !== null ? (
           <div className="space-y-3 rounded-xl border border-amber-200 bg-amber-50 p-4">
             <p className="text-sm font-semibold text-amber-900">
-              {t.closing.confirmText} <Money value={amount} />
+              {confirmText} <Money value={amount} />
               {" — "}
               {t.closing.irreversible}
             </p>
             <div className="flex gap-2">
-              <Button
-                type="button"
-                variant="success"
-                disabled={busy}
-                onClick={() => void submit()}
-              >
+              <Button type="button" variant="success" disabled={busy} onClick={() => void submit()}>
                 {busy ? ar.common.loading : t.closing.confirm}
               </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                disabled={busy}
-                onClick={() => setConfirming(false)}
-              >
+              <Button type="button" variant="ghost" disabled={busy} onClick={() => setConfirming(false)}>
                 {ar.common.cancel}
               </Button>
             </div>
           </div>
         ) : (
-          <Button type="submit" variant="success" disabled={amount === null}>
-            {t.closing.submit}
+          <Button type="submit" variant="success" disabled={busy}>
+            {busy ? ar.common.loading : submitLabel}
+          </Button>
+        )}
+      </form>
+    </Card>
+  );
+}
+
+/** Wallet-service float: one combined closing, cash counted by denominations, wallets by their displayed balance. */
+function ServiceClosingCard({
+  service,
+  onDone,
+}: {
+  service: { accounts: ServiceAccount[]; closed: boolean };
+  onDone: () => void;
+}) {
+  const { toast } = useToast();
+  const [amounts, setAmounts] = useState<Record<string, string>>({});
+  const [counted, setCounted] = useState<Record<string, number>>({});
+  const [reason, setReason] = useState("");
+  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const busyRef = useRef(false);
+  const form = useFormValidation();
+  const specs: FieldSpec[] = service.accounts.map((a) => ({
+    id: `service-amount-${a.code}`,
+    label: a.name,
+  }));
+
+  if (service.closed)
+    return (
+      <Card>
+        <div className="flex items-center justify-between gap-3">
+          <h2 className="text-lg font-bold text-slate-900">{t.closing.serviceTitle}</h2>
+          <Badge tone="green">{t.closing.closed}</Badge>
+        </div>
+      </Card>
+    );
+
+  function start(event: FormEvent) {
+    event.preventDefault();
+    if (busyRef.current || confirming) return;
+    const local: FormError[] = [];
+    for (const a of service.accounts) {
+      const isCash = isCashAccount(a.type);
+      const missing = isCash ? counted[a.code] === undefined : parseEgp(amounts[a.code] ?? "") === null;
+      if (missing)
+        local.push({
+          fieldId: `service-amount-${a.code}`,
+          label: a.name,
+          message: t.closing.invalidAmount,
+        });
+    }
+    const errs = form.validate(specs, null, {}, local);
+    if (errs.length) {
+      form.focusFirst();
+      return;
+    }
+    setConfirming(true);
+  }
+
+  async function submit() {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
+    setError("");
+    try {
+      const res = await api<{ result: string }>("/accounts/service-closings", {
+        method: "POST",
+        body: {
+          entries: service.accounts.map((a) => ({
+            account: a.code,
+            actual: isCashAccount(a.type)
+              ? counted[a.code] ?? 0
+              : parseEgp(amounts[a.code] ?? "") ?? 0,
+          })),
+          reason: reason.trim() || undefined,
+        },
+      });
+      toast({
+        kind: res.result === "shortage" ? "warning" : "success",
+        title: t.closing.serviceTitle,
+        message: res.result === "balanced" ? t.closing.doneBalanced : t.closing.doneTitle,
+      });
+      onDone();
+    } catch (e) {
+      if (e instanceof ApiRequestError && e.fields?.length) {
+        form.setErrors(serverErrorsToFormErrors(e, specs));
+        form.focusFirst();
+      } else setError(errorText(e));
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+      setConfirming(false);
+    }
+  }
+
+  return (
+    <Card>
+      <form className="space-y-4" onSubmit={start}>
+        <div className="flex items-center justify-between gap-3">
+          <h2 className="text-lg font-bold text-slate-900">{t.closing.serviceTitle}</h2>
+          <Badge tone="amber">{t.closing.open}</Badge>
+        </div>
+        {service.accounts.map((a) => {
+          const id = `service-amount-${a.code}`;
+          if (isCashAccount(a.type))
+            return (
+              <div key={a.code} className="space-y-3">
+                <h3 className="text-sm font-semibold text-slate-700">{a.name}</h3>
+                <CashCounter
+                  disabled={busy || confirming}
+                  onChange={(count) => {
+                    setCounted((prev) => ({ ...prev, [a.code]: count.total }));
+                    if (form.has(id)) form.clear(id);
+                  }}
+                />
+              </div>
+            );
+          return (
+            <div key={a.code} className="space-y-1">
+              <FormField id={id} label={`${a.name} — ${t.closing.walletActualLabel}`} form={form}>
+                <Input
+                  type="text"
+                  inputMode="decimal"
+                  dir="ltr"
+                  placeholder="0.00"
+                  value={amounts[a.code] ?? ""}
+                  disabled={busy || confirming}
+                  onChange={(event) => {
+                    setAmounts((prev) => ({ ...prev, [a.code]: event.target.value }));
+                    if (form.has(id)) form.clear(id);
+                  }}
+                />
+              </FormField>
+              <p className="text-xs text-slate-500">{t.closing.walletBlind}</p>
+            </div>
+          );
+        })}
+        <FormField id="service-closing-reason" label={t.closing.reasonLabel} form={form}>
+          <Input
+            maxLength={300}
+            value={reason}
+            disabled={busy || confirming}
+            onChange={(event) => {
+              setReason(event.target.value);
+              if (form.has("service-closing-reason")) form.clear("service-closing-reason");
+            }}
+          />
+        </FormField>
+        {error && <ErrorBox>{error}</ErrorBox>}
+        <ErrorSummary form={form} />
+        {confirming ? (
+          <div className="flex gap-2 rounded-xl border border-amber-200 bg-amber-50 p-4">
+            <Button type="button" variant="success" disabled={busy} onClick={() => void submit()}>
+              {busy ? ar.common.loading : t.closing.confirm}
+            </Button>
+            <Button type="button" variant="ghost" disabled={busy} onClick={() => setConfirming(false)}>
+              {ar.common.cancel}
+            </Button>
+          </div>
+        ) : (
+          <Button type="submit" variant="success" disabled={busy}>
+            {busy ? ar.common.loading : t.closing.serviceSubmit}
           </Button>
         )}
       </form>

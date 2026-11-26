@@ -15,6 +15,16 @@ describe("test sticker", () => {
     const sent: Buffer[] = [];
     await printTestSticker(db, { send: async (_t: unknown, p: Buffer) => { sent.push(p); } });
     expect(sent).toHaveLength(1);
-    expect(sent[0]!.toString("latin1")).toContain("BITMAP 0,0,30,320,0,");
+    const text = sent[0]!.toString("latin1");
+    expect(text).toContain("BITMAP 0,0,30,320,0,");
+    expect(text).toContain("PRINT 1,1");
+    expect(text.match(/PRINT /g)).toHaveLength(1);
+  });
+
+  it("calibration print keeps one PRINT 1,1 and one label", async () => {
+    const sent: Buffer[] = [];
+    await printTestSticker(db, { send: async (_t: unknown, p: Buffer) => { sent.push(p); } });
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.toString("latin1").match(/PRINT /g)).toHaveLength(1);
   });
 });

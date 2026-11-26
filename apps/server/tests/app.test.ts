@@ -37,6 +37,8 @@ describe("migrations", () => {
       "0015_supplier_debts.sql",
       "0016_wallet_brand.sql",
       "0017_wallet_account_holder.sql",
+      "0018_sticker_alignment.sql",
+      "0019_closing_basics.sql",
     ]);
     expect(migrate(d)).toEqual([]);
     const n = (
@@ -46,7 +48,7 @@ describe("migrations", () => {
         )
         .get() as { c: number }
     ).c;
-    expect(n).toBe(35);
+    expect(n).toBe(36); // 0019 keeps the pre-migration closings in an archive table
     expect(
       (
         d

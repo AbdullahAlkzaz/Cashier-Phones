@@ -22,6 +22,13 @@ const KEYS = [
   "receipt_printer_port",
   "receipt_printer_usb_name",
   "receipt_paper_dots",
+  "label_printer_connection",
+  "label_printer_host",
+  "label_printer_port",
+  "label_printer_usb_name",
+  "label_width_mm",
+  "label_height_mm",
+  "label_gap_mm",
 ] as const;
 
 const errorText = (e: unknown, fallback: string) =>
@@ -35,6 +42,7 @@ export function SettingsPage() {
   const [loadError, setLoadError] = useState("");
   const [saving, setSaving] = useState(false);
   const [printing, setPrinting] = useState(false);
+  const [labelPrinting, setLabelPrinting] = useState(false);
   const [logoPath, setLogoPath] = useState("");
   const [logoUrl, setLogoUrl] = useState<string | null>(null);
   const [logoBusy, setLogoBusy] = useState(false);
@@ -162,6 +170,24 @@ export function SettingsPage() {
   if (!saved) return <div className="py-8 text-center text-slate-500">جاري التحميل…</div>;
 
   const usb = text("receipt_printer_connection") === "usb";
+  const labelUsb = text("label_printer_connection") === "usb";
+  async function testLabelPrint() {
+    if (labelPrinting) return;
+    setLabelPrinting(true);
+    try {
+      await api("/print/label-test", { method: "POST" });
+      toast.toast({ kind: "success", title: "تمت طباعة استيكر التجربة", message: "" });
+    } catch (e) {
+      toast.toast({
+        kind: "error",
+        title: "تعذرت طباعة استيكر التجربة",
+        message: errorText(e, "حدث خطأ أثناء الطباعة"),
+        persistent: true,
+      });
+    } finally {
+      setLabelPrinting(false);
+    }
+  }
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-3">
@@ -313,6 +339,82 @@ export function SettingsPage() {
           <Button variant="ghost" disabled={printing || dirty} onClick={() => void testPrint()}>
             <Printer className="ml-2 inline-block h-4 w-4" aria-hidden="true" />
             {printing ? "جاري الطباعة…" : "طباعة صفحة تجربة"}
+          </Button>
+          {dirty && <span className="text-sm text-amber-700">احفظ التغييرات أولاً قبل الطباعة التجريبية.</span>}
+        </div>
+      </Card>
+
+      <Card>
+        <h2 className="text-lg font-bold mb-1">طابعة الاستيكر (الصيانة)</h2>
+        <p className="text-sm text-slate-500 mb-4">طابعة الملصقات اللي بتطبع استيكر استلام الجهاز.</p>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <Field label="نوع الاتصال">
+            <Select
+              value={labelUsb ? "usb" : "lan"}
+              onChange={(e) => set("label_printer_connection", e.target.value)}
+            >
+              <option value="usb">USB (اسم الطابعة على الجهاز)</option>
+              <option value="lan">شبكة (IP)</option>
+            </Select>
+          </Field>
+          {labelUsb ? (
+            <Field label="اسم الطابعة (حروف إنجليزية وأرقام فقط)">
+              <Input
+                dir="ltr"
+                placeholder="Xprinter_XP_233B"
+                value={text("label_printer_usb_name")}
+                onChange={(e) => set("label_printer_usb_name", e.target.value.trim())}
+              />
+            </Field>
+          ) : (
+            <>
+              <Field label="عنوان الطابعة (IP)">
+                <Input
+                  dir="ltr"
+                  placeholder="192.168.1.51"
+                  value={text("label_printer_host")}
+                  onChange={(e) => set("label_printer_host", e.target.value.trim())}
+                />
+              </Field>
+              <Field label="المنفذ">
+                <Input
+                  dir="ltr"
+                  inputMode="numeric"
+                  value={text("label_printer_port")}
+                  onChange={(e) => set("label_printer_port", e.target.value.replace(/\D/g, ""))}
+                />
+              </Field>
+            </>
+          )}
+          <Field label="عرض الاستيكر (مم)">
+            <Input
+              dir="ltr"
+              inputMode="decimal"
+              value={text("label_width_mm")}
+              onChange={(e) => set("label_width_mm", e.target.value.replace(/[^\d.]/g, ""))}
+            />
+          </Field>
+          <Field label="ارتفاع الاستيكر (مم)">
+            <Input
+              dir="ltr"
+              inputMode="decimal"
+              value={text("label_height_mm")}
+              onChange={(e) => set("label_height_mm", e.target.value.replace(/[^\d.]/g, ""))}
+            />
+          </Field>
+          <Field label="المسافة بين الاستيكرات (مم)">
+            <Input
+              dir="ltr"
+              inputMode="decimal"
+              value={text("label_gap_mm")}
+              onChange={(e) => set("label_gap_mm", e.target.value.replace(/[^\d.]/g, ""))}
+            />
+          </Field>
+        </div>
+        <div className="mt-5 flex flex-wrap items-center gap-3">
+          <Button variant="ghost" disabled={labelPrinting || dirty} onClick={() => void testLabelPrint()}>
+            <Printer className="ml-2 inline-block h-4 w-4" aria-hidden="true" />
+            {labelPrinting ? "جاري الطباعة…" : "طباعة استيكر تجربة"}
           </Button>
           {dirty && <span className="text-sm text-amber-700">احفظ التغييرات أولاً قبل الطباعة التجريبية.</span>}
         </div>

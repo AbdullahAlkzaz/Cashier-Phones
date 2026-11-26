@@ -10,7 +10,7 @@ import { renderReceipt } from "./receiptRenderer.js";
 import { buildTestSale, paperDots, prepareLogo, str, toReceiptData, toRepairReceiptData, type Row } from "./receiptData.js";
 import { PrintErrors, defaultSender, resolvePrinter, type Sender } from "./transport.js";
 import { labelJob, labelSpec, mmToDots } from "./tspl.js";
-import { renderSticker } from "./stickerRenderer.js";
+import { renderSticker, stickerLogoPaperWidth } from "./stickerRenderer.js";
 
 export interface PrintDeps {
   send?: Sender;
@@ -84,24 +84,59 @@ export async function printRepairReceipt(db: Db, ticketId: number, deps: PrintDe
   return { ok: true as const, bytes: payload.length };
 }
 
-export async function buildRepairStickerJob(db: Db, ticketId: number) {
+export async function buildRepairStickerJob(db: Db, ticketId: number, imageDir?: string) {
   const settings = getPublicSettings(db);
   const ticket = getRepairById(db, ticketId) as Row;
   if (ticket.status === "cancelled")
     throw new AppError(409, "REPAIR_CANCELLED", "لا يمكن طباعة استيكر تذكرة ملغاة");
-  const spec = labelSpec(settings);
+  if (ticket.status === "delivered")
+    throw new AppError(409, "REPAIR_DELIVERED", "تم تسليم هذا الجهاز، لا يُطبع استيكر لتذكرة مسلّمة");
+  console.info(`[label] ticket id=${ticketId} number=${String(ticket.number)} fault=${str(ticket.fault)}`);
+  const spec = labelSpecFromSettings(settings);
+  const w = mmToDots(spec.widthMm);
+  const h = mmToDots(spec.heightMm);
+  const logo = await prepareLogo(str(settings.logo_path), imageDir, stickerLogoPaperWidth(w, h));
   const { bitmap, png } = renderSticker(
-    { number: Number(ticket.number), customerName: str(ticket.customer_name), fault: str(ticket.fault) },
-    mmToDots(spec.widthMm),
-    mmToDots(spec.heightMm),
+    { number: Number(ticket.number), customerName: str(ticket.customer_name), fault: str(ticket.fault), ...logo },
+    w,
+    h,
   );
   return { settings, payload: labelJob(bitmap, spec), png };
 }
 
 export async function printRepairSticker(db: Db, ticketId: number, deps: PrintDeps = {}) {
-  const { settings, payload, png } = await buildRepairStickerJob(db, ticketId);
+  const { settings, payload, png } = await buildRepairStickerJob(db, ticketId, deps.imageDir);
   dumpJob(`sticker-${ticketId}`, payload, png);
   const target = resolvePrinter(settings, "label_printer");
   await (deps.send ?? defaultSender)(target, payload);
   return { ok: true as const, bytes: payload.length };
+}
+
+export async function printTestSticker(db: Db, deps: PrintDeps = {}) {
+  const settings = getPublicSettings(db);
+  const spec = labelSpecFromSettings(settings);
+  const w = mmToDots(spec.widthMm);
+  const h = mmToDots(spec.heightMm);
+  const logo = await prepareLogo(str(settings.logo_path), deps.imageDir, stickerLogoPaperWidth(w, h));
+  const { bitmap, png } = renderSticker(
+    { number: 123, customerName: "اسم العميل التجريبي", fault: "هذا استيكر تجربة للتأكد من الطباعة", ...logo },
+    w,
+    h,
+  );
+  const payload = labelJob(bitmap, spec);
+  dumpJob("sticker-test", payload, png);
+  const target = resolvePrinter(settings, "label_printer");
+  await (deps.send ?? defaultSender)(target, payload);
+  return { ok: true as const, bytes: payload.length };
+}
+
+/** The sticker size comes ONLY from the settings page; no hidden default size. */
+function labelSpecFromSettings(settings: Record<string, string | undefined>) {
+  const w = Number(settings.label_width_mm);
+  const h = Number(settings.label_height_mm);
+  if (!(w > 0) || !(h > 0))
+    throw new AppError(400, "LABEL_SIZE_NOT_SET", "حدّد عرض وارتفاع الاستيكر في الإعدادات");
+  const spec = labelSpec(settings);
+  console.info(`[label] size=${spec.widthMm}x${spec.heightMm}mm gap=${spec.gapMm}mm`);
+  return spec;
 }

@@ -3,7 +3,10 @@ import { api } from "../../lib/api";
 import { ar } from "../../lib/ar";
 import { useOwner } from "../../lib/useOwner";
 import { useToast } from "../../components/Toast";
-import { Button, Card, Field, Input, Select, Table } from "../../components/ui";
+import { Button, Card, Input, Select, Table } from "../../components/ui";
+import { ErrorSummary } from "../../components/forms/ErrorSummary";
+import { FormField } from "../../components/forms/FormField";
+import { useFormValidation, type FieldSpec, type FormError } from "../../components/forms/useFormValidation";
 import {
   Badge,
   EmptyRow,
@@ -22,7 +25,20 @@ import {
 const t = ar.accounts;
 const RECENT = 10;
 
-type Category = { id: number; name: string; is_recurring: number };
+type Category = { id: number; name: string; is_recurring: number; affects_profit: number };
+type LowBalanceCode = "SAFE_LOW" | "DRAWER_LOW" | "WALLET_LOW";
+const SPECS: FieldSpec[] = [
+  { id: "expense-account", label: t.expenses.account },
+  { id: "expense-category", label: t.expenses.category },
+  { id: "expense-amount", label: t.amountLabel },
+  { id: "expense-description", label: t.expenses.description },
+];
+
+function warningTitle(code: string | undefined): string {
+  return code && code in t.lowBalance && code !== "generic"
+    ? t.lowBalance[code as LowBalanceCode]
+    : t.lowBalance.generic;
+}
 
 export function ExpensesTab({
   accounts,
@@ -44,6 +60,7 @@ export function ExpensesTab({
   const [recentLoading, setRecentLoading] = useState(true);
   const [recentError, setRecentError] = useState("");
   const [tick, setTick] = useState(0);
+  const form = useFormValidation();
 
   const loadCategories = useCallback(async () => {
     try {
@@ -94,14 +111,24 @@ export function ExpensesTab({
   async function submit() {
     if (busy) return;
     const piasters = parseEgp(amount);
-    if (!categoryId) {
-      setError(t.expenses.categoryRequired);
+    const local: FormError[] = [];
+    if (!categoryId)
+      local.push({
+        fieldId: "expense-category",
+        label: t.expenses.category,
+        message: t.expenses.categoryRequired,
+      });
+    if (piasters === null || piasters <= 0)
+      local.push({
+        fieldId: "expense-amount",
+        label: t.amountLabel,
+        message: t.invalidAmount,
+      });
+    if (form.validate(SPECS, null, {}, local).length) {
+      form.focusFirst();
       return;
     }
-    if (piasters === null || piasters <= 0) {
-      setError(t.invalidAmount);
-      return;
-    }
+    if (piasters === null || piasters <= 0) return;
     setBusy(true);
     setError("");
     try {
@@ -120,14 +147,12 @@ export function ExpensesTab({
           },
         }),
       );
-      // A4: the drawer is short — non-blocking toast; the owner unlocked → no toast.
-      if (res.warning?.code === "DRAWER_LOW" && !owner.active)
+      // Low balance is advisory only; the expense was saved.
+      if (res.warning)
         toast({
           kind: "warning",
-          title: "رصيد الدرج أقل من المبلغ",
-          message:
-            res.warning.message_ar ||
-            "مبلغ أكبر من الرصيد في الدرج. أكمل العملية بعد سداد الدرج أولاً.",
+          title: warningTitle(res.warning.code),
+          message: res.warning.message_ar || warningTitle(res.warning.code),
         });
       toast({
         kind: "success",
@@ -156,8 +181,9 @@ export function ExpensesTab({
           }}
         >
           <h2 className="text-lg font-bold text-slate-900">{t.expenses.add}</h2>
+          <ErrorSummary form={form} />
           <div className="grid gap-3 md:grid-cols-4">
-            <Field label={t.expenses.account}>
+            <FormField id="expense-account" label={t.expenses.account} form={form}>
               <Select
                 value={account}
                 onChange={(event) => setAccount(event.target.value)}
@@ -171,8 +197,8 @@ export function ExpensesTab({
                   </option>
                 ))}
               </Select>
-            </Field>
-            <Field label={t.expenses.category}>
+            </FormField>
+            <FormField id="expense-category" label={t.expenses.category} form={form}>
               <Select
                 value={categoryId}
                 onChange={(event) => setCategoryId(event.target.value)}
@@ -183,22 +209,22 @@ export function ExpensesTab({
                   </option>
                 ))}
               </Select>
-            </Field>
-            <Field label={t.amountLabel}>
+            </FormField>
+            <FormField id="expense-amount" label={t.amountLabel} form={form}>
               <Input
                 inputMode="decimal"
                 placeholder="0.00"
                 value={amount}
                 onChange={(event) => setAmount(event.target.value)}
               />
-            </Field>
-            <Field label={t.expenses.description}>
+            </FormField>
+            <FormField id="expense-description" label={t.expenses.description} form={form}>
               <Input
                 maxLength={300}
                 value={description}
                 onChange={(event) => setDescription(event.target.value)}
               />
-            </Field>
+            </FormField>
           </div>
           {error && <ErrorBox>{error}</ErrorBox>}
           <Button type="submit" disabled={busy}>

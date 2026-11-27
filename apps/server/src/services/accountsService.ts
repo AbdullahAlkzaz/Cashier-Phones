@@ -13,14 +13,19 @@ import type {
   statementQuerySchema,
   transferCreateSchema,
 } from "@cashier/shared";
-import { channelIdentifierError, isCashVariance, normalizeChannelIdentifier } from "@cashier/shared";
+import {
+  channelIdentifierError,
+  isCashVariance,
+  normalizeChannelIdentifier,
+  profitAffectingCategory,
+} from "@cashier/shared";
 import type { z } from "zod";
 import type { Db } from "../db/index.js";
 import { AppError } from "../errors.js";
 import * as repo from "../repositories/accountsRepository.js";
 import { audit } from "./auditService.js";
 import { cairoDate, cairoDayRange } from "./cairoTime.js";
-import { drawerShortWarning } from "./paymentsService.js";
+import { drawerShortWarning, type PaymentWarning } from "./paymentsService.js";
 
 type Input<T extends z.ZodType> = z.output<T>;
 export interface Ctx {
@@ -384,15 +389,21 @@ export function getPaymentMethods(db: Db, unit: "shop" | "repair") {
     .map((a) => ({ code: a.code, name: a.name, type: a.type, identifier: a.identifier, brand: a.brand, holder_name: a.holder_name ?? null }));
 }
 
-export function getExpenseCategories(db: Db) {
-  return repo.listExpenseCategories(db);
+export function getExpenseCategories(db: Db, ctx: Ctx & { isOwner?: boolean } = {}) {
+  // Owner draws are a private owner action: staff never see the category.
+  return repo.listExpenseCategories(db).filter((row) => ctx.isOwner === true || profitAffectingCategory(row));
 }
 
-export function addExpense(db: Db, input: Input<typeof expenseCreateSchema>, ctx: Ctx) {
+export function addExpense(
+  db: Db,
+  input: Input<typeof expenseCreateSchema>,
+  ctx: Ctx & { isOwner?: boolean },
+) {
   return db.transaction(() => {
     const acc = activeAccount(db, input.account);
     const category = repo.findExpenseCategory(db, input.category_id);
     if (!category) throw E.categoryNotFound();
+    if (!profitAffectingCategory(category) && ctx.isOwner !== true) throw E.ownerRequired();
     const description = input.description ?? category.name;
     const unit = unitFor(acc, input.business_unit);
     // A4: warn, do not block, when the expense leaves the account short.
@@ -459,6 +470,8 @@ export function addTransfer(db: Db, input: Input<typeof transferCreateSchema>, c
     const from = activeAccount(db, input.from);
     const to = activeAccount(db, input.to);
     const note = input.note ? `: ${input.note}` : "";
+    // Warn (never block) when the source account would go negative.
+    const warning: PaymentWarning | undefined = drawerShortWarning(db, from, input.amount);
     const outId = repo.insertTransaction(db, {
       accountId: from.id,
       direction: "out",
@@ -489,6 +502,7 @@ export function addTransfer(db: Db, input: Input<typeof transferCreateSchema>, c
       to: { code: to.code, balance: repo.balanceOf(db, to.id) },
       out_tx_id: outId,
       in_tx_id: inId,
+      ...(warning ? { warning } : {}),
     };
   })();
 }

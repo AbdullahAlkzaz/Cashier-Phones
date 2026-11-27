@@ -107,6 +107,46 @@ describe("expenses and adjustments", () => {
   });
 });
 
+describe("owner draws and low-balance warnings (step 5)", () => {
+  const owner = { isOwner: true, deviceName: "المالك" };
+  const drawId = () =>
+    (db.prepare("SELECT id FROM expense_categories WHERE name = 'مسحوبات المالك'").get() as { id: number }).id;
+
+  it("only the owner-draw category is excluded from profit", () => {
+    const rows = db.prepare("SELECT name, affects_profit FROM expense_categories ORDER BY id").all() as Array<{
+      name: string;
+      affects_profit: number;
+    }>;
+    expect(rows.filter((r) => r.affects_profit === 0).map((r) => r.name)).toEqual(["مسحوبات المالك"]);
+    expect(rows.filter((r) => r.name !== "مسحوبات المالك").every((r) => r.affects_profit === 1)).toBe(true);
+  });
+
+  it("staff never see owner draws and cannot create one", () => {
+    expect(svc.getExpenseCategories(db, {}).some((c) => c.name === "مسحوبات المالك")).toBe(false);
+    expect(svc.getExpenseCategories(db, owner).some((c) => c.name === "مسحوبات المالك")).toBe(true);
+    expect(codeOf(() => svc.addExpense(db, { account: "shop", category_id: drawId(), amount: 100 }, {}))).toBe("OWNER_REQUIRED");
+    expect((db.prepare("SELECT COUNT(*) AS n FROM transactions").get() as { n: number }).n).toBe(0);
+    const made = svc.addExpense(db, { account: "shop", category_id: drawId(), amount: 100 }, owner);
+    expect((db.prepare("SELECT kind FROM transactions WHERE id = ?").get(made.id) as { kind: string }).kind).toBe("expense");
+  });
+
+  it("an expense from the main safe warns SAFE_LOW but still posts", () => {
+    const made = svc.addExpense(db, { account: "main", category_id: categoryId("كهرباء"), amount: 100 }, owner);
+    expect(made.warning).toEqual({
+      code: "SAFE_LOW",
+      message_ar: "رصيد الخزنة الرئيسية أقل من المبلغ",
+    });
+    expect(balance("main")).toBe(-100);
+  });
+
+  it("a transfer out of the main safe warns SAFE_LOW but still posts", () => {
+    const moved = svc.addTransfer(db, { from: "main", to: "shop", amount: 100 }, owner);
+    expect(moved.warning?.code).toBe("SAFE_LOW");
+    expect(balance("main")).toBe(-100);
+    expect(balance("shop")).toBe(100);
+  });
+});
+
 describe("daily closing", () => {
   // The first-ever closing sets the opening balance; later tests need a second day to exercise shortages.
   const nextDay = { isOwner: false, now: new Date("2026-11-22T18:00:00Z") };
@@ -333,6 +373,19 @@ describe("numbered deposit slips", () => {
     expect(() => svc.addDrawerDeposit(db, { from: "shop", amount: 500 }, {})).toThrow();
     expect(db.prepare("SELECT COUNT(*) AS n FROM cash_deposits").get()).toEqual({ n: 0 });
     expect(db.prepare("SELECT COUNT(*) AS n FROM transactions").get()).toEqual({ n: 1 }); // only the original cash-in
+  });
+
+  it("a failure between the transfer rows and the slip rolls back everything, including the counter", () => {
+    tx("shop", "in", 1_000);
+    db.exec(
+      "CREATE TRIGGER fail_before_slip BEFORE INSERT ON cash_deposits BEGIN SELECT RAISE(ABORT, 'simulated slip failure'); END",
+    );
+    expect(() => svc.addDrawerDeposit(db, { from: "shop", amount: 500 }, {})).toThrow();
+    expect(db.prepare("SELECT COUNT(*) AS n FROM cash_deposits").get()).toEqual({ n: 0 });
+    expect(db.prepare("SELECT COUNT(*) AS n FROM transactions").get()).toEqual({ n: 1 }); // only the original cash-in
+    expect((db.prepare("SELECT last_value FROM counters WHERE name = 'deposit'").get() as { last_value: number }).last_value).toBe(0);
+    expect(balance("shop")).toBe(1_000);
+    expect(balance("main")).toBe(0);
   });
 
   it("services is owner-only; the owner can deposit it and staff cannot", () => {

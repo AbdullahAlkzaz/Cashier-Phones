@@ -13,8 +13,11 @@ export interface PostedPayment {
   account: string;
   amount: number;
 }
-/** A drawer or cash account would go negative on a posted out-payment. */
-export type PaymentWarning = { code: "DRAWER_LOW"; message_ar: string };
+/** A cash account would go negative on a posted out-payment; warning only, never a block. */
+export type PaymentWarning = {
+  code: "SAFE_LOW" | "DRAWER_LOW" | "WALLET_LOW";
+  message_ar: string;
+};
 export interface PostCashResult {
   payments: PostedPayment[];
   warning?: PaymentWarning | undefined;
@@ -29,26 +32,32 @@ const E = {
     new AppError(400, "PAYMENT_ACCOUNT_INVALID", "وسيلة الدفع غير صحيحة أو معطلة"),
 };
 
-/** Warn when a cash account (drawer) would go negative on an out-payment. */
-export function drawerShortWarning(
+/** Warn when the paying account would go negative; the wording follows the account kind. */
+export function lowBalanceWarning(
   db: Db,
   acc: AccountRow,
   amount: number,
 ): PaymentWarning | undefined {
-  if (acc.type !== "cash") return undefined;
   if (accountsRepo.balanceOf(db, acc.id) >= amount) return undefined;
-  return {
-    code: "DRAWER_LOW",
-    message_ar: "مبلغ أكبر من الرصيد في الدرج. أكمل العملية بعد سداد الدرج أولاً.",
-  };
+  if (acc.code === "main")
+    return { code: "SAFE_LOW", message_ar: "رصيد الخزنة الرئيسية أقل من المبلغ" };
+  if (acc.type === "cash")
+    return {
+      code: "DRAWER_LOW",
+      message_ar: "مبلغ أكبر من الرصيد في الدرج. أكمل العملية بعد سداد الدرج أولاً.",
+    };
+  return { code: "WALLET_LOW", message_ar: "رصيد المحفظة أقل من المبلغ" };
 }
+
+/** Backwards-compatible name used by the existing call sites and tests. */
+export const drawerShortWarning = lowBalanceWarning;
 
 /**
  * Posts the cash side of a document. `payments` omitted = the whole amount goes to the activity's own
  * drawer. Allowed accounts: that drawer, or an active wallet / InstaPay account that is NOT part of the
  * wallet-service float. The main safe and the service boxes can never be used here; the main safe is
  * allowed for supplier payments only when `allowMainSafe` is set (owner unlocked).
- * Returns the posted splits plus a DRAWER_LOW warning when an out-payment leaves a cash drawer short.
+ * Returns the posted splits plus a low-balance warning when an out-payment leaves the paying account short.
  * Must be called inside the caller's DB transaction.
  */
 export function postCash(

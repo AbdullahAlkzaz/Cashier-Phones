@@ -205,6 +205,38 @@ describe("Part B: supplier debts", () => {
     expect(auditCount).toBeGreaterThan(0);
   });
 
+  test("dry_run never warns; commit returns a low-balance warning without blocking", () => {
+    const db = freshDb();
+    const supplier = seedSupplier(db);
+    const product = seedProduct(db, 100, 10);
+    createPurchase(db, product, supplier, { paid_now: 0 }); // remaining 100
+    const plan = paySupplier(db, supplier, { amount: 100, dry_run: true });
+    expect(plan.warning).toBeUndefined();
+    const committed = paySupplier(db, supplier, { amount: 100 });
+    expect(committed.warning).toEqual({
+      code: "DRAWER_LOW",
+      message_ar: "مبلغ أكبر من الرصيد في الدرج. أكمل العملية بعد سداد الدرج أولاً.",
+    });
+    expect(allocationsRepo.supplierRemaining(db, supplier)).toBe(0);
+  });
+
+  test("a supplier payment from the main safe returns SAFE_LOW and still posts", () => {
+    const db = freshDb();
+    const supplier = seedSupplier(db);
+    const product = seedProduct(db, 100, 10);
+    createPurchase(db, product, supplier, { paid_now: 0 });
+    const committed = paySupplier(db, supplier, {
+      amount: 100,
+      payments: [{ account: "main", amount: 100 }],
+    });
+    expect(committed.warning).toEqual({
+      code: "SAFE_LOW",
+      message_ar: "رصيد الخزنة الرئيسية أقل من المبلغ",
+    });
+    expect((db.prepare("SELECT direction, amount FROM transactions WHERE ref_type = 'supplier_payment'").get() as { direction: string; amount: number })).toEqual({ direction: "out", amount: 100 });
+    expect(allocationsRepo.supplierRemaining(db, supplier)).toBe(0);
+  });
+
   test("voidPurchase keeps payment_allocations rows; debt ignores the voided invoice", () => {
     const db = freshDb();
     const supplier = seedSupplier(db);

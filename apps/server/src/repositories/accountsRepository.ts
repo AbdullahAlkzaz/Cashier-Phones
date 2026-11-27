@@ -286,17 +286,28 @@ export function listActivity(
     .all(...params, input.limit) as ActivityRow[];
 }
 
-export function listExpenseCategories(db: Db): Array<{ id: number; name: string; is_recurring: number }> {
-  return db.prepare("SELECT id, name, is_recurring FROM expense_categories ORDER BY id").all() as Array<{
+export function listExpenseCategories(db: Db): Array<{
+  id: number;
+  name: string;
+  is_recurring: number;
+  affects_profit: number;
+}> {
+  return db
+    .prepare("SELECT id, name, is_recurring, affects_profit FROM expense_categories ORDER BY id")
+    .all() as Array<{
     id: number;
     name: string;
     is_recurring: number;
+    affects_profit: number;
   }>;
 }
 
-export function findExpenseCategory(db: Db, id: number): { id: number; name: string } | undefined {
-  return db.prepare("SELECT id, name FROM expense_categories WHERE id = ?").get(id) as
-    | { id: number; name: string }
+export function findExpenseCategory(
+  db: Db,
+  id: number,
+): { id: number; name: string; affects_profit: number } | undefined {
+  return db.prepare("SELECT id, name, affects_profit FROM expense_categories WHERE id = ?").get(id) as
+    | { id: number; name: string; affects_profit: number }
     | undefined;
 }
 

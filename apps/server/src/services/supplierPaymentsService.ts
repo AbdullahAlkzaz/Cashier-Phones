@@ -3,7 +3,7 @@ import { AppError, Errors } from "../errors.js";
 import * as allocationsRepo from "../repositories/paymentAllocationsRepository.js";
 import * as repo from "../repositories/suppliersRepository.js";
 import { audit } from "./auditService.js";
-import { postCash, type PaymentSplit } from "./paymentsService.js";
+import { postCash, type PaymentSplit, type PaymentWarning } from "./paymentsService.js";
 
 export interface SupplierPaymentInput {
   amount: number;
@@ -16,6 +16,8 @@ export interface SupplierPaymentResult {
   dry_run: boolean;
   allocations: Array<{ doc_id: number; invoice_number: number; amount: number }>;
   transaction_id?: number;
+  /** Only present on commit; dry_run never warns. Warning only, never a block. */
+  warning?: PaymentWarning;
 }
 
 const E = {
@@ -111,7 +113,12 @@ export function paySupplier(
       entityId: supplierId,
       after: { amount: input.amount, allocations: plan, note: nullable(input.note) },
     });
-    return { dry_run: false, allocations: plan, transaction_id: transactionId };
+    return {
+      dry_run: false,
+      allocations: plan,
+      transaction_id: transactionId,
+      ...(posted.warning ? { warning: posted.warning } : {}),
+    };
   })();
 }
 

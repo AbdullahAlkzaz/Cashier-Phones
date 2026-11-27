@@ -52,16 +52,31 @@ export async function printSaleReceipt(db: Db, saleId: number, deps: PrintDeps =
   return { ok: true as const, bytes: payload.length };
 }
 
+export type SettingsMap = Record<string, string | undefined>;
+
+/** Shared build step: fake test sale -> rendered receipt PNG. Used by BOTH print test and preview. */
+export async function buildTestReceipt(settings: SettingsMap, imageDir?: string) {
+  const width = paperDots(settings);
+  const data = toReceiptData(settings, buildTestSale());
+  Object.assign(data, await prepareLogo(str(settings.logo_path), imageDir, width));
+  const { bitmap, png } = renderReceipt(data, width);
+  return { width, height: bitmap.height, bitmap, png };
+}
+
 /** Prints a fake receipt with the CURRENT saved shop/printer settings (Settings page button). */
 export async function printTestReceipt(db: Db, deps: PrintDeps = {}) {
   const settings = getPublicSettings(db);
-  const width = paperDots(settings);
-  const data = toReceiptData(settings, buildTestSale());
-  Object.assign(data, await prepareLogo(str(settings.logo_path), deps.imageDir, width));
-  const { bitmap } = renderReceipt(data, width);
+  const { bitmap } = await buildTestReceipt(settings, deps.imageDir);
   const payload = receiptJob(bitmap);
   await (deps.send ?? defaultSender)(resolvePrinter(settings, "receipt_printer"), payload);
   return { ok: true as const, bytes: payload.length };
+}
+
+/** Preview only: render PNG, never send anything to the printer. Partial settings merged over saved. */
+export async function previewTestReceipt(db: Db, overrides: Record<string, string> = {}, imageDir?: string): Promise<Buffer> {
+  const settings: SettingsMap = { ...getPublicSettings(db), ...overrides };
+  const { png } = await buildTestReceipt(settings, imageDir);
+  return png;
 }
 
 export async function buildRepairReceiptJob(db: Db, ticketId: number, deps: PrintDeps = {}) {
@@ -139,23 +154,39 @@ async function printRepairStickerInner(db: Db, ticketId: number, deps: PrintDeps
   return { ok: true as const, bytes: payload.length };
 }
 
-export async function printTestSticker(db: Db, deps: PrintDeps = {}) {
-  const settings = getPublicSettings(db);
+export const STICKER_SAMPLE_FAULT = "هذا استيكر تجربة للتأكد من الطباعة";
+export const STICKER_SAMPLE_NUMBER = 123;
+
+/** Shared build step: sample sticker -> rendered PNG. `calibration` adds test border/crosshair. Never sends TSPL. */
+export async function buildTestSticker(settings: SettingsMap, imageDir?: string, calibration = false) {
   const spec = labelSpecFromSettings(settings);
   const w = mmToDots(spec.widthMm);
   const h = mmToDots(spec.heightMm);
-  const logo = await prepareLogo(str(settings.logo_path), deps.imageDir, stickerLogoPaperWidth(w, h));
+  const logo = await prepareLogo(str(settings.logo_path), imageDir, stickerLogoPaperWidth(w, h));
   const { bitmap, png } = renderSticker(
-    { number: 123, fault: "هذا استيكر تجربة للتأكد من الطباعة", ...logo },
+    { number: STICKER_SAMPLE_NUMBER, fault: STICKER_SAMPLE_FAULT, ...logo },
     w,
     h,
-    { calibration: true },
+    { calibration },
   );
+  return { spec, w, h, bitmap, png };
+}
+
+export async function printTestSticker(db: Db, deps: PrintDeps = {}) {
+  const settings = getPublicSettings(db);
+  const { spec, bitmap, png } = await buildTestSticker(settings, deps.imageDir, true);
   const payload = labelJob(bitmap, spec);
   dumpJob("sticker-test", payload, png);
   const target = resolvePrinter(settings, "label_printer");
   await (deps.send ?? defaultSender)(target, payload);
   return { ok: true as const, bytes: payload.length };
+}
+
+/** Preview only: render sticker PNG WITHOUT calibration overlay, NO labelJob, nothing sent. */
+export async function previewTestSticker(db: Db, overrides: Record<string, string> = {}, imageDir?: string): Promise<Buffer> {
+  const settings: SettingsMap = { ...getPublicSettings(db), ...overrides };
+  const { png } = await buildTestSticker(settings, imageDir, false);
+  return png;
 }
 
 /** "معايرة الورق": send GAPDETECT once so the printer re-measures the real label gap; nothing is printed. */

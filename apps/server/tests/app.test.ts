@@ -40,6 +40,7 @@ describe("migrations", () => {
       "0018_sticker_alignment.sql",
       "0019_closing_basics.sql",
       "0020_main_safe_and_deposits.sql",
+      "0021_owner_draws_and_low_balance.sql",
     ]);
     expect(migrate(d)).toEqual([]);
     const n = (

@@ -1,5 +1,12 @@
 import { describe, it, expect } from "vitest";
-import { egpToPiasters, formatEGP, formatMoney, computeInvoiceTotals, weightedAverageCost } from "../src";
+import {
+  egpToPiasters,
+  formatEGP,
+  formatMoney,
+  computeInvoiceTotals,
+  weightedAverageCost,
+  profitAffectingCategory,
+} from "../src";
 
 describe("money", () => {
   it("parses input without float drift", () => {
@@ -36,6 +43,15 @@ describe("weightedAverageCost", () => {
     expect(weightedAverageCost(1, 100, 1, 100)).toBe(100);
     expect(() => weightedAverageCost(-1, 0, 1, 1)).toThrow();
     expect(() => weightedAverageCost(1.5, 0, 1, 1)).toThrow();
+  });
+});
+
+describe("profitAffectingCategory", () => {
+  it("excludes owner draws but includes every ordinary category", () => {
+    expect(profitAffectingCategory({ affects_profit: 0 })).toBe(false);
+    expect(profitAffectingCategory({ affects_profit: 1 })).toBe(true);
+    expect(profitAffectingCategory({})).toBe(true);
+    expect(profitAffectingCategory(null)).toBe(true);
   });
 });
 

@@ -147,6 +147,12 @@ export const ar = {
       loose: "فكة وعملات (ج.م)",
       total: "الإجمالي",
     },
+    lowBalance: {
+      generic: "تنبيه الرصيد",
+      SAFE_LOW: "رصيد الخزنة الرئيسية أقل من المبلغ",
+      DRAWER_LOW: "رصيد الدرج أقل من المبلغ",
+      WALLET_LOW: "رصيد المحفظة أقل من المبلغ",
+    },
     cashbox: {
       allAccounts: "كل الحسابات",
       live: "مباشر",

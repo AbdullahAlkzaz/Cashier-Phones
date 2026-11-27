@@ -16,7 +16,7 @@ function seedWallet(db: Db): void {
   ).run();
 }
 
-describe("A4: addExpense returns a DRAWER_LOW warning when the drawer is short (warn, do not block)", () => {
+describe("addExpense returns an account-specific low-balance warning (warn, do not block)", () => {
   test("warns when amount > drawer balance, posts anyway", () => {
     const db = freshDb();
     const categoryId = seedExpenseCategory(db);
@@ -45,7 +45,7 @@ describe("A4: addExpense returns a DRAWER_LOW warning when the drawer is short (
     expect(res.balance).toBe(4900);
   });
 
-  test("no warning for wallets (only drawers warn)", () => {
+  test("a wallet short of cash warns WALLET_LOW and still posts", () => {
     const db = freshDb();
     seedWallet(db);
     const categoryId = seedExpenseCategory(db);
@@ -54,6 +54,10 @@ describe("A4: addExpense returns a DRAWER_LOW warning when the drawer is short (
       { account: "w2", category_id: categoryId, amount: 100 },
       {},
     );
-    expect(res.warning).toBeUndefined();
+    expect(res.warning).toEqual({
+      code: "WALLET_LOW",
+      message_ar: "رصيد المحفظة أقل من المبلغ",
+    });
+    expect(res.balance).toBe(-100);
   });
 });

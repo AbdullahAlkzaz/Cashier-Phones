@@ -1,6 +1,8 @@
 import { Fragment, useEffect, useState } from "react";
 import { api, ApiRequestError } from "../lib/api";
+import { ar } from "../lib/ar";
 import { useOwner } from "../lib/useOwner";
+import { useToast } from "../components/Toast";
 import { Button, Card, Field, IconButton, Input, Table } from "../components/ui";
 import { egpToPiasters, formatEGP } from "@cashier/shared";
 import { ArrowRight, FilePlus2, Pencil } from "lucide-react";
@@ -85,9 +87,16 @@ type Statement = {
 };
 type SupplierPaymentPlan = {
   allocations: Array<{ doc_id: number; invoice_number: number; amount: number }>;
+  warning?: { code?: string; message_ar?: string };
 };
 
 const money = formatEGP;
+
+function lowBalanceTitle(code: string | undefined): string {
+  return code && code !== "generic" && code in ar.accounts.lowBalance
+    ? ar.accounts.lowBalance[code as "SAFE_LOW" | "DRAWER_LOW" | "WALLET_LOW"]
+    : ar.accounts.lowBalance.generic;
+}
 
 const PAGE_SIZE = 20;
 const TABS: Array<{ key: Tab; label: string }> = [
@@ -181,6 +190,7 @@ export function SupplierDetails({
   onNewPurchase?: () => void;
 }) {
   const owner = useOwner();
+  const { toast } = useToast();
   const [tab, setTab] = useState<Tab>("invoices");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
@@ -277,12 +287,19 @@ export function SupplierDetails({
     setPayBusy(true);
     setPayError("");
     try {
-      await owner.run(() =>
+      const result = await owner.run(() =>
         api<SupplierPaymentPlan>(`/suppliers/${supplier.id}/payments`, {
           method: "POST",
           body: { amount, note: payNote.trim() || undefined },
         }),
       );
+      // Warning only: the payment was saved. dry_run never returns one.
+      if (result.warning)
+        toast({
+          kind: "warning",
+          title: lowBalanceTitle(result.warning.code),
+          message: result.warning.message_ar || lowBalanceTitle(result.warning.code),
+        });
       setPayPlan(null);
       setPayAmount("");
       setPayNote("");

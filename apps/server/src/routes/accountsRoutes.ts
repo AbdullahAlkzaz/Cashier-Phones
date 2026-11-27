@@ -52,11 +52,18 @@ export function registerAccountsRoutes(app: FastifyInstance, deps: AccountsRoute
   app.get(`${P}/:code/statement`, owner, async (req) =>
     service.getStatement(db, codeParam(req), statementQuerySchema.parse(req.query)),
   );
-  app.get(`${P}/expense-categories`, owner, async () => service.getExpenseCategories(db));
+  app.get(`${P}/expense-categories`, owner, async (req) =>
+    service.getExpenseCategories(db, { isOwner: isOwner(req) }),
+  );
   app.post(`${P}/expenses`, owner, async (req, reply) =>
     reply
       .status(201)
-      .send(service.addExpense(db, expenseCreateSchema.parse(req.body), { deviceName: deviceName(req) })),
+      .send(
+        service.addExpense(db, expenseCreateSchema.parse(req.body), {
+          deviceName: deviceName(req),
+          isOwner: isOwner(req),
+        }),
+      ),
   );
   app.post(`${P}/adjustments`, owner, async (req, reply) =>
     reply

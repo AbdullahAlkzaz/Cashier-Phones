@@ -183,6 +183,32 @@ export async function apiBlob(path: string): Promise<Blob> {
   return res.blob();
 }
 
+/** POST JSON -> binary (PNG previews). Auth headers like api(); abortable via signal. */
+export async function apiBlobPost(
+  path: string,
+  body: unknown,
+  signal?: AbortSignal,
+): Promise<Blob> {
+  let res: Response;
+  try {
+    res = await fetch(`${cfg.apiBase}/api/v1${path}`, {
+      method: "POST",
+      headers: { ...authHeaders(), "content-type": "application/json" },
+      body: JSON.stringify(body ?? {}),
+      signal,
+    });
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") throw error;
+    throw new ApiRequestError(0, "NETWORK", "تعذر الاتصال بالخادم");
+  }
+  if (!res.ok) {
+    const data = (await res.json().catch(() => ({}))) as Partial<ApiError>;
+    if (res.status === 401 || res.status === 403) setOwnerToken(undefined);
+    throw new ApiRequestError(res.status, data.code ?? "ERROR", data.message_ar ?? "حدث خطأ");
+  }
+  return res.blob();
+}
+
 export async function apiUploadFile<T>(path: string, file: File): Promise<T> {
   const form = new FormData();
   form.append("file", file);

@@ -178,11 +178,12 @@ INSERT INTO accounts(code,name,type,is_service) VALUES ('services','خزنة ا�
 UPDATE accounts SET parent_id = (SELECT id FROM accounts WHERE code = 'main') WHERE code IN ('shop','repair','services');
 
 CREATE TABLE expense_categories (
-  id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE,   -- إيجار، كهرباء، إنترنت، مرتبات، متنوعة
-  is_recurring INTEGER NOT NULL DEFAULT 0
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE,   -- إيجار، كهرباء، إنترنت، مرتبات، متنوعة، مسحوبات المالك
+  is_recurring INTEGER NOT NULL DEFAULT 0,
+  affects_profit INTEGER NOT NULL DEFAULT 1            -- 0 = owner draw, never an expense in profit
 );
-INSERT INTO expense_categories(name,is_recurring) VALUES
- ('إيجار',1),('كهرباء',1),('إنترنت',1),('مرتبات',1),('متنوعة',0);
+INSERT INTO expense_categories(name,is_recurring,affects_profit) VALUES
+ ('إيجار',1,1),('كهرباء',1,1),('إنترنت',1,1),('مرتبات',1,1),('متنوعة',0,1),('مسحوبات المالك',0,0);
 
 -- Single source of truth for cash balance
 CREATE TABLE transactions (

@@ -95,12 +95,45 @@ describe("postCash allowed accounts (A3)", () => {
   });
 });
 
-describe("postCash DRAWER_LOW warning (A4)", () => {
-  test("warns when an out-payment leaves the shop drawer short", () => {
+describe("postCash low-balance warnings (step 5)", () => {
+  test("drawer warning warns but never blocks", () => {
     const db = freshDb();
     const res = postCash(db, { ...base, total: 9999 });
     expect(res.warning?.code).toBe("DRAWER_LOW");
     expect(typeof res.warning?.message_ar).toBe("string");
+    expect(balanceOf(db, "shop")).toBe(-9999);
+  });
+
+  test("main safe uses SAFE_LOW and its own message", () => {
+    const db = freshDb();
+    const res = postCash(db, {
+      ...base,
+      total: 100,
+      payments: [{ account: "main", amount: 100 }],
+      allowMainSafe: true,
+    });
+    expect(res.warning).toEqual({
+      code: "SAFE_LOW",
+      message_ar: "رصيد الخزنة الرئيسية أقل من المبلغ",
+    });
+    expect(balanceOf(db, "main")).toBe(-100);
+  });
+
+  test("a wallet uses its own message", () => {
+    const db = freshDb();
+    db.prepare(
+      "INSERT INTO accounts(code, name, type, is_active, is_service) VALUES ('w1', 'واليت', 'wallet', 1, 0)",
+    ).run();
+    const res = postCash(db, {
+      ...base,
+      total: 100,
+      payments: [{ account: "w1", amount: 100 }],
+    });
+    expect(res.warning).toEqual({
+      code: "WALLET_LOW",
+      message_ar: "رصيد المحفظة أقل من المبلغ",
+    });
+    expect(balanceOf(db, "w1")).toBe(-100);
   });
 
   test("no warning when the drawer covers the amount", () => {

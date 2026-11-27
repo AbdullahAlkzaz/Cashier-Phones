@@ -79,6 +79,8 @@ Two drawers stay: one per person/PC, so blind counting is accountable per person
 - Drawer-to-main hand-over is one numbered step: two `transfer` rows plus one `cash_deposits` slip in the same transaction (`counters.name='deposit'`). Staff may deposit only `shop`/`repair` and never receive balances; the owner may also deposit `services`. The cashier sees "تم الإيداع — إيصال رقم N".
 - The owner may count the main safe any day from the closing screen (optional, never blocks drawer closing). Counts live in `safe_counts` (many per day); the first is an opening balance with no alert, later differences post `cash_shortage`/`cash_surplus` adjustment rows. Staff never see the main card or any main-safe number.
 - Profit by business unit is computed from documents (sales, repair prices, `repair_parts.cost_total`, expenses by `business_unit`), not from drawer transfers.
+  Owner draws use the `مسحوبات المالك` category (`affects_profit=0`) and are never an expense; every profit report filters categories through `profitAffectingCategory`.
+- Low balance (`SAFE_LOW` / `DRAWER_LOW` / `WALLET_LOW`) is a warning, never a block, on expenses, purchases, supplier payments and transfers out of the main safe.
 
 ## 4c. Debts model (suppliers and customers)
 - A document's debt is computed, never stored: `remaining = total − SUM(payment_allocations) − SUM(returns.debt_reduction)`.

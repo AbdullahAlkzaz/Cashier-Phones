@@ -5,6 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { ClosingTab } from "./ClosingTab";
 
 const apiMock = vi.hoisted(() => vi.fn());
+const ownerState = vi.hoisted(() => ({ active: true }));
 
 vi.mock("../../lib/api", () => ({
   api: (...args: unknown[]) => apiMock(...args),
@@ -24,7 +25,7 @@ vi.mock("../../lib/api", () => ({
 
 vi.mock("../../lib/useOwner", () => ({
   useOwner: () => ({
-    active: true,
+    active: ownerState.active,
     run: async <T,>(action: () => Promise<T>) => action(),
     request: async () => true,
     close: vi.fn(),
@@ -63,7 +64,10 @@ function postBody(urlPart: string) {
 }
 
 describe("ClosingTab", () => {
-  beforeEach(() => apiMock.mockReset());
+  beforeEach(() => {
+    apiMock.mockReset();
+    ownerState.active = true;
+  });
   afterEach(cleanup);
 
   it("missing amount shows field + summary errors, sends nothing, and leaves the button enabled", async () => {
@@ -177,5 +181,74 @@ describe("ClosingTab", () => {
         { account: "service-wallet", actual: 350 },
       ],
     });
+  });
+
+  it("owner sees the optional main-safe card and numbered receipts; staff see neither", async () => {
+    const mainStatus = {
+      ...status([], { accounts: [], closed: true }),
+      main: {
+        code: "main",
+        name: "الخزنة الرئيسية",
+        balance: 900_000,
+        is_first: false,
+        last_counted_at: "2026-11-26 18:00:00",
+        deposits_since_count: { count: 2, total: 150_000 },
+      },
+      deposits: [
+        { number: 1, from: "shop", amount: 100_000, note: null, created_at: "2026-11-27 10:00:00" },
+      ],
+    };
+    mockStatus(mainStatus);
+    const user = userEvent.setup();
+    render(<ClosingTab onChanged={vi.fn()} />);
+
+    expect((await screen.findAllByText("الخزنة الرئيسية")).length).toBeGreaterThan(0);
+    expect(screen.getByText(/إيداعات منذ آخر جرد/)).toBeTruthy();
+    expect(screen.getByText("إيصالات الإيداع")).toBeTruthy();
+    expect(screen.getByText("إيصال رقم")).toBeTruthy();
+
+    await user.type(screen.getByLabelText("200 ج.م"), "1");
+    await user.type(screen.getByLabelText("سبب العجز / ملاحظات (مطلوب لو في عجز)"), "فرق عد");
+    await user.click(screen.getByRole("button", { name: "تسجيل الجرد" }));
+    await user.click(await screen.findByRole("button", { name: "تأكيد الجرد" }));
+    await waitFor(() => expect(postBody("/accounts/main/count")).toBeDefined());
+    expect(postBody("/accounts/main/count")).toMatchObject({
+      actual_cash: 20_000,
+      denominations: { "200": 1, loose: 0 },
+    });
+
+    cleanup();
+    ownerState.active = false;
+    apiMock.mockReset();
+    mockStatus(mainStatus);
+    render(<ClosingTab onChanged={vi.fn()} />);
+    await screen.findByText(/تاريخ اليوم/);
+    expect(screen.queryAllByText("الخزنة الرئيسية")).toHaveLength(0);
+    expect(screen.queryByText("إيصالات الإيداع")).toBeNull();
+    expect(screen.queryByText(/إيداعات منذ آخر جرد/)).toBeNull();
+  });
+
+  it("main-safe count with no amount shows field and summary errors and sends nothing", async () => {
+    mockStatus({
+      ...status([], { accounts: [], closed: true }),
+      main: {
+        code: "main",
+        name: "الخزنة الرئيسية",
+        balance: 50_000,
+        is_first: true,
+        last_counted_at: null,
+        deposits_since_count: { count: 0, total: 0 },
+      },
+      deposits: [],
+    });
+    const user = userEvent.setup();
+    render(<ClosingTab onChanged={vi.fn()} />);
+    const submit = await screen.findByRole("button", { name: "تسجيل الجرد" });
+    await user.click(submit);
+
+    await screen.findByText(/مشكلة لازم تتصلح/);
+    expect((await screen.findAllByText(/اكتب المبلغ بالأرقام/)).length).toBeGreaterThan(0);
+    expect(apiMock).toHaveBeenCalledTimes(1);
+    expect((submit as HTMLButtonElement).disabled).toBe(false);
   });
 });

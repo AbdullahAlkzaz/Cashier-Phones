@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import {
+  activityQuerySchema,
   adjustmentCreateSchema,
   channelCreateSchema,
   channelUpdateSchema,
@@ -10,6 +11,8 @@ import {
   drawerDepositSchema,
   expenseCreateSchema,
   ledgerQuerySchema,
+  mainSafeCountSchema,
+  ownerDrawerDepositSchema,
   paymentMethodsQuerySchema,
   serviceClosingSchema,
   statementQuerySchema,
@@ -40,6 +43,9 @@ export function registerAccountsRoutes(app: FastifyInstance, deps: AccountsRoute
 
   // Owner: balances, ledger, expenses, adjustments, review
   app.get(P, owner, async () => service.getAccounts(db));
+  app.get(`${P}/activity`, owner, async (req) =>
+    service.getActivity(db, activityQuerySchema.parse(req.query)),
+  );
   app.get(`${P}/:code/transactions`, owner, async (req) =>
     service.getLedger(db, codeParam(req), ledgerQuerySchema.parse(req.query)),
   );
@@ -76,6 +82,19 @@ export function registerAccountsRoutes(app: FastifyInstance, deps: AccountsRoute
       .send(service.addDrawerDeposit(db, drawerDepositSchema.parse(req.body), { deviceName: deviceName(req) })),
   );
 
+  // Owner may also hand over the service drawer; staff route above still allows shop/repair only.
+  app.post(`${P}/owner/deposits`, owner, async (req, reply) =>
+    reply
+      .status(201)
+      .send(
+        service.addDrawerDeposit(
+          db,
+          ownerDrawerDepositSchema.parse(req.body),
+          { isOwner: true, deviceName: deviceName(req) },
+        ),
+      ),
+  );
+
   // Owner: payment channels (wallet numbers / InstaPay accounts)
   app.post(`${P}/channels`, owner, async (req, reply) =>
     reply
@@ -87,6 +106,19 @@ export function registerAccountsRoutes(app: FastifyInstance, deps: AccountsRoute
   );
   app.patch(`${P}/channels/:code`, owner, async (req) =>
     service.updateChannel(db, codeParam(req), channelUpdateSchema.parse(req.body), { deviceName: deviceName(req) }),
+  );
+
+  // Owner: numbered deposit slips and the optional main-safe count.
+  app.get(`${P}/deposits`, owner, async (req) => service.listDeposits(db, closingListSchema.parse(req.query)));
+  app.post(`${P}/main/count`, owner, async (req, reply) =>
+    reply
+      .status(201)
+      .send(
+        service.countMainSafe(db, mainSafeCountSchema.parse(req.body), {
+          isOwner: true,
+          deviceName: deviceName(req),
+        }),
+      ),
   );
 
   app.get(`${P}/closings`, owner, async (req) => service.listClosings(db, closingListSchema.parse(req.query)));

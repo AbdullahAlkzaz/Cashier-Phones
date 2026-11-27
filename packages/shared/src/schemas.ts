@@ -90,6 +90,44 @@ export const updateSettingsSchema = z
         ctx.addIssue({ code: "custom", path: ["label_speed"], message: "السرعة يجب أن تكون عددًا صحيحًا من 1 إلى 6" });
       }
     }
+    // Label printer either/or: only `lan` or `usb`.
+    // Label gap between stickers: numeric, 1..10 mm; job never sends GAP below the real/configured gap.
+    const labelGap = obj.label_gap_mm;
+    if (labelGap !== undefined) {
+      const trimmed = labelGap.trim();
+      const n = Number(trimmed);
+      if (trimmed === "" || !Number.isFinite(n) || n < 1 || n > 10) {
+        ctx.addIssue({ code: "custom", path: ["label_gap_mm"], message: "المسافة بين الاستيكرات يجب أن تكون رقمًا من 1 إلى 10 مم" });
+      }
+    }
+    const labelConn = obj.label_printer_connection;
+    if (labelConn !== undefined && labelConn !== "lan" && labelConn !== "usb") {
+      ctx.addIssue({ code: "custom", path: ["label_printer_connection"], message: "نوع اتصال طابعة الاستيكر يجب أن يكون شبكة أو USB" });
+    }
+    const labelPort = obj.label_printer_port;
+    if (labelPort !== undefined) {
+      const trimmed = labelPort.trim();
+      const n = Number(trimmed);
+      if (!INT_RE.test(trimmed) || !Number.isInteger(n) || n < 1 || n > 65535) {
+        ctx.addIssue({ code: "custom", path: ["label_printer_port"], message: "المنفذ يجب أن يكون عددًا صحيحًا من 1 إلى 65535" });
+      }
+    }
+  });
+
+/** Full label-printer settings (either LAN or USB; unchosen mode may stay empty). */
+export const labelPrinterSettingsSchema = z
+  .object({
+    label_printer_connection: z.enum(["lan", "usb"], { message: "نوع اتصال طابعة الاستيكر يجب أن يكون شبكة أو USB" }).default("lan"),
+    label_printer_host: z.string().trim().max(255).default(""),
+    label_printer_port: z.coerce.number().int("المنفذ يجب أن يكون عددًا صحيحًا").min(1, "المنفذ يجب أن يكون من 1 إلى 65535").max(65535, "المنفذ يجب أن يكون من 1 إلى 65535").default(9100),
+    label_printer_usb_name: z.string().trim().max(127).default(""),
+  })
+  .superRefine((s, ctx) => {
+    if (s.label_printer_connection === "lan") {
+      if (!s.label_printer_host.trim()) ctx.addIssue({ code: "custom", path: ["label_printer_host"], message: "عنوان طابعة الاستيكر مطلوب لوضع الشبكة" });
+    } else if (s.label_printer_connection === "usb") {
+      if (!s.label_printer_usb_name.trim()) ctx.addIssue({ code: "custom", path: ["label_printer_usb_name"], message: "اسم طابعة USB مطلوب لوضع USB" });
+    }
   });
 
 export interface ApiError {
@@ -565,6 +603,13 @@ export const ledgerQuerySchema = z.object({
   to: acctDate.optional(),
 });
 
+/** Live all-accounts feed. Cursor by id; limit is capped, never rejected. */
+export const activityQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).default(25).transform((v) => Math.min(v, 50)),
+  after_id: z.coerce.number().int().positive().optional(),
+  account: acctCode.optional(),
+});
+
 export const expenseCreateSchema = z.object({
   account: acctCode,
   category_id: z.number().int().positive("اختر تصنيف المصروف"),
@@ -588,6 +633,13 @@ export const closingCreateSchema = z.object({
   actual_cash: z.number().int("المبلغ غير صحيح").nonnegative("المبلغ لا يمكن أن يكون سالباً").max(Number.MAX_SAFE_INTEGER),
   reason: acctReason(300),
   denominations: denominationsSchema.optional(),
+});
+
+/** Owner-only main-safe count. Optional, does not block the daily closing of a drawer. */
+export const mainSafeCountSchema = z.object({
+  actual_cash: z.number().int("المبلغ غير صحيح").nonnegative("المبلغ لا يمكن أن يكون سالباً").max(Number.MAX_SAFE_INTEGER),
+  denominations: denominationsSchema.optional(),
+  reason: acctReason(300),
 });
 
 export const closingListSchema = z.object({ page: acctPage, pageSize: acctPageSize });
@@ -726,6 +778,11 @@ export const drawerDepositSchema = z.object({
     .positive("المبلغ يجب أن يكون أكبر من صفر")
     .max(Number.MAX_SAFE_INTEGER),
   note: acctReason(300),
+});
+
+/** The owner may also hand over the service drawer; staff may never choose it. */
+export const ownerDrawerDepositSchema = drawerDepositSchema.extend({
+  from: z.enum(["shop", "repair", "services"], { message: "الدرج غير صحيح" }),
 });
 
 export const repairPriceRequestSchema = z.object({

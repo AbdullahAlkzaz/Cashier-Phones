@@ -46,8 +46,12 @@ function errorText(error: unknown): string {
 
 export function SuppliersPage({
   onNewPurchase,
+  focusSupplierId,
+  onFocusUsed,
 }: {
   onNewPurchase?: (supplierId: number) => void;
+  focusSupplierId?: number | null;
+  onFocusUsed?: () => void;
 } = {}) {
   const owner = useOwner();
   const [items, setItems] = useState<Supplier[]>([]);
@@ -61,6 +65,14 @@ export function SuppliersPage({
   const [toggling, setToggling] = useState<Supplier | null>(null);
   const [reason, setReason] = useState("");
   const [selected, setSelected] = useState<Supplier | null>(null);
+
+  useEffect(() => {
+    if (focusSupplierId == null || items.length === 0) return;
+    const match = items.find((s) => s.id === focusSupplierId);
+    if (!match) return;
+    setSelected(match);
+    onFocusUsed?.();
+  }, [focusSupplierId, items, onFocusUsed]);
 
   useEffect(() => {
     if (!owner.active) void owner.request();

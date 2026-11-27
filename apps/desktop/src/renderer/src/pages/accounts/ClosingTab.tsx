@@ -47,10 +47,27 @@ type ServiceAccount = {
   identifier?: string | null;
   closed: boolean;
 };
+type MainStatus = {
+  code: string;
+  name: string;
+  balance: number;
+  is_first: boolean;
+  last_counted_at: string | null;
+  deposits_since_count: { count: number; total: number };
+};
+type DepositSlip = {
+  number: number;
+  from: string;
+  amount: number;
+  note: string | null;
+  created_at: string;
+};
 type Status = {
   date: string;
   accounts: StatusAccount[];
   service?: { accounts: ServiceAccount[]; closed: boolean };
+  main?: MainStatus;
+  deposits?: DepositSlip[];
 };
 
 /** Integer piasters -> plain EGP input text (no thousands separator, no currency label). */
@@ -109,6 +126,8 @@ export function ClosingTab({ onChanged }: { onChanged: () => void }) {
       {status.service && status.service.accounts.length > 0 && (
         <ServiceClosingCard service={status.service} onDone={done} />
       )}
+      {owner.active && status.main && <MainSafeCard main={status.main} onDone={done} />}
+      {owner.active && status.deposits && <DepositReceipts deposits={status.deposits} />}
     </div>
   );
 }
@@ -612,6 +631,273 @@ function ServiceClosingCard({
           </Button>
         )}
       </form>
+    </Card>
+  );
+}
+
+/** Owner-only, optional count of the bulk cash box. It never blocks the drawers' daily closing. */
+function MainSafeCard({ main, onDone }: { main: MainStatus; onDone: () => void }) {
+  const owner = useOwner();
+  const { toast } = useToast();
+  const [actual, setActual] = useState("");
+  const [denominations, setDenominations] = useState<CashCount["denominations"]>(null);
+  const [countedTotal, setCountedTotal] = useState<number | null>(null);
+  const [mode, setMode] = useState<"notes" | "direct">("notes");
+  const [reason, setReason] = useState("");
+  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const busyRef = useRef(false);
+  const form = useFormValidation();
+
+  const actualId = "main-count-actual";
+  const reasonId = "main-count-reason";
+  const specs: FieldSpec[] = [
+    { id: actualId, label: t.closing.actualLabel, path: "actual_cash" },
+    { id: reasonId, label: t.closing.reasonLabel, path: "reason" },
+  ];
+  const amount = mode === "notes" ? countedTotal : parseEgp(actual);
+  const diff = amount !== null ? amount - main.balance : null;
+
+  function showServerError(e: unknown) {
+    if (e instanceof ApiRequestError && e.fields?.length) {
+      form.setErrors(serverErrorsToFormErrors(e, specs));
+      form.focusFirst();
+    } else setError(errorText(e));
+  }
+
+  function start(event: FormEvent) {
+    event.preventDefault();
+    if (busyRef.current || confirming) return;
+    const local: FormError[] = [];
+    if (amount === null)
+      local.push({ fieldId: actualId, label: t.closing.actualLabel, message: t.closing.invalidAmount });
+    else if (diff !== null && diff < 0 && !main.is_first && !reason.trim())
+      local.push({ fieldId: reasonId, label: t.closing.reasonLabel, message: t.closing.mainReasonRequired });
+    const errs = form.validate(specs, null, {}, local);
+    if (errs.length) {
+      form.focusFirst();
+      return;
+    }
+    setConfirming(true);
+  }
+
+  async function submit() {
+    if (busyRef.current || amount === null) return;
+    busyRef.current = true;
+    setBusy(true);
+    setError("");
+    try {
+      const res = await owner.run(() =>
+        api<{ result: "balanced" | "shortage" | "surplus"; is_opening: boolean; difference: number }>(
+          "/accounts/main/count",
+          {
+            method: "POST",
+            body: {
+              actual_cash: amount,
+              denominations: mode === "notes" ? denominations : null,
+              reason: reason.trim() || undefined,
+            },
+          },
+        ),
+      );
+      toast({
+        kind: res.result === "shortage" && !res.is_opening ? "warning" : "success",
+        title: t.closing.mainDone,
+        message:
+          res.result === "balanced" || res.is_opening
+            ? t.result.balanced
+            : `${res.result === "shortage" ? t.result.shortage : t.result.surplus}: ${moneyText(Math.abs(res.difference))}`,
+      });
+      onDone();
+    } catch (e) {
+      showServerError(e);
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+      setConfirming(false);
+    }
+  }
+
+  return (
+    <Card>
+      <form className="space-y-4" onSubmit={start}>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-lg font-bold text-slate-900">{t.closing.mainTitle}</h2>
+            <p className="text-sm text-slate-500">{t.closing.mainOptional}</p>
+          </div>
+          <Badge tone="slate">{main.name}</Badge>
+        </div>
+        {main.is_first && (
+          <p className="rounded-xl bg-slate-50 p-3 text-sm text-slate-600">{t.closing.mainFirst}</p>
+        )}
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Stat label={t.closing.expected}>
+            <Money value={main.balance} />
+          </Stat>
+          <Stat label={t.closing.depositsSince}>
+            <span dir="ltr">{main.deposits_since_count.count}</span>{" "}
+            {t.closing.depositsSinceTotal} <Money value={main.deposits_since_count.total} />
+          </Stat>
+        </div>
+        <p className="text-sm text-slate-600">
+          {t.closing.lastCount}:{" "}
+          <span dir="ltr">{main.last_counted_at ? formatDateTime(main.last_counted_at) : t.closing.neverCounted}</span>
+        </p>
+        {mode === "notes" && (
+          <>
+            <CashCounter
+              disabled={confirming || busy}
+              onChange={(count) => {
+                setDenominations(count.denominations);
+                setCountedTotal(count.total);
+                setActual(egpInput(count.total));
+                if (form.has(actualId)) form.clear(actualId);
+              }}
+            />
+            <FormField id={actualId} label={t.closing.actualLabel} form={form}>
+              <Input type="text" inputMode="decimal" dir="ltr" readOnly value={actual} />
+            </FormField>
+            <button
+              type="button"
+              className="text-sm font-semibold text-brand underline underline-offset-4 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/40"
+              onClick={() => {
+                setMode("direct");
+                setDenominations(null);
+                setCountedTotal(null);
+                setActual("");
+                form.clear(actualId);
+              }}
+            >
+              {t.closing.directEntry}
+            </button>
+          </>
+        )}
+        {mode === "direct" && (
+          <>
+            <button
+              type="button"
+              className="text-sm font-semibold text-brand underline underline-offset-4 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/40"
+              onClick={() => {
+                setMode("notes");
+                setDenominations(null);
+                setCountedTotal(null);
+                setActual("");
+                form.clear(actualId);
+              }}
+            >
+              {t.closing.backToCounter}
+            </button>
+            <FormField id={actualId} label={t.closing.actualLabel} form={form}>
+              <Input
+                type="text"
+                inputMode="decimal"
+                placeholder="0.00"
+                dir="ltr"
+                value={actual}
+                disabled={confirming || busy}
+                onChange={(event) => {
+                  setActual(event.target.value);
+                  setCountedTotal(null);
+                  setDenominations(null);
+                  if (form.has(actualId)) form.clear(actualId);
+                }}
+              />
+            </FormField>
+          </>
+        )}
+        {diff !== null && (
+          <p className="text-sm text-slate-600">
+            {t.closing.difference}: <Money value={diff} tone="auto" />
+          </p>
+        )}
+        <FormField id={reasonId} label={t.closing.reasonLabel} form={form}>
+          <Input
+            maxLength={300}
+            value={reason}
+            disabled={confirming || busy}
+            onChange={(event) => {
+              setReason(event.target.value);
+              if (form.has(reasonId)) form.clear(reasonId);
+            }}
+          />
+        </FormField>
+        {error && <ErrorBox>{error}</ErrorBox>}
+        <ErrorSummary form={form} />
+        {confirming && amount !== null ? (
+          <div className="space-y-3 rounded-xl border border-amber-200 bg-amber-50 p-4">
+            <p className="text-sm font-semibold text-amber-900">
+              {t.closing.mainDone} <Money value={amount} />
+              {" — "}
+              {t.closing.irreversible}
+            </p>
+            <div className="flex gap-2">
+              <Button type="button" variant="success" disabled={busy} onClick={() => void submit()}>
+                {busy ? ar.common.loading : t.closing.mainConfirm}
+              </Button>
+              <Button type="button" variant="ghost" disabled={busy} onClick={() => setConfirming(false)}>
+                {ar.common.cancel}
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <Button type="submit" variant="success" disabled={busy}>
+            {busy ? ar.common.loading : t.closing.mainSubmit}
+          </Button>
+        )}
+      </form>
+    </Card>
+  );
+}
+
+function DepositReceipts({ deposits }: { deposits: DepositSlip[] }) {
+  const labelOf = (from: string) =>
+    from === "shop"
+      ? t.cashbox.groups.shop
+      : from === "repair"
+        ? t.cashbox.groups.repair
+        : from === "services"
+          ? t.cashbox.groups.services
+          : from;
+
+  return (
+    <Card>
+      <h2 className="mb-4 text-lg font-bold text-slate-900">{t.closing.receiptsTitle}</h2>
+      {deposits.length === 0 ? (
+        <p className="text-sm text-slate-500">{t.closing.receiptsEmpty}</p>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="text-slate-500">
+                <th className="px-3 py-2 text-start">{t.closing.receiptNumber}</th>
+                <th className="px-3 py-2 text-start">{t.closing.depositFrom}</th>
+                <th className="px-3 py-2 text-start">{t.cashbox.cols.in}</th>
+                <th className="px-3 py-2 text-start">{t.cashbox.cols.at}</th>
+                <th className="px-3 py-2 text-start">{t.closing.depositNote}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {deposits.map((d) => (
+                <tr key={d.number} className="border-t border-slate-100">
+                  <td className="px-3 py-2" dir="ltr">
+                    {d.number}
+                  </td>
+                  <td className="px-3 py-2">{labelOf(d.from)}</td>
+                  <td className="px-3 py-2">
+                    <Money value={d.amount} tone="in" />
+                  </td>
+                  <td className="px-3 py-2" dir="ltr">
+                    {formatDateTime(d.created_at)}
+                  </td>
+                  <td className="px-3 py-2 text-slate-500">{d.note ?? "—"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
     </Card>
   );
 }

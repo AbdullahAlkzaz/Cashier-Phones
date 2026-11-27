@@ -177,7 +177,7 @@ export function SettingsPage() {
   const usb = text("receipt_printer_connection") === "usb";
   const labelUsb = text("label_printer_connection") === "usb";
   async function testLabelPrint() {
-    if (labelPrinting) return;
+    if (labelPrinting || dirty) return;
     setLabelPrinting(true);
     try {
       await api("/print/label-test", { method: "POST" });
@@ -187,6 +187,32 @@ export function SettingsPage() {
         kind: "error",
         title: "تعذرت طباعة استيكر التجربة",
         message: errorText(e, "حدث خطأ أثناء الطباعة"),
+        persistent: true,
+      });
+    } finally {
+      setLabelPrinting(false);
+    }
+  }
+  // المسافة بين الاستيكرات: رقم من 1 إلى 10 مم (مثل مخطط الطباعة)
+  const gapRaw = text("label_gap_mm").trim();
+  const gapNum = Number(gapRaw);
+  const gapError =
+    gapRaw === ""
+      ? "المسافة بين الاستيكرات مطلوبة"
+      : !Number.isFinite(gapNum) || gapNum < 1 || gapNum > 10
+        ? "المسافة بين الاستيكرات يجب أن تكون رقمًا من 1 إلى 10 مم"
+        : undefined;
+  async function calibrateLabelPaper() {
+    if (labelPrinting || dirty) return;
+    setLabelPrinting(true);
+    try {
+      await api("/print/label-calibrate", { method: "POST" });
+      toast.toast({ kind: "success", title: "تم إرسال معايرة الورق للطابعة", message: "انتظر انتهاء الطابعة من المعايرة، لا شيء يُطبع" });
+    } catch (e) {
+      toast.toast({
+        kind: "error",
+        title: "تعذرت معايرة الورق",
+        message: errorText(e, "حدث خطأ أثناء المعايرة"),
         persistent: true,
       });
     } finally {
@@ -363,12 +389,12 @@ export function SettingsPage() {
             </Select>
           </Field>
           {labelUsb ? (
-            <Field label="اسم الطابعة (حروف إنجليزية وأرقام فقط)">
+            <Field label="اسم الطابعة">
               <Input
                 dir="ltr"
-                placeholder="Xprinter_XP_233B"
+                placeholder="Xprinter XP-233B"
                 value={text("label_printer_usb_name")}
-                onChange={(e) => set("label_printer_usb_name", e.target.value.trim())}
+                onChange={(e) => set("label_printer_usb_name", e.target.value)}
               />
             </Field>
           ) : (
@@ -385,7 +411,11 @@ export function SettingsPage() {
                 <Input
                   dir="ltr"
                   inputMode="numeric"
-                  value={text("label_printer_port")}
+                  type="number"
+                  min={1}
+                  max={65535}
+                  step={1}
+                  value={text("label_printer_port") || "9100"}
                   onChange={(e) => set("label_printer_port", e.target.value.replace(/\D/g, ""))}
                 />
               </Field>
@@ -407,10 +437,14 @@ export function SettingsPage() {
               onChange={(e) => set("label_height_mm", e.target.value.replace(/[^\d.]/g, ""))}
             />
           </Field>
-          <Field label="المسافة بين الاستيكرات (مم)">
+          <Field label="المسافة بين الاستيكرات (مم) (1-10)" error={gapError}>
             <Input
               dir="ltr"
               inputMode="decimal"
+              type="number"
+              min={1}
+              max={10}
+              step={0.5}
               value={text("label_gap_mm")}
               onChange={(e) => set("label_gap_mm", e.target.value.replace(/[^\d.]/g, ""))}
             />
@@ -474,6 +508,9 @@ export function SettingsPage() {
           <Button variant="ghost" disabled={labelPrinting || dirty} onClick={() => void testLabelPrint()}>
             <Printer className="ml-2 inline-block h-4 w-4" aria-hidden="true" />
             {labelPrinting ? "جاري الطباعة…" : "طباعة استيكر تجربة"}
+          </Button>
+          <Button variant="ghost" disabled={labelPrinting || dirty} onClick={() => void calibrateLabelPaper()}>
+            {labelPrinting ? "جاري المعايرة…" : "معايرة الورق"}
           </Button>
           {dirty && <span className="text-sm text-amber-700">احفظ التغييرات أولاً قبل الطباعة التجريبية.</span>}
         </div>

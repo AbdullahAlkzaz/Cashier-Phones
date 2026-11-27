@@ -44,6 +44,7 @@ function AppContent() {
   const [purchaseSupplierId, setPurchaseSupplierId] = useState<number | null>(
     null,
   );
+  const [supplierFocusId, setSupplierFocusId] = useState<number | null>(null);
 
   const boot = useCallback(() => {
     if (bootInFlight.current) return bootInFlight.current;
@@ -97,11 +98,18 @@ function AppContent() {
       ) : page === "repairs" ? (
         <RepairsPage />
       ) : page === "accounts" ? (
-        <AccountsPage />
+        <AccountsPage
+          onOpenSuppliers={(supplierId) => {
+            setSupplierFocusId(supplierId ?? null);
+            setPage("suppliers");
+          }}
+        />
       ) : page === "settings" ? (
         <SettingsPage />
       ) : page === "suppliers" ? (
         <SuppliersPage
+          focusSupplierId={supplierFocusId}
+          onFocusUsed={() => setSupplierFocusId(null)}
           onNewPurchase={(supplierId) => {
             setPurchaseSupplierId(supplierId);
             setPage("purchases");

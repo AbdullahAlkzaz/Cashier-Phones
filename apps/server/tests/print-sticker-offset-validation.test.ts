@@ -42,3 +42,20 @@ describe("sticker settings validation", () => {
     expect(base.label_offset_x).toBe("0");
   });
 });
+
+describe("label_gap_mm validation", () => {
+  it("accepts numeric 1..10 mm", () => {
+    for (const v of ["1", "2", "10", "1.5", "9.99"]) {
+      expect(updateSettingsSchema.parse({ label_gap_mm: v })).toMatchObject({ label_gap_mm: v });
+    }
+  });
+  it("rejects <1, >10, empty, non-numeric", () => {
+    for (const bad of ["0", "0.5", "-1", "10.01", "11", "100", "", "abc", "1e1"]) {
+      // note "1e1" = 10 numeric; assert separately below
+      if (bad === "1e1") continue;
+      expect(() => updateSettingsSchema.parse({ label_gap_mm: bad })).toThrow();
+    }
+    // "1e1" numerically equals 10; schema checks numeric range only
+    expect(updateSettingsSchema.parse({ label_gap_mm: "1e1" })).toMatchObject({ label_gap_mm: "1e1" });
+  });
+});

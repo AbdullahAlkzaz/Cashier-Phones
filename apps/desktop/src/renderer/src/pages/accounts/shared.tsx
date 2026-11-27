@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Minus } from "lucide-react";
 import { ApiRequestError } from "../../lib/api";
 import { ar } from "../../lib/ar";
 import { IconButton } from "../../components/ui";
@@ -100,6 +100,21 @@ export function formatDateTime(utc: string): string {
   }).format(d);
 }
 
+/** Stored UTC -> Africa/Cairo "YYYY-MM-DD" for client-side date filters. */
+export function cairoDay(utc: string): string {
+  const hasZone = /(Z|[+-]\d{2}:\d{2})$/i.test(utc);
+  const d = new Date(hasZone ? utc : `${utc.replace(" ", "T")}Z`);
+  if (Number.isNaN(d.getTime())) return utc;
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Africa/Cairo",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(d);
+  const get = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
+  return `${get("year")}-${get("month")}-${get("day")}`;
+}
+
 export function Money({
   value,
   tone,
@@ -123,6 +138,32 @@ export function Money({
     <span dir="ltr" className={`inline-block tabular-nums ${color}`}>
       {moneyText(value)}
     </span>
+  );
+}
+
+/** Accessible status indicator for every cashbox card and group total. */
+export function BalanceArrow({ value, large = false }: { value: number; large?: boolean }) {
+  const positive = value > 0;
+  const negative = value < 0;
+  const label = positive
+    ? t.balancePositive
+    : negative
+      ? t.balanceNegative
+      : t.balanceZero;
+  const Icon = positive ? ArrowUp : negative ? ArrowDown : Minus;
+  const color = positive
+    ? "text-emerald-700"
+    : negative
+      ? "text-red-600"
+      : "text-slate-400";
+  return (
+    <Icon
+      aria-label={label}
+      role="img"
+      className={`${large ? "h-6 w-6" : "h-4 w-4"} shrink-0 ${color}`}
+    >
+      {negative ? <title>{t.negativeHint}</title> : undefined}
+    </Icon>
   );
 }
 

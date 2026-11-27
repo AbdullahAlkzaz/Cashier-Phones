@@ -28,7 +28,7 @@ CREATE TABLE counters (              -- gap-free numbering, updated inside trans
   name TEXT PRIMARY KEY,             -- 'purchase','sale','repair'
   last_value INTEGER NOT NULL DEFAULT 0
 );
-INSERT INTO counters(name) VALUES ('purchase'),('sale'),('repair'),('sale_return'),('purchase_return');
+INSERT INTO counters(name) VALUES ('purchase'),('sale'),('repair'),('sale_return'),('purchase_return'),('deposit'); -- 0020
 
 -- Tax: OFF for now. Turn on later from settings (owner only); rate in basis points (1400 = 14%).
 INSERT INTO settings(key,value) VALUES ('tax_enabled','0'),('tax_rate_bp','1400');
@@ -220,6 +220,36 @@ CREATE TABLE daily_closings (
 );
 CREATE UNIQUE INDEX idx_closings_active_day ON daily_closings(account_id, closing_date)
   WHERE voided_at IS NULL;                                     -- 0019: one active closing per day
+
+-- 0020: main-safe counts. daily_closings allows only one active row per account per day,
+-- so the owner's optional main-safe counts have their own append-only table (many per day).
+CREATE TABLE safe_counts (
+  id INTEGER PRIMARY KEY,
+  account_id INTEGER NOT NULL REFERENCES accounts(id),
+  counted_date TEXT NOT NULL,                  -- Cairo day
+  expected_cash INTEGER NOT NULL, actual_cash INTEGER NOT NULL, difference INTEGER NOT NULL,
+  notes TEXT,
+  counted_by_owner INTEGER NOT NULL DEFAULT 1,
+  is_opening INTEGER NOT NULL DEFAULT 0,       -- first count = opening balance, no shortage alert
+  denominations TEXT,                          -- JSON from the denomination counter, nullable
+  adjustment_tx_id INTEGER REFERENCES transactions(id),
+  counted_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX idx_safe_counts_date ON safe_counts(counted_date, id);
+
+-- 0020: numbered deposit slips. The number comes from counters('deposit') inside the
+-- same transaction as both transfer rows; a failed deposit leaves neither a slip nor a movement.
+CREATE TABLE cash_deposits (
+  id INTEGER PRIMARY KEY,
+  number INTEGER NOT NULL UNIQUE,
+  from_account TEXT NOT NULL,                  -- shop or repair
+  amount INTEGER NOT NULL CHECK (amount > 0),
+  out_tx_id INTEGER NOT NULL REFERENCES transactions(id),
+  in_tx_id INTEGER NOT NULL REFERENCES transactions(id),
+  note TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX idx_cash_deposits_created ON cash_deposits(created_at, id);
 
 -- 0012: wallet-service reconciliation. net > 0 = fee profit, net < 0 = shortage.
 CREATE TABLE service_closings (

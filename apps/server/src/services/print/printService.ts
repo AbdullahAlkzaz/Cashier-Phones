@@ -9,7 +9,7 @@ import { receiptJob } from "./escpos.js";
 import { renderReceipt } from "./receiptRenderer.js";
 import { buildTestSale, paperDots, prepareLogo, str, toReceiptData, toRepairReceiptData, type Row } from "./receiptData.js";
 import { PrintErrors, defaultSender, resolvePrinter, type Sender } from "./transport.js";
-import { labelJob, labelSpec, mmToDots } from "./tspl.js";
+import { calibrationJob, labelJob, labelSpec, mmToDots } from "./tspl.js";
 import { renderSticker, stickerLogoPaperWidth } from "./stickerRenderer.js";
 
 export interface PrintDeps {
@@ -153,6 +153,17 @@ export async function printTestSticker(db: Db, deps: PrintDeps = {}) {
   );
   const payload = labelJob(bitmap, spec);
   dumpJob("sticker-test", payload, png);
+  const target = resolvePrinter(settings, "label_printer");
+  await (deps.send ?? defaultSender)(target, payload);
+  return { ok: true as const, bytes: payload.length };
+}
+
+/** "معايرة الورق": send GAPDETECT once so the printer re-measures the real label gap; nothing is printed. */
+export async function calibrateLabelPaper(db: Db, deps: PrintDeps = {}) {
+  const settings = getPublicSettings(db);
+  const spec = labelSpecFromSettings(settings);
+  const payload = calibrationJob(spec);
+  dumpJob("sticker-calibrate", payload);
   const target = resolvePrinter(settings, "label_printer");
   await (deps.send ?? defaultSender)(target, payload);
   return { ok: true as const, bytes: payload.length };

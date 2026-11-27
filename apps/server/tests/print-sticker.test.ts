@@ -24,7 +24,7 @@ afterEach(async () => { await app.close(); db.close(); });
 const ticket = (extra: Record<string, unknown> = {}) =>
   createRepair(db, { customer_name: "أحمد", customer_phone: "01012345678", device_model: "A15", fault: "شاشة مكسورة", ...extra } as Parameters<typeof createRepair>[1]).id as number;
 
-const HEAD = "SIZE 30 mm,40 mm\r\nGAP 2 mm,0 mm\r\nDENSITY 8\r\nSPEED 4\r\nDIRECTION 0\r\nREFERENCE 0,0\r\nCLS\r\nBITMAP 0,0,30,320,0,".length;
+const HEAD = "SIZE 30 mm,40 mm\r\nGAP 2 mm,0 mm\r\nHOME\r\nDENSITY 8\r\nSPEED 4\r\nDIRECTION 0\r\nREFERENCE 0,0\r\nCLS\r\nBITMAP 0,0,30,320,0,".length;
 
 describe("repair sticker printing", () => {
   it("builds one TSPL job sized 30x40mm with a 240x320 bitmap", async () => {

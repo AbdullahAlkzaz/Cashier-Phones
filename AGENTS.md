@@ -15,6 +15,7 @@ plain Arabic words ("باقي له", "باقي عليه", "سدّد دفعة", "
 purchases (incl. individual sellers), sales, sales/purchase returns, repairs (intake, parts, deposit, delivery,
 price requests), drawers + main safe + wallet/InstaPay channels + service box, expenses/salaries, daily closing
 (blind count) + service closing, thermal receipt + repair sticker, backup.
+Next: Cashbox main card + recurring expenses (task 008)
 **Next (accounting v2), in this order — one task file per step in `docs/tasks/`:**
 1. Cashbox corrections (task 001).
 2. Supplier debts: partial payment, pay-later, supplier statement (task 001).
@@ -75,6 +76,8 @@ Two drawers stay: one per person/PC, so blind counting is accountable per person
 - Closing differences are posted as `adjustment` rows so balance == sum(transactions) == real cash. The first-ever closing of an account is an opening balance (`ref_type='opening_balance'`): no reason and no alert. Later differences use `ref_type='cash_shortage'` / `'cash_surplus'`; `isCashVariance(ref_type)` identifies them.
 - A closing stores the denomination count as JSON in `daily_closings.denominations`. Reopening a closing is owner-only (password + reason): it posts one exact reversing transaction (`reverses_id`) and marks the closing void; rows are never deleted and the same day can be closed again.
 - Transfers between accounts are two paired rows (kind `transfer`); net profit effect zero.
+- Drawer-to-main hand-over is one numbered step: two `transfer` rows plus one `cash_deposits` slip in the same transaction (`counters.name='deposit'`). Staff may deposit only `shop`/`repair` and never receive balances; the owner may also deposit `services`. The cashier sees "تم الإيداع — إيصال رقم N".
+- The owner may count the main safe any day from the closing screen (optional, never blocks drawer closing). Counts live in `safe_counts` (many per day); the first is an opening balance with no alert, later differences post `cash_shortage`/`cash_surplus` adjustment rows. Staff never see the main card or any main-safe number.
 - Profit by business unit is computed from documents (sales, repair prices, `repair_parts.cost_total`, expenses by `business_unit`), not from drawer transfers.
 
 ## 4c. Debts model (suppliers and customers)

@@ -19,7 +19,11 @@ type TabKey = (typeof TAB_KEYS)[number];
 const isTab = (key: string): key is TabKey =>
   (TAB_KEYS as readonly string[]).includes(key);
 
-export function AccountsPage() {
+export function AccountsPage({
+  onOpenSuppliers,
+}: {
+  onOpenSuppliers?: (supplierId?: number) => void;
+} = {}) {
   const owner = useOwner();
   const [tab, setTab] = useState<TabKey>("closing");
   const [accounts, setAccounts] = useState<Account[]>([]);
@@ -106,7 +110,11 @@ export function AccountsPage() {
         ) : tab === "closing" ? (
           <ClosingTab onChanged={() => void loadMeta()} />
         ) : tab === "cashbox" ? (
-          <CashboxTab accounts={accounts} onChanged={() => void loadMeta()} />
+          <CashboxTab
+            accounts={accounts}
+            onChanged={() => void loadMeta()}
+            onOpenSuppliers={onOpenSuppliers}
+          />
         ) : tab === "expenses" ? (
           <ExpensesTab accounts={accounts} onChanged={() => void loadMeta()} />
         ) : tab === "wallets" ? (

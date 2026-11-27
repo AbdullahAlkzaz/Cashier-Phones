@@ -1,4 +1,5 @@
 import type {
+  activityQuerySchema,
   adjustmentCreateSchema,
   channelCreateSchema,
   channelUpdateSchema,
@@ -7,6 +8,7 @@ import type {
   drawerDepositSchema,
   expenseCreateSchema,
   ledgerQuerySchema,
+  mainSafeCountSchema,
   serviceClosingSchema,
   statementQuerySchema,
   transferCreateSchema,
@@ -64,6 +66,11 @@ const E = {
 
 /** Expenses in this category are posted as kind 'salary' (the schema has a separate kind for it). */
 const SALARY_CATEGORY = "مرتبات";
+
+/** Shared by daily closings and main-safe counts: the first count is an opening balance. */
+function varianceRefType(difference: number, isOpening: boolean): string {
+  return isOpening ? "opening_balance" : difference < 0 ? "cash_shortage" : "cash_surplus";
+}
 
 function account(db: Db, code: string): repo.AccountRow {
   const row = repo.findAccount(db, code);
@@ -208,6 +215,120 @@ export function getAccounts(db: Db): AccountView[] {
   return repo.listAccounts(db).map((a) => accountView(db, a));
 }
 
+export interface DepositView {
+  number: number;
+  from: string;
+  amount: number;
+  out_tx_id: number;
+  in_tx_id: number;
+  note: string | null;
+  created_at: string;
+}
+const depositView = (d: repo.DepositRow): DepositView => ({
+  number: d.number,
+  from: d.from_account,
+  amount: d.amount,
+  out_tx_id: d.out_tx_id,
+  in_tx_id: d.in_tx_id,
+  note: d.note,
+  created_at: d.created_at,
+});
+
+export interface SafeCountView {
+  id: number;
+  expected_cash: number;
+  actual_cash: number;
+  difference: number;
+  result: "balanced" | "shortage" | "surplus";
+  is_opening: boolean;
+  notes: string | null;
+  denominations: Record<string, number> | null;
+  counted_at: string;
+  counted_by_owner: boolean;
+}
+const safeCountView = (row: repo.SafeCountRow): SafeCountView => ({
+  id: row.id,
+  expected_cash: row.expected_cash,
+  actual_cash: row.actual_cash,
+  difference: row.difference,
+  result: row.difference === 0 ? "balanced" : row.difference < 0 ? "shortage" : "surplus",
+  is_opening: row.is_opening === 1,
+  notes: row.notes,
+  denominations: parseDenominations(row.denominations),
+  counted_at: row.counted_at,
+  counted_by_owner: row.counted_by_owner === 1,
+});
+
+/**
+ * Owner-only main-safe count (0020). The first count sets the opening balance: no shortage alert
+ * and no reason required. Later counts post a cash_shortage / cash_surplus adjustment so the
+ * balance stays equal to the sum of transactions. Multiple counts per day are allowed.
+ */
+export function countMainSafe(
+  db: Db,
+  input: Input<typeof mainSafeCountSchema>,
+  ctx: Ctx & { isOwner: boolean; now?: Date },
+): SafeCountView {
+  if (!ctx.isOwner) throw E.ownerRequired();
+  return db.transaction(() => {
+    const acc = activeAccount(db, "main");
+    const date = cairoDate(ctx.now);
+    const isOpening = !repo.hasAnySafeCount(db, acc.id);
+    const expected = repo.balanceOf(db, acc.id);
+    const difference = input.actual_cash - expected;
+    if (difference < 0 && !input.reason && !isOpening) throw E.reasonRequired();
+
+    const id = repo.insertSafeCount(db, {
+      accountId: acc.id,
+      date,
+      expected,
+      actual: input.actual_cash,
+      difference,
+      notes: input.reason ?? null,
+      isOpening,
+      denominations: input.denominations ? JSON.stringify(input.denominations) : null,
+    });
+    if (difference !== 0) {
+      const refType = varianceRefType(difference, isOpening);
+      const txId = repo.insertTransaction(db, {
+        accountId: acc.id,
+        direction: difference < 0 ? "out" : "in",
+        amount: Math.abs(difference),
+        kind: "adjustment",
+        refType,
+        refId: id,
+        description: isOpening
+          ? `رصيد افتتاحي ${acc.name} ${date}`
+          : `${difference < 0 ? "عجز" : "زيادة"} جرد ${date}${input.reason ? `: ${input.reason}` : ""}`,
+        businessUnit: "shop",
+      });
+      repo.setSafeCountAdjustment(db, id, txId);
+    }
+    audit(db, {
+      action: isOpening ? "safe_count.opening" : difference === 0 ? "safe_count.balanced" : "safe_count.difference",
+      deviceName: ctx.deviceName,
+      entity: "safe_count",
+      entityId: id,
+      after: {
+        account: acc.code,
+        date,
+        expected_cash: expected,
+        actual_cash: input.actual_cash,
+        difference,
+        reason: input.reason ?? null,
+        is_opening: isOpening,
+        denominations: input.denominations ?? null,
+      },
+    });
+    return safeCountView(db.prepare("SELECT * FROM safe_counts WHERE id = ?").get(id) as repo.SafeCountRow);
+  })();
+}
+
+export function listDeposits(db: Db, q: Input<typeof closingListSchema>) {
+  const { items, total } = repo.listDeposits(db, q.pageSize, (q.page - 1) * q.pageSize);
+  return { items: items.map(depositView), total, page: q.page, pageSize: q.pageSize };
+}
+
 export function getLedger(db: Db, code: string, q: Input<typeof ledgerQuerySchema>) {
   const acc = account(db, code);
   const { items, total } = repo.listLedger(db, {
@@ -219,6 +340,18 @@ export function getLedger(db: Db, code: string, q: Input<typeof ledgerQuerySchem
     offset: (q.page - 1) * q.pageSize,
   });
   return { items, total, page: q.page, pageSize: q.pageSize, balance: repo.balanceOf(db, acc.id) };
+}
+
+/** Live feed for the cashbox table. The account filter is validated, not trusted from the UI. */
+export function getActivity(db: Db, q: Input<typeof activityQuerySchema>) {
+  if (q.account) account(db, q.account);
+  return {
+    items: repo.listActivity(db, {
+      limit: q.limit,
+      afterId: q.after_id,
+      accountCode: q.account,
+    }),
+  };
 }
 
 /**
@@ -354,6 +487,8 @@ export function addTransfer(db: Db, input: Input<typeof transferCreateSchema>, c
     return {
       from: { code: from.code, balance: repo.balanceOf(db, from.id) },
       to: { code: to.code, balance: repo.balanceOf(db, to.id) },
+      out_tx_id: outId,
+      in_tx_id: inId,
     };
   })();
 }
@@ -362,13 +497,38 @@ export function addTransfer(db: Db, input: Input<typeof transferCreateSchema>, c
  * Staff hand-over of drawer cash to the main safe. One direction only (drawer -> main); the reverse,
  * and every other transfer, stays owner-only. Never returns balances: staff must not see them.
  */
-export function addDrawerDeposit(db: Db, input: Input<typeof drawerDepositSchema>, ctx: Ctx) {
+type DrawerDepositInput = {
+  from: "shop" | "repair" | "services";
+  amount: number;
+  note?: string | undefined;
+};
+
+export function addDrawerDeposit(db: Db, input: DrawerDepositInput, ctx: Ctx & { isOwner?: boolean }) {
+  if (input.from === "services" && ctx.isOwner !== true) throw E.ownerRequired();
   return db.transaction(() => {
     const from = activeAccount(db, input.from);
     activeAccount(db, "main");
     if (input.amount > repo.balanceOf(db, from.id)) throw E.depositExceeds();
-    addTransfer(db, { from: input.from, to: "main", amount: input.amount, note: input.note }, ctx);
-    return { from: input.from, to: "main", amount: input.amount };
+    const transfer = addTransfer(db, { from: input.from, to: "main", amount: input.amount, note: input.note }, ctx);
+    // Number + slip + both movements are written in this one transaction.
+    const number = repo.nextDepositNumber(db);
+    repo.insertDeposit(db, {
+      number,
+      from: from.code,
+      amount: input.amount,
+      outTxId: transfer.out_tx_id,
+      inTxId: transfer.in_tx_id,
+      note: input.note ?? null,
+    });
+    audit(db, {
+      action: "deposit.create",
+      deviceName: ctx.deviceName,
+      entity: "cash_deposit",
+      entityId: number,
+      after: { number, from: from.code, to: "main", amount: input.amount, note: input.note ?? null },
+    });
+    // No balances here: staff must never learn the main safe's balance.
+    return { from: from.code, to: "main", amount: input.amount, number };
   })();
 }
 
@@ -540,6 +700,24 @@ export function getClosingStatus(db: Db, opts: { isOwner: boolean; now?: Date })
       accounts: serviceAccounts,
       closed: serviceAccounts.length > 0 && serviceAccounts.every((a) => a.closed),
     },
+    // Owner-only: staff must not receive any main-safe number (checked here, not in the UI).
+    ...(opts.isOwner
+      ? (() => {
+          const main = account(db, "main");
+          const last = repo.lastSafeCount(db, main.id);
+          return {
+            main: {
+              code: main.code,
+              name: main.name,
+              balance: repo.balanceOf(db, main.id),
+              is_first: last === undefined,
+              last_counted_at: last?.counted_at ?? null,
+              deposits_since_count: repo.depositSummarySince(db, last?.counted_at ?? null),
+            },
+            deposits: repo.listDeposits(db, 20, 0).items.map(depositView),
+          };
+        })()
+      : {}),
   };
 }
 
@@ -560,11 +738,7 @@ export function createClosing(
     const difference = input.actual_cash - expected;
     // The first count sets the opening balance: no shortage alert and no reason needed.
     if (difference < 0 && !input.reason && !isOpening) throw E.reasonRequired();
-    const refType = isOpening
-      ? "opening_balance"
-      : difference < 0
-        ? "cash_shortage"
-        : "cash_surplus";
+    const refType = varianceRefType(difference, isOpening);
 
     const closingId = repo.insertClosing(db, {
       accountId: acc.id,

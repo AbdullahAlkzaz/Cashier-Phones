@@ -30,6 +30,17 @@ export interface LedgerRow {
   at: string;
   balance_after: number;
 }
+export interface ActivityRow {
+  id: number;
+  at: string;
+  account_code: string;
+  account_name: string;
+  direction: "in" | "out";
+  amount: number;
+  kind: string;
+  description: string | null;
+  expense_category: string | null;
+}
 export interface ClosingRow {
   id: number;
   account_id: number;
@@ -59,6 +70,30 @@ export interface ServiceClosingRow {
   closed_by_owner: number;
   closed_at: string;
   reviewed_at: string | null;
+}
+export interface SafeCountRow {
+  id: number;
+  account_id: number;
+  counted_date: string;
+  expected_cash: number;
+  actual_cash: number;
+  difference: number;
+  notes: string | null;
+  counted_by_owner: number;
+  is_opening: number;
+  denominations: string | null;
+  adjustment_tx_id: number | null;
+  counted_at: string;
+}
+export interface DepositRow {
+  id: number;
+  number: number;
+  from_account: string;
+  amount: number;
+  out_tx_id: number;
+  in_tx_id: number;
+  note: string | null;
+  created_at: string;
 }
 
 const SIGNED = "CASE t.direction WHEN 'in' THEN t.amount ELSE -t.amount END";
@@ -224,6 +259,31 @@ export function listLedger(
     .prepare(`SELECT * FROM (${inner}) ${whereSql} ORDER BY datetime(at) DESC, id DESC LIMIT ? OFFSET ?`)
     .all(input.accountId, ...params, input.limit, input.offset) as LedgerRow[];
   return { items, total };
+}
+
+/** Newest-first cross-account feed, ordered by id so the cursor is index-friendly. */
+export function listActivity(
+  db: Db,
+  input: { limit: number; afterId?: number | undefined; accountCode?: string | undefined },
+): ActivityRow[] {
+  const where = ["t.id > ?"];
+  const params: Array<string | number> = [input.afterId ?? 0];
+  if (input.accountCode) {
+    where.push("a.code = ?");
+    params.push(input.accountCode);
+  }
+  return db
+    .prepare(
+      `SELECT t.id, t.at, a.code AS account_code, a.name AS account_name,
+              t.direction, t.amount, t.kind, t.description, c.name AS expense_category
+       FROM transactions t
+       JOIN accounts a ON a.id = t.account_id
+       LEFT JOIN expense_categories c ON c.id = t.expense_category_id
+       WHERE ${where.join(" AND ")}
+       ORDER BY t.id DESC
+       LIMIT ?`,
+    )
+    .all(...params, input.limit) as ActivityRow[];
 }
 
 export function listExpenseCategories(db: Db): Array<{ id: number; name: string; is_recurring: number }> {
@@ -473,4 +533,95 @@ export function listClosingsOfService(db: Db, serviceClosingId: number): Closing
   return db
     .prepare(`${CLOSING_SELECT} WHERE dc.service_closing_id = ? ORDER BY dc.id`)
     .all(serviceClosingId) as ClosingRow[];
+}
+
+// ───────── main-safe counts (0020) ─────────
+export function hasAnySafeCount(db: Db, accountId: number): boolean {
+  return db.prepare("SELECT 1 FROM safe_counts WHERE account_id = ? LIMIT 1").get(accountId) !== undefined;
+}
+
+export function lastSafeCount(db: Db, accountId: number): SafeCountRow | undefined {
+  return db
+    .prepare("SELECT * FROM safe_counts WHERE account_id = ? ORDER BY counted_at DESC, id DESC LIMIT 1")
+    .get(accountId) as SafeCountRow | undefined;
+}
+
+export function insertSafeCount(
+  db: Db,
+  input: {
+    accountId: number;
+    date: string;
+    expected: number;
+    actual: number;
+    difference: number;
+    notes: string | null;
+    isOpening: boolean;
+    denominations: string | null;
+  },
+): number {
+  const result = db
+    .prepare(
+      `INSERT INTO safe_counts(account_id, counted_date, expected_cash, actual_cash, difference, notes,
+                               counted_by_owner, is_opening, denominations)
+       VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+    )
+    .run(
+      input.accountId,
+      input.date,
+      input.expected,
+      input.actual,
+      input.difference,
+      input.notes,
+      input.isOpening ? 1 : 0,
+      input.denominations,
+    );
+  return Number(result.lastInsertRowid);
+}
+
+export function setSafeCountAdjustment(db: Db, id: number, txId: number): void {
+  db.prepare("UPDATE safe_counts SET adjustment_tx_id = ? WHERE id = ?").run(txId, id);
+}
+
+// ───────── numbered deposit slips (0020) ─────────
+/** Caller must be inside the deposit transaction: no slip without both transfer rows, no number gap. */
+export function nextDepositNumber(db: Db): number {
+  const result = db
+    .prepare("UPDATE counters SET last_value = last_value + 1 WHERE name = 'deposit'")
+    .run();
+  if (result.changes !== 1) throw new Error("deposit counter is missing");
+  return (
+    db.prepare("SELECT last_value FROM counters WHERE name = 'deposit'").get() as { last_value: number }
+  ).last_value;
+}
+
+export function insertDeposit(
+  db: Db,
+  input: { number: number; from: string; amount: number; outTxId: number; inTxId: number; note: string | null },
+): number {
+  const result = db
+    .prepare(
+      `INSERT INTO cash_deposits(number, from_account, amount, out_tx_id, in_tx_id, note)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+    )
+    .run(input.number, input.from, input.amount, input.outTxId, input.inTxId, input.note);
+  return Number(result.lastInsertRowid);
+}
+
+export function listDeposits(db: Db, limit: number, offset: number): { items: DepositRow[]; total: number } {
+  const total = (db.prepare("SELECT COUNT(*) AS n FROM cash_deposits").get() as { n: number }).n;
+  const items = db
+    .prepare("SELECT * FROM cash_deposits ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?")
+    .all(limit, offset) as DepositRow[];
+  return { items, total };
+}
+
+/** Deposits since the last count (all of them if never counted), for tracing a main-safe difference. */
+export function depositSummarySince(db: Db, since: string | null): { count: number; total: number } {
+  const row = db
+    .prepare(
+      `SELECT COUNT(*) AS n, COALESCE(SUM(amount), 0) AS total FROM cash_deposits
+       WHERE ? IS NULL OR datetime(created_at) > datetime(?)`,
+    )
+    .get(since, since ?? "") as { n: number; total: number };
+  return { count: row.n, total: row.total };
 }

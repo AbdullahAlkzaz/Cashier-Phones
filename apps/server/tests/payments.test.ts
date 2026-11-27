@@ -166,7 +166,12 @@ describe("staff drawer deposit", () => {
     seed("shop", 10000);
     const response = await deposit({ from: "shop", amount: 4000, note: "توريد" });
     expect(response.statusCode).toBe(201);
-    expect(json(response)).toEqual({ from: "shop", to: "main", amount: 4000 });
+    expect(json(response)).toEqual({ from: "shop", to: "main", amount: 4000, number: 1 });
+    expect(db.prepare("SELECT number, from_account, amount FROM cash_deposits").get()).toEqual({
+      number: 1,
+      from_account: "shop",
+      amount: 4000,
+    });
     expect(balance("shop")).toBe(6000);
     expect(balance("main")).toBe(4000);
   });

@@ -1,6 +1,7 @@
 import Fastify from "fastify";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ZodError } from "zod";
+import { activityQuerySchema } from "@cashier/shared";
 import { migrate, openDb, type Db } from "../src/db/index.js";
 import { AppError, Errors } from "../src/errors.js";
 import { registerAccountsRoutes } from "../src/routes/accountsRoutes.js";
@@ -213,6 +214,136 @@ describe("daily closing", () => {
   });
 });
 
+describe("live activity feed", () => {
+  it("returns newest rows across accounts, capped by limit and cursors by id", () => {
+    tx("shop", "in", 1_000, "sale", "2026-11-21 08:00:00");
+    tx("repair", "in", 2_000, "repair_deposit", "2026-11-21 09:00:00");
+    tx("shop", "out", 500, "purchase", "2026-11-21 10:00:00");
+    const all = svc.getActivity(db, { limit: 50 });
+    expect(all.items.map((r) => r.id)).toEqual([3, 2, 1]);
+    expect(all.items[0]).toMatchObject({
+      account_code: "shop",
+      account_name: "خزنة المحل",
+      direction: "out",
+      amount: 500,
+      kind: "purchase",
+    });
+    expect(svc.getActivity(db, { limit: 50, after_id: 1 }).items.map((r) => r.id)).toEqual([3, 2]);
+    expect(svc.getActivity(db, { limit: 50, account: "repair" }).items.map((r) => r.id)).toEqual([2]);
+    expect(codeOf(() => svc.getActivity(db, { limit: 50, account: "nope" }))).toBe("ACCOUNT_MISSING");
+  });
+
+  it("never returns more than 50 rows even when asked for more", () => {
+    for (let i = 0; i < 55; i++) tx("shop", "in", i + 1);
+    const query = activityQuerySchema.parse({ limit: "100" });
+    expect(query.limit).toBe(50);
+    expect(svc.getActivity(db, query).items).toHaveLength(50);
+  });
+});
+
+describe("main-safe counts", () => {
+  const day2 = { isOwner: true, now: new Date("2026-11-22T18:00:00Z") };
+  const day3 = { isOwner: true, now: new Date("2026-11-23T18:00:00Z") };
+
+  it("first count is an opening balance: no reason, no alert, and denominations are stored", () => {
+    const denominations = { "200": 2, loose: 5000 };
+    const c = svc.countMainSafe(
+      db,
+      { actual_cash: 405_000, denominations },
+      { isOwner: true, now: NOW, deviceName: "المالك" },
+    );
+    expect(c).toMatchObject({ is_opening: true, result: "surplus", difference: 405_000 });
+    const adj = db.prepare("SELECT kind, ref_type, direction, amount, business_unit FROM transactions").get();
+    expect(adj).toEqual({
+      kind: "adjustment",
+      ref_type: "opening_balance",
+      direction: "in",
+      amount: 405_000,
+      business_unit: "shop",
+    });
+    expect(svc.getClosingAlerts(db).count).toBe(0);
+    const row = db.prepare("SELECT denominations FROM safe_counts WHERE id = ?").get(c.id) as { denominations: string };
+    expect(JSON.parse(row.denominations)).toEqual(denominations);
+  });
+
+  it("later shortages need a reason and post cash_shortage / cash_surplus on main", () => {
+    svc.countMainSafe(db, { actual_cash: 100_000 }, { isOwner: true, now: NOW });
+    expect(codeOf(() => svc.countMainSafe(db, { actual_cash: 90_000 }, day2))).toBe("CLOSING_REASON_REQUIRED");
+    expect(db.prepare("SELECT COUNT(*) AS n FROM safe_counts").get()).toEqual({ n: 1 }); // rolled back
+
+    const shortage = svc.countMainSafe(db, { actual_cash: 90_000, reason: "سحب فكة" }, day2);
+    expect(shortage).toMatchObject({ is_opening: false, result: "shortage", difference: -10_000 });
+    const shortAdj = db.prepare("SELECT ref_type, direction, amount FROM transactions WHERE ref_id = ?").get(shortage.id);
+    expect(shortAdj).toEqual({ ref_type: "cash_shortage", direction: "out", amount: 10_000 });
+    expect(balance("main")).toBe(90_000);
+
+    const surplus = svc.countMainSafe(db, { actual_cash: 92_000 }, day3);
+    expect(surplus).toMatchObject({ result: "surplus", difference: 2_000 });
+    const surplusAdj = db.prepare("SELECT ref_type, direction, amount FROM transactions WHERE ref_id = ?").get(surplus.id);
+    expect(surplusAdj).toEqual({ ref_type: "cash_surplus", direction: "in", amount: 2_000 });
+    expect(balance("main")).toBe(92_000);
+    expect(codeOf(() => svc.countMainSafe(db, { actual_cash: 1 }, staff))).toBe("OWNER_REQUIRED");
+  });
+
+  it("staff responses contain no main-safe numbers at all", () => {
+    tx("main", "in", 500_000);
+    const staffStatus = svc.getClosingStatus(db, staff) as Record<string, unknown>;
+    expect(staffStatus).not.toHaveProperty("main");
+    expect(staffStatus).not.toHaveProperty("deposits");
+    expect(JSON.stringify(staffStatus)).not.toContain("500000");
+    const ownerStatus = svc.getClosingStatus(db, owner) as Record<string, any>;
+    expect(ownerStatus.main).toMatchObject({
+      code: "main",
+      balance: 500_000,
+      is_first: true,
+      deposits_since_count: { count: 0, total: 0 },
+    });
+  });
+});
+
+describe("numbered deposit slips", () => {
+  it("numbers slips without gaps and links each one to both transfer rows", () => {
+    tx("shop", "in", 100_000);
+    const made = [1, 2, 3].map(() =>
+      svc.addDrawerDeposit(db, { from: "shop", amount: 1_000 }, { deviceName: "كاشير" }),
+    );
+    expect(made.map((d) => d.number)).toEqual([1, 2, 3]);
+    expect(made.every((d) => !("balance" in d))).toBe(true);
+    expect((db.prepare("SELECT last_value FROM counters WHERE name = 'deposit'").get() as { last_value: number }).last_value).toBe(3);
+    const slips = db.prepare("SELECT number, out_tx_id, in_tx_id FROM cash_deposits ORDER BY number").all();
+    expect(slips).toHaveLength(3);
+    for (const slip of slips as Array<{ out_tx_id: number; in_tx_id: number }>) {
+      expect(db.prepare("SELECT COUNT(*) AS n FROM transactions WHERE id IN (?, ?)").get(slip.out_tx_id, slip.in_tx_id)).toEqual({ n: 2 });
+    }
+    expect(balance("shop")).toBe(97_000);
+    expect(balance("main")).toBe(3_000);
+  });
+
+  it("rejects a deposit above the drawer balance without writing a slip or moving money", () => {
+    tx("shop", "in", 1_000);
+    expect(codeOf(() => svc.addDrawerDeposit(db, { from: "shop", amount: 1_001 }, {}))).toBe("DEPOSIT_EXCEEDS_DRAWER");
+    expect(db.prepare("SELECT COUNT(*) AS n FROM cash_deposits").get()).toEqual({ n: 0 });
+    expect((db.prepare("SELECT last_value FROM counters WHERE name = 'deposit'").get() as { last_value: number }).last_value).toBe(0);
+    expect(db.prepare("SELECT COUNT(*) AS n FROM transactions").get()).toEqual({ n: 1 });
+  });
+
+  it("a failure after the transfer still leaves neither slip nor transactions", () => {
+    tx("shop", "in", 1_000);
+    db.prepare("DELETE FROM counters WHERE name = 'deposit'").run();
+    expect(() => svc.addDrawerDeposit(db, { from: "shop", amount: 500 }, {})).toThrow();
+    expect(db.prepare("SELECT COUNT(*) AS n FROM cash_deposits").get()).toEqual({ n: 0 });
+    expect(db.prepare("SELECT COUNT(*) AS n FROM transactions").get()).toEqual({ n: 1 }); // only the original cash-in
+  });
+
+  it("services is owner-only; the owner can deposit it and staff cannot", () => {
+    tx("services", "in", 5_000);
+    expect(codeOf(() => svc.addDrawerDeposit(db, { from: "services", amount: 100 }, staff))).toBe("OWNER_REQUIRED");
+    const slip = svc.addDrawerDeposit(db, { from: "services", amount: 2_000 }, owner);
+    expect(slip).toMatchObject({ from: "services", amount: 2_000, number: 1 });
+    expect(balance("services")).toBe(3_000);
+  });
+});
+
 describe("HTTP access rules and validation", () => {
   async function server() {
     const app = Fastify();
@@ -239,10 +370,14 @@ describe("HTTP access rules and validation", () => {
     for (const [method, url] of [
       ["GET", "/api/v1/accounts"],
       ["GET", "/api/v1/accounts/shop/transactions"],
+      ["GET", "/api/v1/accounts/activity?limit=1"],
       ["GET", "/api/v1/accounts/closings"],
       ["GET", "/api/v1/accounts/closings/alerts"],
+      ["GET", "/api/v1/accounts/deposits"],
       ["POST", "/api/v1/accounts/expenses"],
       ["POST", "/api/v1/accounts/adjustments"],
+      ["POST", "/api/v1/accounts/main/count"],
+      ["POST", "/api/v1/accounts/owner/deposits"],
       ["POST", "/api/v1/accounts/closings/1/review"],
     ] as const) {
       const r = await app.inject({ method, url, payload: {} });
@@ -274,6 +409,43 @@ describe("HTTP access rules and validation", () => {
     const r = await app.inject({ method: "POST", url: "/api/v1/accounts/closings", payload: { account: "shop", actual_cash: 4_000, reason: "   " } });
     expect(r.statusCode).toBe(400);
     expect(r.json().code).toBe("CLOSING_REASON_REQUIRED");
+    await app.close();
+  });
+
+  it("keeps services deposits owner-only through HTTP", async () => {
+    const app = await server();
+    tx("services", "in", 5_000);
+    const staffTry = await app.inject({
+      method: "POST",
+      url: "/api/v1/accounts/deposits",
+      payload: { from: "services", amount: 100 },
+    });
+    expect(staffTry.statusCode).toBe(400);
+
+    const ownerTry = await app.inject({
+      method: "POST",
+      url: "/api/v1/accounts/owner/deposits",
+      headers: ownerHeader,
+      payload: { from: "services", amount: 100 },
+    });
+    expect(ownerTry.statusCode).toBe(201);
+    expect(ownerTry.json()).toMatchObject({ from: "services", amount: 100, number: 1 });
+    expect(ownerTry.json()).not.toHaveProperty("balance");
+    await app.close();
+  });
+
+  it("serves the activity feed with after_id and account filters", async () => {
+    const app = await server();
+    tx("shop", "in", 1_000);
+    tx("repair", "in", 2_000, "repair_deposit");
+    const r = await app.inject({
+      method: "GET",
+      url: "/api/v1/accounts/activity?limit=100&after_id=1&account=repair",
+      headers: ownerHeader,
+    });
+    expect(r.statusCode).toBe(200);
+    expect(r.json().items).toHaveLength(1);
+    expect(r.json().items[0]).toMatchObject({ id: 2, account_code: "repair", amount: 2_000 });
     await app.close();
   });
 });

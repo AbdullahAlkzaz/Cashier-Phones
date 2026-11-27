@@ -131,3 +131,19 @@ Inspect `docs/schema.sql` first: if a table or column already exists under anoth
 
 ## Known risk (state it, do not fix here)
 PINs and tokens travel over plain HTTP on the LAN until TLS is added. The shop Wi-Fi used by staff devices must be separate from the customer Wi-Fi and password-protected.
+
+## Addendum A — binding decisions from the Step 0 report (apply in Steps 2–4)
+1. Coverage: the real route table has 175 registered methods (HEAD follows GET). Today 101 are `requireOwner` and 74 have no route guard. After this task every one of them has an explicit permission or an explicit public-allowlist entry (the route-registry test enforces it).
+2. Public allowlist (no session): health, setup status, setup (local only), owner unlock / lock / reset (LAN key only; reset needs the recovery code), device pairing, `GET /auth/users`, `GET /settings/logo`.
+3. Routes that must NOT stay open to every staff session:
+   - `POST /repairs/:id/price-requests/:reqId/decide`: only cashier or owner may decide. The technician may create a price request but never decide one.
+   - `POST /repairs/:id/deliver` and `/deposit`: cashier or owner only.
+   - Printing: `POST /print/sales/:id` cashier or owner; `POST /print/repairs/:id` and `/sticker` cashier, technician or owner; `/print/label-test`, `/print/label-calibrate`, `/print/test`, `/print/preview/*` owner only.
+   - `POST /sales` and `POST /sale-returns`: cashier or owner; the technician is refused.
+   - `GET /settings`: staff receive a reduced projection (the shop identity needed for receipts); the full settings (printer addresses, keys, hashes) are owner only. Verify that no hash or key is ever returned to anyone.
+4. Cost and profit leaks to close in Step 3 (a staff role must never receive cost fields): `GET /products`, `GET /products/:id/profile`, `GET /phones` and the phone image routes, `GET /inventory/movements`, `GET /inventory/ledger`, `GET /sales` and `GET /sales/:id` (cost snapshots / profit), `GET /purchases` and `GET /purchases/:id` (costs and suppliers). Before coding Step 3, report a decision table (route, owner-only or role-based projection). Reuse the existing `redactForStaff` pattern of the repairs service.
+5. Purchases: all writes are owner-only today (`POST /purchases`, `/phones/new`, `/phones/used`) while reads are open. Keep writes owner-only unless the owner says otherwise (pending question: does the cashier buy used phones from individuals?), and make the reads owner-only too. The cashier permission `purchases.create` from the matrix above stays OFF until the owner decides.
+6. Owner session: the client button "إغلاق صلاحية المالك" only clears the local token. It must also call `POST /owner/lock` so the server token dies immediately. Remove the helper `requireOwnerIfPriceChange` (defined, never used as a preHandler) after confirming that no route needs it.
+7. Local device: requests from loopback (the Cashier PC itself) are trusted today. When `auth_enforced = 1` the Cashier PC must still identify as a device and users log in with a PIN: create an implicit `cashier_pc` device for the local Electron app (no pairing code), identified by the existing local token, and report how you did it. Remote devices need pairing.
+8. Failed-attempt limits: PIN login is limited per user and per device; the existing owner-password limit (per IP) stays as is.
+9. Repository hygiene: `apps/server/data/cashier.db` is a tracked development database and a Step 0 run modified it. It must never be committed. The owner untracks it and adds `apps/server/data/*.db*` to `.gitignore`. Tests and scripts must never write to `apps/server/data` or `apps/desktop/data` (use temporary databases).

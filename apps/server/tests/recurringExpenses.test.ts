@@ -287,7 +287,7 @@ describe("0022 migration", () => {
       fs.copyFileSync(source, target);
       const db = openDb(target);
       const applied = migrate(db);
-      expect(applied.every((name) => name <= "0022_recurring_expenses.sql")).toBe(true);
+      expect(applied.every((name) => name <= "0023_users_devices_actors.sql")).toBe(true);
       for (const table of ["recurring_expenses", "recurring_expense_payments"]) {
         expect(
           db.prepare("SELECT COUNT(*) n FROM sqlite_master WHERE type='table' AND name=?").get(table),

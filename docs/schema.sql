@@ -24,6 +24,48 @@ CREATE TABLE audit_log (
 );
 CREATE INDEX idx_audit_at ON audit_log(at);
 
+-- 0023: staff users, paired devices and sessions (task 004).
+-- PINs and tokens are stored only as hashes; plaintext is never stored.
+CREATE TABLE users (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL UNIQUE,
+  role TEXT NOT NULL CHECK (role IN ('cashier','technician')),
+  pin_hash TEXT NOT NULL,
+  is_active INTEGER NOT NULL DEFAULT 1,
+  failed_attempts INTEGER NOT NULL DEFAULT 0,
+  locked_until TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE devices (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('cashier_pc','repair_pc','mobile')),
+  token_hash TEXT NOT NULL UNIQUE,
+  paired_at TEXT NOT NULL DEFAULT (datetime('now')),
+  last_seen_at TEXT,
+  revoked_at TEXT
+);
+
+CREATE TABLE pairing_codes (
+  id INTEGER PRIMARY KEY,
+  code_hash TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('cashier_pc','repair_pc','mobile')),
+  expires_at TEXT NOT NULL,
+  used_at TEXT
+);
+
+CREATE TABLE user_sessions (
+  id INTEGER PRIMARY KEY,
+  token_hash TEXT NOT NULL UNIQUE,
+  user_id INTEGER REFERENCES users(id),          -- NULL = owner session
+  device_id INTEGER NOT NULL REFERENCES devices(id),
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  last_active_at TEXT NOT NULL DEFAULT (datetime('now')),
+  expires_at TEXT NOT NULL,                      -- absolute: 16 hours
+  ended_at TEXT
+);
+
 CREATE TABLE counters (              -- gap-free numbering, updated inside transactions
   name TEXT PRIMARY KEY,             -- 'purchase','sale','repair'
   last_value INTEGER NOT NULL DEFAULT 0
@@ -46,6 +88,7 @@ INSERT INTO settings(key,value) VALUES
  ('qr_enabled','0'),          -- print QR on sales receipt
  ('qr_value',''),             -- any text/URL: WhatsApp link, Facebook page, Google Maps...
  ('qr_caption','تواصل معنا'), -- small text under the QR
+ ('auth_enforced','0'),       -- 0023: login rollout switch; owner enables it only after a cashier and a paired repair device exist
  -- Printers (Xprinter). connection: 'lan' | 'usb'. LAN uses host:port (default 9100).
  ('receipt_printer_connection','lan'), ('receipt_printer_host',''), ('receipt_printer_port','9100'),
  ('receipt_printer_usb_name',''),      -- Windows printer name for USB fallback (RAW)
@@ -483,3 +526,20 @@ CREATE INDEX idx_alloc_tx  ON payment_allocations(transaction_id);
 -- 0015: a return first reduces the invoice's remaining debt; the rest is cash.
 ALTER TABLE purchase_returns ADD COLUMN debt_reduction INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE sales_returns    ADD COLUMN debt_reduction INTEGER NOT NULL DEFAULT 0;
+
+-- 0023: nullable actor columns. Old rows are never backfilled (the UI shows "—").
+-- closed_by_owner / counted_by_owner remain the old boolean flags; closed_by is the actor.
+ALTER TABLE audit_log ADD COLUMN user_id INTEGER;
+ALTER TABLE audit_log ADD COLUMN device_id INTEGER;
+ALTER TABLE transactions ADD COLUMN user_id INTEGER;
+ALTER TABLE sales_invoices ADD COLUMN created_by INTEGER;
+ALTER TABLE purchase_invoices ADD COLUMN created_by INTEGER;
+ALTER TABLE sales_returns ADD COLUMN created_by INTEGER;
+ALTER TABLE purchase_returns ADD COLUMN created_by INTEGER;
+ALTER TABLE repair_tickets ADD COLUMN received_by INTEGER;
+ALTER TABLE repair_tickets ADD COLUMN technician_id INTEGER;
+ALTER TABLE repair_tickets ADD COLUMN delivered_by INTEGER;
+ALTER TABLE daily_closings ADD COLUMN closed_by INTEGER;
+ALTER TABLE service_closings ADD COLUMN closed_by INTEGER;
+ALTER TABLE cash_deposits ADD COLUMN created_by INTEGER;
+ALTER TABLE recurring_expense_payments ADD COLUMN paid_by INTEGER;

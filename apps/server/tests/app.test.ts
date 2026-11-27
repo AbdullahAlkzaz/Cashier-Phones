@@ -42,6 +42,7 @@ describe("migrations", () => {
       "0020_main_safe_and_deposits.sql",
       "0021_owner_draws_and_low_balance.sql",
       "0022_recurring_expenses.sql",
+      "0023_users_devices_actors.sql",
     ]);
     expect(migrate(d)).toEqual([]);
     const n = (
@@ -51,7 +52,7 @@ describe("migrations", () => {
         )
         .get() as { c: number }
     ).c;
-    expect(n).toBe(40); // 0019 archives closings; 0020 adds safe_counts and cash_deposits; 0022 adds recurring expenses
+    expect(n).toBe(44); // 0019 archives closings; 0020 adds safe_counts and cash_deposits; 0022 adds recurring expenses; 0023 adds users, devices, pairing_codes and user_sessions
     expect(
       (
         d

@@ -40,8 +40,11 @@ function fitBox(w: number, h: number, maxW: number, maxH: number) {
 }
 
 /** Largest font size (down to minSize) at which the text fits the box; cuts with "…" as a last resort. */
+/** Extra safety margin subtracted from available width so text never touches borders/separator. */
+export const FIT_W_SAFETY = 3;
+
 function fitLines(text: string, maxW: number, maxH: number, bold: boolean, startSize: number, minSize: number) {
-  const safeW = Math.max(1, maxW);
+  const safeW = Math.max(1, maxW - FIT_W_SAFETY);
   const safeH = Math.max(1, maxH);
   for (let s = startSize; s >= minSize; s--) {
     const lines = wrapText(text, safeW, s, bold);
@@ -114,7 +117,8 @@ export function buildStickerSvg(
   const iconW = sideLogo ? Math.min(Math.round(width * 0.2), Math.max(1, innerW - 40)) : 0;
   const sepX = innerRight - iconW - GAP;
   const textLeft = innerLeft;
-  const textRight = sideLogo ? sepX : innerRight;
+  // Reserve a gap on the text side of the separator so text never touches the line next to the logo.
+  const textRight = sideLogo ? sepX - GAP : innerRight;
   const textW = Math.max(1, textRight - textLeft);
   const cx = (textLeft + textRight) / 2;
 

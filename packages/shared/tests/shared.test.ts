@@ -6,6 +6,9 @@ import {
   computeInvoiceTotals,
   weightedAverageCost,
   profitAffectingCategory,
+  recurringPeriods,
+  isoWeekKey,
+  cairoDateString,
 } from "../src";
 
 describe("money", () => {
@@ -71,5 +74,113 @@ describe("computeInvoiceTotals", () => {
   it("rejects bad input", () => {
     expect(() => computeInvoiceTotals([100], 200, off)).toThrow();
     expect(() => computeInvoiceTotals([1.5], 0, off)).toThrow();
+  });
+});
+
+describe("recurring periods", () => {
+  const at = (iso: string) =>
+    new Date(iso.includes("T") ? `${iso}Z` : `${iso}T12:00:00Z`);
+
+  it("uses Cairo dates and ISO week keys across the year boundary", () => {
+    expect(cairoDateString(at("2026-12-31T23:00:00"))).toBe("2027-01-01");
+    expect(isoWeekKey("2026-12-28")).toBe("2026-W53");
+    // 2027-01-01 is still in the last ISO week of 2026.
+    expect(isoWeekKey("2027-01-01")).toBe("2026-W53");
+    expect(isoWeekKey("2027-01-04")).toBe("2027-W01");
+    const weekly = recurringPeriods(
+      {
+        period: "weekly",
+        due_day: 1, // Monday
+        remind_days_before: 3,
+        start_date: "2026-12-28",
+      },
+      { now: at("2026-12-30") },
+    );
+    expect(weekly).toEqual([
+      {
+        period_key: "2026-W53",
+        due_date: "2026-12-28",
+        status: "overdue",
+        days_until_due: -2,
+      },
+    ]);
+  });
+
+  it("handles monthly day 28 in short months and rolls into the next year", () => {
+    const rule = {
+      period: "monthly" as const,
+      due_day: 28,
+      remind_days_before: 3,
+      start_date: "2026-01-01",
+    };
+    const feb = recurringPeriods(rule, { now: at("2026-02-28"), handled: ["2026-01"] });
+    expect(feb).toEqual([
+      { period_key: "2026-02", due_date: "2026-02-28", status: "due", days_until_due: 0 },
+    ]);
+    const newYear = recurringPeriods(
+      { ...rule, start_date: "2026-12-01" },
+      { now: at("2026-12-30") },
+    );
+    expect(newYear.map((p) => [p.period_key, p.status])).toEqual([
+      ["2026-12", "overdue"],
+    ]);
+  });
+
+  it("shows coming periods only inside the reminder window", () => {
+    const rule = {
+      period: "monthly" as const,
+      due_day: 2,
+      remind_days_before: 3,
+      start_date: "2026-11-01",
+    };
+    expect(
+      recurringPeriods(rule, {
+        now: at("2026-12-30"),
+        handled: ["2026-11", "2026-12"],
+      }),
+    ).toEqual([
+      { period_key: "2027-01", due_date: "2027-01-02", status: "upcoming", days_until_due: 3 },
+    ]);
+    expect(
+      recurringPeriods(rule, {
+        now: at("2026-12-30"),
+        handled: ["2026-11", "2026-12", "2027-01"],
+      }),
+    ).toHaveLength(0);
+  });
+
+  it("computes yearly due dates and hides paid or skipped periods", () => {
+    const rule = {
+      period: "yearly" as const,
+      due_day: 1,
+      due_month: 1,
+      remind_days_before: 3,
+      start_date: "2025-01-01",
+    };
+    const result = recurringPeriods(rule, {
+      now: at("2026-12-30"),
+      handled: ["2025"],
+    });
+    expect(result.map((p) => [p.period_key, p.due_date, p.status])).toEqual([
+      ["2026", "2026-01-01", "overdue"],
+      ["2027", "2027-01-01", "upcoming"],
+    ]);
+    const handled = recurringPeriods(rule, {
+      now: at("2026-12-30"),
+      handled: ["2025", "2026", { period_key: "2027" }],
+    });
+    expect(handled).toEqual([]);
+  });
+
+  it("keeps at most the last three unpaid periods", () => {
+    const rule = {
+      period: "monthly" as const,
+      due_day: 5,
+      remind_days_before: 3,
+      start_date: "2026-01-01",
+    };
+    const result = recurringPeriods(rule, { now: at("2026-12-10") });
+    expect(result.map((p) => p.period_key)).toEqual(["2026-10", "2026-11", "2026-12"]);
+    expect(result.every((p) => p.status === "overdue")).toBe(true);
   });
 });

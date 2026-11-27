@@ -185,6 +185,36 @@ CREATE TABLE expense_categories (
 INSERT INTO expense_categories(name,is_recurring,affects_profit) VALUES
  ('إيجار',1,1),('كهرباء',1,1),('إنترنت',1,1),('مرتبات',1,1),('متنوعة',0,1),('مسحوبات المالك',0,0);
 
+-- Recurring expenses: definitions and one row per handled period (0022).
+-- Status is computed (never stored) in packages/shared/src/recurring.ts.
+CREATE TABLE recurring_expenses (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,
+  category_id INTEGER NOT NULL REFERENCES expense_categories(id),
+  amount INTEGER NOT NULL CHECK (amount >= 0),       -- estimate when is_variable = 1
+  is_variable INTEGER NOT NULL DEFAULT 0,
+  period TEXT NOT NULL CHECK (period IN ('weekly','monthly','yearly')),
+  due_day INTEGER NOT NULL,                          -- weekly 0-6, monthly 1-28, yearly 1-28
+  due_month INTEGER,                                 -- yearly only, 1-12
+  default_account TEXT,                              -- account code, e.g. 'main'
+  business_unit TEXT NOT NULL DEFAULT 'shop',
+  remind_days_before INTEGER NOT NULL DEFAULT 3,
+  start_date TEXT NOT NULL,                          -- first period that can be due (YYYY-MM-DD, Africa/Cairo)
+  is_active INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE recurring_expense_payments (
+  id INTEGER PRIMARY KEY,
+  recurring_id INTEGER NOT NULL REFERENCES recurring_expenses(id),
+  period_key TEXT NOT NULL,                          -- '2026-12' monthly, '2026-W49' weekly, '2026' yearly
+  transaction_id INTEGER REFERENCES transactions(id),-- NULL when the period was skipped
+  skipped INTEGER NOT NULL DEFAULT 0,
+  amount INTEGER NOT NULL DEFAULT 0,
+  paid_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE (recurring_id, period_key)
+);
+CREATE INDEX idx_recurring_payments_item ON recurring_expense_payments(recurring_id);
+
 -- Single source of truth for cash balance
 CREATE TABLE transactions (
   id INTEGER PRIMARY KEY,

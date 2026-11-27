@@ -7,6 +7,7 @@ import { Button, Card, Input, Select, Table } from "../../components/ui";
 import { ErrorSummary } from "../../components/forms/ErrorSummary";
 import { FormField } from "../../components/forms/FormField";
 import { useFormValidation, type FieldSpec, type FormError } from "../../components/forms/useFormValidation";
+import { RecurringExpensesManager } from "./RecurringExpensesManager";
 import {
   Badge,
   EmptyRow,
@@ -232,6 +233,8 @@ export function ExpensesTab({
           </Button>
         </form>
       </Card>
+
+      <RecurringExpensesManager accounts={accounts} onChanged={onChanged} />
 
       <Card>
         <h2 className="mb-4 text-lg font-bold text-slate-900">

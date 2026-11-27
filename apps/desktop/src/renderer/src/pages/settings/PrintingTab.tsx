@@ -1,10 +1,13 @@
-import { useState } from "react";
-import { Printer } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import {
+  ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Gauge, Move, Printer, RotateCw, Ruler, Usb, Plug,
+} from "lucide-react";
 import { api, ApiRequestError } from "../../lib/api";
 import { useToast } from "../../components/Toast";
-import { Button, Card, Field, Input, Select } from "../../components/ui";
+import { Button, Field, Input, Select } from "../../components/ui";
+import { SectionCard } from "../../components/SectionCard";
 import { PrintPreview } from "./PrintPreview";
-import { RECEIPT_PREVIEW_KEYS, STICKER_PREVIEW_KEYS, type Values } from "./shared";
+import { KEYS, type Values } from "./shared";
 
 const errorText = (e: unknown, fallback: string) => (e instanceof ApiRequestError ? e.messageAr : fallback);
 
@@ -65,7 +68,6 @@ export function PrintingTab({
     }
   }
 
-  // المسافة بين الاستيكرات: رقم من 1 إلى 10 مم
   const gapRaw = text("label_gap_mm").trim();
   const gapNum = Number(gapRaw);
   const gapError =
@@ -75,12 +77,17 @@ export function PrintingTab({
         ? "المسافة بين الاستيكرات يجب أن تكون رقمًا من 1 إلى 10 مم"
         : undefined;
 
+  const num = (k: string, fb: number) => {
+    const n = Number(text(k));
+    return Number.isFinite(n) ? n : fb;
+  };
+
   return (
-    <div className="grid grid-cols-1 xl:grid-cols-[1fr_420px] gap-6 items-start">
-      <div className="space-y-6 min-w-0">
+    <div className="grid grid-cols-1 lg:grid-cols-[1fr_420px] gap-4 lg:gap-6">
+      {/* إعدادات (تحدد ارتفاع الصف) */}
+      <div className="order-2 lg:order-1 space-y-4 min-w-0">
         {/* طابعة الإيصالات */}
-        <Card>
-          <h2 className="text-lg font-bold mb-4">طابعة الإيصالات</h2>
+        <SectionCard icon={Printer} title="طابعة الإيصالات" helper="طباعة الفواتير والإيصالات (80 مم)." >
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             <Field label="نوع الاتصال">
               <Select value={usb ? "usb" : "lan"} onChange={(e) => set("receipt_printer_connection", e.target.value)}>
@@ -109,22 +116,20 @@ export function PrintingTab({
               </Select>
             </Field>
           </div>
-          <div className="mt-5 flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3 pt-1">
             <Button variant="ghost" disabled={printing || dirty} onClick={() => void testPrint()}>
               <Printer className="ml-2 inline-block h-4 w-4" aria-hidden="true" />
               {printing ? "جاري الطباعة…" : "طباعة صفحة تجربة"}
             </Button>
-            {dirty && <span className="text-sm text-amber-700">احفظ التغييرات أولاً قبل الطباعة التجريبية.</span>}
+            <p className="text-xs text-slate-500">احفظ التغييرات أولاً، ثم اطبع صفحة تجربة للتأكد.</p>
           </div>
-        </Card>
+          {dirty && <p className="text-sm text-amber-700">احفظ التغييرات أولاً قبل الطباعة التجريبية.</p>}
+        </SectionCard>
 
-        {/* طابعة الاستيكر (الصيانة) */}
-        <Card>
-          <h2 className="text-lg font-bold mb-1">طابعة الاستيكر (الصيانة)</h2>
-          <p className="text-sm text-slate-500 mb-4">طابعة الملصقات اللي بتطبع استيكر استلام الجهاز.</p>
-
-          <h3 className="text-sm font-bold mb-3">الاتصال والمقاس</h3>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+        {/* طابعة الاستيكر: 2x2 */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {/* 1) الاتصال */}
+          <SectionCard icon={labelUsb ? Usb : Plug} title="الاتصال" helper="USB أو شبكة (IP) لطابعة الاستيكر.">
             <Field label="نوع الاتصال">
               <Select value={labelUsb ? "usb" : "lan"} onChange={(e) => set("label_printer_connection", e.target.value)}>
                 <option value="usb">USB (اسم الطابعة على الجهاز)</option>
@@ -145,62 +150,148 @@ export function PrintingTab({
                 </Field>
               </>
             )}
-            <Field label="عرض الاستيكر (مم)">
-              <Input dir="ltr" inputMode="decimal" value={text("label_width_mm")} onChange={(e) => set("label_width_mm", e.target.value.replace(/[^\d.]/g, ""))} />
-            </Field>
-            <Field label="ارتفاع الاستيكر (مم)">
-              <Input dir="ltr" inputMode="decimal" value={text("label_height_mm")} onChange={(e) => set("label_height_mm", e.target.value.replace(/[^\d.]/g, ""))} />
-            </Field>
+          </SectionCard>
+
+          {/* 2) مقاس الورق */}
+          <SectionCard icon={Ruler} title="مقاس الورق" helper="أبعاد الاستيكر والفراغ بينه بالمليمتر.">
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="عرض (مم)">
+                <Input dir="ltr" inputMode="decimal" value={text("label_width_mm")} onChange={(e) => set("label_width_mm", e.target.value.replace(/[^\d.]/g, ""))} />
+              </Field>
+              <Field label="ارتفاع (مم)">
+                <Input dir="ltr" inputMode="decimal" value={text("label_height_mm")} onChange={(e) => set("label_height_mm", e.target.value.replace(/[^\d.]/g, ""))} />
+              </Field>
+            </div>
             <Field label="المسافة بين الاستيكرات (مم) (1-10)" error={gapError}>
               <Input dir="ltr" inputMode="decimal" type="number" min={1} max={10} step={0.5} value={text("label_gap_mm")} onChange={(e) => set("label_gap_mm", e.target.value.replace(/[^\d.]/g, ""))} />
             </Field>
-          </div>
+            <PaperDiagram w={num("label_width_mm", 30)} h={num("label_height_mm", 40)} gap={num("label_gap_mm", 2)} />
+          </SectionCard>
 
-          <h3 className="text-sm font-bold mt-5 mb-3">الجودة والإزاحة</h3>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-            <Field label="كثافة الطباعة (0-15)">
-              <Input dir="ltr" inputMode="numeric" type="number" min={0} max={15} step={1} value={text("label_density") || "8"} onChange={(e) => set("label_density", e.target.value)} />
-            </Field>
-            <Field label="سرعة الطباعة (1-6)">
-              <Input dir="ltr" inputMode="numeric" type="number" min={1} max={6} step={1} value={text("label_speed") || "4"} onChange={(e) => set("label_speed", e.target.value)} />
-            </Field>
-            <Field label="اتجاه الاستيكر">
-              <Select value={text("label_direction") === "1" ? "1" : "0"} onChange={(e) => set("label_direction", e.target.value)}>
-                <option value="0">اتجاه عادي</option>
-                <option value="1">اتجاه معكوس</option>
-              </Select>
-            </Field>
-            <Field label="إزاحة أفقية (نقطة، من -80 إلى 80)">
-              <Input dir="ltr" inputMode="numeric" type="number" min={-80} max={80} step={1} value={text("label_offset_x")} onChange={(e) => set("label_offset_x", e.target.value)} />
-            </Field>
-            <Field label="إزاحة رأسية (نقطة، من -80 إلى 80)">
-              <Input dir="ltr" inputMode="numeric" type="number" min={-80} max={80} step={1} value={text("label_offset_y")} onChange={(e) => set("label_offset_y", e.target.value)} />
-            </Field>
-          </div>
+          {/* 3) جودة الطباعة */}
+          <SectionCard icon={Gauge} title="جودة الطباعة" helper="كثافة أعلى = أغمق. سرعة أقل = أوضح.">
+            <Stepper label="كثافة الطباعة (0-15)" value={intNum(text("label_density"), 8)} min={0} max={15} onChange={(v) => set("label_density", String(v))} hint="كثافة أعلى = أغمق" />
+            <Stepper label="سرعة الطباعة (1-6)" value={intNum(text("label_speed"), 4)} min={1} max={6} onChange={(v) => set("label_speed", String(v))} hint="سرعة أقل = أوضح" />
+          </SectionCard>
 
-          <div className="mt-5 flex flex-wrap items-center gap-3">
+          {/* 4) ضبط المكان */}
+          <SectionCard icon={Move} title="ضبط المكان" helper="حرّك الاستيكر داخل الورقة (نقطة/ضغطة؛ اضغط مطولًا). المعاينة تتحرك.">
+            <NudgeField label="إزاحة أفقية (-80..80)" value={intNum(text("label_offset_x"), 0)} onChange={(v) => set("label_offset_x", String(v))} axis="x" />
+            <NudgeField label="إزاحة رأسية (-80..80)" value={intNum(text("label_offset_y"), 0)} onChange={(v) => set("label_offset_y", String(v))} axis="y" />
+            <div>
+              <span className="block mb-1.5 text-[13px] font-semibold text-slate-600">اتجاه الاستيكر</span>
+              <div className="inline-flex rounded-lg border border-slate-200 overflow-hidden" role="radiogroup" aria-label="اتجاه الاستيكر">
+                {(["0", "1"] as const).map((v) => {
+                  const active = (text("label_direction") === "1" ? "1" : "0") === v;
+                  return (
+                    <button key={v} type="button" role="radio" aria-checked={active} onClick={() => set("label_direction", v)}
+                      className={`inline-flex items-center gap-1.5 px-3 py-2 text-sm ${active ? "bg-brand text-white" : "bg-white text-slate-600 hover:bg-slate-50"}`}>
+                      <RotateCw className="h-4 w-4" aria-hidden="true" />
+                      {v === "0" ? "اتجاه عادي" : "اتجاه معكوس"}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </SectionCard>
+        </div>
+
+        {/* إجراءات */}
+        <div className="flex flex-wrap items-start gap-4 pt-1">
+          <div className="flex flex-col gap-1">
             <Button variant="ghost" disabled={labelPrinting || dirty} onClick={() => void testLabelPrint()}>
               <Printer className="ml-2 inline-block h-4 w-4" aria-hidden="true" />
               {labelPrinting ? "جاري الطباعة…" : "طباعة استيكر تجربة"}
             </Button>
+            <p className="text-xs text-slate-500 max-w-[220px]">اطبع استيكرًا حقيقيًا للتأكد من المقاس والضبط (احفظ أولاً).</p>
+          </div>
+          <div className="flex flex-col gap-1">
             <Button variant="ghost" disabled={labelPrinting || dirty} onClick={() => void calibrateLabelPaper()}>
+              <Ruler className="ml-2 inline-block h-4 w-4" aria-hidden="true" />
               {labelPrinting ? "جاري المعايرة…" : "معايرة الورق"}
             </Button>
-            {dirty && <span className="text-sm text-amber-700">احفظ التغييرات أولاً قبل الطباعة التجريبية.</span>}
+            <p className="text-xs text-slate-500 max-w-[220px]">أعد قياس الفراغ بعد تغيير الورق (لا شيء يُطبع).</p>
           </div>
-        </Card>
+        </div>
+        {dirty && <p className="text-sm text-amber-700">احفظ التغييرات أولاً قبل الطباعة التجريبية.</p>}
       </div>
 
-      {/* معاينة مباشرة: الإيصال + الاستيكر */}
-      <div className="space-y-6 xl:sticky xl:top-4">
-        <PrintPreview kind="receipt" title="معاينة الإيصال" values={values} keys={RECEIPT_PREVIEW_KEYS} widthPx={receiptWidth(values)} rev={logoRev} />
-        <PrintPreview kind="sticker" title="معاينة الاستيكر" values={values} keys={STICKER_PREVIEW_KEYS} />
+      {/* معاينة: لا تضيف ارتفاعًا؛ الارتفاع من عمود الإعدادات فقط. الاستيكر أعلى، الإيصال أسفل flex-1. */}
+      <div className="order-1 lg:order-2 relative min-w-0" data-preview-col>
+        <div className="flex flex-col gap-4 lg:absolute inset-0">
+          <PrintPreview kind="sticker" title="معاينة الاستيكر" values={values} keys={KEYS} className="flex-none max-h-[60vh] lg:max-h-none" />
+          <PrintPreview kind="receipt" title="معاينة الإيصال" values={values} keys={KEYS} rev={logoRev} className="flex-1 min-h-0 max-h-[60vh] lg:max-h-none" />
+        </div>
       </div>
     </div>
   );
 }
 
-function receiptWidth(values: Values): number {
-  const n = Number(values.receipt_paper_dots);
-  return Number.isInteger(n) && n >= 256 && n <= 832 ? n : 576;
+function intNum(v: string, fb: number): number {
+  const n = Number(v);
+  return Number.isInteger(n) ? n : fb;
+}
+
+function PaperDiagram({ w, h, gap }: { w: number; h: number; gap: number }) {
+  const scale = Math.min(44 / Math.max(w, 1), 44 / Math.max(h, 1), 2);
+  const rw = Math.max(8, w * scale);
+  const rh = Math.max(8, h * scale);
+  const gpx = Math.max(2, gap * scale);
+  return (
+    <svg width={rw + gpx + 8} height={rh + 8} viewBox={`0 0 ${rw + gpx + 8} ${rh + 8}`} aria-label="مقاس الورق" role="img" className="mx-auto block">
+      <rect x={2} y={4} width={rw} height={rh} fill="none" stroke="#0ea5e9" strokeWidth={1.5} rx={2} />
+      <rect x={rw + 4} y={4} width={gpx} height={rh} fill="none" stroke="#94a3b8" strokeDasharray="2 2" strokeWidth={1} />
+      <text x={rw / 2 + 2} y={rh / 2 + 8} fontSize={8} textAnchor="middle" fill="#0369a1">{trim(w)}×{trim(h)}</text>
+    </svg>
+  );
+}
+function trim(n: number): string {
+  return Number.isInteger(n) ? String(n) : n.toFixed(1);
+}
+
+function Stepper({
+  label, value, min, max, onChange, hint,
+}: { label: string; value: number; min: number; max: number; onChange: (v: number) => void; hint?: string }) {
+  const clamp = (v: number) => Math.max(min, Math.min(max, v));
+  return (
+    <div className="w-44">
+      <span className="block mb-1.5 text-[13px] font-semibold text-slate-600">{label}</span>
+      <div className="inline-flex items-center rounded-lg border border-slate-200 overflow-hidden">
+        <button type="button" aria-label="تقليل" className="px-3 py-2 hover:bg-slate-50" onClick={() => onChange(clamp(value - 1))}>−</button>
+        <input dir="ltr" inputMode="numeric" type="number" min={min} max={max} step={1} value={value}
+          onChange={(e) => onChange(clamp(Number(e.target.value) || min))} className="w-14 border-x border-slate-200 py-2 text-center outline-none" />
+        <button type="button" aria-label="زيادة" className="px-3 py-2 hover:bg-slate-50" onClick={() => onChange(clamp(value + 1))}>+</button>
+      </div>
+      {hint && <p className="mt-1 text-xs text-slate-400">{hint}</p>}
+    </div>
+  );
+}
+
+function NudgeField({
+  label, value, onChange, axis,
+}: { label: string; value: number; onChange: (v: number) => void; axis: "x" | "y" }) {
+  const valueRef = useRef(value);
+  valueRef.current = value;
+  const timer = useRef<number | null>(null);
+  const clamp = (v: number) => Math.max(-80, Math.min(80, v));
+  const stop = () => { if (timer.current !== null) window.clearInterval(timer.current); timer.current = null; };
+  const apply = (delta: number) => { const next = clamp(valueRef.current + delta); valueRef.current = next; onChange(next); };
+  const startRepeat = (delta: number) => { apply(delta); stop(); timer.current = window.setInterval(() => apply(delta), 120); };
+  useEffect(() => () => stop(), []);
+  const Minus = axis === "x" ? ArrowLeft : ArrowUp;
+  const Plus = axis === "x" ? ArrowRight : ArrowDown;
+  return (
+    <div className="w-56">
+      <span className="block mb-1.5 text-[13px] font-semibold text-slate-600">{label}</span>
+      <div className="flex items-center gap-2">
+        <button type="button" aria-label="تقليل" className="h-9 w-9 shrink-0 rounded-lg border border-slate-200 hover:bg-slate-50 grid place-items-center"
+          onPointerDown={() => startRepeat(-1)} onPointerUp={stop} onPointerLeave={stop} onPointerCancel={stop}><Minus className="h-4 w-4" aria-hidden="true" /></button>
+        <input dir="ltr" inputMode="numeric" type="number" min={-80} max={80} step={1} value={value}
+          onChange={(e) => { const next = clamp(Number(e.target.value) || 0); valueRef.current = next; onChange(next); }} className="w-14 rounded-lg border border-slate-200 py-2 text-center outline-none" />
+        <button type="button" aria-label="زيادة" className="h-9 w-9 shrink-0 rounded-lg border border-slate-200 hover:bg-slate-50 grid place-items-center"
+          onPointerDown={() => startRepeat(1)} onPointerUp={stop} onPointerLeave={stop} onPointerCancel={stop}><Plus className="h-4 w-4" aria-hidden="true" /></button>
+        <Button variant="ghost" className="h-9 px-2 text-xs" onClick={() => { valueRef.current = 0; onChange(0); }}>إعادة الضبط</Button>
+      </div>
+    </div>
+  );
 }

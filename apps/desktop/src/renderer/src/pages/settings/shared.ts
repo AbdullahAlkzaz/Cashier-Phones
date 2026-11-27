@@ -46,9 +46,3 @@ export function pickKeys(values: Values, keys: readonly string[] = KEYS): Record
   return out;
 }
 
-/** Preview-only key subsets (all are members of KEYS; server merges over saved + validates). */
-export const RECEIPT_PREVIEW_KEYS: readonly SettingKey[] = [...SHOP_KEYS, "receipt_paper_dots"];
-export const STICKER_PREVIEW_KEYS: readonly SettingKey[] = [
-  "label_width_mm", "label_height_mm", "label_gap_mm", "label_density", "label_speed",
-  "label_direction", "label_offset_x", "label_offset_y",
-];

@@ -1,7 +1,8 @@
 import { ImagePlus, Trash2 } from "lucide-react";
-import { Button, Card, Field, Input, Select } from "../../components/ui";
-import { PrintPreview } from "./PrintPreview";
-import { RECEIPT_PREVIEW_KEYS, type Values } from "./shared";
+import { Button, Field, Input, Select } from "../../components/ui";
+import { SectionCard } from "../../components/SectionCard";
+import { Image as ImageIcon, Store, QrCode } from "lucide-react";
+import type { Values } from "./shared";
 
 export function ShopTab({
   values,
@@ -25,14 +26,11 @@ export function ShopTab({
   const qrOn = text("qr_enabled") === "1";
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-[1fr_380px] gap-6 items-start">
-      <div className="space-y-6 min-w-0">
+    <div className="max-w-3xl space-y-4">
+      <div className="space-y-4">
         {/* شعار المحل */}
-        <Card>
-          <h2 className="text-lg font-bold mb-1">شعار المحل</h2>
-          <p className="text-sm text-slate-500 mb-4">
-            يظهر أعلى الإيصال فوق اسم المحل. الطابعة أبيض وأسود، فالأفضل شعار بألوان غامقة وخلفية بيضاء. PNG أو JPG أو WebP.
-          </p>
+        <SectionCard icon={ImageIcon} title="شعار المحل" helper="يظهر أعلى الإيصال فوق اسم المحل. الطابعة أبيض وأسود، فالأفضل شعار بألوان غامقة وخلفية بيضاء. PNG أو JPG أو WebP.">
+
           <div className="flex flex-wrap items-center gap-4">
             <div className="grid h-32 w-56 shrink-0 place-items-center overflow-hidden rounded-xl border border-dashed border-slate-300 bg-white p-2">
               {logo.url ? (
@@ -65,11 +63,10 @@ export function ShopTab({
             </div>
           </div>
           <p className="mt-3 text-xs text-slate-500">رفع الشعار أو حذفه ينفذ فورًا ويحتاج كلمة سر المالك، ولا يحتاج "حفظ التغييرات".</p>
-        </Card>
+        </SectionCard>
 
         {/* بيانات المحل */}
-        <Card>
-          <h2 className="text-lg font-bold mb-4">بيانات المحل (العنوان والتليفونات تظهر آخر الإيصال)</h2>
+        <SectionCard icon={Store} title="بيانات المحل" helper="العنوان والتليفونات تظهر آخر الإيصال.">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             <Field label="اسم المحل">
               <Input value={text("shop_name")} maxLength={120} onChange={(e) => set("shop_name", e.target.value)} />
@@ -90,12 +87,10 @@ export function ShopTab({
               <Input value={text("warranty_text")} onChange={(e) => set("warranty_text", e.target.value)} />
             </Field>
           </div>
-        </Card>
+        </SectionCard>
 
         {/* QR على الإيصال */}
-        <Card>
-          <h2 className="text-lg font-bold mb-1">QR على الإيصال</h2>
-          <p className="text-sm text-slate-500 mb-4">رابط واتساب أو فيسبوك أو الخريطة. يظهر فقط لو مفعّل والرابط مكتوب.</p>
+        <SectionCard icon={QrCode} title="QR على الإيصال" helper="رابط واتساب أو فيسبوك أو الخريطة. يظهر فقط لو مفعّل والرابط مكتوب.">
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             <Field label="الحالة">
               <Select value={qrOn ? "1" : "0"} onChange={(e) => set("qr_enabled", e.target.value)}>
@@ -114,18 +109,8 @@ export function ShopTab({
               </>
             )}
           </div>
-        </Card>
-      </div>
-
-      {/* معاينة الإيصال بجانب بيانات المحل */}
-      <div className="lg:sticky lg:top-4">
-        <PrintPreview kind="receipt" title="معاينة الإيصال" values={values} keys={RECEIPT_PREVIEW_KEYS} widthPx={receiptWidth(values)} rev={logo.rev} />
+        </SectionCard>
       </div>
     </div>
   );
-}
-
-function receiptWidth(values: Values): number {
-  const n = Number(values.receipt_paper_dots);
-  return Number.isInteger(n) && n >= 256 && n <= 832 ? n : 576;
 }

@@ -1,11 +1,11 @@
-import { Card } from "../../components/ui";
+import { SectionCard } from "../../components/SectionCard";
+import { UserCircle } from "lucide-react";
 
 /** Placeholder only. No API, no state. */
 export function AccountTab() {
   return (
-    <Card>
-      <h2 className="text-lg font-bold mb-2">حسابي</h2>
+    <SectionCard icon={UserCircle} title="حسابي" helper="قريباً">
       <p className="text-slate-500">قريباً</p>
-    </Card>
+    </SectionCard>
   );
 }

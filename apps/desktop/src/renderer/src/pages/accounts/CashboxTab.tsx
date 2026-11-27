@@ -27,6 +27,7 @@ import {
   type LedgerItem,
 } from "./shared";
 import { WalletIcon } from "../../components/WalletIcon";
+import { RecurringExpensesPanel } from "./RecurringExpensesPanel";
 
 const t = ar.accounts;
 const PAGE_SIZE = 25;
@@ -338,7 +339,15 @@ export function CashboxTab({
         <DebtsPanel debts={debts} onOpenSuppliers={onOpenSuppliers} />
         <Card>
           <h2 className="text-lg font-bold text-slate-900">{t.cashbox.recurringTitle}</h2>
-          <p className="mt-2 text-sm text-slate-500">{t.cashbox.recurringEmpty}</p>
+          <div className="mt-2">
+            <RecurringExpensesPanel
+              accounts={accounts}
+              onChanged={() => {
+                setTick((n) => n + 1);
+                onChanged();
+              }}
+            />
+          </div>
         </Card>
       </div>
 

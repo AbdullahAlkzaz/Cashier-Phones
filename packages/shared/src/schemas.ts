@@ -794,3 +794,75 @@ export const repairPriceDecisionSchema = z.object({
   channel: z.enum(["phone", "in_person", "message"]),
   note: repairText(300).optional(),
 });
+
+// ───────── recurring expenses (owner only) ─────────
+const periodKey = z
+  .string()
+  .regex(/^\d{4}(-\d{2}|-W\d{2})?$/, "الفترة غير صحيحة");
+const recurringPeriod = z.enum(["weekly", "monthly", "yearly"], {
+  message: "الدورة غير صحيحة",
+});
+const recurringCore = z.object({
+  name: z.string().trim().min(2, "الاسم يجب أن يكون حرفين على الأقل").max(120),
+  category_id: z.number().int().positive("اختر تصنيف المصروف"),
+  amount: z
+    .number()
+    .int("المبلغ غير صحيح")
+    .min(0, "المبلغ لا يمكن أن يكون سالبًا")
+    .max(Number.MAX_SAFE_INTEGER),
+  is_variable: z.boolean().default(false),
+  period: recurringPeriod,
+  due_day: z.number().int("يوم الاستحقاق غير صحيح"),
+  due_month: z.number().int().min(1).max(12).nullable().optional(),
+  default_account: acctCode.nullable().optional(),
+  business_unit: acctUnit.default("shop"),
+  remind_days_before: z
+    .number()
+    .int("عدد أيام التنبيه غير صحيح")
+    .min(0)
+    .max(30)
+    .default(3),
+  start_date: acctDate,
+});
+
+function checkRecurringDays(
+  value: {
+    period?: "weekly" | "monthly" | "yearly" | undefined;
+    due_day?: number | undefined;
+    due_month?: number | null | undefined;
+  },
+  ctx: z.RefinementCtx,
+): void {
+  if (value.period === "weekly" && value.due_day !== undefined) {
+    if (value.due_day < 0 || value.due_day > 6)
+      ctx.addIssue({ code: "custom", path: ["due_day"], message: "يوم الأسبوع من 0 إلى 6" });
+    if (value.due_month)
+      ctx.addIssue({ code: "custom", path: ["due_month"], message: "الشهر للدورة السنوية فقط" });
+  }
+  if (
+    (value.period === "monthly" || value.period === "yearly") &&
+    value.due_day !== undefined &&
+    (value.due_day < 1 || value.due_day > 28)
+  )
+    ctx.addIssue({ code: "custom", path: ["due_day"], message: "يوم الاستحقاق من 1 إلى 28" });
+  if (value.period !== "yearly" && value.due_month)
+    ctx.addIssue({ code: "custom", path: ["due_month"], message: "الشهر للدورة السنوية فقط" });
+  if (value.period === "yearly" && value.due_month === undefined)
+    ctx.addIssue({ code: "custom", path: ["due_month"], message: "اختر شهر الاستحقاق" });
+}
+
+export const recurringExpenseCreateSchema = recurringCore.superRefine(checkRecurringDays);
+export const recurringExpenseUpdateSchema = recurringCore.partial().superRefine(checkRecurringDays);
+export const recurringExpensePaySchema = z.object({
+  period_key: periodKey,
+  amount: z
+    .number()
+    .int("المبلغ غير صحيح")
+    .positive("المبلغ يجب أن يكون أكبر من صفر")
+    .max(Number.MAX_SAFE_INTEGER),
+  account: acctCode,
+});
+export const recurringExpenseSkipSchema = z.object({
+  period_key: periodKey,
+  reason: z.string().trim().min(2, "اكتب سبب التخطي").max(300),
+});

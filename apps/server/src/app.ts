@@ -26,6 +26,7 @@ import { registerSalesRoutes } from "./routes/salesRoutes.js";
 import { registerReturnsRoutes } from "./routes/returnsRoutes.js";
 import { registerRepairsRoutes } from "./routes/repairsRoutes.js";
 import { registerAccountsRoutes } from "./routes/accountsRoutes.js";
+import { registerRecurringExpensesRoutes } from "./routes/recurringExpensesRoutes.js";
 import { registerPurchaseAttachmentRoutes } from "./routes/purchaseAttachmentRoutes.js";
 import { registerPrintRoutes } from "./routes/printRoutes.js";
 import { registerLogoRoutes } from "./routes/logoRoutes.js";
@@ -254,6 +255,7 @@ export async function buildApp({
   registerReturnsRoutes(app, { db, requireOwner, isOwner });
   registerRepairsRoutes(app, { db, requireOwner });
   registerAccountsRoutes(app, { db, requireOwner, isOwner, deviceName });
+  registerRecurringExpensesRoutes(app, { db, requireOwner, deviceName });
   registerPrintRoutes(app, { db, imageDir });
   registerLogoRoutes(app, { db, requireOwner, imageDir });
 

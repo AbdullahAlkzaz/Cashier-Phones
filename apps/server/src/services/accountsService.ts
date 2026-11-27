@@ -398,6 +398,8 @@ export function addExpense(
   db: Db,
   input: Input<typeof expenseCreateSchema>,
   ctx: Ctx & { isOwner?: boolean },
+  /** Recurring expenses link the posted cash row back to their definition. */
+  ref?: { type: string; id: number },
 ) {
   return db.transaction(() => {
     const acc = activeAccount(db, input.account);
@@ -414,7 +416,8 @@ export function addExpense(
       amount: input.amount,
       kind: category.name === SALARY_CATEGORY ? "salary" : "expense",
       expenseCategoryId: category.id,
-      refType: "expense",
+      refType: ref?.type ?? "expense",
+      refId: ref?.id ?? null,
       description,
       businessUnit: unit,
     });

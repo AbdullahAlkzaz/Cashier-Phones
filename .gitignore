@@ -10,3 +10,7 @@ apps/desktop/out
 apps/server/tests/.out/
 :memory:
 apps/server/scripts/print-test.png
+
+apps/server/data/*.db
+apps/server/data/*.db-wal
+apps/server/data/*.db-shm

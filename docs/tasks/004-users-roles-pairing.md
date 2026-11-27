@@ -1,40 +1,38 @@
-# Task 004 — Staff users, roles, PIN login, device pairing
+# Task 004 — Staff users, roles, PIN login, device pairing (updated)
 
-Put this file at `docs/tasks/004-users-roles-pairing.md`. Read `AGENTS.md` sections 3, 4, 5, 6 first.
-Do the steps in order. One commit at the end of each step after owner review (do not commit on your own).
-Before any migration on real data: copy `apps/desktop/data/cashier.db` to `cashier.db.bak-before-<migration number>`.
-Use the next free migration number after the highest existing one. Never edit an existing migration.
+Put this file at `docs/tasks/004-users-roles-pairing.md` (replace the earlier copy). Read `AGENTS.md` sections 3, 4, 4b, 4c, 5, 6, 8 first.
+Run it in SEPARATE sessions, one step per session, report after each, and wait for owner approval before the next. No commit before owner review.
+ONE agent session in the folder at a time. Do not touch printing/sticker files. The settings screens may be edited only in Step 4 and only if no other session has uncommitted settings changes (check `git status` first and stop to ask if it does).
+Before any migration on real data: copy `apps/desktop/data/cashier.db` to `cashier.db.bak-before-<migration number>`. Use the next free migration number. Never edit an existing migration.
+Report format: paste raw output of `git status --short`, `git diff --stat`, `pnpm lint`, `pnpm typecheck`, `pnpm test` (last 20 lines), then a table of items done / not done. No dates, no invented component names. If you are unsure, write the doubt plainly instead of guessing.
 
 ## Decisions (already made, do not redesign)
-- Two real drawers stay: shop drawer and repair drawer. **The cashier handles both. The technician never touches money.**
-- Roles: `cashier`, `technician` (staff, log in with a PIN) and the **owner** (logs in with the existing owner password).
-- The existing "owner unlock" (owner password, 10 minutes idle, in server memory) stays exactly as it is and still elevates ANY staff session for sensitive actions.
-- Staff users are per person (named), not per role. Every money/stock/ticket action records WHO did it and on WHICH device.
-- Devices are paired once by the owner; the shared LAN access key is only used to start pairing.
-- Out of scope: mobile app, TLS, WebSocket, per-shift handover, customer accounts, employee payroll profiles.
+- Two real cash drawers stay (shop and repair). The cashier handles both. The technician never touches money.
+- Roles: `cashier`, `technician` (staff, log in with a PIN) and the owner (logs in with the existing owner password).
+- The existing owner unlock (`x-owner-token`, owner password, 10 minutes idle, in server memory) keeps working exactly as today and still elevates ANY staff session for sensitive actions.
+- Staff users are per person (named), not per role. Every money / stock / ticket action records WHO did it and on WHICH device.
+- Devices are paired once by the owner; the shared LAN access key is only accepted by the pairing endpoint.
+- Rollout is safe: `settings.auth_enforced` starts at 0 (today's behaviour). The owner switches it to 1 only after a cashier exists and the repair PC is paired.
+- Out of scope: mobile app, TLS, WebSocket, shifts (Task 007-B), customer accounts, payroll profiles.
 
-## Step 0 — Update AGENTS.md (docs only, first commit)
-1. Replace section 5 with:
-
+## Step 0 — Report only (no code) + AGENTS.md
+1. Report from the real code: (a) a table of EVERY registered route (method, path, current guard: none / requireOwner / LAN key) generated from the Fastify route table, not from memory; (b) how `x-owner-token` is created, stored and expired; (c) how the LAN access key is checked today and on which routes; (d) which services already receive `isOwner` and how.
+2. AGENTS.md: replace section 5 with the text below, add to section 1b "Next: staff users, roles, PIN login, device pairing (task 004)", add to section 11 "Every route has a permission test per role and a route-registry test", and add to section 4b "The cashier owns both drawers; closings record who counted".
 ```
 ## 5. Auth model
 Two layers: (1) WHO is using the app (staff user with a PIN, or the owner), (2) the OWNER PASSWORD for sensitive actions.
 - Roles: cashier, technician (staff), owner. Permissions live in ONE map: `packages/shared/src/permissions.ts`. The server enforces it in a preHandler (`requirePermission`); the UI only hides what the server would refuse. Never rely on the UI for security.
-- Staff log in by tapping their name + a 4–6 digit PIN. PINs are hashed with argon2id, never logged. 5 wrong tries => that user is locked for 1 minute (per user and per device).
+- Staff log in by tapping their name + a 4–6 digit PIN, hashed with argon2id, never logged. 5 wrong tries => that user is locked for 1 minute (per user and per device).
 - The owner logs in with the owner password (argon2id, existing). Recovery via the one-time recovery code (existing).
-- Sensitive operations still need the owner password even inside a staff session: price/cost edits, editing/deleting saved invoices, reports & profit, salaries/expenses, settings, backup/restore, paying suppliers from the main safe, voiding payments, debt write-offs, managing users and devices.
+- Sensitive operations still need the owner password even inside a staff session: price/cost edits, editing/deleting saved invoices, reports & profit, salaries/expenses and recurring expenses, owner draws, settings, backup/restore, paying suppliers, counting the main safe, reopening a closing, voiding payments, debt write-offs, managing users and devices.
 - Devices: each device (cashier PC, repair PC, phone) is paired once by the owner with a one-time 6-digit code (valid 5 minutes) and receives a random token; only the token's SHA-256 is stored. Revoking a device blocks it immediately. The shared LAN key is accepted ONLY by the pairing endpoint.
 - Every sensitive action is written to `audit_log` with user_id and device_id.
-- Technician sees no costs, profit, supplier balances or cash. Cashier sees no supplier balances or profit.
+- Technician sees no costs, profit, supplier balances or cash. Cashier sees no supplier balances, no main-safe numbers and no profit.
 ```
-
-2. In section 1b add under "Next": `6. Staff users, roles, PIN login, device pairing (task 004).` and remove "employee profiles" and "per-device pairing" from the "Later" list (leave "employee payroll profiles" in Later).
-3. In section 4b add: `The cashier owns both drawers. Closing records which user counted each drawer (daily_closings.closed_by).`
-4. In section 11 add: `Every route has a permission test per role.`
+No other code in Step 0.
 
 ## Step 1 — Schema (migration)
-Nullable columns only; never backfill history (old rows show "—" as the actor).
-
+Nullable actor columns only; never backfill history (old rows show "—").
 ```sql
 CREATE TABLE users (
   id INTEGER PRIMARY KEY,
@@ -65,14 +63,13 @@ CREATE TABLE pairing_codes (
 CREATE TABLE user_sessions (
   id INTEGER PRIMARY KEY,
   token_hash TEXT NOT NULL UNIQUE,
-  user_id INTEGER REFERENCES users(id),     -- NULL = owner session
+  user_id INTEGER REFERENCES users(id),          -- NULL = owner session
   device_id INTEGER NOT NULL REFERENCES devices(id),
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   last_active_at TEXT NOT NULL DEFAULT (datetime('now')),
-  expires_at TEXT NOT NULL,                 -- absolute: 16 hours
+  expires_at TEXT NOT NULL,                      -- absolute: 16 hours
   ended_at TEXT
 );
--- who/where columns, all nullable
 ALTER TABLE audit_log ADD COLUMN user_id INTEGER;
 ALTER TABLE audit_log ADD COLUMN device_id INTEGER;
 ALTER TABLE transactions ADD COLUMN user_id INTEGER;
@@ -84,46 +81,50 @@ ALTER TABLE repair_tickets ADD COLUMN received_by INTEGER;
 ALTER TABLE repair_tickets ADD COLUMN technician_id INTEGER;
 ALTER TABLE repair_tickets ADD COLUMN delivered_by INTEGER;
 ALTER TABLE daily_closings ADD COLUMN closed_by INTEGER;
+ALTER TABLE service_closings ADD COLUMN closed_by INTEGER;
+ALTER TABLE cash_deposits ADD COLUMN created_by INTEGER;
+ALTER TABLE recurring_expense_payments ADD COLUMN paid_by INTEGER;
 INSERT OR IGNORE INTO settings(key, value) VALUES ('auth_enforced', '0');
 ```
-Inspect `docs/schema.sql` first: if a column or table already exists under another name, reuse it and say so in the report. Update `docs/schema.sql`. Verification at the end of the migration: the new tables exist and `auth_enforced` is `0`.
+Inspect `docs/schema.sql` first: if a table or column already exists under another name (for example `service_closings` or the settings key format), reuse it and say so. `safe_counts` stays owner-only and needs no actor column. Update `docs/schema.sql` and the migration list test. Verification at the end of the migration: the new tables exist and `auth_enforced` is `0`.
 
 ## Step 2 — Permissions + server auth
-1. `packages/shared/src/permissions.ts`: one typed map `permission -> roles[]`, plus `can(role, permission)`. Permissions: `sales.create`, `sales.return`, `repairs.intake`, `repairs.deliver`, `repairs.collect_payment`, `repairs.work` (status, diagnosis, notes), `repairs.add_part`, `purchases.create`, `closing.count`, `inventory.view`, `inventory.adjust`, `reports.view`, `suppliers.view`, `expenses.manage`, `settings.manage`, `users.manage`, `devices.manage`. Default matrix:
-   - cashier: sales.*, repairs.intake, repairs.deliver, repairs.collect_payment, purchases.create, closing.count, inventory.view; read-only on repair tickets.
-   - technician: repairs.work, repairs.add_part, inventory.view (no cost).
-   - owner: everything.
-2. Auth middleware order: (a) device token (header `x-device-token`) => device; (b) session token (header `x-session-token`) => user + role; (c) `requirePermission(permission)` per route. Unauthenticated routes: health, pairing endpoint (accepts the LAN access key), login screen data (`GET /auth/users` returns names + roles only, no PINs, no counts).
-3. Endpoints: `POST /devices/pair {code, name, lan_key}`; `POST /auth/login {user_id, pin}`; `POST /auth/owner-login {password}`; `POST /auth/lock`; `POST /auth/logout`; owner-only: `POST/PATCH /users`, `POST /users/:id/reset-pin`, `POST /pairing-codes`, `GET /devices`, `POST /devices/:id/revoke`. All user/device management needs owner session + owner password confirmation.
-4. Lockout: 5 wrong PINs => user locked 1 minute (`locked_until`), and the same counter per device. Constant-time compare via argon2. Never log PINs or tokens.
-5. Session: idle lock handled by the client (lock screen after 10 minutes without input, PIN to resume = new `POST /auth/unlock`); absolute expiry 16 hours. Locking does not end the session on the server but requires the PIN again.
-6. Rollout safety: while `settings.auth_enforced = 0` the server keeps today's behaviour (no login needed). The owner switches it to `1` from the settings screen ONLY after at least one cashier exists and the repair PC is paired; the switch refuses otherwise. Once `1`, the LAN key alone no longer opens any route except pairing.
-7. Actor recording: every service that writes money/stock/tickets receives `ctx.userId` and `ctx.deviceId` and stores them in the new columns, in the same DB transaction. Owner session writes `user_id = NULL` with `audit_log.details` containing `"actor":"owner"`.
+1. `packages/shared/src/permissions.ts`: one typed map `permission -> roles[]` plus `can(role, permission)`. Default matrix:
+   - cashier: `sales.create`, `sales.return`, `repairs.intake`, `repairs.deliver`, `repairs.collect_payment`, `purchases.create`, `deposits.create`, `closing.count` (shop/repair drawers and wallets), `inventory.view`, read-only on repair tickets.
+   - technician: `repairs.work`, `repairs.add_part`, `inventory.view` (no costs).
+   - owner: everything, including `cashbox.view`, `activity.view`, `closing.reopen`, `safe.count`, `recurring.manage`, `recurring.pay`, `owner_draw.create`, `suppliers.view`, `suppliers.pay`, `reports.view`, `settings.manage`, `users.manage`, `devices.manage`.
+2. Middleware order: (a) device token (`x-device-token`) => device; (b) session token (`x-session-token`) => user + role; (c) `requirePermission(permission)` per route. A request with a valid `x-owner-token` passes every permission an owner holds (existing behaviour). Unauthenticated routes: health, the pairing endpoint (LAN key), and `GET /auth/users` (names + roles only).
+3. Replace today's `requireOwner` guards with `requirePermission(<owner permission>)` and today's unguarded staff routes (`/payment-methods`, `/deposits`, `/closing/today`, `/closings`, `/service-closings` POST) with the cashier permissions above. The table from Step 0 must end with NO route left without an explicit permission or an explicit entry in a public allowlist.
+4. Endpoints: `POST /devices/pair {code, name, lan_key}`; `POST /auth/login {user_id, pin}`; `POST /auth/owner-login {password}`; `POST /auth/lock`; `POST /auth/unlock {pin}`; `POST /auth/logout`; owner-only: `POST/PATCH /users`, `POST /users/:id/reset-pin`, `POST /pairing-codes`, `GET /devices`, `POST /devices/:id/revoke`. All user/device management needs the owner session and the owner password.
+5. Lockout: 5 wrong PINs => user locked 1 minute (`locked_until`), and the same counter per device. Never log PINs or tokens. Session: idle lock handled by the client (10 minutes, PIN to resume); absolute expiry 16 hours.
+6. Rollout safety: while `auth_enforced = 0` the server behaves exactly as today (no login needed, LAN key as today). The owner can switch it to `1` only if at least one active cashier exists and at least one repair device is paired; otherwise refused. Once `1`, requests without valid tokens get 401 except pairing and `GET /auth/users`.
+7. Actor recording: services that write money/stock/tickets receive `ctx.userId` and `ctx.deviceId` and store them in the actor columns, in the same DB transaction. An owner session writes `user_id = NULL` and puts `"actor":"owner"` in `audit_log.details`.
 
 ## Step 3 — Role-specific data rules (server side, not UI)
-- Technician responses never include `cost`, `cost_total`, `profit` or supplier data: add a role-based projection in the repair routes/services (not a UI hide).
-- Cashier responses never include supplier balances or profit (already the rule; add tests).
-- Adding a part to a ticket by the technician is allowed; the stock/FIFO logic is unchanged; no cash row is created (Task 001).
-- Repair collection (deposit/final) and delivery: cashier/owner only. The technician can mark a ticket "ready for delivery" and write notes.
+- Technician responses never include `cost`, `cost_total`, profit or supplier data (role-based projection in the repair routes/services, not a UI hide).
+- Cashier responses never include supplier balances, main-safe numbers or profit; `GET /accounts/activity` and the cashbox stay owner-only. For the owner, activity rows include `actor_name` (user name or "المالك", "—" for old rows).
+- Technician can add a part (no cash row is created, Task 001) and mark a ticket ready; payments, deposits and delivery are cashier/owner only.
+- Cash deposit slips, recurring-expense payments and closings show who did them.
 
 ## Step 4 — UI
-1. Login screen: tiles with staff names (+ "المالك"), tap -> numeric pad PIN (or owner password). Arabic only, big touch-friendly buttons, loading/error/locked states ("تم قفل الحساب دقيقة").
-2. Header shows the current user's name and a lock button; automatic lock after 10 idle minutes (PIN to resume).
-3. Settings -> "الموظفين والأجهزة" (owner only): add/edit/disable users, reset PIN, generate pairing code (shows the 6 digits and a 5-minute countdown), list devices with last seen, revoke. The switch "تفعيل تسجيل الدخول" with the refusal message when not ready.
+1. Login screen: tiles with staff names (+ "المالك"), tap -> numeric pad PIN (or the owner password). Arabic only, big touch targets, loading / error / locked states ("تم قفل الحساب دقيقة"). Works for any number of staff.
+2. Header shows the current user's name and a lock button; automatic lock after 10 idle minutes.
+3. Settings -> new tab "الموظفون والأجهزة" (owner only): add / edit / disable users, reset PIN, generate a pairing code (6 digits with a 5-minute countdown), list devices with last seen, revoke, and the switch "تفعيل تسجيل الدخول" with the refusal message when not ready. Use the forms system (no silent disabled buttons, errors on fields).
 4. First run of a new device: "ربط الجهاز" screen (code + device name + LAN key) then the login screen.
 5. Hide menu items the role cannot use (UI only; the server decides).
-6. Closing screens (`ClosingTab`) show who counted each drawer; transaction rows and invoices show "بواسطة <name>".
+6. Closing screens show who counted; transaction rows, invoices, deposit slips, activity rows and recurring payments show "بواسطة <name>".
 
 ## Tests (Vitest) — all must pass
-- Permission matrix: for every route and each role (none, cashier, technician, owner) the expected 401/403/200.
-- PIN: wrong PIN x5 locks 1 minute, locked user cannot log in even with the right PIN, correct PIN after the lock expires works, PINs are hashed, never returned.
-- Pairing: code is one-time, expires after 5 minutes, wrong code rejected, revoked device gets 401 immediately, token stored only as a hash.
-- Technician responses contain no cost/profit fields (assert by deep key scan). Cashier responses contain no supplier balances or profit.
-- Actor is stored on: sale, purchase, return, ticket intake/delivery, transaction, closing, audit_log.
+- Route registry test: enumerate the registered Fastify routes and fail if any route lacks an explicit permission or public-allowlist entry (so a future route cannot ship unguarded).
+- Permission matrix: for every route group and each role (no session, cashier, technician, owner, staff + owner unlock) the expected 401/403/200.
+- PIN: 5 wrong tries lock for 1 minute, the right PIN while locked is refused, works after expiry, PINs are hashed and never returned.
+- Pairing: code is one-time, expires after 5 minutes, wrong code rejected, revoked device gets 401 immediately, token stored only as a hash, the LAN key alone opens nothing else once enforced.
+- Technician payloads contain no cost/profit/supplier keys (deep key scan); cashier payloads contain no supplier balances, main-safe numbers or profit.
+- Actor stored on: sale, purchase, return, ticket intake/delivery, transaction, daily closing, service closing, cash deposit, recurring payment, audit_log.
 - Owner unlock still elevates a cashier session and still expires after 10 idle minutes.
-- `auth_enforced = 0` keeps old behaviour; switching to `1` is refused with no cashier/paired device; after switching, requests without tokens get 401.
+- `auth_enforced = 0` keeps today's behaviour; switching to 1 is refused without a cashier / paired repair device; after switching, requests without tokens get 401.
 - Migration test on a copy of the real DB: old rows untouched, new columns NULL.
-- Seed: add three users (cashier, technician, owner uses the owner password) to `seed:demo` if it exists.
+- UI: login flow, locked state, lock button, "الموظفون والأجهزة" forms (no silent disabled), role-based menu.
 
 ## Definition of done
 `pnpm lint && pnpm typecheck && pnpm test` green; `docs/schema.sql` and `AGENTS.md` updated; backup file exists; short report with files changed and every doubt written plainly (or "لا يوجد"). No commit before owner review.

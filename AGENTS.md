@@ -15,7 +15,8 @@ plain Arabic words ("باقي له", "باقي عليه", "سدّد دفعة", "
 purchases (incl. individual sellers), sales, sales/purchase returns, repairs (intake, parts, deposit, delivery,
 price requests), drawers + main safe + wallet/InstaPay channels + service box, expenses/salaries, daily closing
 (blind count) + service closing, thermal receipt + repair sticker, backup.
-Next: Cashbox main card + recurring expenses (task 008)
+Recurring expenses (task 008 Part B) are implemented: definitions, due/upcoming/overdue periods, pay and skip.
+Next: staff users, roles, PIN login, device pairing (task 004)
 **Next (accounting v2), in this order — one task file per step in `docs/tasks/`:**
 1. Cashbox corrections (task 001).
 2. Supplier debts: partial payment, pay-later, supplier statement (task 001).
@@ -71,6 +72,7 @@ Rule of thumb: if a feature is not in the list above, do not add it, not even "s
 ## 4b. Cashboxes (decided, do not redesign)
 Accounts are places that hold money: shop drawer, repair drawer, main safe (parent, not counted daily), service box, wallets/InstaPay.
 Two drawers stay: one per person/PC, so blind counting is accountable per person.
+- The cashier owns both drawers; closings record who counted.
 - Customer money goes to the activity's own drawer or a non-service wallet/InstaPay.
 - **Supplier payments may come from: shop drawer, a non-service wallet, or the main safe (main safe = owner only).**
 - Closing differences are posted as `adjustment` rows so balance == sum(transactions) == real cash. The first-ever closing of an account is an opening balance (`ref_type='opening_balance'`): no reason and no alert. Later differences use `ref_type='cash_shortage'` / `'cash_surplus'`; `isCashVariance(ref_type)` identifies them.
@@ -94,14 +96,14 @@ Two drawers stay: one per person/PC, so blind counting is accountable per person
 - Statement per party: documents, payments, returns, remaining — each line with date and device name.
 
 ## 5. Auth model
-No usernames. Staff operations are open; sensitive operations need the **owner password**:
-price/cost edits, editing/deleting saved invoices, reports & profit, salaries/expenses, settings, backup/restore,
-**paying suppliers from the main safe, voiding payments, debt write-offs**.
-- Hash with argon2id. Never store/log plaintext. Rate-limit attempts (5 tries => 1 min lock).
-- Owner session unlocks for 10 minutes of inactivity, in server memory, per client.
-- Recovery via one-time recovery code generated at setup (stored hashed).
-- Every sensitive action is written to `audit_log`.
-- Staff may take a customer payment/deposit. Staff never see supplier balances or profit.
+Two layers: (1) WHO is using the app (staff user with a PIN, or the owner), (2) the OWNER PASSWORD for sensitive actions.
+- Roles: cashier, technician (staff), owner. Permissions live in ONE map: `packages/shared/src/permissions.ts`. The server enforces it in a preHandler (`requirePermission`); the UI only hides what the server would refuse. Never rely on the UI for security.
+- Staff log in by tapping their name + a 4–6 digit PIN, hashed with argon2id, never logged. 5 wrong tries => that user is locked for 1 minute (per user and per device).
+- The owner logs in with the owner password (argon2id, existing). Recovery via the one-time recovery code (existing).
+- Sensitive operations still need the owner password even inside a staff session: price/cost edits, editing/deleting saved invoices, reports & profit, salaries/expenses and recurring expenses, owner draws, settings, backup/restore, paying suppliers, counting the main safe, reopening a closing, voiding payments, debt write-offs, managing users and devices.
+- Devices: each device (cashier PC, repair PC, phone) is paired once by the owner with a one-time 6-digit code (valid 5 minutes) and receives a random token; only the token's SHA-256 is stored. Revoking a device blocks it immediately. The shared LAN key is accepted ONLY by the pairing endpoint.
+- Every sensitive action is written to `audit_log` with user_id and device_id.
+- Technician sees no costs, profit, supplier balances or cash. Cashier sees no supplier balances, no main-safe numbers and no profit.
 
 ## 6. Architecture rules
 - UI never touches DB. UI -> REST API (Zod-validated) -> service layer -> repository -> DB.
@@ -131,6 +133,7 @@ Follow `.agents/skills/shop-security`. Bind server to LAN IP only, require the s
 
 ## 11. Testing baseline
 Follow `.agents/skills/shop-testing`. Every service function with money/stock logic needs tests. Bugs get a regression test first.
+Every route has a permission test per role and a route-registry test.
 Accounting invariants that must have tests: (a) balance of each account == sum of its transactions; (b) no `transactions` row with NULL `business_unit`; (c) for every document `0 <= remaining <= total`; (d) a return never makes remaining negative.
 
 ## 12. Definition of Done

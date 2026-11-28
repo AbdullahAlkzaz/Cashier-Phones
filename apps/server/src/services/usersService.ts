@@ -1,0 +1,132 @@
+import argon2 from "@node-rs/argon2";
+import { pinSchema } from "@cashier/shared";
+import type { Db } from "../db/index.js";
+import * as repo from "../repositories/authRepository.js";
+import type { PublicUser, StaffRole, UserRow } from "../repositories/authRepository.js";
+import { AppError, Errors } from "../errors.js";
+import { audit } from "./auditService.js";
+import type { AuthMeta } from "./authMeta.js";
+
+const iso = (ms: number) => new Date(ms).toISOString();
+
+/** Staff users. PINs are hashed with the same argon2id defaults as the owner password. */
+export class UsersService {
+  constructor(
+    private db: Db,
+    private now: () => number = Date.now,
+    private maxFails = 5,
+    private lockMs = 60 * 1000,
+  ) {}
+
+  private publicUser(row: UserRow): PublicUser {
+    return { id: row.id, name: row.name, role: row.role };
+  }
+
+  private parsePin(pin: string): string {
+    const parsed = pinSchema.safeParse(pin);
+    if (!parsed.success)
+      throw new AppError(
+        400,
+        "VALIDATION",
+        "PIN يجب أن يكون من 4 إلى 6 أرقام",
+        undefined,
+        "pin",
+      );
+    return parsed.data;
+  }
+
+  list(): PublicUser[] {
+    return repo.listPublicUsers(this.db);
+  }
+
+  async create(input: { name: string; role: StaffRole; pin: string }, meta: AuthMeta): Promise<PublicUser> {
+    const name = input.name.trim();
+    if (repo.findUserByName(this.db, name)) throw Errors.duplicateUser();
+    const pinHash = await argon2.hash(this.parsePin(input.pin));
+    const id = repo.insertUser(this.db, {
+      name,
+      role: input.role,
+      pinHash,
+      createdAt: iso(this.now()),
+    });
+    audit(this.db, {
+      action: "user.created",
+      entity: "user",
+      entityId: id,
+      ...meta,
+    });
+    const row = repo.findUserById(this.db, id)!;
+    return this.publicUser(row);
+  }
+
+  async update(
+    id: number,
+    input: { name?: string; role?: StaffRole; isActive?: boolean },
+    meta: AuthMeta,
+  ): Promise<PublicUser> {
+    const row = repo.findUserById(this.db, id);
+    if (!row) throw Errors.userNotFound();
+    const name = input.name?.trim();
+    if (name && name !== row.name && repo.findUserByName(this.db, name))
+      throw Errors.duplicateUser();
+    repo.updateUser(this.db, id, { ...input, name });
+    const before = this.publicUser(row);
+    const after = this.publicUser(repo.findUserById(this.db, id)!);
+    audit(this.db, {
+      action: "user.updated",
+      entity: "user",
+      entityId: id,
+      before,
+      after: { ...after, is_active: input.isActive ?? Boolean(row.is_active) },
+      ...meta,
+    });
+    return after;
+  }
+
+  async resetPin(id: number, pin: string, meta: AuthMeta): Promise<PublicUser> {
+    const row = repo.findUserById(this.db, id);
+    if (!row) throw Errors.userNotFound();
+    const pinHash = await argon2.hash(this.parsePin(pin));
+    repo.setUserPin(this.db, id, pinHash);
+    repo.setUserLock(this.db, id, 0, null);
+    audit(this.db, {
+      action: "user.pin_reset",
+      entity: "user",
+      entityId: id,
+      ...meta,
+    });
+    return this.publicUser(repo.findUserById(this.db, id)!);
+  }
+
+  async verifyPin(user: UserRow, pin: string): Promise<boolean> {
+    return argon2.verify(user.pin_hash, pin);
+  }
+
+  async verifyPinForUser(userId: number, pin: string): Promise<boolean> {
+    const user = repo.findUserById(this.db, userId);
+    if (!user) throw Errors.userNotFound();
+    return this.verifyPin(user, pin);
+  }
+
+  /** seconds remaining on the user-level lock stored in users.locked_until */
+  lockRemaining(user: UserRow): number {
+    if (!user.locked_until) return 0;
+    const until = Date.parse(user.locked_until);
+    if (!Number.isFinite(until) || until <= this.now()) return 0;
+    return Math.ceil((until - this.now()) / 1000);
+  }
+
+  recordFailure(user: UserRow): { remaining: number; locked: boolean } {
+    const count = user.failed_attempts + 1;
+    if (count >= this.maxFails) {
+      repo.setUserLock(this.db, user.id, 0, iso(this.now() + this.lockMs));
+      return { remaining: 0, locked: true };
+    }
+    repo.setUserLock(this.db, user.id, count, null);
+    return { remaining: this.maxFails - count, locked: false };
+  }
+
+  recordSuccess(user: UserRow): void {
+    repo.setUserLock(this.db, user.id, 0, null);
+  }
+}

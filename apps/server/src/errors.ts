@@ -176,4 +176,25 @@ export const Errors = {
     new AppError(409, "PURCHASE_HAS_PAYMENTS", "الفاتورة له دفعات بعد الاستلام — لا يمكن إلغاؤها"),
   supplierDebtExceeded: () =>
     new AppError(400, "SUPPLIER_DEBT_EXCEEDED", "المبلغ أكبر من دين المورد المتبقي", undefined, "payAmount"),
+  // ── Task 004 staff auth (new routes only) ──
+  userNotFound: () => new AppError(404, "USER_NOT_FOUND", "المستخدم غير موجود"),
+  userInactive: () => new AppError(403, "USER_INACTIVE", "المستخدم معطل"),
+  duplicateUser: () => new AppError(409, "DUPLICATE_USER", "اسم المستخدم مستخدم من قبل"),
+  badPin: (remaining?: number) =>
+    new AppError(
+      401,
+      "BAD_PIN",
+      "PIN غير صحيح",
+      remaining === undefined ? undefined : { attempts_remaining: remaining },
+    ),
+  badPairingCode: () => new AppError(400, "BAD_PAIRING_CODE", "كود الربط غير صحيح"),
+  pairingCodeExpired: () =>
+    new AppError(400, "PAIRING_CODE_EXPIRED", "انتهت صلاحية كود الربط"),
+  deviceNotFound: () => new AppError(404, "DEVICE_NOT_FOUND", "الجهاز غير موجود"),
+  deviceTokenInvalid: () =>
+    new AppError(401, "DEVICE_TOKEN_INVALID", "الجهاز غير مؤهل أو token الجهاز غير صحيح"),
+  deviceRevoked: () => new AppError(401, "DEVICE_REVOKED", "تم إلغاء ربط هذا الجهاز"),
+  sessionInvalid: () => new AppError(401, "SESSION_INVALID", "الجلسة غير صالحة"),
+  sessionExpired: () => new AppError(401, "SESSION_EXPIRED", "انتهت صلاحية الجلسة"),
+  sessionLocked: () => new AppError(423, "SESSION_LOCKED", "الجلسة مقفلة. افتحها بـ PIN"),
 };

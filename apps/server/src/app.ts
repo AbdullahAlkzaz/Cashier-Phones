@@ -30,12 +30,15 @@ import { registerRecurringExpensesRoutes } from "./routes/recurringExpensesRoute
 import { registerPurchaseAttachmentRoutes } from "./routes/purchaseAttachmentRoutes.js";
 import { registerPrintRoutes } from "./routes/printRoutes.js";
 import { registerLogoRoutes } from "./routes/logoRoutes.js";
+import { registerAuthRoutes } from "./routes/authRoutes.js";
+import { UserSessions } from "./services/userSessionsService.js";
 
 export interface AppDeps {
   db: Db;
   sessions?: OwnerSessions;
   localSetupToken?: string;
   imageDir?: string;
+  authClock?: () => number;
 }
 
 const isLoopback = (ip: string) =>
@@ -72,6 +75,7 @@ export async function buildApp({
   sessions = new OwnerSessions(),
   localSetupToken,
   imageDir,
+  authClock = Date.now,
 }: AppDeps): Promise<FastifyInstance> {
   const app = Fastify({ logger: false, bodyLimit: 1_000_000 });
   await app.register(helmet, { contentSecurityPolicy: false });
@@ -258,6 +262,16 @@ export async function buildApp({
   registerRecurringExpensesRoutes(app, { db, requireOwner, deviceName });
   registerPrintRoutes(app, { db, imageDir });
   registerLogoRoutes(app, { db, requireOwner, imageDir });
+
+  const staffSessions = new UserSessions(db, authClock);
+  registerAuthRoutes(app, {
+    db,
+    ownerSessions: sessions,
+    staffSessions,
+    requireOwner,
+    deviceName,
+    authClock,
+  });
 
   return app;
 }

@@ -286,8 +286,11 @@ describe("0022 migration", () => {
       const target = path.join(dir, "cashier.db");
       fs.copyFileSync(source, target);
       const db = openDb(target);
-      const applied = migrate(db);
-      expect(applied.every((name) => name <= "0023_users_devices_actors.sql")).toBe(true);
+      migrate(db);
+      const appliedNames = (
+        db.prepare("SELECT name FROM _migrations").all() as { name: string }[]
+      ).map((row) => row.name);
+      expect(appliedNames).toContain("0022_recurring_expenses.sql");
       for (const table of ["recurring_expenses", "recurring_expense_payments"]) {
         expect(
           db.prepare("SELECT COUNT(*) n FROM sqlite_master WHERE type='table' AND name=?").get(table),

@@ -1,4 +1,5 @@
 import type { Db } from "../db/index.js";
+import { currentActor } from "../services/actorContext.js";
 import type { Page } from "./inventoryRepository.js";
 
 type Row = Record<string, unknown>;
@@ -45,9 +46,10 @@ export function insertTransaction(
     description: string;
   },
 ): void {
+  const actor = currentActor();
   db.prepare(
-    `INSERT INTO transactions(account_id, direction, amount, kind, ref_type, ref_id, description, business_unit)
-     VALUES (?, ?, ?, ?, ?, ?, ?, 'shop')`,
+    `INSERT INTO transactions(account_id, direction, amount, kind, ref_type, ref_id, description, business_unit, user_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 'shop', ?)`,
   ).run(
     input.accountId,
     input.direction,
@@ -56,6 +58,7 @@ export function insertTransaction(
     input.refType,
     input.refId,
     input.description,
+    actor.userId,
   );
 }
 
@@ -196,10 +199,10 @@ export function insertSaleReturn(
   return Number(
     db
       .prepare(
-        `INSERT INTO sales_returns(number, request_id, sales_invoice_id, customer_id, return_date, subtotal, tax, total_refund, reason)
-         VALUES (@number, @request_id, @sales_invoice_id, @customer_id, @return_date, @subtotal, @tax, @total_refund, @reason)`,
+        `INSERT INTO sales_returns(number, request_id, sales_invoice_id, customer_id, return_date, subtotal, tax, total_refund, reason, created_by)
+         VALUES (@number, @request_id, @sales_invoice_id, @customer_id, @return_date, @subtotal, @tax, @total_refund, @reason, @created_by)`,
       )
-      .run(input).lastInsertRowid,
+      .run({ ...input, created_by: currentActor().userId }).lastInsertRowid,
   );
 }
 
@@ -378,10 +381,10 @@ export function insertPurchaseReturn(
   return Number(
     db
       .prepare(
-        `INSERT INTO purchase_returns(number, request_id, purchase_invoice_id, supplier_id, return_date, subtotal, tax, total_refund, reason)
-         VALUES (@number, @request_id, @purchase_invoice_id, @supplier_id, @return_date, @subtotal, @tax, @total_refund, @reason)`,
+        `INSERT INTO purchase_returns(number, request_id, purchase_invoice_id, supplier_id, return_date, subtotal, tax, total_refund, reason, created_by)
+         VALUES (@number, @request_id, @purchase_invoice_id, @supplier_id, @return_date, @subtotal, @tax, @total_refund, @reason, @created_by)`,
       )
-      .run(input).lastInsertRowid,
+      .run({ ...input, created_by: currentActor().userId }).lastInsertRowid,
   );
 }
 

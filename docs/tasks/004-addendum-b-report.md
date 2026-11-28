@@ -821,3 +821,184 @@ TOTAL 0
 
 الخطوة 2B جاهزة للمراجعة، وكل تغييراتها غير مُودَعة في Git. أحدث commit ما زال `832b239` (الخطوة 2A). لا توجد شكوك متبقية (`لا يوجد` في القسم 7).
 
+---
+
+# الخطوة 2C — تفعيل الصلاحيات وتتبع الفاعل (تقرير فقط بلا commit)
+
+هذه الخطوة بدأت من العلامة `after-004-step-2b` (`2346eb3`). لم يُعمل commit، ولم تلمس الواجهة، ولم تُنشأ هجرة، ولم تُغيَّر أي قيمة `auth_enforced` في قاعدة فعلية. كل الاختبارات استخدمت قواعد مؤقتة في الذاكرة. لم تُلمس ملفات الطباعة أو الملصق.
+
+## 1) خطة التنفيذ
+
+1. تفعيل `requirePermission` من السجل الحي للمسارات مع تمييز `PUBLIC` و`OWNER_ONLY`.
+2. ربط `requireOwner` القديم بالصلاحية عند التفعيل، وإبقاؤه حرفيًا عند عدم التفعيل.
+3. إنشاء جهاز `cashier_pc` ضمني للطلبات المحلية التي تحمل رمز العملية الحالي.
+4. تمرير هوية الفاعل إلى أعمدة 0023 ولـ`audit_log` في نفس المعاملة.
+5. إضافة مفتاح التفعيل و`/auth/me`، ثم اختبار الحالتين `auth_enforced = 0` و`auth_enforced = 1`.
+
+## 2) `git status --short`
+
+```text
+ M apps/server/src/app.ts
+ M apps/server/src/auth/permissionGuard.ts
+ M apps/server/src/auth/routePermissions.ts
+ M apps/server/src/errors.ts
+ M apps/server/src/repositories/accountsRepository.ts
+ M apps/server/src/repositories/authRepository.ts
+ M apps/server/src/repositories/cashRepository.ts
+ M apps/server/src/repositories/purchasesRepository.ts
+ M apps/server/src/repositories/recurringExpensesRepository.ts
+ M apps/server/src/repositories/repairsRepository.ts
+ M apps/server/src/repositories/returnsRepository.ts
+ M apps/server/src/repositories/salesRepository.ts
+ M apps/server/src/routes/authRoutes.ts
+ M apps/server/src/services/auditService.ts
+ M apps/server/src/services/devicesService.ts
+ M apps/server/src/services/staffLoginService.ts
+ M apps/server/tests/routePermissions.test.ts
+ M docs/tasks/004-addendum-b-report.md
+ M packages/shared/src/authSchemas.ts
+?? apps/server/src/auth/requestContext.ts
+?? apps/server/src/services/actorContext.ts
+?? apps/server/tests/authEnforcement.test.ts
+```
+
+## 3) `git diff --stat`
+
+```text
+ apps/server/src/app.ts                             | 109 +++++++++----
+ apps/server/src/auth/permissionGuard.ts            |  19 +--
+ apps/server/src/auth/routePermissions.ts           |   3 +
+ apps/server/src/errors.ts                          |   6 +
+ apps/server/src/repositories/accountsRepository.ts |  38 +++--
+ apps/server/src/repositories/authRepository.ts     |  10 ++
+ apps/server/src/repositories/cashRepository.ts     |   6 +-
+ .../server/src/repositories/purchasesRepository.ts |  17 +-
+ .../repositories/recurringExpensesRepository.ts    |   6 +-
+ apps/server/src/repositories/repairsRepository.ts  |  15 +-
+ apps/server/src/repositories/returnsRepository.ts  |  19 ++-
+ apps/server/src/repositories/salesRepository.ts    |  12 +-
+ apps/server/src/routes/authRoutes.ts               |  78 ++++++---
+ apps/server/src/services/auditService.ts           |   7 +-
+ apps/server/src/services/devicesService.ts         |  23 +++
+ apps/server/src/services/staffLoginService.ts      |   4 +-
+ apps/server/tests/routePermissions.test.ts         |  16 +-
+ docs/tasks/004-addendum-b-report.md                | 181 +++++++++++++++++++++
+ packages/shared/src/authSchemas.ts                 |   4 +
+ 19 files changed, 447 insertions(+), 126 deletions(-)
+```
+
+الملفات الثلاثة الجديدة غير المتعقبة لا تظهر في `git diff --stat`؛ ظاهرة في القسم 2.
+
+## 4) `pnpm lint`
+
+```text
+> cashier@0.1.0 lint /Users/abdullahalkzaz/Documents/Cashier
+> pnpm -r lint
+
+Scope: 3 of 4 workspace projects
+packages/shared lint$ tsc -p . --noEmit
+packages/shared lint: Done
+apps/desktop lint$ tsc -p . --noEmit
+apps/server lint$ tsc -p . --noEmit
+apps/server lint: Done
+apps/desktop lint: Done
+```
+
+## 5) `pnpm typecheck`
+
+```text
+> cashier@0.1.0 typecheck /Users/abdullahalkzaz/Documents/Cashier
+> pnpm -r typecheck
+
+Scope: 3 of 4 workspace projects
+packages/shared typecheck$ tsc -p .
+packages/shared typecheck: Done
+apps/server typecheck$ tsc -p .
+apps/desktop typecheck$ tsc -p .
+apps/server typecheck: Done
+apps/desktop typecheck: Done
+```
+
+## 6) `pnpm test` — سطر `packages/shared`
+
+```text
+packages/shared test:       Tests  19 passed (19)
+```
+
+## 7) `pnpm test` — آخر 20 سطرًا
+
+```text
+packages/shared test:  RUN  v5.1.0 /Users/abdullahalkzaz/Documents/Cashier/packages/shared
+packages/shared test:  Test Files  2 passed (2)
+packages/shared test:       Tests  19 passed (19)
+packages/shared test:    Start at  04:07:02
+packages/shared test:    Duration  134ms (import 66%, transform 17%, tests 14%, worker 3%)
+packages/shared test: Done
+apps/server test:  RUN  v5.1.0 /Users/abdullahalkzaz/Documents/Cashier/apps/server
+apps/desktop test:  RUN  v5.1.0 /Users/abdullahalkzaz/Documents/Cashier/apps/desktop
+apps/desktop test: (node:60766) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///Users/abdullahalkzaz/Documents/Cashier/apps/desktop/postcss.config.js?t=1795831622413 is not specified and it doesn't parse as CommonJS.
+apps/desktop test: Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+apps/desktop test: To eliminate this warning, add "type": "module" to /Users/abdullahalkzaz/Documents/Cashier/apps/desktop/package.json.
+apps/desktop test: (Use `node --trace-warnings ...` to show where the warning was created)
+apps/desktop test:  Test Files  14 passed (14)
+apps/desktop test:       Tests  52 passed (52)
+apps/desktop test:    Start at  04:07:02
+apps/desktop test:    Duration  4.01s (environment 40%, import 29%, tests 25%, transform 6%)
+apps/desktop test:     Isolate  14 workers spawned · ~762ms startup each (spawn + environment, per file)
+apps/desktop test:              at least ~762ms faster with isolate: false — reuses workers across files instead of one per file
+apps/desktop test: Done
+apps/server test:  Test Files  55 passed (55)
+apps/server test:       Tests  383 passed | 1 skipped (384)
+apps/server test:    Start at  04:07:02
+apps/server test:    Duration  7.12s (tests 69%, import 25%, transform 5%)
+apps/server test:     Isolate  55 workers spawned · ~91ms startup each (spawn + environment, per file)
+apps/server test:              at least ~624ms faster with isolate: false — reuses workers across files instead of one per file
+apps/server test: Done
+```
+
+## 8) فحص الحروف غير المألوفة
+
+```text
+node /private/var/folders/vq/yd09f6rd4slgbn6s8pdn9t640000gn/T/opencode/weird-chars.mjs
+```
+
+```text
+TOTAL 0
+```
+
+## 9) جهاز الكاشير المحلي
+
+الطلبات القادمة من loopback والتي تحمل `x-cashier-local-token` الصالح للعملية الحالية تُحلَّ تلقائيًا إلى جهاز واحد من نوع `cashier_pc` واسمه `كاشير`. لا يُطلب له كود ربط؛ يُنشأ الصف مرة واحدة عند أول استخدام، ويُخزَّن فقط تجزئة ثابتة مشتقة من رمز العملية (`SHA-256`) في `devices.token_hash`. الرمز الخام لا يُخزَّن، ولا تُضاف صفوف `pairing_codes`. الأجهزة البعيدة ما زالت تحتاج الاقتران. إذا عُطِّل الجهاز المحلي فإنه يمنع الطلبات فورًا مثل أي جهاز آخر.
+
+الدليل: `apps/server/src/services/devicesService.ts`, `apps/server/src/auth/requestContext.ts`, `apps/server/tests/authEnforcement.test.ts`.
+
+## 10) الفاعلون و`audit_log`
+
+تُكتب الآن أعمدة 0023 الأربعة عشر من سياق الطلب نفسه: `audit_log.user_id`, `audit_log.device_id`, `transactions.user_id`, `created_by` في فواتير البيع والشراء والمرتجعات، `received_by`/`technician_id`/`delivered_by` في تذاكر الصيانة، `closed_by` في الإقفالات اليومية وإقفالات الخدمة، `created_by` في إيصالات الإيداع، و`paid_by` في دفعات المصروفات المتكررة. جلسة المالك تكتب `user_id = NULL` و`device_id` موجود. مع `auth_enforced = 0` تُكتب المعرّفات فقط عند وجود جلسة صالحة، وإلا تبقى `NULL`. لم يتغيّر أي مبلغ أو حساب.
+
+خدمة سياق الفاعل تعمل داخل نفس `preHandler` الذي يحل الجلسة، وتقرأ المستودعات القيمة نفسها عند الإدراج؛ لذلك لا يوجد مسار كتابة مال/مخزون/تذاكر خارج السياق. `audit()` يستخدم نفس القيم تلقائيًا عند عدم تمرير صريح.
+
+الدليل: `apps/server/src/services/actorContext.ts`, `apps/server/src/services/auditService.ts`, `apps/server/src/repositories/*.ts`, `apps/server/tests/authEnforcement.test.ts`.
+
+## 11) حالة بنود الخطوة 2C
+
+| البند | الحالة | الدليل |
+| --- | --- | --- |
+| `requirePermission` يتبع السجل الحي: بلا جلسة `401`، جلسة مقفلة `423`، صلاحية ناقصة `403` بصيغة `{ code, message_ar }` | تم | `apps/server/src/auth/requestContext.ts`, `apps/server/tests/authEnforcement.test.ts` |
+| جلسة المالك تمر كل الصلاحيات، و`OWNER_ONLY` يرفض الموظف حتى برمز مالك قديم | تم | `apps/server/src/auth/requestContext.ts`, `apps/server/tests/authEnforcement.test.ts` |
+| `requireOwner` القديم يقبل جلسة المالك أو موظفًا يملك صلاحية المسار بلا كلمة سر لكل عملية، ويبقى حرفيًا عند `auth_enforced = 0` | تم | `apps/server/src/app.ts`, `apps/server/tests/authEnforcement.test.ts` |
+| مدة `owner_token` تتبع الجلسة والقفل التلقائي `auto_lock_minutes`، و`0` يعطّل القفل حتى الانتهاء المطلق بعد 16 ساعة | تم | `apps/server/src/auth/ownerSession.ts`, `apps/server/src/services/authService.ts`, `apps/server/tests/authEnforcement.test.ts`, `apps/server/tests/app.test.ts` |
+| جهاز `cashier_pc` ضمني للاسترجاع المحلي برمز العملية، بلا كود ربط، ويُنشأ مرة واحدة | تم | `apps/server/src/services/devicesService.ts`, `apps/server/tests/authEnforcement.test.ts` |
+| `GET/PUT /settings/auth-enforced` تحت `action.security.manage`؛ التفعيل يحتاج كاشيرًا نشطًا له PIN، والتعطيل مسموح دائمًا، مع تدقيق | تم | `apps/server/src/app.ts`, `apps/server/tests/authEnforcement.test.ts` |
+| `GET /auth/me` يعرض الاسم/الدور أو `المالك` والجهاز والصلاحيات و`auto_lock_minutes` بلا تجزئات | تم | `apps/server/src/routes/authRoutes.ts`, `apps/server/tests/authEnforcement.test.ts` |
+| أعمدة الفاعل و`audit_log` تُكتب من الجلسة، والمالك بـ`user_id = NULL` و`device_id`، ومع التفعيل المطفأ تُكتب عند وجود جلسة فقط | تم | `apps/server/src/services/actorContext.ts`, `apps/server/src/services/auditService.ts`, `apps/server/tests/authEnforcement.test.ts` |
+| قيود مصروف الكاشير: `shop`/`repair` فقط، لا `main` ولا الرواتب ولا مسحوبات المالك ولا المتكررة | تم | `apps/server/src/app.ts`, `apps/server/tests/expensePermissions.test.ts` |
+| فلتر تذاكر الفني وتعيين `technician_id` عند `in_progress` مع `auth_enforced = 1` | تم | `apps/server/src/app.ts`, `apps/server/src/routes/repairsRoutes.ts`, `apps/server/tests/authEnforcement.test.ts` |
+| اختبار كل مسارات الكتالوج الحي: بلا جلسة، بموظف بلا صلاحية، بموظف بكل الصلاحيات القابلة للمنح، وبجلسة مالك | تم | `apps/server/tests/authEnforcement.test.ts`, `apps/server/tests/routePermissions.test.ts` |
+| اختبارات `auth_enforced = 0` القديمة تمر بلا تغيير، ولا هجرة أو واجهة أو ملف طباعة تغيّر | تم | `pnpm test`, القسم 2 |
+| `pnpm lint`, `pnpm typecheck`, `pnpm test` | تم | الأقسام 4–7 |
+
+## 12) الخلاصة والشكوك
+
+الخطوة 2C جاهزة للمراجعة، وكل تغييراتها غير مُودَعة في Git. أحدث commit ما زال `2346eb3`، والعلامة `after-004-step-2b` لم تتحرك. لا توجد شكوك (`لا يوجد`).
+

@@ -1,4 +1,5 @@
 import type { Db } from "../db/index.js";
+import { currentActor } from "../services/actorContext.js";
 
 export type AccountType = "cash" | "wallet" | "instapay";
 export type BusinessUnit = "shop" | "repair" | "service";
@@ -183,8 +184,8 @@ export function insertTransaction(
 ): number {
   const result = db
     .prepare(
-      `INSERT INTO transactions(account_id, direction, amount, kind, expense_category_id, ref_type, ref_id, description, business_unit, at, reverses_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now')), ?)`,
+      `INSERT INTO transactions(account_id, direction, amount, kind, expense_category_id, ref_type, ref_id, description, business_unit, at, reverses_id, user_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now')), ?, ?)`,
     )
     .run(
       input.accountId,
@@ -198,6 +199,7 @@ export function insertTransaction(
       input.businessUnit ?? null,
       input.at ?? null,
       input.reversesId ?? null,
+      currentActor().userId,
     );
   return Number(result.lastInsertRowid);
 }
@@ -441,8 +443,8 @@ export function insertClosing(
   const result = db
     .prepare(
       `INSERT INTO daily_closings(account_id, closing_date, expected_cash, actual_cash, difference, notes, closed_by_owner,
-                                  reviewed_at, service_closing_id, is_opening, denominations)
-       VALUES (?, ?, ?, ?, ?, ?, ?, CASE WHEN ? = 1 THEN datetime('now') END, ?, ?, ?)`,
+                                  reviewed_at, service_closing_id, is_opening, denominations, closed_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, CASE WHEN ? = 1 THEN datetime('now') END, ?, ?, ?, ?)`,
     )
     .run(
       input.accountId,
@@ -456,6 +458,7 @@ export function insertClosing(
       input.serviceClosingId ?? null,
       input.isOpening ? 1 : 0,
       input.denominations ?? null,
+      currentActor().userId,
     );
   return Number(result.lastInsertRowid);
 }
@@ -508,10 +511,17 @@ export function insertServiceClosing(
 ): number {
   const result = db
     .prepare(
-      `INSERT INTO service_closings(closing_date, net, notes, closed_by_owner, reviewed_at)
-       VALUES (?, ?, ?, ?, CASE WHEN ? = 1 THEN datetime('now') END)`,
+      `INSERT INTO service_closings(closing_date, net, notes, closed_by_owner, reviewed_at, closed_by)
+       VALUES (?, ?, ?, ?, CASE WHEN ? = 1 THEN datetime('now') END, ?)`,
     )
-    .run(input.date, input.net, input.notes, input.closedByOwner ? 1 : 0, input.reviewed ? 1 : 0);
+    .run(
+      input.date,
+      input.net,
+      input.notes,
+      input.closedByOwner ? 1 : 0,
+      input.reviewed ? 1 : 0,
+      currentActor().userId,
+    );
   return Number(result.lastInsertRowid);
 }
 
@@ -611,10 +621,18 @@ export function insertDeposit(
 ): number {
   const result = db
     .prepare(
-      `INSERT INTO cash_deposits(number, from_account, amount, out_tx_id, in_tx_id, note)
-       VALUES (?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO cash_deposits(number, from_account, amount, out_tx_id, in_tx_id, note, created_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
     )
-    .run(input.number, input.from, input.amount, input.outTxId, input.inTxId, input.note);
+    .run(
+      input.number,
+      input.from,
+      input.amount,
+      input.outTxId,
+      input.inTxId,
+      input.note,
+      currentActor().userId,
+    );
   return Number(result.lastInsertRowid);
 }
 

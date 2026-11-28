@@ -51,6 +51,16 @@ export function findUserById(db: Db, id: number): UserRow | undefined {
 export function findUserByName(db: Db, name: string): UserRow | undefined {
   return db.prepare("SELECT * FROM users WHERE name = ?").get(name) as UserRow | undefined;
 }
+export function hasActiveCashierWithPin(db: Db): boolean {
+  return Boolean(
+    db
+      .prepare(
+        "SELECT 1 FROM users WHERE is_active = 1 AND role = 'cashier' AND pin_hash <> '' LIMIT 1",
+      )
+      .get(),
+  );
+}
+
 export function listPublicUsers(db: Db): PublicUser[] {
   return db
     .prepare("SELECT id, name, role FROM users WHERE is_active = 1 ORDER BY name, id")

@@ -12,7 +12,9 @@ import {
   userUpdateSchema,
 } from "@cashier/shared";
 import type { Db } from "../db/index.js";
+import { PERMISSION_CATALOG } from "@cashier/shared";
 import { OwnerSessions } from "../auth/ownerSession.js";
+import { requestAuth, requestActor, type RequestContext } from "../auth/requestContext.js";
 import { Errors } from "../errors.js";
 import * as authService from "../services/authService.js";
 import { audit } from "../services/auditService.js";
@@ -28,6 +30,8 @@ export interface AuthRouteDeps {
   db: Db;
   ownerSessions: OwnerSessions;
   staffSessions: UserSessions;
+  devices: DevicesService;
+  context: RequestContext;
   requireOwner: Guard;
   deviceName: (req: FastifyRequest) => string | undefined;
   authClock?: () => number;
@@ -40,34 +44,25 @@ const header = (req: FastifyRequest, name: string): string | undefined => {
 
 /** New routes only. Existing routes and guards are not touched here. */
 export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): void {
-  const { db, ownerSessions, staffSessions, requireOwner, deviceName } = deps;
+  const { db, ownerSessions, staffSessions, context, requireOwner, deviceName } = deps;
   const clock = deps.authClock ?? Date.now;
   const users = new UsersService(db, clock);
-  const devices = new DevicesService(db, clock);
+  const devices = deps.devices;
   const permissions = new PermissionsService(db);
   const P = "/api/v1";
 
-  const meta = (req: FastifyRequest, deviceId: number | null = null) => ({
+  /** Actor metadata comes from the request context; absent sessions stay NULL. */
+  const meta = (req: FastifyRequest) => ({
     deviceName: deviceName(req),
-    userId: null,
-    deviceId,
+    ...requestActor(req),
   });
-  const optionalDeviceId = (req: FastifyRequest): number | null => {
-    const token = header(req, "x-device-token");
-    if (!token) return null;
-    try {
-      return devices.resolve(token).id;
-    } catch {
-      return null;
-    }
-  };
   const sessionContext = (
     req: FastifyRequest,
     allowLocked = false,
   ): { token: string; session: ReturnType<UserSessions["resolve"]> } => {
     const token = header(req, "x-session-token");
     if (!token) throw Errors.sessionInvalid();
-    const device = devices.resolve(header(req, "x-device-token"));
+    const device = context.resolveDevice(req, true)!;
     const session = staffSessions.resolve(token, device.id, { allowLocked });
     return { token, session };
   };
@@ -85,13 +80,13 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): v
 
   app.post(`${P}/auth/login`, async (req) => {
     const body = loginSchema.parse(req.body);
-    const device = devices.resolve(header(req, "x-device-token"));
+    const device = context.resolveDevice(req, true)!;
     return loginWithPin(
       db,
       users,
       staffSessions,
       { userId: body.user_id, pin: body.pin, deviceId: device.id },
-      meta(req, device.id),
+      meta(req),
     );
   });
 
@@ -106,9 +101,15 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): v
       throw Errors.badPassword(failure.remaining);
     }
     ownerSessions.recordSuccess(client);
-    const device = devices.resolve(header(req, "x-device-token"));
+    const device = context.resolveDevice(req, true)!;
     const owner = ownerSessions.create();
     const session = staffSessions.create(null, device.id);
+    audit(db, {
+      action: "owner.login",
+      deviceName: deviceName(req),
+      userId: null,
+      deviceId: device.id,
+    });
     return {
       owner_token: owner.token,
       session_token: session.token,
@@ -179,16 +180,39 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): v
 
   app.get(`${P}/auth/users`, async () => users.list());
 
+  app.get(`${P}/auth/me`, async (req) => {
+    const ctx = requestAuth(req) ?? context.resolve(req);
+    let user: { id: number; name: string; role: string } | null = null;
+    if (ctx?.isOwnerSession) user = { id: 0, name: "المالك", role: "owner" };
+    else if (ctx?.userId !== null && ctx?.userId !== undefined) {
+      const row = users.findById(ctx.userId);
+      user = { id: row.id, name: row.name, role: row.role };
+    }
+    return {
+      user,
+      device: ctx?.device
+        ? { id: ctx.device.id, name: ctx.device.name, kind: ctx.device.kind }
+        : null,
+      permissions: ctx
+        ? ctx.isOwnerSession
+          ? [...PERMISSION_CATALOG]
+          : ctx.permissions
+        : [],
+      is_owner: Boolean(ctx?.isOwnerSession),
+      auto_lock_minutes: authService.autoLockMs(db) / 60_000,
+    };
+  });
+
   app.post(`${P}/users`, { preHandler: requireOwner }, async (req, reply) => {
     const body = userCreateSchema.parse(req.body);
-    const created = await users.create(body, meta(req, optionalDeviceId(req)));
+    const created = await users.create(body, meta(req));
     return reply.status(201).send(created);
   });
 
   app.patch(`${P}/users/:id`, { preHandler: requireOwner }, async (req) => {
     const { id } = idParamSchema.parse(req.params);
     const body = userUpdateSchema.parse(req.body);
-    return users.update(id, body, meta(req, optionalDeviceId(req)));
+    return users.update(id, body, meta(req));
   });
 
   app.post(
@@ -197,7 +221,7 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): v
     async (req) => {
       const { id } = idParamSchema.parse(req.params);
       const { pin } = resetPinSchema.parse(req.body);
-      return users.resetPin(id, pin, meta(req, optionalDeviceId(req)));
+      return users.resetPin(id, pin, meta(req));
     },
   );
 
@@ -208,7 +232,7 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): v
       const body = pairingCodeCreateSchema.parse(req.body);
       const result = devices.createPairingCode(
         body.kind,
-        meta(req, optionalDeviceId(req)),
+        meta(req),
       );
       return reply.status(201).send(result);
     },
@@ -224,7 +248,7 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): v
     { preHandler: requireOwner },
     async (req) => {
       const { id } = idParamSchema.parse(req.params);
-      return devices.revoke(id, meta(req, optionalDeviceId(req)));
+      return devices.revoke(id, meta(req));
     },
   );
 
@@ -238,7 +262,7 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): v
         action: "permissions.read",
         entity: "user",
         entityId: id,
-        ...meta(req, optionalDeviceId(req)),
+        ...meta(req),
       });
       return result;
     },
@@ -250,7 +274,7 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): v
     async (req) => {
       const { id } = idParamSchema.parse(req.params);
       const body = permissionsUpdateSchema.parse(req.body);
-      return permissions.replace(id, body.permissions, meta(req, optionalDeviceId(req)));
+      return permissions.replace(id, body.permissions, meta(req));
     },
   );
 
@@ -259,7 +283,7 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): v
     { preHandler: requireOwner },
     async (req) => {
       const { id } = idParamSchema.parse(req.params);
-      return permissions.applyTemplate(id, meta(req, optionalDeviceId(req)));
+      return permissions.applyTemplate(id, meta(req));
     },
   );
 
@@ -267,7 +291,7 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): v
     const result = permissions.catalog();
     audit(db, {
       action: "permissions.catalog_read",
-      ...meta(req, optionalDeviceId(req)),
+      ...meta(req),
     });
     return result;
   });

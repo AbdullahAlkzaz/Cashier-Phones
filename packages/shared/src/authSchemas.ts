@@ -49,6 +49,10 @@ export const permissionsUpdateSchema = z.object({
 
 export const pairingCodeCreateSchema = z.object({ kind: deviceKindSchema });
 
+export const authEnforcedUpdateSchema = z.object({
+  enabled: z.boolean(),
+});
+
 export const idParamSchema = z.object({
   id: z.coerce.number().int().positive(),
 });

@@ -1,4 +1,5 @@
 import type { Db } from "../db/index.js";
+import { currentActor } from "../services/actorContext.js";
 import type { Page } from "./inventoryRepository.js";
 
 export function findPurchaseByRequestId(
@@ -62,11 +63,11 @@ export function insertInvoice(db: Db, input: Record<string, unknown>): number {
     db
       .prepare(
         `
-    INSERT INTO purchase_invoices(number, request_id, kind, supplier_id, invoice_date, subtotal, discount, tax_rate_bp, tax, total, notes, status)
-    VALUES (@number, @request_id, @kind, @supplier_id, @invoice_date, @subtotal, 0, @tax_rate_bp, @tax, @total, @notes, 'posted')
+    INSERT INTO purchase_invoices(number, request_id, kind, supplier_id, invoice_date, subtotal, discount, tax_rate_bp, tax, total, notes, status, created_by)
+    VALUES (@number, @request_id, @kind, @supplier_id, @invoice_date, @subtotal, 0, @tax_rate_bp, @tax, @total, @notes, 'posted', @created_by)
   `,
       )
-      .run(input).lastInsertRowid,
+      .run({ ...input, created_by: currentActor().userId }).lastInsertRowid,
   );
 }
 
@@ -170,14 +171,15 @@ export function insertTransaction(
 ): void {
   db.prepare(
     `
-    INSERT INTO transactions(account_id, direction, amount, kind, ref_type, ref_id, description, business_unit)
-    VALUES (?, 'out', ?, 'purchase', 'purchase_invoice', ?, ?, 'shop')
+    INSERT INTO transactions(account_id, direction, amount, kind, ref_type, ref_id, description, business_unit, user_id)
+    VALUES (?, 'out', ?, 'purchase', 'purchase_invoice', ?, ?, 'shop', ?)
   `,
   ).run(
     input.accountId,
     input.amount,
     input.invoiceId,
     `شراء فاتورة رقم ${input.invoiceNumber}`,
+    currentActor().userId,
   );
 }
 
@@ -205,8 +207,8 @@ export function insertPurchaseReversal(
   },
 ): void {
   db.prepare(
-    `INSERT INTO transactions(account_id, direction, amount, kind, ref_type, ref_id, description, reverses_id, business_unit)
-     VALUES (?, ?, ?, 'purchase', 'purchase_void', ?, ?, ?, 'shop')`,
+    `INSERT INTO transactions(account_id, direction, amount, kind, ref_type, ref_id, description, reverses_id, business_unit, user_id)
+     VALUES (?, ?, ?, 'purchase', 'purchase_void', ?, ?, ?, 'shop', ?)`,
   ).run(
     input.accountId,
     input.direction,
@@ -214,6 +216,7 @@ export function insertPurchaseReversal(
     input.invoiceId,
     input.description,
     input.reversesId,
+    currentActor().userId,
   );
 }
 

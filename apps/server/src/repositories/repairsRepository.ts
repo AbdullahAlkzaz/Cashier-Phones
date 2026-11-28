@@ -1,4 +1,5 @@
 import type { Db } from "../db/index.js";
+import { currentActor } from "../services/actorContext.js";
 
 export type RepairStatus =
   | "received"
@@ -104,8 +105,8 @@ export function insertTicket(
   const result = db
     .prepare(
       `INSERT INTO repair_tickets(number, request_id, customer_name, customer_phone, device_model, fault,
-         accessories, lock_code, estimated_price, related_ticket_id, notes)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         accessories, lock_code, estimated_price, related_ticket_id, notes, received_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       input.number,
@@ -119,6 +120,7 @@ export function insertTicket(
       input.estimated_price,
       input.related_ticket_id,
       input.notes,
+      currentActor().userId,
     );
   return Number(result.lastInsertRowid);
 }
@@ -230,8 +232,8 @@ export function markReady(db: Db, id: number): void {
 }
 export function markDelivered(db: Db, id: number, finalPrice: number): void {
   db.prepare(
-    "UPDATE repair_tickets SET status = 'delivered', final_price = ?, delivered_at = datetime('now') WHERE id = ?",
-  ).run(finalPrice, id);
+    "UPDATE repair_tickets SET status = 'delivered', final_price = ?, delivered_at = datetime('now'), delivered_by = ? WHERE id = ?",
+  ).run(finalPrice, currentActor().userId, id);
 }
 export function markCancelled(db: Db, id: number, reason: string): void {
   db.prepare(
@@ -378,8 +380,8 @@ export function insertTransaction(
 ): number {
   const result = db
     .prepare(
-      `INSERT INTO transactions(account_id, direction, amount, kind, ref_type, ref_id, description, reverses_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO transactions(account_id, direction, amount, kind, ref_type, ref_id, description, reverses_id, user_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       input.account_id,
@@ -390,6 +392,7 @@ export function insertTransaction(
       input.ref_id,
       input.description,
       input.reverses_id ?? null,
+      currentActor().userId,
     );
   return Number(result.lastInsertRowid);
 }

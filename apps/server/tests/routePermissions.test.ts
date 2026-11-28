@@ -3,7 +3,9 @@ import type { FastifyRequest } from "fastify";
 import { DEFAULT_TEMPLATES } from "@cashier/shared";
 import { buildApp } from "../src/app.js";
 import { OwnerSessions } from "../src/auth/ownerSession.js";
-import { createRequirePermission } from "../src/auth/permissionGuard.js";
+import { RequestContext, createRequirePermission } from "../src/auth/requestContext.js";
+import { DevicesService } from "../src/services/devicesService.js";
+import { UserSessions } from "../src/services/userSessionsService.js";
 import {
   PUBLIC,
   isRoutePermission,
@@ -101,7 +103,7 @@ describe("route permission metadata", () => {
 
     for (const url of paths) {
       const denied = await app.inject({ method: "POST", url });
-      expect(denied.statusCode, `${url} without owner token`).toBe(403);
+      expect(denied.statusCode, `${url} without a session`).toBe(401);
     }
     const allowed = await app.inject({
       method: "POST",
@@ -116,7 +118,15 @@ describe("route permission metadata", () => {
 
   it("is a no-op while auth_enforced = 0", async () => {
     const db = freshDb();
-    const requirePermission = createRequirePermission(db);
+    const context = new RequestContext({
+      db,
+      ownerSessions: new OwnerSessions(),
+      staffSessions: new UserSessions(db),
+      devices: new DevicesService(db),
+      isLoopback: () => true,
+      hasLocalToken: () => false,
+    });
+    const requirePermission = createRequirePermission(context);
     await expect(requirePermission({} as FastifyRequest)).resolves.toBeUndefined();
     db.close();
   });

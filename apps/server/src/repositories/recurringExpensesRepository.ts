@@ -1,5 +1,6 @@
 import type { RecurringPeriod } from "@cashier/shared";
 import type { Db } from "../db/index.js";
+import { currentActor } from "../services/actorContext.js";
 import type { BusinessUnit } from "./accountsRepository.js";
 
 export interface RecurringRow {
@@ -142,8 +143,8 @@ export function insertPayment(
   const result = db
     .prepare(
       `INSERT INTO recurring_expense_payments
-       (recurring_id, period_key, transaction_id, skipped, amount)
-       VALUES (?,?,?,?,?)`,
+       (recurring_id, period_key, transaction_id, skipped, amount, paid_by)
+       VALUES (?,?,?,?,?,?)`,
     )
     .run(
       input.recurringId,
@@ -151,6 +152,7 @@ export function insertPayment(
       input.transactionId,
       input.skipped ? 1 : 0,
       input.amount,
+      currentActor().userId,
     );
   return Number(result.lastInsertRowid);
 }

@@ -18,6 +18,8 @@ const ROUTE_PERMISSIONS: Record<string, RoutePermission> = {
 
   [`GET /api/v1/settings`]: "settings.read_minimal",
   [`PUT /api/v1/settings`]: "action.settings.manage",
+  [`GET /api/v1/settings/auth-enforced`]: "action.security.manage",
+  [`PUT /api/v1/settings/auth-enforced`]: "action.security.manage",
   [`GET /api/v1/settings/logo`]: PUBLIC,
   [`POST /api/v1/settings/logo`]: "action.settings.logo",
   [`DELETE /api/v1/settings/logo`]: "action.settings.logo",
@@ -157,6 +159,7 @@ const ROUTE_PERMISSIONS: Record<string, RoutePermission> = {
   [`POST /api/v1/auth/unlock`]: PUBLIC,
   [`POST /api/v1/auth/logout`]: PUBLIC,
   [`GET /api/v1/auth/users`]: PUBLIC,
+  [`GET /api/v1/auth/me`]: PUBLIC,
   [`POST /api/v1/devices/pair`]: PUBLIC,
   [`GET /api/v1/devices`]: "action.device.manage",
   [`POST /api/v1/devices/:id/revoke`]: "action.device.manage",

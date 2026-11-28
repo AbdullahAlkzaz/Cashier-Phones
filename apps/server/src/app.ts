@@ -4,6 +4,7 @@ import helmet from "@fastify/helmet";
 import multipart from "@fastify/multipart";
 import { ZodError } from "zod";
 import {
+  authEnforcedUpdateSchema,
   setupSchema,
   unlockSchema,
   resetSchema,
@@ -13,18 +14,25 @@ import { arabicZodMessage } from "./validationMessages.js";
 import type { Db } from "./db/index.js";
 import { AppError, Errors } from "./errors.js";
 import { OwnerSessions } from "./auth/ownerSession.js";
-import { createRequirePermission } from "./auth/permissionGuard.js";
+import {
+  RequestContext,
+  canWithContext,
+  createRequireOwnerBridge,
+  createRequirePermission,
+  isAuthEnforced,
+  requestAuth,
+  requestActor,
+} from "./auth/requestContext.js";
 import { registerRoutePermissions } from "./auth/routePermissions.js";
 import * as auth from "./services/authService.js";
 import {
   getPublicSettings,
-  getSetting,
   updateSettings,
 } from "./services/settingsService.js";
 import { audit } from "./services/auditService.js";
+import { enterActor } from "./services/actorContext.js";
 import { DevicesService } from "./services/devicesService.js";
-import { listUserPermissions } from "./repositories/authRepository.js";
-import { can } from "@cashier/shared";
+import { hasActiveCashierWithPin } from "./repositories/authRepository.js";
 import { registerInventoryRoutes } from "./routes/inventoryRoutes.js";
 import { registerPurchasesRoutes } from "./routes/purchasesRoutes.js";
 import { registerSuppliersRoutes } from "./routes/suppliersRoutes.js";
@@ -87,27 +95,23 @@ export async function buildApp({
   const ownerSessions = sessions ?? new OwnerSessions(authClock, () => auth.autoLockMs(db));
   const staffSessions = new UserSessions(db, authClock);
   const authDevices = new DevicesService(db, authClock);
-  const staffSession = (req: FastifyRequest) => {
-    if (getSetting(db, "auth_enforced") !== "1") return null;
-    try {
-      const device = authDevices.resolve(req.headers["x-device-token"] as string | undefined);
-      const session = staffSessions.resolve(
-        req.headers["x-session-token"] as string | undefined,
-        device.id,
-      );
-      return { device, session };
-    } catch {
-      return null;
-    }
-  };
+  const context = new RequestContext({
+    db,
+    ownerSessions,
+    staffSessions,
+    devices: authDevices,
+    localSetupToken,
+    isLoopback,
+    hasLocalToken,
+  });
   /** Server-side technician scope; inert while auth_enforced = 0. */
   const repairScope = (req: FastifyRequest) => {
-    const found = staffSession(req);
-    if (!found) return undefined;
-    if (found.session.user_id === null) return { userId: null, canViewAll: true };
+    const ctx = requestAuth(req) ?? context.resolve(req);
+    if (!ctx) return undefined;
+    if (ctx.isOwnerSession) return { userId: null, canViewAll: true };
     return {
-      userId: found.session.user_id,
-      canViewAll: can(listUserPermissions(db, found.session.user_id), "view.repairs.all"),
+      userId: ctx.userId,
+      canViewAll: canWithContext(ctx, "view.repairs.all"),
     };
   };
   const app = Fastify({ logger: false, bodyLimit: 1_000_000 });
@@ -124,6 +128,7 @@ export async function buildApp({
       "authorization",
       "x-access-key",
       "x-owner-token",
+      "x-session-token",
       "x-device-name",
       "x-cashier-local-token",
     ],
@@ -181,25 +186,29 @@ export async function buildApp({
       throw Errors.badLanKey();
   });
 
-  app.addHook("preHandler", createRequirePermission(db));
+  app.addHook("preHandler", context.preHandler());
+  app.addHook("preHandler", async (req) => enterActor(requestActor(req)));
+  app.addHook("preHandler", createRequirePermission(context));
 
-  const requireOwner = async (req: FastifyRequest) => {
+  const legacyRequireOwner = async (req: FastifyRequest) => {
     if (!ownerSessions.check(req.headers["x-owner-token"] as string | undefined))
       throw Errors.ownerRequired();
   };
-  const isOwner = (req: FastifyRequest): boolean =>
-    Boolean(ownerSessions.check(req.headers["x-owner-token"] as string | undefined));
+  const requireOwner = createRequireOwnerBridge(context, legacyRequireOwner);
+  const isOwner = (req: FastifyRequest): boolean => {
+    const ctx = requestAuth(req) ?? context.resolve(req);
+    return Boolean(ctx?.isOwnerSession || ctx?.elevated);
+  };
   const isStaff = (req: FastifyRequest): boolean => {
-    const found = staffSession(req);
-    return found?.session.user_id !== null && found?.session.user_id !== undefined;
+    const ctx = requestAuth(req) ?? context.resolve(req);
+    return Boolean(ctx && !ctx.isOwnerSession && ctx.userId !== null);
   };
   const requireExpense = async (req: FastifyRequest) => {
-    if (getSetting(db, "auth_enforced") !== "1") return requireOwner(req);
-    const found = staffSession(req);
-    if (!found) throw Errors.permissionRequired();
-    if (found.session.user_id === null) return;
-    if (!can(listUserPermissions(db, found.session.user_id), "action.expense.create"))
-      throw Errors.permissionRequired();
+    if (!isAuthEnforced(db)) return legacyRequireOwner(req);
+    const ctx = requestAuth(req) ?? context.resolve(req, { required: true });
+    if (!ctx) throw Errors.sessionInvalid();
+    if (ctx.isOwnerSession || ctx.elevated) return;
+    if (!canWithContext(ctx, "action.expense.create")) throw Errors.permissionRequired();
   };
   const requireOwnerIfPriceChange = async (req: FastifyRequest) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
@@ -242,7 +251,11 @@ export async function buildApp({
     if (wait) throw Errors.locked(wait);
     if (!(await auth.verifyOwnerPassword(db, password))) {
       const failure = ownerSessions.recordFailure(client);
-      audit(db, { action: "owner.unlock_failed", deviceName: deviceName(req) });
+      audit(db, {
+        action: "owner.unlock_failed",
+        deviceName: deviceName(req),
+        ...requestActor(req),
+      });
       throw Errors.badPassword(failure.remaining);
     }
     ownerSessions.recordSuccess(client);
@@ -284,6 +297,7 @@ export async function buildApp({
       audit(db, {
         action: "settings.update",
         deviceName: deviceName(req),
+        ...requestActor(req),
         before: Object.fromEntries(
           Object.entries(diff).map(([k, v]) => [k, v.before]),
         ),
@@ -292,6 +306,29 @@ export async function buildApp({
         ),
       });
     return getPublicSettings(db);
+  });
+
+  app.get("/api/v1/settings/auth-enforced", { preHandler: requireOwner }, async () => ({
+    enabled: isAuthEnforced(db),
+  }));
+
+  app.put("/api/v1/settings/auth-enforced", { preHandler: requireOwner }, async (req) => {
+    const { enabled } = authEnforcedUpdateSchema.parse(req.body);
+    if (enabled && !hasActiveCashierWithPin(db)) throw Errors.authNotReady();
+    const before = isAuthEnforced(db);
+    if (before !== enabled) {
+      db.transaction(() => {
+        updateSettings(db, { auth_enforced: enabled ? "1" : "0" });
+        audit(db, {
+          action: "settings.auth_enforced.changed",
+          deviceName: deviceName(req),
+          ...requestActor(req),
+          before: { enabled: before },
+          after: { enabled },
+        });
+      })();
+    }
+    return { enabled };
   });
 
   registerInventoryRoutes(app, {
@@ -315,6 +352,8 @@ export async function buildApp({
     db,
     ownerSessions,
     staffSessions,
+    devices: authDevices,
+    context,
     requireOwner,
     deviceName,
     authClock,

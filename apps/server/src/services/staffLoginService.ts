@@ -34,9 +34,9 @@ export async function loginWithPin(
       action: "auth.login_failed",
       entity: "user",
       entityId: user.id,
+      ...meta,
       userId: user.id,
       deviceId: input.deviceId,
-      ...meta,
     });
     if (userResult.locked || deviceResult.locked) throw Errors.locked(60);
     throw Errors.badPin(userResult.remaining);
@@ -49,9 +49,9 @@ export async function loginWithPin(
     action: "auth.login",
     entity: "user",
     entityId: user.id,
+    ...meta,
     userId: user.id,
     deviceId: input.deviceId,
-    ...meta,
   });
   return {
     session_token: session.token,

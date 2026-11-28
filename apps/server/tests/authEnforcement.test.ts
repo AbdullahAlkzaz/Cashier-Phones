@@ -1,0 +1,405 @@
+import { describe, expect, it } from "vitest";
+import { OWNER_ONLY_SET, PERMISSION_CATALOG } from "@cashier/shared";
+import { buildApp } from "../src/app.js";
+import { OwnerSessions } from "../src/auth/ownerSession.js";
+import { routeRegistry } from "../src/auth/routePermissions.js";
+import { PUBLIC } from "../src/auth/routePermissions.js";
+import * as authService from "../src/services/authService.js";
+import { DevicesService } from "../src/services/devicesService.js";
+import { UserSessions } from "../src/services/userSessionsService.js";
+import { UsersService } from "../src/services/usersService.js";
+import { replaceUserPermissions } from "../src/repositories/authRepository.js";
+import { freshDb } from "../src/testUtils.js";
+
+const PASSWORD = "superpass1";
+const PIN = "1234";
+const DATE = "2026-11-28";
+let now = 1_700_000_000_000;
+const clock = () => now;
+
+type Headers = Record<string, string>;
+
+async function make(opts: { localToken?: string } = {}) {
+  const db = freshDb();
+  const sessions = new OwnerSessions(clock);
+  const app = await buildApp({
+    db,
+    sessions,
+    authClock: clock,
+    localSetupToken: opts.localToken,
+  });
+  const { lanKey } = await authService.setupOwner(db, PASSWORD);
+  const users = new UsersService(db, clock);
+  const devices = new DevicesService(db, clock);
+  const staffSessions = new UserSessions(db, clock);
+  return { db, app, sessions, users, devices, staffSessions, lanKey };
+}
+
+async function pairedHeaders(
+  f: Awaited<ReturnType<typeof make>>,
+  role: "cashier" | "technician",
+  permissions?: string[],
+  name?: string,
+) {
+  const user = await f.users.create({ name: name ?? (role === "cashier" ? "كاشير" : "فني"), role, pin: PIN }, {});
+  if (permissions) replaceUserPermissions(f.db, user.id, permissions);
+  const code = f.devices.createPairingCode("repair_pc", {});
+  const paired = f.devices.pair({ code: code.code, name: "الصيانة", lanKey: f.lanKey }, true, {});
+  const session = f.staffSessions.create(user.id, paired.device_id);
+  return {
+    user,
+    deviceId: paired.device_id,
+    headers: {
+      "x-device-token": paired.token,
+      "x-session-token": session.token,
+    } satisfies Headers,
+  };
+}
+
+function ownerHeaders(
+  f: Awaited<ReturnType<typeof make>>,
+  deviceId: number,
+  extra: Headers = {},
+  token?: string,
+): Headers {
+  const ownerToken = token ?? f.sessions.create().token;
+  const session = f.staffSessions.create(null, deviceId);
+  return {
+    ...extra,
+    "x-owner-token": ownerToken,
+    "x-session-token": session.token,
+  };
+}
+
+function enforce(db: ReturnType<typeof freshDb>) {
+  db.prepare("UPDATE settings SET value='1' WHERE key='auth_enforced'").run();
+}
+
+function addProduct(db: ReturnType<typeof freshDb>, name: string, price: number, qty: number): number {
+  const id = Number(
+    db
+      .prepare("INSERT INTO products(name, type, cost_price, sale_price, qty) VALUES (?, 'accessory', ?, ?, ?)")
+      .run(name, Math.floor(price / 2), price, qty).lastInsertRowid,
+  );
+  db.prepare("INSERT INTO stock_movements(product_id, qty_change, reason, unit_cost) VALUES (?, ?, 'purchase', ?)").run(
+    id,
+    qty,
+    Math.floor(price / 2),
+  );
+  return id;
+}
+
+const salePayload = (productId: number, requestId: string) => ({
+  request_id: requestId,
+  kind: "products",
+  invoice_date: DATE,
+  items: [{ kind: "product", product_id: productId, qty: 1, unit_price: 1000 }],
+});
+
+function deepScan(value: unknown): string[] {
+  if (Array.isArray(value)) return value.flatMap(deepScan);
+  if (value && typeof value === "object")
+    return Object.entries(value).flatMap(([key, nested]) => [key, ...deepScan(nested)]);
+  return [];
+}
+
+describe("task 004 step 2C — enforcement", () => {
+  it("creates one implicit cashier_pc device for loopback requests with the local token", async () => {
+    const f = await make({ localToken: "main-process-token" });
+    enforce(f.db);
+    const user = await f.users.create({ name: "أحمد", role: "cashier", pin: PIN }, {});
+    const local = { "x-cashier-local-token": "main-process-token" };
+
+    const login = await f.app.inject({
+      method: "POST",
+      url: "/api/v1/auth/login",
+      headers: local,
+      payload: { user_id: user.id, pin: PIN },
+    });
+    expect(login.statusCode).toBe(200);
+    const { session_token: sessionToken } = login.json() as { session_token: string };
+
+    const devices = f.db.prepare("SELECT id, name, kind, token_hash FROM devices").all() as Array<{
+      id: number;
+      name: string;
+      kind: string;
+      token_hash: string;
+    }>;
+    expect(devices).toHaveLength(1);
+    expect(devices[0]).toMatchObject({ name: "كاشير", kind: "cashier_pc" });
+    expect(devices[0]!.token_hash).not.toBe("main-process-token");
+    expect(
+      (f.db.prepare("SELECT COUNT(*) AS n FROM pairing_codes").get() as { n: number }).n,
+    ).toBe(0);
+
+    await f.app.inject({
+      method: "POST",
+      url: "/api/v1/auth/login",
+      headers: local,
+      payload: { user_id: user.id, pin: PIN },
+    });
+    expect(
+      (f.db.prepare("SELECT COUNT(*) AS n FROM devices").get() as { n: number }).n,
+    ).toBe(1);
+
+    const me = await f.app.inject({
+      url: "/api/v1/auth/me",
+      headers: { ...local, "x-session-token": sessionToken },
+    });
+    expect(me.statusCode).toBe(200);
+    const body = me.json() as Record<string, unknown>;
+    expect(body.user).toMatchObject({ id: user.id, name: "أحمد", role: "cashier" });
+    expect(body.device).toMatchObject({ id: devices[0]!.id, kind: "cashier_pc" });
+    expect(body.auto_lock_minutes).toBe(10);
+    expect(body.permissions).toContain("action.sale.create");
+    expect(deepScan(body).some((key) => key.toLowerCase().includes("hash"))).toBe(false);
+    expect(deepScan(body).some((key) => key.toLowerCase().includes("token"))).toBe(false);
+
+    const withLocal = await f.app.inject({
+      url: "/api/v1/sales",
+      headers: { ...local, "x-session-token": sessionToken },
+    });
+    expect(withLocal.statusCode).toBe(200);
+    const withoutLocal = await f.app.inject({
+      url: "/api/v1/sales",
+      headers: { "x-session-token": sessionToken },
+    });
+    expect(withoutLocal.statusCode).toBe(401);
+
+    await f.app.close();
+    f.db.close();
+  });
+
+  it("applies the live route catalog to no session, no permission, grantable staff and owner", async () => {
+    const f = await make();
+    enforce(f.db);
+    const denied = await pairedHeaders(f, "cashier", [], "بدون صلاحية");
+    const allowed = await pairedHeaders(
+      f,
+      "cashier",
+      PERMISSION_CATALOG.filter((permission) => !OWNER_ONLY_SET.has(permission)),
+      "بكل الصلاحيات",
+    );
+    const owner = ownerHeaders(f, allowed.deviceId, allowed.headers);
+    const routes = routeRegistry(f.app).filter(
+      (route) => route.permission !== undefined && route.permission !== PUBLIC && route.method !== "OPTIONS",
+    );
+    expect(routes.length).toBeGreaterThan(150);
+
+    for (const route of routes) {
+      const request = { method: route.method, url: route.url };
+      const anonymous = await f.app.inject(request);
+      expect(anonymous.statusCode, `anonymous ${route.method} ${route.url}`).toBe(401);
+
+      const noPermission = await f.app.inject({ ...request, headers: denied.headers });
+      expect(noPermission.statusCode, `denied ${route.method} ${route.url}`).toBe(403);
+
+      const staff = await f.app.inject({ ...request, headers: allowed.headers });
+      if (OWNER_ONLY_SET.has(route.permission as string)) {
+        expect(staff.statusCode, `OWNER_ONLY ${route.method} ${route.url}`).toBe(403);
+      } else {
+        expect([401, 403].includes(staff.statusCode), `staff ${route.method} ${route.url}: ${staff.statusCode}`).toBe(false);
+      }
+
+      const asOwner = await f.app.inject({ ...request, headers: owner });
+      expect([401, 403].includes(asOwner.statusCode), `owner ${route.method} ${route.url}: ${asOwner.statusCode}`).toBe(false);
+    }
+
+    await f.app.close();
+    f.db.close();
+  });
+
+  it("follows auto_lock_minutes for an owner token and its session", async () => {
+    const f = await make();
+    enforce(f.db);
+    f.db.prepare("UPDATE settings SET value='1' WHERE key='auto_lock_minutes'").run();
+    const paired = await pairedHeaders(f, "cashier");
+    const headers = ownerHeaders(f, paired.deviceId, paired.headers);
+    expect((await f.app.inject({ url: "/api/v1/settings/auth-enforced", headers })).statusCode).toBe(200);
+    now += 61_000;
+    const locked = await f.app.inject({ url: "/api/v1/settings/auth-enforced", headers });
+    expect([401, 423]).toContain(locked.statusCode);
+    now = 1_700_000_000_000;
+
+    await f.app.close();
+    f.db.close();
+  });
+
+  it("returns 423 for a locked session and accepts the PIN unlock", async () => {
+    const f = await make();
+    enforce(f.db);
+    const cashier = await pairedHeaders(f, "cashier");
+    expect(
+      (await f.app.inject({ url: "/api/v1/sales", headers: cashier.headers })).statusCode,
+    ).toBe(200);
+    expect(
+      (await f.app.inject({ method: "POST", url: "/api/v1/auth/lock", headers: cashier.headers })).statusCode,
+    ).toBe(200);
+    const locked = await f.app.inject({ url: "/api/v1/sales", headers: cashier.headers });
+    expect(locked.statusCode).toBe(423);
+    expect(locked.json()).toMatchObject({ code: "SESSION_LOCKED" });
+    const unlocked = await f.app.inject({
+      method: "POST",
+      url: "/api/v1/auth/unlock",
+      headers: cashier.headers,
+      payload: { pin: PIN },
+    });
+    expect(unlocked.statusCode).toBe(200);
+    expect((await f.app.inject({ url: "/api/v1/sales", headers: cashier.headers })).statusCode).toBe(200);
+
+    await f.app.close();
+    f.db.close();
+  });
+
+  it("records actor columns and audit ids for staff and owner sessions", async () => {
+    const f = await make({ localToken: "main-process-token" });
+    enforce(f.db);
+    const local = { "x-cashier-local-token": "main-process-token" };
+    const cashier = await f.users.create({ name: "أحمد", role: "cashier", pin: PIN }, {});
+    const login = await f.app.inject({
+      method: "POST",
+      url: "/api/v1/auth/login",
+      headers: local,
+      payload: { user_id: cashier.id, pin: PIN },
+    });
+    const { session_token: staffToken } = login.json() as { session_token: string };
+    const device = f.db.prepare("SELECT id FROM devices").get() as { id: number };
+    const staffProduct = addProduct(f.db, "شاحن", 1000, 2);
+
+    const staffSale = await f.app.inject({
+      method: "POST",
+      url: "/api/v1/sales",
+      headers: { ...local, "x-session-token": staffToken },
+      payload: salePayload(staffProduct, "sale-staff"),
+    });
+    expect(staffSale.statusCode).toBe(201);
+    const staffSaleId = (staffSale.json() as { id: number }).id;
+    expect(
+      (f.db.prepare("SELECT created_by FROM sales_invoices WHERE id=?").get(staffSaleId) as { created_by: number | null }).created_by,
+    ).toBe(cashier.id);
+    expect(
+      (f.db.prepare("SELECT user_id FROM transactions WHERE ref_type='sales_invoice' AND ref_id=?").get(staffSaleId) as { user_id: number | null }).user_id,
+    ).toBe(cashier.id);
+
+    const ownerProduct = addProduct(f.db, "كابل", 1000, 2);
+    const ownerSale = await f.app.inject({
+      method: "POST",
+      url: "/api/v1/sales",
+      headers: ownerHeaders(f, device.id, local),
+      payload: salePayload(ownerProduct, "sale-owner"),
+    });
+    expect(ownerSale.statusCode).toBe(201);
+    const ownerSaleId = (ownerSale.json() as { id: number }).id;
+    expect(
+      (f.db.prepare("SELECT created_by FROM sales_invoices WHERE id=?").get(ownerSaleId) as { created_by: number | null }).created_by,
+    ).toBeNull();
+
+    const audits = f.db
+      .prepare("SELECT action, user_id, device_id FROM audit_log WHERE action='sale.create' ORDER BY id")
+      .all() as Array<{ action: string; user_id: number | null; device_id: number | null }>;
+    expect(audits).toHaveLength(2);
+    expect(audits[0]).toMatchObject({ user_id: cashier.id, device_id: device.id });
+    expect(audits[1]).toMatchObject({ user_id: null, device_id: device.id });
+
+    await f.app.close();
+    f.db.close();
+  });
+
+  it("guards activation of auth_enforced and audits the toggle", async () => {
+    const f = await make({ localToken: "main-process-token" });
+    const local = { "x-cashier-local-token": "main-process-token" };
+    const device = f.devices.ensureLocal("main-process-token");
+    const deviceId = device.id;
+    const headers = ownerHeaders(f, deviceId, local);
+    expect((await f.app.inject({ url: "/api/v1/settings/auth-enforced", headers })).statusCode).toBe(200);
+
+    const early = await f.app.inject({
+      method: "PUT",
+      url: "/api/v1/settings/auth-enforced",
+      headers,
+      payload: { enabled: true },
+    });
+    expect(early.statusCode).toBe(409);
+    expect(early.json()).toMatchObject({ code: "AUTH_NOT_READY" });
+
+    const user = await f.users.create({ name: "أحمد", role: "cashier", pin: PIN }, {});
+    const enabled = await f.app.inject({
+      method: "PUT",
+      url: "/api/v1/settings/auth-enforced",
+      headers,
+      payload: { enabled: true },
+    });
+    expect(enabled.statusCode).toBe(200);
+    expect(enabled.json()).toEqual({ enabled: true });
+    expect((await f.app.inject({ url: "/api/v1/settings/auth-enforced", headers })).json()).toEqual({ enabled: true });
+
+    const audit = f.db
+      .prepare("SELECT action, user_id, device_id FROM audit_log WHERE action='settings.auth_enforced.changed' ORDER BY id DESC LIMIT 1")
+      .get() as { action: string; user_id: number | null; device_id: number | null };
+    expect(audit.device_id).toBe(deviceId);
+    expect(audit.user_id).toBeNull();
+
+    const staff = await f.app.inject({
+      method: "POST",
+      url: "/api/v1/auth/login",
+      headers: local,
+      payload: { user_id: user.id, pin: PIN },
+    });
+    const { session_token: sessionToken } = staff.json() as { session_token: string };
+    const denied = await f.app.inject({
+      method: "PUT",
+      url: "/api/v1/settings/auth-enforced",
+      headers: { ...local, "x-session-token": sessionToken },
+      payload: { enabled: false },
+    });
+    expect(denied.statusCode).toBe(403);
+
+    const disabled = await f.app.inject({
+      method: "PUT",
+      url: "/api/v1/settings/auth-enforced",
+      headers,
+      payload: { enabled: false },
+    });
+    expect(disabled.statusCode).toBe(200);
+    expect(disabled.json()).toEqual({ enabled: false });
+
+    await f.app.close();
+    f.db.close();
+  });
+
+  it("filters technician tickets and assigns the signed-in technician on in_progress", async () => {
+    const f = await make();
+    enforce(f.db);
+    const technician = await pairedHeaders(f, "technician");
+    const other = await f.users.create({ name: "فني آخر", role: "technician", pin: "4321" }, {});
+    const ticket = (id: number, technicianId: number | null) =>
+      f.db
+        .prepare(
+          `INSERT INTO repair_tickets(id, number, customer_name, customer_phone, device_model, fault, status, technician_id)
+           VALUES (?, ?, ?, '01000000000', 'A15', 'عطل', 'received', ?)`,
+        )
+        .run(id, 100 + id, `عميل ${id}`, technicianId);
+    ticket(1, null);
+    ticket(2, other.id);
+    ticket(3, technician.user.id);
+
+    const list = await f.app.inject({ url: "/api/v1/repairs?page=1&page_size=20", headers: technician.headers });
+    expect(list.statusCode).toBe(200);
+    const ids = ((list.json() as { items: Array<{ id: number }> }).items ?? []).map((row) => row.id).sort();
+    expect(ids).toEqual([1, 3]);
+
+    const started = await f.app.inject({
+      method: "POST",
+      url: "/api/v1/repairs/1/status",
+      headers: technician.headers,
+      payload: { status: "in_progress" },
+    });
+    expect(started.statusCode).toBe(200);
+    expect(
+      (f.db.prepare("SELECT technician_id FROM repair_tickets WHERE id=1").get() as { technician_id: number | null }).technician_id,
+    ).toBe(technician.user.id);
+
+    await f.app.close();
+    f.db.close();
+  });
+});

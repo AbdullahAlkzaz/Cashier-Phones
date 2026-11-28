@@ -1,4 +1,5 @@
 import type { Db } from "../db/index.js";
+import { currentActor } from "../services/actorContext.js";
 import type { Page } from "./inventoryRepository.js";
 
 export function findSaleByRequestId(
@@ -85,11 +86,11 @@ export function insertInvoice(db: Db, input: Record<string, unknown>): number {
     db
       .prepare(
         `
-    INSERT INTO sales_invoices(number, request_id, kind, invoice_date, subtotal, discount, tax_rate_bp, tax, total, status)
-    VALUES (@number, @request_id, @kind, @invoice_date, @subtotal, 0, @tax_rate_bp, @tax, @total, 'posted')
+    INSERT INTO sales_invoices(number, request_id, kind, invoice_date, subtotal, discount, tax_rate_bp, tax, total, status, created_by)
+    VALUES (@number, @request_id, @kind, @invoice_date, @subtotal, 0, @tax_rate_bp, @tax, @total, 'posted', @created_by)
   `,
       )
-      .run(input).lastInsertRowid,
+      .run({ ...input, created_by: currentActor().userId }).lastInsertRowid,
   );
 }
 
@@ -222,14 +223,15 @@ export function insertTransaction(
 ): void {
   db.prepare(
     `
-    INSERT INTO transactions(account_id, direction, amount, kind, ref_type, ref_id, description)
-    VALUES (?, 'in', ?, 'sale', 'sales_invoice', ?, ?)
+    INSERT INTO transactions(account_id, direction, amount, kind, ref_type, ref_id, description, user_id)
+    VALUES (?, 'in', ?, 'sale', 'sales_invoice', ?, ?, ?)
   `,
   ).run(
     input.accountId,
     input.amount,
     input.invoiceId,
     `بيع فاتورة رقم ${input.invoiceNumber}`,
+    currentActor().userId,
   );
 }
 

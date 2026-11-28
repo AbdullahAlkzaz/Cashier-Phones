@@ -1,4 +1,5 @@
 import type { Db } from "../db/index.js";
+import { currentActor } from "../services/actorContext.js";
 
 export type CashKind =
   | "sale"
@@ -26,8 +27,8 @@ export function insertCashTransaction(
 ): number {
   const result = db
     .prepare(
-      `INSERT INTO transactions(account_id, direction, amount, kind, ref_type, ref_id, description, business_unit)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO transactions(account_id, direction, amount, kind, ref_type, ref_id, description, business_unit, user_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       input.accountId,
@@ -38,6 +39,7 @@ export function insertCashTransaction(
       input.refId,
       input.description,
       input.businessUnit,
+      currentActor().userId,
     );
   return Number(result.lastInsertRowid);
 }

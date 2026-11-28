@@ -34,6 +34,22 @@ export const Errors = {
     ),
   locked: (secs: number) =>
     new AppError(429, "LOCKED", `محاولات كثيرة. حاول بعد ${secs} ثانية`),
+  /** Deliberately identical for PIN and password failures: no hint about the mode. */
+  badSecret: (remaining?: number) =>
+    new AppError(
+      401,
+      "BAD_SECRET",
+      "رمز الدخول غير صحيح",
+      remaining === undefined ? undefined : { attempts_remaining: remaining },
+    ),
+  pinInUse: () =>
+    new AppError(
+      400,
+      "PIN_IN_USE",
+      "هذا الرمز مستخدم، اختر رمزًا آخر",
+      undefined,
+      "pin",
+    ),
   badRecovery: () =>
     new AppError(401, "BAD_RECOVERY_CODE", "كود الاسترجاع غير صحيح"),
   localOnly: () =>

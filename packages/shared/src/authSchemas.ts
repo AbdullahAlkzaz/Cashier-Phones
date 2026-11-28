@@ -14,14 +14,34 @@ export const pairDeviceSchema = z.object({
   lan_key: z.string().min(1, "مفتاح الشبكة مطلوب").max(200),
 });
 
+/** One field for staff PIN, owner PIN or owner password; the server decides which. */
 export const loginSchema = z.object({
-  user_id: z.number().int().positive(),
-  pin: pinSchema,
+  secret: z.string().min(1, "اكتب رمز الدخول").max(128),
 });
 
-export const ownerLoginSchema = z.object({
-  password: z.string().min(1, "كلمة السر مطلوبة").max(128),
+/** PIN المالك: 6 أرقام بالضبط، يُخزَّن كـ argon2id ولا يُعرض أبدًا. */
+export const ownerPinSchema = z
+  .string()
+  .regex(/^\d{6}$/, "PIN المالك يجب أن يكون 6 أرقام");
+
+export const ownerPinSetSchema = z.object({
+  pin: ownerPinSchema,
+  current_password: z
+    .string()
+    .min(1, "كلمة السر الحالية مطلوبة")
+    .max(128),
 });
+
+/** PIN المالك أو كلمة السر — أحدهما فقط. */
+export const ownerLoginSchema = z
+  .object({
+    pin: z.string().optional(),
+    password: z.string().min(1, "كلمة السر مطلوبة").max(128).optional(),
+  })
+  .refine((value) => Boolean(value.pin) !== Boolean(value.password), {
+    message: "اكتب PIN المالك أو كلمة السر",
+    path: ["pin"],
+  });
 
 export const userCreateSchema = z.object({
   name: z.string().trim().min(1, "الاسم مطلوب").max(80),
@@ -53,10 +73,20 @@ export const authEnforcedUpdateSchema = z.object({
   enabled: z.boolean(),
 });
 
+/** 0 = no idle lock; the absolute 16-hour session expiry still applies. */
+export const autoLockUpdateSchema = z.object({
+  auto_lock_minutes: z
+    .number()
+    .int("المدة بالدقائق عدد صحيح")
+    .min(0, "المدة لا يمكن أن تكون سالبة")
+    .max(960, "المدة القصوى 16 ساعة"),
+});
+
 export const idParamSchema = z.object({
   id: z.coerce.number().int().positive(),
 });
 
-export const pinUnlockSchema = z.object({
-  pin: z.string().min(1, "مطلوب").max(128),
+/** Unlock always belongs to the session's own person; same single field as login. */
+export const authUnlockSchema = z.object({
+  secret: z.string().min(1, "اكتب رمز الفتح").max(128),
 });

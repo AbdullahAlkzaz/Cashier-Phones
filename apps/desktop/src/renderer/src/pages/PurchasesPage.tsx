@@ -12,6 +12,7 @@ import {
   ApiRequestError,
 } from "../lib/api";
 import { Button, Card, Field, Input, Select, Table } from "../components/ui";
+import { usePermissions } from "../lib/usePermissions";
 import {
   PaymentPanel,
   resolvePaymentPlan,
@@ -139,6 +140,7 @@ export function PurchasesPage({
   onPrefillUsed?: () => void;
 } = {}) {
   const owner = useOwner();
+  const { can } = usePermissions();
   const [mode, setMode] = useState<"list" | "create" | "individuals" | "returns">("list");
   const [list, setList] = useState<Page<Purchase> | null>(null);
   const [listSearch, setListSearch] = useState("");
@@ -228,71 +230,77 @@ export function PurchasesPage({
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-        <Button
-          variant={mode === "create" ? "ghost" : "success"}
-          onClick={() => {
-            if (mode === "create") {
-              setMode("list");
-              setDetail(null);
-              return;
-            }
-            void owner.request().then((ok) => {
-              if (ok) {
-                setMode("create");
-                setDetail(null);
-              }
-            });
-          }}
-        >
-          {mode === "create" ? (
-            <>
-              <X className="ml-2 inline-block h-4 w-4" aria-hidden="true" />
-              قائمة الفواتير
-            </>
-          ) : (
-            <>
-              <FilePlus2
-                className="ml-2 inline-block h-4 w-4"
-                aria-hidden="true"
-              />
-              فاتورة شراء جديدة
-            </>
+          {can("tab.purchases.new") && (
+            <Button
+              variant={mode === "create" ? "ghost" : "success"}
+              onClick={() => {
+                if (mode === "create") {
+                  setMode("list");
+                  setDetail(null);
+                  return;
+                }
+                void owner.request().then((ok) => {
+                  if (ok) {
+                    setMode("create");
+                    setDetail(null);
+                  }
+                });
+              }}
+            >
+              {mode === "create" ? (
+                <>
+                  <X className="ml-2 inline-block h-4 w-4" aria-hidden="true" />
+                  قائمة الفواتير
+                </>
+              ) : (
+                <>
+                  <FilePlus2
+                    className="ml-2 inline-block h-4 w-4"
+                    aria-hidden="true"
+                  />
+                  فاتورة شراء جديدة
+                </>
+              )}
+            </Button>
           )}
-        </Button>
-        <Button
-          variant="ghost"
-          onClick={() => {
-            if (mode === "individuals") {
-              setMode("list");
-              return;
-            }
-            void owner.request().then((ok) => {
-              if (ok) {
-                setMode("individuals");
-                setDetail(null);
-              }
-            });
-          }}
-        >
-          {mode === "individuals" ? "قائمة الفواتير" : "مشتريات الأفراد"}
-        </Button>
-        <Button
-          variant="ghost"
-          onClick={() => {
-            if (mode === "returns") {
-              setMode("list");
-              return;
-            }
-            void owner.request().then((ok) => {
-              if (ok) {
-                setMode("returns");
-                setDetail(null);
-              }
-            });
-          }}
-        >
-          {mode === "returns" ? "قائمة الفواتير" : "مرتجعات الشراء"}
-        </Button>
+          {can("tab.purchases.individual") && (
+            <Button
+              variant="ghost"
+              onClick={() => {
+                if (mode === "individuals") {
+                  setMode("list");
+                  return;
+                }
+                void owner.request().then((ok) => {
+                  if (ok) {
+                    setMode("individuals");
+                    setDetail(null);
+                  }
+                });
+              }}
+            >
+              {mode === "individuals" ? "قائمة الفواتير" : "مشتريات الأفراد"}
+            </Button>
+          )}
+          {can("tab.purchases.returns") && (
+            <Button
+              variant="ghost"
+              onClick={() => {
+                if (mode === "returns") {
+                  setMode("list");
+                  return;
+                }
+                void owner.request().then((ok) => {
+                  if (ok) {
+                    setMode("returns");
+                    setDetail(null);
+                  }
+                });
+              }}
+            >
+              {mode === "returns" ? "قائمة الفواتير" : "مرتجعات الشراء"}
+            </Button>
+          )}
         </div>
       </div>
       {error && (

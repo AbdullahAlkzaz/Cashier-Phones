@@ -67,8 +67,13 @@ describe.skipIf(!fs.existsSync(backup))("0024 migration on a backup copy", () =>
       expect(rows.length).toBeGreaterThan(10);
       expect(rows.some((row) => row.user_id === 1 && row.permission === "view.repairs.all")).toBe(true);
       expect(rows.some((row) => row.user_id === 2 && row.permission === "action.repair.work")).toBe(true);
+      // Old migrations may seed retired permissions; new catalog/templates must not.
+      const retired = new Set(["action.self.changePin"]);
       for (const row of rows) {
-        expect((PERMISSION_CATALOG as readonly string[]).includes(row.permission)).toBe(true);
+        expect(
+          (PERMISSION_CATALOG as readonly string[]).includes(row.permission) ||
+            retired.has(row.permission),
+        ).toBe(true);
         expect((OWNER_ONLY as readonly string[]).includes(row.permission)).toBe(false);
       }
       db.close();

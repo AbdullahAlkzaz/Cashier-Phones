@@ -1002,3 +1002,709 @@ TOTAL 0
 
 الخطوة 2C جاهزة للمراجعة، وكل تغييراتها غير مُودَعة في Git. أحدث commit ما زال `2346eb3`، والعلامة `after-004-step-2b` لم تتحرك. لا توجد شكوك (`لا يوجد`).
 
+---
+
+# الجزء الثاني من الواجهة — الموظفون والأجهزة والأمان (تقرير فقط بلا commit)
+
+بدأ هذا الجزء من `6bc900e` (الخطوة 2C). لم يُعمل commit، ولم تُنشأ هجرة، ولم تُلمس ملفات `apps/server/data` أو `apps/desktop/data`، ولم تُضافة أي واجهة تُفعّل `auth_enforced`. قيمة التفعيل بقيت `0` في كل الاختبارات.
+
+## 1) التنفيذ
+
+1. أُضيف عنصر «الموظفين» إلى `ar.nav` و`Shell` و`App`، ويظهر في القائمة الجانبية للمالك فقط عبر `hasOwnerToken()` نفسه الذي تستعمله بقية الشاشات. الصفحة نفسها تعرض بطاقة «فتح صلاحية المالك» لغير المالك.
+2. صفحة `pages/employees/EmployeesPage.tsx` فيها تبويبان: «الموظفون» و«الأجهزة». جدول الموظفين يعرض الاسم والدور والحالة، مع تعديل، تعطيل/تفعيل، إعادة PIN، و«الصلاحيات».
+3. نماذج الإضافة والتعديل وإعادة PIN تستخدم `useFormValidation` و`FormField` و`ErrorSummary` و`serverErrorsToFormErrors`؛ أزرار الاعتماد لا تُعطَّل إلا أثناء الإرسال. PIN يُحوَّل إلى أرقام ASCII قبل الإرسال، ويُرفض عدم التطابق في الحقل وفي ملخص الأخطاء.
+4. `PermissionsPanel.tsx` تبني الشجرة من `GET /permissions/catalog` و `PERMISSION_GROUPS` المشتقة من أسماء الكتالوج نفسها. تعليمات الصفحة تختار الصفحة وتبويباتها، والإجراءات اختيارات مستقلة، والحفظ عبر `PUT /users/:id/permissions`. «تطبيق القالب» له تأكيد `window.confirm`. الأسماء الخمسة في `OWNER_ONLY` مُستبعدة في الواجهة باستخدام الثابت المشترك، ولا تُعرض تسمياتها.
+5. `DevicesTab.tsx` يعرض الاسم وتاريخ الربط وآخر ظهور والحالة، وينشئ كود ربط من ستة أرقام عبر `POST /pairing-codes` مع عدّاد خمس دقائق، ويلغي الجهاز بعد تأكيد عبر `POST /devices/:id/revoke`.
+6. أُضيف تبويب «الأمان» في الإعدادات عبر `settings/SecurityTab.tsx`: حفظ `auto_lock_minutes` مع `0 = بدون قفل`، وسطر للقراءة فقط: «منع الصلاحيات: غير مفعّل — يتفعّل بعد إضافة شاشة الدخول». لا يوجد زر لتغيير `auth_enforced`.
+
+## 2) ما أُضيف في السيرفر لسد فجوة قراءة/كتابة
+
+- `GET /api/v1/users`: قائمة مالكة تتضمن `is_active`، محمية بـ `requireOwner` ومسجّلة تحت `action.user.manage`. المسار العام `GET /auth/users` بقي كما هو.
+- `PUT /api/v1/settings/auto-lock`: يحفظ `auto_lock_minutes` فقط، محمي بـ `requireOwner` ومسجّل تحت `action.security.manage`، مع تدقيق للقيمة قبل/بعد. لم يُوسَّع `PUT /settings`.
+- `PATCH /api/v1/users/:id` كان يتجاهل `is_active` رغم وجوده في المخطط؛ صار يمرّره إلى الخدمة حتى يعمل تعطيل/تفعيل الموظف. لا تغيير في الصلاحية أو الدور أو القالب.
+- `autoLockUpdateSchema` أُضيف في `packages/shared/src/authSchemas.ts` بمدى `0..960`. لا أسماء صلاحيات جديدة، ولا تغيير في `OWNER_ONLY` أو القوالب.
+- سجل المسارات واختبارات `authEnforcement` يغطيان المسارين الجديدين تلقائيًا، وأُضيف اختبار صريح في `permissionRoutes.test.ts` للوصول المالك فقط وللتحقق من المدى.
+
+## 3) `git status --short`
+
+```text
+ M apps/desktop/src/renderer/src/App.tsx
+ M apps/desktop/src/renderer/src/components/Shell.tsx
+ M apps/desktop/src/renderer/src/lib/ar.ts
+ M apps/desktop/src/renderer/src/pages/HomePage.tsx
+ M apps/desktop/src/renderer/src/pages/SettingsPage.tsx
+ M apps/server/src/app.ts
+ M apps/server/src/auth/routePermissions.ts
+ M apps/server/src/repositories/authRepository.ts
+ M apps/server/src/routes/authRoutes.ts
+ M apps/server/tests/permissionRoutes.test.ts
+ M docs/tasks/004-addendum-b-report.md
+ M packages/shared/src/authSchemas.ts
+?? apps/desktop/src/renderer/src/pages/employees/
+?? apps/desktop/src/renderer/src/pages/settings/SecurityTab.test.tsx
+?? apps/desktop/src/renderer/src/pages/settings/SecurityTab.tsx
+```
+
+## 4) `git diff --stat`
+
+```text
+ apps/desktop/src/renderer/src/App.tsx              |   3 +
+ apps/desktop/src/renderer/src/components/Shell.tsx |   7 +-
+ apps/desktop/src/renderer/src/lib/ar.ts            |   1 +
+ apps/desktop/src/renderer/src/pages/HomePage.tsx   |   2 +
+ .../src/renderer/src/pages/SettingsPage.tsx        |  21 ++-
+ apps/server/src/app.ts                             |  19 +++
+ apps/server/src/auth/routePermissions.ts           |   2 +
+ apps/server/src/repositories/authRepository.ts     |  12 ++
+ apps/server/src/routes/authRoutes.ts               |   9 +-
+ apps/server/tests/permissionRoutes.test.ts         |  62 +++++++
+ docs/tasks/004-addendum-b-report.md                | 188 +++++++++++++++++++++
+ packages/shared/src/authSchemas.ts                 |   9 +
+ 12 files changed, 331 insertions(+), 4 deletions(-)
+```
+
+## 5) `pnpm lint`
+
+```text
+
+> cashier@0.1.0 lint /Users/abdullahalkzaz/Documents/Cashier
+> pnpm -r lint
+
+Scope: 3 of 4 workspace projects
+packages/shared lint$ tsc -p . --noEmit
+packages/shared lint: Done
+apps/desktop lint$ tsc -p . --noEmit
+apps/server lint$ tsc -p . --noEmit
+apps/server lint: Done
+apps/desktop lint: Done
+```
+
+## 6) `pnpm typecheck`
+
+```text
+
+> cashier@0.1.0 typecheck /Users/abdullahalkzaz/Documents/Cashier
+> pnpm -r typecheck
+
+Scope: 3 of 4 workspace projects
+packages/shared typecheck$ tsc -p .
+packages/shared typecheck: Done
+apps/server typecheck$ tsc -p .
+apps/desktop typecheck$ tsc -p .
+apps/server typecheck: Done
+apps/desktop typecheck: Done
+```
+
+## 7) `pnpm test` — سطر `packages/shared`
+
+```text
+packages/shared test:       Tests  19 passed (19)
+```
+
+## 8) `pnpm test` — آخر 20 سطرًا
+
+```text
+apps/server test:  RUN  v5.1.0 /Users/abdullahalkzaz/Documents/Cashier/apps/server
+apps/desktop test:  RUN  v5.1.0 /Users/abdullahalkzaz/Documents/Cashier/apps/desktop
+apps/desktop test: (node:87704) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///Users/abdullahalkzaz/Documents/Cashier/apps/desktop/postcss.config.js?t=1795832997001 is not specified and it doesn't parse as CommonJS.
+apps/desktop test: Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+apps/desktop test: To eliminate this warning, add "type": "module" to /Users/abdullahalkzaz/Documents/Cashier/apps/desktop/package.json.
+apps/desktop test: (Use `node --trace-warnings ...` to show where the warning was created)
+apps/desktop test:  Test Files  16 passed (16)
+apps/desktop test:       Tests  58 passed (58)
+apps/desktop test:    Start at  04:29:56
+apps/desktop test:    Duration  5.26s (environment 43%, import 27%, tests 24%, transform 6%, setup 1%)
+apps/desktop test:     Isolate  16 workers spawned · ~861ms startup each (spawn + environment, per file)
+apps/desktop test:              at least ~1.11s faster with isolate: false — reuses workers across files instead of one per file
+apps/desktop test: Done
+apps/server test:  Test Files  55 passed (55)
+apps/server test:       Tests  385 passed | 1 skipped (386)
+apps/server test:    Start at  04:29:56
+apps/server test:    Duration  7.62s (tests 70%, import 26%, transform 3%)
+apps/server test:     Isolate  55 workers spawned · ~92ms startup each (spawn + environment, per file)
+apps/server test:              at least ~632ms faster with isolate: false — reuses workers across files instead of one per file
+apps/server test: Done
+```
+
+## 9) اختبارات الواجهة الجديدة
+
+`EmployeesPage.test.tsx` و`SecurityTab.test.tsx` يغطيان: خطأ PIN في الحقل والملخص بلا إرسال، إضافة موظف مع تحويل الأرقام العربية إلى ASCII، حفظ الصلاحيات، اختيار الصفحة لتبويباتها، منع الأسماء الخمسة الخاصة بالمالك، تطبيق القالب بعد تأكيد، عرض كود الربط والعدّاد، إخفاء عنصر «الموظفين» لغير المالك، وحفظ القفل التلقائي بما فيها القيمة `0`.
+
+## 10) نقاط الشك
+
+قوائم الموظفين والأجهزة تعتمد المسارات الحالية التي تُرجع القائمة كاملة، دون `limit/offset`. لم أضف ترقيم صفحات لأن العدد متوقع صغير، ولأن طلب إضافة مسارات جديدة بالصفحات لم يرد في هذا الجزء. إن رُغب بذلك يُضاف في خطوة منفصلة.
+
+## 11) الخلاصة
+
+الجزء المطلوب من الواجهة جاهز للمراجعة؛ كل التغييرات غير مُودَعة، وأحدث commit ما زال `6bc900e`. لم تلمس أي هجرة أو بيانات فعلية، ولم يُفعَّل `auth_enforced`.
+
+
+## 9) المرحلة التالية: PIN المالك وشاشة الدخول (Addendum B — الجزء 2)
+
+ملخّص قصير: أُضيف `owner_pin_hash` في `settings` (بلا migration، ومخفي عن `GET /settings`) مع `POST /auth/owner-pin` بجلسة مالك وكلمة السر الحالية، وقبول `owner-login` لـ `{pin}` أو `{password}` مع منع محاولات مشترك، وشاشة دخول/ربط جهاز/قفل عند فتح التطبيق، وإخفاء عناصر القائمة والتبويبات والأزرار حسب `GET /auth/me`. `auth_enforced` بقي `0` ولم يُضف أي مفتاح لتفعيله.
+
+### `git status --short`
+
+```text
+ M apps/desktop/src/renderer/src/App.tsx
+ M apps/desktop/src/renderer/src/components/Shell.tsx
+ M apps/desktop/src/renderer/src/lib/api.ts
+ M apps/desktop/src/renderer/src/lib/ar.ts
+ M apps/desktop/src/renderer/src/pages/AccountsPage.tsx
+ M apps/desktop/src/renderer/src/pages/HomePage.tsx
+ M apps/desktop/src/renderer/src/pages/InventoryPage.tsx
+ M apps/desktop/src/renderer/src/pages/PurchasesPage.tsx
+ M apps/desktop/src/renderer/src/pages/SalesPage.tsx
+ M apps/desktop/src/renderer/src/pages/SettingsPage.tsx
+ M apps/server/src/app.ts
+ M apps/server/src/auth/routePermissions.ts
+ M apps/server/src/repositories/authRepository.ts
+ M apps/server/src/routes/authRoutes.ts
+ M apps/server/src/services/authService.ts
+ M apps/server/src/services/settingsService.ts
+ M apps/server/tests/permissionRoutes.test.ts
+ M apps/server/tests/staffAuth.test.ts
+ M docs/schema.sql
+ M docs/tasks/004-addendum-b-report.md
+ M packages/shared/src/authSchemas.ts
+?? apps/desktop/src/renderer/src/components/auth/
+?? apps/desktop/src/renderer/src/lib/useAuth.tsx
+?? apps/desktop/src/renderer/src/lib/usePermissions.tsx
+?? apps/desktop/src/renderer/src/pages/employees/
+?? apps/desktop/src/renderer/src/pages/settings/SecurityTab.test.tsx
+?? apps/desktop/src/renderer/src/pages/settings/SecurityTab.tsx
+?? apps/server/tests/ownerPin.test.ts
+```
+
+### `git diff --stat`
+
+```text
+ apps/desktop/src/renderer/src/App.tsx              | 163 ++++++++++++++++-----
+ apps/desktop/src/renderer/src/components/Shell.tsx |  77 ++++++----
+ apps/desktop/src/renderer/src/lib/api.ts           |  62 +++++++-
+ apps/desktop/src/renderer/src/lib/ar.ts            |   1 +
+ .../src/renderer/src/pages/AccountsPage.tsx        |  33 +++--
+ apps/desktop/src/renderer/src/pages/HomePage.tsx   |   2 +
+ .../src/renderer/src/pages/InventoryPage.tsx       |  21 ++-
+ .../src/renderer/src/pages/PurchasesPage.tsx       | 136 +++++++++--------
+ apps/desktop/src/renderer/src/pages/SalesPage.tsx  |  72 ++++-----
+ apps/desktop/src/renderer/src/pages/SettingsPage.tsx        |  44 ++++--
+ apps/server/src/app.ts                             |  20 +++
+ apps/server/src/auth/routePermissions.ts           |   3 +
+ apps/server/src/repositories/authRepository.ts     |  12 ++
+ apps/server/src/routes/authRoutes.ts               |  95 +++++++++---
+ apps/server/src/services/authService.ts            |  29 ++++
+ apps/server/src/services/settingsService.ts        |   2 +-
+ apps/server/tests/permissionRoutes.test.ts         |  62 ++++++++
+ apps/server/tests/staffAuth.test.ts                |   1 +
+ docs/schema.sql                                    |   2 +
+ docs/tasks/004-addendum-b-report.md                | 136 +++++++++++++++++
+ packages/shared/src/authSchemas.ts                 |  33 ++++-
+ 21 files changed, 791 insertions(+), 215 deletions(-)
+```
+
+### `pnpm lint`
+
+```text
+
+> cashier@0.1.0 lint /Users/abdullahalkzaz/Documents/Cashier
+> pnpm -r lint
+
+Scope: 3 of 4 workspace projects
+packages/shared lint$ tsc -p . --noEmit
+packages/shared lint: Done
+apps/server lint$ tsc -p . --noEmit
+apps/desktop lint$ tsc -p . --noEmit
+apps/server lint: Done
+apps/desktop lint: Done
+```
+
+### `pnpm typecheck`
+
+```text
+
+> cashier@0.1.0 typecheck /Users/abdullahalkzaz/Documents/Cashier
+> pnpm -r typecheck
+
+Scope: 3 of 4 workspace projects
+packages/shared typecheck$ tsc -p .
+packages/shared typecheck: Done
+apps/server typecheck$ tsc -p .
+apps/desktop typecheck$ tsc -p .
+apps/server typecheck: Done
+apps/desktop typecheck: Done
+```
+
+### `pnpm test` — سطر `packages/shared`
+
+```text
+packages/shared test:  RUN  v5.1.0 /Users/abdullahalkzaz/Documents/Cashier/packages/shared
+packages/shared test:  Test Files  2 passed (2)
+packages/shared test:       Tests  19 passed (19)
+packages/shared test:    Start at  04:59:12
+packages/shared test:    Duration  124ms (import 61%, transform 20%, tests 15%, worker 3%)
+packages/shared test: Done
+```
+
+### `pnpm test` — آخر 20 سطرًا
+
+```text
+apps/server test:  RUN  v5.1.0 /Users/abdullahalkzaz/Documents/Cashier/apps/server
+apps/desktop test:  RUN  v5.1.0 /Users/abdullahalkzaz/Documents/Cashier/apps/desktop
+apps/desktop test: (node:23908) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///Users/abdullahalkzaz/Documents/Cashier/apps/desktop/postcss.config.js?t=1795834752445 is not specified and it doesn't parse as CommonJS.
+apps/desktop test: Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+apps/desktop test: To eliminate this warning, add "type": "module" to /Users/abdullahalkzaz/Documents/Cashier/apps/desktop/package.json.
+apps/desktop test: (Use `node --trace-warnings ...` to show where the warning was created)
+apps/desktop test:  Test Files  17 passed (17)
+apps/desktop test:       Tests  66 passed (66)
+apps/desktop test:    Start at  04:59:12
+apps/desktop test:    Duration  5.50s (environment 42%, tests 25%, import 24%, transform 7%, setup 1%)
+apps/desktop test:     Isolate  17 workers spawned · ~893ms startup each (spawn + environment, per file)
+apps/desktop test:              at least ~1.28s faster with isolate: false — reuses workers across files instead of one per file
+apps/desktop test:              learn more: https://vitest.dev/guide/improving-performance#test-isolation
+apps/desktop test: Done
+apps/server test:  Test Files  56 passed (56)
+apps/server test:       Tests  391 passed | 1 skipped (392)
+apps/server test:    Start at  04:59:12
+apps/server test:    Duration  8.32s (tests 70%, import 25%, transform 4%)
+apps/server test:     Isolate  56 workers spawned · ~96ms startup each (spawn + environment, per file)
+apps/server test:              at least ~675ms faster with isolate: false — reuses workers across files instead of one per file
+apps/server test: Done
+```
+
+### شكوك
+
+1. `auth_enforced` ما زال `0`: إخفاء الواجهة مبني على `GET /auth/me`، لكن السيرفر لا يفرض الصلاحيات بعد؛ هذا مطلوب صراحةً في هذه المرحلة ولا يوجد مفتاح لتفعيله.
+2. منع محاولات PIN/كلمة السر المالك مشترك لكل IP (كما كان مطلوبًا)، وليس لكل جهاز؛ جهاز الصيانة على نفس الشبكة يشارك نفس العدّاد.
+3. رمز الجلسة ورمز المالك يُحفظان في `sessionStorage` (تبقى بعد تحديث التبويب)، ورمز الجهاز المقرون في `localStorage`؛ لم يُحدَّد مكان الحفظ في الطلب، فاخترت الأبسط.
+
+## 10) إصلاح عاجل: جهاز الكاشير المدمج يُعرَّف بالتوكن المحلي لا بعنوان IP
+
+### السبب الفعلي بالسطر
+
+كان السطر التالي في `RequestContext.resolveDevice` داخل `apps/server/src/auth/requestContext.ts` يشترط `isLoopback(req.ip)` قبل قبول التوكن المحلي:
+
+```ts
+if (localSetupToken && isLoopback(req.ip) && hasLocalToken(req, localSetupToken))
+  return this.deps.devices.ensureLocal(localSetupToken);
+```
+
+بما أن السيرفر يعمل داخل Electron ويعمل bind على IP الشبكة (المنفذ 4800)، فإن طلبات الواجهة المحلية تصل من عنوان الشبكة وليس من loopback، فيكون `isLoopback(req.ip) === false` رغم أن التوكن المحلي الذي حقنه الـ main process صحيح. النتيجة: `resolveDevice` لا يُرجع جهازًا، فيُرجع `GET /auth/me` القيمة `device: null`، ثم في `apps/desktop/src/renderer/src/lib/useAuth.tsx` السطر `setPairingNeeded(!nextMe.device)` يجعل `App.tsx` يعرض `PairingScreen` بدل `LoginScreen` على جهاز الكاشير نفسه.
+
+### الإصلاح
+
+- في `resolveDevice`: التوكن المحلي الصحيح (`x-cashier-local-token` المطابق للتوكن العشوائي الذي يمرّره الـ main process) يكفي وحده لتعريف الجهاز `cashier_pc` عبر `devices.ensureLocal(localSetupToken)`؛ أُزال شرط IP من هذا المسار فقط.
+- فحص `isLoopback` في مسار `/setup` لم يتغير، ولم يُضف أي مفتاح أو إعداد جديد.
+- شاشة الربط تظهر فقط عندما يُرجع `/auth/me` جهازًا فارغًا: أي عميل بعيد (جهاز الصيانة) بلا `device token` محفوظ. التوكن المحلي الخاطئ لا يُعرَّف كجهاز.
+- اختبار انحدار جديد `apps/server/tests/localDevice.test.ts`: طلب من IP غير loopback مع التوكن المحلي الصحيح ⇒ `device.kind = "cashier_pc"` ونجاح `owner-login`؛ وطلب من نفس الشبكة بلا توكن محلي ولا device token ⇒ `device: null` و`/auth/login` يرفض بـ `DEVICE_TOKEN_INVALID`، والتوكن الخاطئ لا يُعرَّف أيضًا.
+
+### `git status --short`
+
+```text
+ M apps/desktop/src/renderer/src/App.tsx
+ M apps/desktop/src/renderer/src/components/Shell.tsx
+ M apps/desktop/src/renderer/src/lib/api.ts
+ M apps/desktop/src/renderer/src/lib/ar.ts
+ M apps/desktop/src/renderer/src/pages/AccountsPage.tsx
+ M apps/desktop/src/renderer/src/pages/HomePage.tsx
+ M apps/desktop/src/renderer/src/pages/InventoryPage.tsx
+ M apps/desktop/src/renderer/src/pages/PurchasesPage.tsx
+ M apps/desktop/src/renderer/src/pages/SalesPage.tsx
+ M apps/desktop/src/renderer/src/pages/SettingsPage.tsx
+ M apps/server/src/app.ts
+ M apps/server/src/auth/requestContext.ts
+ M apps/server/src/auth/routePermissions.ts
+ M apps/server/src/repositories/authRepository.ts
+ M apps/server/src/routes/authRoutes.ts
+ M apps/server/src/services/authService.ts
+ M apps/server/src/services/settingsService.ts
+ M apps/server/tests/permissionRoutes.test.ts
+ M apps/server/tests/staffAuth.test.ts
+ M docs/schema.sql
+ M docs/tasks/004-addendum-b-report.md
+ M packages/shared/src/authSchemas.ts
+?? apps/desktop/src/renderer/src/components/auth/
+?? apps/desktop/src/renderer/src/lib/useAuth.tsx
+?? apps/desktop/src/renderer/src/lib/usePermissions.tsx
+?? apps/desktop/src/renderer/src/pages/employees/
+?? apps/desktop/src/renderer/src/pages/settings/SecurityTab.test.tsx
+?? apps/desktop/src/renderer/src/pages/settings/SecurityTab.tsx
+?? apps/server/tests/localDevice.test.ts
+?? apps/server/tests/ownerPin.test.ts
+```
+
+### `pnpm lint`
+
+```text
+
+> cashier@0.1.0 lint /Users/abdullahalkzaz/Documents/Cashier
+> pnpm -r lint
+
+Scope: 3 of 4 workspace projects
+packages/shared lint$ tsc -p . --noEmit
+packages/shared lint: Done
+apps/server lint$ tsc -p . --noEmit
+apps/desktop lint$ tsc -p . --noEmit
+apps/server lint: Done
+apps/desktop lint: Done
+```
+
+### `pnpm typecheck`
+
+```text
+
+> cashier@0.1.0 typecheck /Users/abdullahalkzaz/Documents/Cashier
+> pnpm -r typecheck
+
+Scope: 3 of 4 workspace projects
+packages/shared typecheck$ tsc -p .
+packages/shared typecheck: Done
+apps/server typecheck$ tsc -p .
+apps/desktop typecheck$ tsc -p .
+apps/server typecheck: Done
+apps/desktop typecheck: Done
+```
+
+### `pnpm test` — آخر 20 سطرًا
+
+```text
+apps/desktop test:  RUN  v5.1.0 /Users/abdullahalkzaz/Documents/Cashier/apps/desktop
+apps/desktop test: (node:31517) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///Users/abdullahalkzaz/Documents/Cashier/apps/desktop/postcss.config.js?t=1795835102969 is not specified and it doesn't parse as CommonJS.
+apps/desktop test: Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+apps/desktop test: To eliminate this warning, add "type": "module" to /Users/abdullahalkzaz/Documents/Cashier/apps/desktop/package.json.
+apps/desktop test: (Use `node --trace-warnings ...` to show where the warning was created)
+apps/desktop test:  Test Files  17 passed (17)
+apps/desktop test:       Tests  66 passed (66)
+apps/desktop test:    Start at  05:05:02
+apps/desktop test:    Duration  5.78s (environment 41%, import 29%, tests 26%, transform 4%)
+apps/desktop test:      Import  72 modules were evaluated 298 times · 9.64s total, 29% of tracked time
+apps/desktop test:              ~379ms faster with isolate: false — shared modules are evaluated once per worker instead of once per file
+apps/desktop test:              learn more: https://vitest.dev/guide/improving-performance#test-isolation
+apps/desktop test: Done
+apps/server test:  Test Files  57 passed (57)
+apps/server test:       Tests  393 passed | 1 skipped (394)
+apps/server test:    Start at  05:05:02
+apps/server test:    Duration  8.95s (tests 70%, import 27%, transform 3%)
+apps/server test:     Isolate  57 workers spawned · ~101ms startup each (spawn + environment, per file)
+apps/server test:              at least ~720ms faster with isolate: false — reuses workers across files instead of one per file
+apps/server test: Done
+```
+
+لا يوجد commit جديد، ولا migrations، ولم تُلمس `apps/server/data` أو `apps/desktop/data`، و`auth_enforced` ما زال `0`.
+
+## 11. توحيد شاشة الدخول في حقل سر واحد
+
+### ما تغيّر
+- `POST /api/v1/auth/login` يستقبل `{ secret }` فقط: يُجرَّب كـ PIN للمالك أو لأي موظف نشط (argon2id)، فإن لم يطابق يُجرَّب كلمة سر المالك. الفشل واحد للجميع: `BAD_SECRET` و`رمز الدخول غير صحيح` دون تمييز PIN من كلمة السر.
+- قفل جهاز مركزي بعد 5 محاولات خاطئة لمدة دقيقة، بساعة قابلة للحقن عبر `authClock`، مع إبقاء منع محاولات كلمة سر المالك لكل IP كما كان. رسالة القفل عربية وتذكر الثواني المتبقية.
+- تفرّد الـ PIN: الإنشاء/إعادة تعيين الموظف وتعيين PIN المالك ترفض أي رمز مستخدم لدى عضو نشط آخر أو لدى المالك، مع `{ code: "PIN_IN_USE", fields: [{ path: "pin" }] }` والرسالة `هذا الرمز مستخدم، اختر رمزًا آخر`.
+- `POST /api/v1/auth/unlock` يستقبل `{ secret }` ويتحقّق فقط من صاحب الجلسة (المالك أو الموظف نفسه).
+- حُذفت `GET /api/v1/auth/users` بالكامل (أبسط خيار، ولم تعد الشاشة تستدعيها)، وحُذف `action.self.changePin` من الكتالوج والقوالب وشجرة الصلاحيات. صفوف الترحيل القديمة تبقى كما هي لأن migrations لا تُعدَّل.
+- شاشتا الدخول والقفل: عنوان + حقل `password` واحد + زر «دخول»، بلا بطاقات أسماء ولا وضع كلمة سر منفصل؛ الأرقام العربية تُحوَّل إلى ASCII قبل الإرسال. عند دخول موظف يُمسح أي `owner_token` قديم حتى لا تنتقل صلاحيات المالك بالتصادف.
+- اختبارات جديدة: PIN الموظف، PIN المالك، كلمة سر المالك، تفرّد PIN عند الإنشاء/إعادة التعيين/تعيين PIN المالك، قفل الجهاز بعد 5 محاولات، رفض PIN شخص آخر عند الفتح، وشاشة الحقل الواحد.
+
+### `git status --short`
+
+```text
+ M apps/desktop/src/renderer/src/App.tsx
+ M apps/desktop/src/renderer/src/components/Shell.tsx
+ M apps/desktop/src/renderer/src/lib/api.ts
+ M apps/desktop/src/renderer/src/lib/ar.ts
+ M apps/desktop/src/renderer/src/pages/AccountsPage.tsx
+ M apps/desktop/src/renderer/src/pages/HomePage.tsx
+ M apps/desktop/src/renderer/src/pages/InventoryPage.tsx
+ M apps/desktop/src/renderer/src/pages/PurchasesPage.tsx
+ M apps/desktop/src/renderer/src/pages/SalesPage.tsx
+ M apps/desktop/src/renderer/src/pages/SettingsPage.tsx
+ M apps/server/src/app.ts
+ M apps/server/src/auth/requestContext.ts
+ M apps/server/src/auth/routePermissions.ts
+ M apps/server/src/errors.ts
+ M apps/server/src/repositories/authRepository.ts
+ M apps/server/src/routes/authRoutes.ts
+ M apps/server/src/services/authService.ts
+ M apps/server/src/services/settingsService.ts
+ M apps/server/src/services/usersService.ts
+ M apps/server/tests/authEnforcement.test.ts
+ M apps/server/tests/expensePermissions.test.ts
+ M apps/server/tests/migration0024.test.ts
+ M apps/server/tests/permissionRoutes.test.ts
+ M apps/server/tests/routePermissions.test.ts
+ M apps/server/tests/staffAuth.test.ts
+ M docs/schema.sql
+ M docs/tasks/004-addendum-b-report.md
+ M packages/shared/src/authSchemas.ts
+ M packages/shared/src/permissions.ts
+?? apps/desktop/src/renderer/src/components/auth/
+?? apps/desktop/src/renderer/src/lib/useAuth.tsx
+?? apps/desktop/src/renderer/src/lib/usePermissions.tsx
+?? apps/desktop/src/renderer/src/pages/employees/
+?? apps/desktop/src/renderer/src/pages/settings/SecurityTab.test.tsx
+?? apps/desktop/src/renderer/src/pages/settings/SecurityTab.tsx
+?? apps/server/src/services/deviceLoginGuard.ts
+?? apps/server/src/services/pinService.ts
+?? apps/server/tests/localDevice.test.ts
+?? apps/server/tests/ownerPin.test.ts
+```
+
+### `git diff --stat`
+
+```text
+ apps/desktop/src/renderer/src/App.tsx              | 158 +++++++--
+ apps/desktop/src/renderer/src/components/Shell.tsx |  77 ++--
+ apps/desktop/src/renderer/src/lib/api.ts           |  62 +++-
+ apps/desktop/src/renderer/src/lib/ar.ts            |   1 +
+ apps/desktop/src/renderer/src/pages/AccountsPage.tsx |  33 +-
+ apps/desktop/src/renderer/src/pages/HomePage.tsx    |   2 +
+ apps/desktop/src/renderer/src/pages/InventoryPage.tsx |  21 +-
+ apps/desktop/src/renderer/src/pages/PurchasesPage.tsx | 136 +++----
+ apps/desktop/src/renderer/src/pages/SalesPage.tsx    |  72 ++--
+ apps/desktop/src/renderer/src/pages/SettingsPage.tsx |  44 ++-
+ apps/server/src/app.ts                             |  20 ++
+ apps/server/src/auth/requestContext.ts             |   7 +-
+ apps/server/src/auth/routePermissions.ts           |   4 +-
+ apps/server/src/errors.ts                          |  16 +
+ apps/server/src/repositories/authRepository.ts     |  19 +
+ apps/server/src/routes/authRoutes.ts               | 210 ++++++++---
+ apps/server/src/services/authService.ts            |  29 ++
+ apps/server/src/services/settingsService.ts        |   2 +-
+ apps/server/src/services/usersService.ts           |   9 +-
+ apps/server/tests/authEnforcement.test.ts          |  16 +-
+ apps/server/tests/expensePermissions.test.ts       |   2 +-
+ apps/server/tests/migration0024.test.ts            |   7 +-
+ apps/server/tests/permissionRoutes.test.ts         |  62 ++++
+ apps/server/tests/routePermissions.test.ts         |   7 +-
+ apps/server/tests/staffAuth.test.ts                | 221 +++++++++++-
+ docs/schema.sql                                    |   2 +
+ docs/tasks/004-addendum-b-report.md                | 389 +++++++++++++++++++++
+ packages/shared/src/authSchemas.ts                 |  42 ++-
+ packages/shared/src/permissions.ts                 |   3 -
+ 29 files changed, 1397 insertions(+), 276 deletions(-)
+```
+
+### `pnpm lint`
+
+```text
+
+> cashier@0.1.0 lint /Users/abdullahalkzaz/Documents/Cashier
+> pnpm -r lint
+
+Scope: 3 of 4 workspace projects
+packages/shared lint$ tsc -p . --noEmit
+packages/shared lint: Done
+apps/server lint$ tsc -p . --noEmit
+apps/desktop lint$ tsc -p . --noEmit
+apps/server lint: Done
+apps/desktop lint: Done
+```
+
+### `pnpm typecheck`
+
+```text
+
+> cashier@0.1.0 typecheck /Users/abdullahalkzaz/Documents/Cashier
+> pnpm -r typecheck
+
+Scope: 3 of 4 workspace projects
+packages/shared typecheck$ tsc -p .
+packages/shared typecheck: Done
+apps/server typecheck$ tsc -p .
+apps/desktop typecheck$ tsc -p .
+apps/server typecheck: Done
+apps/desktop typecheck: Done
+```
+
+### `pnpm test` — آخر 20 سطرًا
+
+```text
+apps/desktop test:  RUN  v5.1.0 /Users/abdullahalkzaz/Documents/Cashier/apps/desktop
+apps/desktop test: (node:57171) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///Users/abdullahalkzaz/Documents/Cashier/apps/desktop/postcss.config.js?t=1795836384442 is not specified and it doesn't parse as CommonJS.
+apps/desktop test: Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+apps/desktop test: To eliminate this warning, add "type": "module" to /Users/abdullahalkzaz/Documents/Cashier/apps/desktop/package.json.
+apps/desktop test: (Use `node --trace-warnings ...` to show where the warning was created)
+apps/desktop test:  Test Files  17 passed (17)
+apps/desktop test:       Tests  66 passed (66)
+apps/desktop test:    Start at  05:26:24
+apps/desktop test:    Duration  5.08s (environment 41%, import 28%, tests 26%, transform 4%, setup 1%)
+apps/desktop test:      Import  71 modules were evaluated 290 times · 8.03s total, 28% of tracked time
+apps/desktop test:              ~297ms faster with isolate: false — shared modules are evaluated once per worker instead of one per file
+apps/desktop test:              learn more: https://vitest.dev/guide/improving-performance#test-isolation
+apps/desktop test: Done
+apps/server test:  Test Files  57 passed (57)
+apps/server test:       Tests  398 passed | 1 skipped (399)
+apps/server test:    Start at  05:26:24
+apps/server test:    Duration  7.60s (tests 71%, import 25%, transform 3%)
+apps/server test:     Isolate  57 workers spawned · ~89ms startup each (spawn + environment, per file)
+apps/server test:              at least ~639ms faster with isolate: false — reuses workers across files instead of one per file
+apps/server test: Done
+```
+
+لا يوجد commit جديد، ولا migrations، ولم تُلمس `apps/server/data` أو `apps/desktop/data`، و`auth_enforced` ما زال `0`.
+
+شكوك: لا يوجد.
+
+---
+
+## تنفيذ Addendum B — صلاحيات الصيانة وتدفق العربون ومصادر القطع
+
+### ما تغيّر
+
+- واجهة الصيانة الآن تخفي كل زر حسب `/auth/me` (مع تجاوز المالك عبر `PermissionsProvider`): الطباعة، بدء/جاهزية الصيانة، إضافة/إرجاع القطع، العربون، التسليم، تعديل السعر، طلب تعديل السعر، تعديل البيانات، وإلغاء التذكرة.
+- بعد «حفظ التذكرة» تظهر فورًا نافذة «العربون» بالمبلغ و`PaymentPanel` وزر «بدون عربون»، وتستخدم `/repairs/:id/deposit`.
+- الكاشير الذي يملك `action.repair.deliver` يفتح قائمة «جاهزة» مع عدد ظاهر في التبويب، وشارة «الصيانة» في الشريط الجانبي تعرض العدد وتُحدَّث كل 30 ثانية. الفني يفتح «مستلمة + قيد الصيانة» مع بقاء فلتر `technician_id` في السيرفر.
+- العطل يظهر في بطاقة بارزة كبيرة أعلى التذكرة، وتحت اسم الجهاز في كل صف بالقائمة.
+- مصادر القطع ثلاثة: «من المخزون» (FIFO + حركة مخزون)، «مع الجهاز (من العميل)» (بلا تكلفة/مخزون/مال)، «من الخارج» (اسم + كمية، والتكلفة للمالك فقط). أُضيف `repair_parts.source` في migration 0025 مع تحقق نهائي بـ `RAISE(ABORT)` واختبار على نسخة مؤقتة من `cashier.db.bak-before-0024`.
+- اختبارات jsdom جديدة تغطي أخفاء أزرار الكاشير/الفني، نافذة العربون، شارة الجاهزة، والمصادر الثلاثة؛ واختبار سيرفر يؤكد أن قطعة العميل لا تُنشئ `transactions` ولا `stock_movements`.
+
+### `git status --short`
+
+```text
+ M apps/desktop/src/renderer/src/App.tsx
+ M apps/desktop/src/renderer/src/components/Shell.tsx
+ M apps/desktop/src/renderer/src/lib/api.ts
+ M apps/desktop/src/renderer/src/lib/ar.ts
+ M apps/desktop/src/renderer/src/pages/AccountsPage.tsx
+ M apps/desktop/src/renderer/src/pages/HomePage.tsx
+ M apps/desktop/src/renderer/src/pages/InventoryPage.tsx
+ M apps/desktop/src/renderer/src/pages/PurchasesPage.tsx
+ M apps/desktop/src/renderer/src/pages/RepairsPage.tsx
+ M apps/desktop/src/renderer/src/pages/SalesPage.tsx
+ M apps/desktop/src/renderer/src/pages/SettingsPage.tsx
+ M apps/server/src/app.ts
+ M apps/server/src/auth/requestContext.ts
+ M apps/server/src/auth/routePermissions.ts
+ M apps/server/src/errors.ts
+ M apps/server/src/repositories/authRepository.ts
+ M apps/server/src/repositories/repairsRepository.ts
+ M apps/server/src/routes/authRoutes.ts
+ M apps/server/src/services/authService.ts
+ M apps/server/src/services/repairsService.ts
+ M apps/server/src/services/settingsService.ts
+ M apps/server/src/services/usersService.ts
+ M apps/server/tests/app.test.ts
+ M apps/server/tests/authEnforcement.test.ts
+ M apps/server/tests/expensePermissions.test.ts
+ M apps/server/tests/migration0024.test.ts
+ M apps/server/tests/permissionRoutes.test.ts
+ M apps/server/tests/repairs.test.ts
+ M apps/server/tests/routePermissions.test.ts
+ M apps/server/tests/staffAuth.test.ts
+ M docs/schema.sql
+ M docs/tasks/004-addendum-b-report.md
+ M packages/shared/src/authSchemas.ts
+ M packages/shared/src/permissions.ts
+ M packages/shared/src/schemas.ts
+?? apps/desktop/src/renderer/src/components/auth/
+?? apps/desktop/src/renderer/src/lib/useAuth.tsx
+?? apps/desktop/src/renderer/src/lib/usePermissions.tsx
+?? apps/desktop/src/renderer/src/pages/RepairsFlow.test.tsx
+?? apps/desktop/src/renderer/src/pages/employees/
+?? apps/desktop/src/renderer/src/pages/settings/SecurityTab.test.tsx
+?? apps/desktop/src/renderer/src/pages/settings/SecurityTab.tsx
+?? apps/server/src/db/migrations/0025_repair_part_source.sql
+?? apps/server/src/services/deviceLoginGuard.ts
+?? apps/server/src/services/pinService.ts
+?? apps/server/tests/localDevice.test.ts
+?? apps/server/tests/migration0025.test.ts
+?? apps/server/tests/ownerPin.test.ts
+```
+
+### `git diff --stat`
+
+```text
+ apps/desktop/src/renderer/src/App.tsx              | 158 +++--
+ apps/desktop/src/renderer/src/components/Shell.tsx |  99 ++-
+ apps/desktop/src/renderer/src/lib/api.ts           |  62 +-
+ apps/desktop/src/renderer/src/lib/ar.ts            |   1 +
+ .../src/renderer/src/pages/AccountsPage.tsx        |  33 +-
+ apps/desktop/src/renderer/src/pages/HomePage.tsx   |   2 +
+ .../src/renderer/src/pages/InventoryPage.tsx       |  21 +-
+ .../src/renderer/src/pages/PurchasesPage.tsx       | 136 ++--
+ .../desktop/src/renderer/src/pages/RepairsPage.tsx | 277 +++++---
+ apps/desktop/src/renderer/src/pages/SalesPage.tsx  |  72 ++-
+ .../src/renderer/src/pages/SettingsPage.tsx        |  44 +-
+ apps/server/src/app.ts                             |  20 +
+ apps/server/src/auth/requestContext.ts             |   7 +-
+ apps/server/src/auth/routePermissions.ts           |   4 +-
+ apps/server/src/errors.ts                          |  16 +
+ apps/server/src/repositories/authRepository.ts     |  19 +
+ apps/server/src/repositories/repairsRepository.ts  |  11 +-
+ apps/server/src/routes/authRoutes.ts               | 210 ++++--
+ apps/server/src/services/authService.ts            |  29 +
+ apps/server/src/services/repairsService.ts         |  29 +-
+ apps/server/src/services/settingsService.ts        |   2 +-
+ apps/server/src/services/usersService.ts           |   9 +-
+ apps/server/tests/app.test.ts                      |   1 +
+ apps/server/tests/authEnforcement.test.ts          |  16 +-
+ apps/server/tests/expensePermissions.test.ts       |   2 +-
+ apps/server/tests/migration0024.test.ts            |   7 +-
+ apps/server/tests/permissionRoutes.test.ts         |  62 ++
+ apps/server/tests/repairs.test.ts                  |  56 +-
+ apps/server/tests/routePermissions.test.ts         |   7 +-
+ apps/server/tests/staffAuth.test.ts                | 221 ++++++-
+ docs/schema.sql                                    |   4 +
+ docs/tasks/004-addendum-b-report.md                | 706 +++++++++++++++++++++
+ packages/shared/src/authSchemas.ts                 |  42 +-
+ packages/shared/src/permissions.ts                 |   3 -
+ packages/shared/src/schemas.ts                     |  12 +-
+ 35 files changed, 2042 insertions(+), 358 deletions(-)
+```
+
+### `pnpm lint`
+
+```text
+> cashier@0.1.0 lint /Users/abdullahalkzaz/Documents/Cashier
+> pnpm -r lint
+
+Scope: 3 of 4 workspace projects
+packages/shared lint$ tsc -p . --noEmit
+packages/shared lint: Done
+apps/desktop lint$ tsc -p . --noEmit
+apps/server lint$ tsc -p . --noEmit
+apps/server lint: Done
+apps/desktop lint: Done
+```
+
+### `pnpm typecheck`
+
+```text
+> cashier@0.1.0 typecheck /Users/abdullahalkzaz/Documents/Cashier
+> pnpm -r typecheck
+
+Scope: 3 of 4 workspace projects
+packages/shared typecheck$ tsc -p .
+packages/shared typecheck: Done
+apps/desktop typecheck$ tsc -p .
+apps/server typecheck$ tsc -p .
+apps/server typecheck: Done
+apps/desktop typecheck: Done
+```
+
+### `pnpm test` — آخر 20 سطرًا
+
+```text
+apps/desktop test:  RUN  v5.1.0 /Users/abdullahalkzaz/Documents/Cashier/apps/desktop
+apps/desktop test: (node:39498) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///Users/abdullahalkzaz/Documents/Cashier/apps/desktop/postcss.config.js?t=1795840845578 is not specified and it doesn't parse as CommonJS.
+apps/desktop test: Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+apps/desktop test: To eliminate this warning, add "type": "module" to /Users/abdullahalkzaz/Documents/Cashier/apps/desktop/package.json.
+apps/desktop test: (Use `node --trace-warnings ...` to show where the warning was created)
+apps/desktop test:  Test Files  18 passed (18)
+apps/desktop test:       Tests  71 passed (71)
+apps/desktop test:    Start at  06:40:45
+apps/desktop test:    Duration  7.35s (environment 38%, tests 29%, import 27%, transform 4%, setup 1%)
+apps/desktop test:      Import  72 modules were evaluated 285 times · 11.65s total, 27% of tracked time
+apps/desktop test:              ~403ms faster with isolate: false — shared modules are evaluated once per worker instead of once per file
+apps/desktop test:              learn more: https://vitest.dev/guide/improving-performance#test-isolation
+apps/desktop test: Done
+apps/server test:  Test Files  58 passed (58)
+apps/server test:       Tests  401 passed | 1 skipped (402)
+apps/server test:    Start at  06:40:45
+apps/server test:    Duration  9.88s (tests 72%, import 24%, transform 4%)
+apps/server test:     Isolate  58 workers spawned · ~97ms startup each (spawn + environment, per file)
+apps/server test:              at least ~710ms faster with isolate: false — reuses workers across files instead of one per file
+apps/server test: Done
+```
+
+لا يوجد commit جديد، ولم تُطبَّق 0025 على قاعدة البيانات الحقيقية، ولم تُلمس `apps/server/data` أو `apps/desktop/data`، و`auth_enforced` ما زال `0`.
+
+شكوك: لا يوجد.

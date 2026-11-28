@@ -1,4 +1,5 @@
 import argon2 from "@node-rs/argon2";
+import { toAsciiDigits } from "@cashier/shared";
 import { randomBytes, timingSafeEqual, createHash } from "node:crypto";
 import type { Db } from "../db/index.js";
 import { Errors } from "../errors.js";
@@ -70,6 +71,34 @@ export async function verifyOwnerPassword(
     .get() as { password_hash: string } | undefined;
   if (!row) throw Errors.notSetup();
   return argon2.verify(row.password_hash, password);
+}
+
+const OWNER_PIN_KEY = "owner_pin_hash";
+
+/** PIN is an argon2id hash in the key/value settings table; no migration needed. */
+export function hasOwnerPin(db: Db): boolean {
+  return Boolean(getSetting(db, OWNER_PIN_KEY));
+}
+
+export async function setOwnerPin(db: Db, pin: string): Promise<void> {
+  const hash = await argon2.hash(pin);
+  db.transaction(() => setSetting(db, OWNER_PIN_KEY, hash))();
+}
+
+export async function verifyOwnerPin(db: Db, pin: string): Promise<boolean> {
+  const hash = getSetting(db, OWNER_PIN_KEY);
+  return hash ? argon2.verify(hash, pin) : false;
+}
+
+/** PIN and password are separate modes; a PIN never falls back to the password. */
+export async function verifyOwnerCredential(
+  db: Db,
+  value: string,
+  mode: "pin" | "password",
+): Promise<boolean> {
+  if (mode === "password") return verifyOwnerPassword(db, value);
+  const pin = toAsciiDigits(value);
+  return /^\d{6}$/.test(pin) && hasOwnerPin(db) && verifyOwnerPin(db, pin);
 }
 
 /** Reset via recovery code; rotates the recovery code. */

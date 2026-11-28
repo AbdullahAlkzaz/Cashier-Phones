@@ -33,6 +33,7 @@ export type PartRow = {
   id: number;
   ticket_id: number;
   product_id: number | null;
+  source: "stock" | "customer" | "external";
   description: string | null;
   qty: number;
   unit_cost: number;
@@ -160,6 +161,8 @@ export function listTickets(
   const params: Array<string | number | null> = [like, like, like, like];
   if (input.status === "open")
     where.push("t.status IN ('received','in_progress','ready')");
+  else if (input.status === "work")
+    where.push("t.status IN ('received','in_progress')");
   else if (input.status !== "all") {
     where.push("t.status = ?");
     params.push(input.status);
@@ -249,7 +252,7 @@ export function listParts(
 ): Array<Record<string, unknown>> {
   return db
     .prepare(
-      `SELECT rp.id, rp.product_id, rp.description, rp.qty, rp.unit_cost, rp.cost_total, rp.unit_price, rp.non_returnable, rp.voided_at,
+      `SELECT rp.id, rp.product_id, rp.source, rp.description, rp.qty, rp.unit_cost, rp.cost_total, rp.unit_price, rp.non_returnable, rp.voided_at,
          p.name AS product_name
        FROM repair_parts rp LEFT JOIN products p ON p.id = rp.product_id
        WHERE rp.ticket_id = ? ${includeVoided ? "" : "AND rp.voided_at IS NULL"}
@@ -277,6 +280,7 @@ export function insertPart(
   input: {
     ticket_id: number;
     product_id: number | null;
+    source: "stock" | "customer" | "external";
     description: string | null;
     qty: number;
     unit_cost: number;
@@ -287,12 +291,13 @@ export function insertPart(
 ): number {
   const result = db
     .prepare(
-      `INSERT INTO repair_parts(ticket_id, product_id, description, qty, unit_cost, cost_total, unit_price, non_returnable)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO repair_parts(ticket_id, product_id, source, description, qty, unit_cost, cost_total, unit_price, non_returnable)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       input.ticket_id,
       input.product_id,
+      input.source,
       input.description,
       input.qty,
       input.unit_cost,

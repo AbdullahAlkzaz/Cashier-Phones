@@ -3,13 +3,15 @@ import {
   idParamSchema,
   loginSchema,
   ownerLoginSchema,
+  ownerPinSetSchema,
   pairDeviceSchema,
   pairingCodeCreateSchema,
   permissionsUpdateSchema,
-  pinUnlockSchema,
+  authUnlockSchema,
   resetPinSchema,
   userCreateSchema,
   userUpdateSchema,
+  toAsciiDigits,
 } from "@cashier/shared";
 import type { Db } from "../db/index.js";
 import { PERMISSION_CATALOG } from "@cashier/shared";
@@ -19,10 +21,16 @@ import { Errors } from "../errors.js";
 import * as authService from "../services/authService.js";
 import { audit } from "../services/auditService.js";
 import { DevicesService } from "../services/devicesService.js";
-import { loginWithPin } from "../services/staffLoginService.js";
+import { DeviceLoginGuard } from "../services/deviceLoginGuard.js";
 import { PermissionsService } from "../services/permissionsService.js";
 import { UserSessions } from "../services/userSessionsService.js";
 import { UsersService } from "../services/usersService.js";
+import { pinInUse } from "../services/pinService.js";
+import {
+  listActiveUsers,
+  listAllUsers,
+  type UserRow,
+} from "../repositories/authRepository.js";
 
 type Guard = (req: FastifyRequest) => Promise<void>;
 
@@ -49,6 +57,7 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): v
   const users = new UsersService(db, clock);
   const devices = deps.devices;
   const permissions = new PermissionsService(db);
+  const loginGuard = new DeviceLoginGuard(clock);
   const P = "/api/v1";
 
   /** Actor metadata comes from the request context; absent sessions stay NULL. */
@@ -67,6 +76,111 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): v
     return { token, session };
   };
 
+  /** PIN المالك وكلمة سر المالك يتشاركان منع المحاولات نفسه لمدة دقيقة. */
+  const verifyOwner = async (
+    req: FastifyRequest,
+    value: string,
+    mode: "pin" | "password",
+    failedAction: string,
+  ): Promise<void> => {
+    const client = req.ip;
+    const wait = ownerSessions.lockedFor(client);
+    if (wait) throw Errors.locked(wait);
+    if (!(await authService.verifyOwnerCredential(db, value, mode))) {
+      const failure = ownerSessions.recordFailure(client);
+      audit(db, { action: failedAction, deviceName: deviceName(req) });
+      throw Errors.badPassword(failure.remaining);
+    }
+    ownerSessions.recordSuccess(client);
+  };
+
+  const ownerSession = (req: FastifyRequest, deviceId: number) => {
+    const owner = ownerSessions.create();
+    const session = staffSessions.create(null, deviceId);
+    audit(db, {
+      action: "owner.login",
+      deviceName: deviceName(req),
+      userId: null,
+      deviceId,
+    });
+    return {
+      owner_token: owner.token,
+      session_token: session.token,
+      expires_in: owner.expiresInSec,
+      session_expires_in: session.expires_in,
+      user: { id: 0, name: "المالك", role: "owner" },
+    };
+  };
+
+  const staffSession = (req: FastifyRequest, user: UserRow, deviceId: number) => {
+    const session = staffSessions.create(user.id, deviceId);
+    audit(db, {
+      action: "auth.login",
+      entity: "user",
+      entityId: user.id,
+      userId: user.id,
+      deviceId,
+      deviceName: deviceName(req),
+    });
+    return {
+      session_token: session.token,
+      expires_in: session.expires_in,
+      user: { id: user.id, name: user.name, role: user.role },
+    };
+  };
+
+  /** Owner PIN first, then password; the existing per-IP password limit stays. */
+  const verifyOwnerSecret = async (
+    req: FastifyRequest,
+    secret: string,
+    deviceId: number,
+    failedAction: string,
+  ): Promise<void> => {
+    const digits = toAsciiDigits(secret);
+    if (/^\d{4,6}$/.test(digits) && (await authService.verifyOwnerPin(db, digits))) {
+      loginGuard.recordSuccess(deviceId);
+      ownerSessions.recordSuccess(req.ip);
+      return;
+    }
+    const ipWait = ownerSessions.lockedFor(req.ip);
+    if (ipWait) throw Errors.locked(ipWait);
+    if (!(await authService.verifyOwnerPassword(db, secret))) {
+      const deviceResult = loginGuard.recordFailure(deviceId);
+      const ownerResult = ownerSessions.recordFailure(req.ip);
+      audit(db, { action: failedAction, deviceName: deviceName(req), deviceId });
+      if (deviceResult.locked || ownerResult.locked) throw Errors.locked(60);
+      throw Errors.badSecret(deviceResult.remaining);
+    }
+    loginGuard.recordSuccess(deviceId);
+    ownerSessions.recordSuccess(req.ip);
+  };
+
+  /** One field for everyone: 4–6 digits are PINs; anything else is the owner password. */
+  const loginWithSecret = async (
+    req: FastifyRequest,
+    secret: string,
+    deviceId: number,
+  ) => {
+    const wait = loginGuard.lockedFor(deviceId);
+    if (wait) throw Errors.locked(wait);
+    const digits = toAsciiDigits(secret);
+    if (/^\d{4,6}$/.test(digits)) {
+      if (await authService.verifyOwnerPin(db, digits)) {
+        loginGuard.recordSuccess(deviceId);
+        ownerSessions.recordSuccess(req.ip);
+        return ownerSession(req, deviceId);
+      }
+      for (const user of listActiveUsers(db)) {
+        if (!(await users.verifyPin(user, digits))) continue;
+        loginGuard.recordSuccess(deviceId);
+        users.recordSuccess(user);
+        return staffSession(req, user, deviceId);
+      }
+    }
+    await verifyOwnerSecret(req, secret, deviceId, "auth.login_failed");
+    return ownerSession(req, deviceId);
+  };
+
   app.post(`${P}/devices/pair`, async (req, reply) => {
     const body = pairDeviceSchema.parse(req.body);
     const result = devices.pair(
@@ -79,43 +193,34 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): v
   });
 
   app.post(`${P}/auth/login`, async (req) => {
-    const body = loginSchema.parse(req.body);
+    const { secret } = loginSchema.parse(req.body);
     const device = context.resolveDevice(req, true)!;
-    return loginWithPin(
-      db,
-      users,
-      staffSessions,
-      { userId: body.user_id, pin: body.pin, deviceId: device.id },
-      meta(req),
-    );
+    return loginWithSecret(req, secret, device.id);
   });
 
+  /** Compatibility alias; both shapes go through the same single-field logic. */
   app.post(`${P}/auth/owner-login`, async (req) => {
-    const { password } = ownerLoginSchema.parse(req.body);
-    const client = req.ip;
-    const wait = ownerSessions.lockedFor(client);
-    if (wait) throw Errors.locked(wait);
-    if (!(await authService.verifyOwnerPassword(db, password))) {
-      const failure = ownerSessions.recordFailure(client);
-      audit(db, { action: "owner.unlock_failed", deviceName: deviceName(req) });
-      throw Errors.badPassword(failure.remaining);
-    }
-    ownerSessions.recordSuccess(client);
+    const { pin, password } = ownerLoginSchema.parse(req.body);
     const device = context.resolveDevice(req, true)!;
-    const owner = ownerSessions.create();
-    const session = staffSessions.create(null, device.id);
+    return loginWithSecret(req, (pin ?? password)!, device.id);
+  });
+
+  /** Setting/changing the owner PIN needs a live owner session AND the current password. */
+  app.post(`${P}/auth/owner-pin`, { preHandler: requireOwner }, async (req) => {
+    const { pin, current_password } = ownerPinSetSchema.parse(req.body);
+    const { session } = sessionContext(req);
+    if (session.user_id !== null) throw Errors.ownerRequired();
+    if (await pinInUse(db, pin, { skipOwner: true })) throw Errors.pinInUse();
+    await verifyOwner(req, current_password, "password", "owner.pin_change_failed");
+    await authService.setOwnerPin(db, pin);
     audit(db, {
-      action: "owner.login",
+      action: "owner.pin_changed",
       deviceName: deviceName(req),
       userId: null,
-      deviceId: device.id,
+      deviceId: session.device_id,
+      after: { owner_pin_set: true },
     });
-    return {
-      owner_token: owner.token,
-      session_token: session.token,
-      expires_in: owner.expiresInSec,
-      session_expires_in: session.expires_in,
-    };
+    return { ok: true, pin_set: true };
   });
 
   app.post(`${P}/auth/lock`, async (req) => {
@@ -125,23 +230,18 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): v
   });
 
   app.post(`${P}/auth/unlock`, async (req) => {
-    const { pin } = pinUnlockSchema.parse(req.body);
     const { token, session } = sessionContext(req, true);
+    const { secret } = authUnlockSchema.parse(req.body);
+    const guardWait = loginGuard.lockedFor(session.device_id);
+    if (guardWait) throw Errors.locked(guardWait);
 
     if (session.user_id === null) {
-      const client = req.ip;
-      const wait = ownerSessions.lockedFor(client);
-      if (wait) throw Errors.locked(wait);
-      if (!(await authService.verifyOwnerPassword(db, pin))) {
-        const failure = ownerSessions.recordFailure(client);
-        audit(db, { action: "auth.unlock_failed", deviceName: deviceName(req) });
-        throw Errors.badPassword(failure.remaining);
-      }
-      ownerSessions.recordSuccess(client);
+      await verifyOwnerSecret(req, secret, session.device_id, "auth.unlock_failed");
       staffSessions.unlock(token);
       return { ok: true };
     }
 
+    // Only the PIN of the user who owns this session can unlock it.
     const user = users.findById(session.user_id);
     if (!user.is_active) throw Errors.userInactive();
     const userWait = users.lockRemaining(user);
@@ -149,12 +249,14 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): v
     if (userWait) throw Errors.locked(userWait);
     if (deviceWait) throw Errors.locked(deviceWait);
 
-    if (!(await users.verifyPin(user, pin))) {
+    const digits = toAsciiDigits(secret);
+    if (!/^\d{4,6}$/.test(digits) || !(await users.verifyPin(user, digits))) {
       const userResult = users.recordFailure(user);
       const deviceResult = staffSessions.recordDeviceFailure(
         user.id,
         session.device_id,
       );
+      const guardResult = loginGuard.recordFailure(session.device_id);
       audit(db, {
         action: "auth.unlock_failed",
         entity: "user",
@@ -163,11 +265,13 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): v
         deviceId: session.device_id,
         deviceName: deviceName(req),
       });
-      if (userResult.locked || deviceResult.locked) throw Errors.locked(60);
-      throw Errors.badPin(userResult.remaining);
+      if (userResult.locked || deviceResult.locked || guardResult.locked)
+        throw Errors.locked(60);
+      throw Errors.badSecret(userResult.remaining);
     }
     users.recordSuccess(user);
     staffSessions.recordDeviceSuccess(user.id, session.device_id);
+    loginGuard.recordSuccess(session.device_id);
     staffSessions.unlock(token);
     return { ok: true };
   });
@@ -178,10 +282,10 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): v
     return { ok: true };
   });
 
-  app.get(`${P}/auth/users`, async () => users.list());
-
   app.get(`${P}/auth/me`, async (req) => {
     const ctx = requestAuth(req) ?? context.resolve(req);
+    // A device without a session still needs to be known (local PC vs unpaired PC).
+    const currentDevice = ctx?.device ?? context.resolveDevice(req, false) ?? null;
     let user: { id: number; name: string; role: string } | null = null;
     if (ctx?.isOwnerSession) user = { id: 0, name: "المالك", role: "owner" };
     else if (ctx?.userId !== null && ctx?.userId !== undefined) {
@@ -190,8 +294,12 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): v
     }
     return {
       user,
-      device: ctx?.device
-        ? { id: ctx.device.id, name: ctx.device.name, kind: ctx.device.kind }
+      device: currentDevice
+        ? {
+            id: currentDevice.id,
+            name: currentDevice.name,
+            kind: currentDevice.kind,
+          }
         : null,
       permissions: ctx
         ? ctx.isOwnerSession
@@ -203,6 +311,8 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): v
     };
   });
 
+  app.get(`${P}/users`, { preHandler: requireOwner }, async () => listAllUsers(db));
+
   app.post(`${P}/users`, { preHandler: requireOwner }, async (req, reply) => {
     const body = userCreateSchema.parse(req.body);
     const created = await users.create(body, meta(req));
@@ -212,7 +322,11 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): v
   app.patch(`${P}/users/:id`, { preHandler: requireOwner }, async (req) => {
     const { id } = idParamSchema.parse(req.params);
     const body = userUpdateSchema.parse(req.body);
-    return users.update(id, body, meta(req));
+    return users.update(
+      id,
+      { name: body.name, role: body.role, isActive: body.is_active },
+      meta(req),
+    );
   });
 
   app.post(

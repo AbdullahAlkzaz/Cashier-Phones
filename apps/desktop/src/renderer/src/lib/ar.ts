@@ -11,6 +11,7 @@ export const ar = {
     repairs: "الصيانة",
     stocktake: "الجرد",
     accounts: "الحسابات",
+    employees: "الموظفين",
     reports: "التقارير",
     settings: "الإعدادات",
   },

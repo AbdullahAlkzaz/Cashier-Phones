@@ -519,7 +519,7 @@ const repairMoney = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 export const repairListSchema = paginationSchema.extend({
   search: z.string().trim().max(40).default(""),
   status: z
-    .enum(["all", "open", "received", "in_progress", "ready", "delivered", "cancelled"])
+    .enum(["all", "open", "work", "received", "in_progress", "ready", "delivered", "cancelled"])
     .default("all"),
   date_from: repairDate.optional(),
   date_to: repairDate.optional(),
@@ -555,6 +555,7 @@ export const repairStatusSchema = z.object({
 });
 export const repairPartSchema = z
   .object({
+    source: z.enum(["stock", "customer", "external"]).default("stock"),
     product_id: z.number().int().positive().optional(),
     description: repairText(200).optional(),
     qty: z.number().int().positive().max(1000).default(1),
@@ -565,6 +566,15 @@ export const repairPartSchema = z
   .refine(
     (value) => value.product_id !== undefined || !!value.description?.trim(),
     "اختر منتجًا أو اكتب وصف القطعة",
+  )
+  .refine(
+    (value) =>
+      value.source === "stock" ? value.product_id !== undefined : value.product_id === undefined,
+    { path: ["source"], message: "مصدر القطعة لا يطابق المنتج المختار" },
+  )
+  .refine(
+    (value) => value.source !== "customer" || !!value.description?.trim(),
+    { path: ["description"], message: "اكتب اسم القطعة المصاحبة للجهاز" },
   );
 export const repairDepositSchema = z.object({
   request_id: z.string().trim().min(1).max(100).optional(),

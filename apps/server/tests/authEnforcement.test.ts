@@ -40,8 +40,9 @@ async function pairedHeaders(
   role: "cashier" | "technician",
   permissions?: string[],
   name?: string,
+  pin = PIN,
 ) {
-  const user = await f.users.create({ name: name ?? (role === "cashier" ? "كاشير" : "فني"), role, pin: PIN }, {});
+  const user = await f.users.create({ name: name ?? (role === "cashier" ? "كاشير" : "فني"), role, pin }, {});
   if (permissions) replaceUserPermissions(f.db, user.id, permissions);
   const code = f.devices.createPairingCode("repair_pc", {});
   const paired = f.devices.pair({ code: code.code, name: "الصيانة", lanKey: f.lanKey }, true, {});
@@ -114,7 +115,7 @@ describe("task 004 step 2C — enforcement", () => {
       method: "POST",
       url: "/api/v1/auth/login",
       headers: local,
-      payload: { user_id: user.id, pin: PIN },
+      payload: { secret: PIN },
     });
     expect(login.statusCode).toBe(200);
     const { session_token: sessionToken } = login.json() as { session_token: string };
@@ -136,7 +137,7 @@ describe("task 004 step 2C — enforcement", () => {
       method: "POST",
       url: "/api/v1/auth/login",
       headers: local,
-      payload: { user_id: user.id, pin: PIN },
+      payload: { secret: PIN },
     });
     expect(
       (f.db.prepare("SELECT COUNT(*) AS n FROM devices").get() as { n: number }).n,
@@ -173,12 +174,13 @@ describe("task 004 step 2C — enforcement", () => {
   it("applies the live route catalog to no session, no permission, grantable staff and owner", async () => {
     const f = await make();
     enforce(f.db);
-    const denied = await pairedHeaders(f, "cashier", [], "بدون صلاحية");
+    const denied = await pairedHeaders(f, "cashier", [], "بدون صلاحية", "2345");
     const allowed = await pairedHeaders(
       f,
       "cashier",
       PERMISSION_CATALOG.filter((permission) => !OWNER_ONLY_SET.has(permission)),
       "بكل الصلاحيات",
+      "3456",
     );
     const owner = ownerHeaders(f, allowed.deviceId, allowed.headers);
     const routes = routeRegistry(f.app).filter(
@@ -242,7 +244,7 @@ describe("task 004 step 2C — enforcement", () => {
       method: "POST",
       url: "/api/v1/auth/unlock",
       headers: cashier.headers,
-      payload: { pin: PIN },
+      payload: { secret: PIN },
     });
     expect(unlocked.statusCode).toBe(200);
     expect((await f.app.inject({ url: "/api/v1/sales", headers: cashier.headers })).statusCode).toBe(200);
@@ -260,7 +262,7 @@ describe("task 004 step 2C — enforcement", () => {
       method: "POST",
       url: "/api/v1/auth/login",
       headers: local,
-      payload: { user_id: cashier.id, pin: PIN },
+      payload: { secret: PIN },
     });
     const { session_token: staffToken } = login.json() as { session_token: string };
     const device = f.db.prepare("SELECT id FROM devices").get() as { id: number };
@@ -343,7 +345,7 @@ describe("task 004 step 2C — enforcement", () => {
       method: "POST",
       url: "/api/v1/auth/login",
       headers: local,
-      payload: { user_id: user.id, pin: PIN },
+      payload: { secret: PIN },
     });
     const { session_token: sessionToken } = staff.json() as { session_token: string };
     const denied = await f.app.inject({

@@ -5,6 +5,7 @@ import multipart from "@fastify/multipart";
 import { ZodError } from "zod";
 import {
   authEnforcedUpdateSchema,
+  autoLockUpdateSchema,
   setupSchema,
   unlockSchema,
   resetSchema,
@@ -129,6 +130,7 @@ export async function buildApp({
       "x-access-key",
       "x-owner-token",
       "x-session-token",
+      "x-device-token",
       "x-device-name",
       "x-cashier-local-token",
     ],
@@ -306,6 +308,24 @@ export async function buildApp({
         ),
       });
     return getPublicSettings(db);
+  });
+
+  app.put("/api/v1/settings/auto-lock", { preHandler: requireOwner }, async (req) => {
+    const { auto_lock_minutes: minutes } = autoLockUpdateSchema.parse(req.body);
+    const before = auth.autoLockMs(db) / 60_000;
+    if (before !== minutes) {
+      db.transaction(() => {
+        updateSettings(db, { auto_lock_minutes: String(minutes) });
+        audit(db, {
+          action: "settings.auto_lock.changed",
+          deviceName: deviceName(req),
+          ...requestActor(req),
+          before: { auto_lock_minutes: before },
+          after: { auto_lock_minutes: minutes },
+        });
+      })();
+    }
+    return { auto_lock_minutes: minutes };
   });
 
   app.get("/api/v1/settings/auth-enforced", { preHandler: requireOwner }, async () => ({

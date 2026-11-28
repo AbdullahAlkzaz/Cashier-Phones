@@ -18,6 +18,9 @@ export interface PublicUser {
   name: string;
   role: StaffRole;
 }
+export interface ManagedUser extends PublicUser {
+  is_active: boolean;
+}
 export interface DeviceRow {
   id: number;
   name: string;
@@ -65,6 +68,22 @@ export function listPublicUsers(db: Db): PublicUser[] {
   return db
     .prepare("SELECT id, name, role FROM users WHERE is_active = 1 ORDER BY name, id")
     .all() as PublicUser[];
+}
+
+/** Active users with their PIN hashes, for one-field login and PIN uniqueness checks. */
+export function listActiveUsers(db: Db): UserRow[] {
+  return db
+    .prepare("SELECT * FROM users WHERE is_active = 1 ORDER BY id")
+    .all() as UserRow[];
+}
+
+/** Owner management list: includes disabled users so they can be re-enabled. */
+export function listAllUsers(db: Db): ManagedUser[] {
+  return (
+    db
+      .prepare("SELECT id, name, role, is_active FROM users ORDER BY name, id")
+      .all() as Array<Omit<ManagedUser, "is_active"> & { is_active: number }>
+  ).map((row) => ({ ...row, is_active: row.is_active === 1 }));
 }
 export function insertUser(
   db: Db,

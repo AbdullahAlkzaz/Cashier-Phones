@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./lib/api";
 import { ar } from "./lib/ar";
-import { Shell, type PageKey } from "./components/Shell";
+import { AuthProvider, useAuth } from "./lib/useAuth";
+import { PermissionsProvider } from "./lib/usePermissions";
+import { Shell, PAGE_PERMISSIONS, type PageKey } from "./components/Shell";
+import { LoginScreen } from "./components/auth/LoginScreen";
+import { PairingScreen } from "./components/auth/PairingScreen";
+import { LockScreen } from "./components/auth/LockScreen";
 import { SetupPage } from "./pages/SetupPage";
 import { HomePage } from "./pages/HomePage";
 import { InventoryPage } from "./pages/InventoryPage";
@@ -11,6 +16,7 @@ import { SuppliersPage } from "./pages/SuppliersPage";
 import { RepairsPage } from "./pages/RepairsPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { AccountsPage } from "./pages/AccountsPage";
+import { EmployeesPage } from "./pages/employees/EmployeesPage";
 import { Button } from "./components/ui";
 import { OwnerProvider } from "./lib/useOwner";
 import { ToastProvider } from "./components/Toast";
@@ -37,9 +43,6 @@ function AppContent() {
     const saved = localStorage.getItem("app.page");
     return saved && saved in ar.nav ? (saved as PageKey) : "dashboard";
   });
-  useEffect(() => {
-    localStorage.setItem("app.page", page);
-  }, [page]);
   const bootInFlight = useRef<Promise<void> | null>(null);
   const [purchaseSupplierId, setPurchaseSupplierId] = useState<number | null>(
     null,
@@ -85,39 +88,118 @@ function AppContent() {
     );
   if (state.kind === "setup") return <SetupPage onDone={boot} />;
   return (
-    <Shell page={page} onNavigate={setPage} shopName={state.shopName}>
-      {page === "inventory" ? (
-        <InventoryPage />
-      ) : page === "purchases" ? (
-        <PurchasesPage
-          prefillSupplierId={purchaseSupplierId}
-          onPrefillUsed={() => setPurchaseSupplierId(null)}
-        />
-      ) : page === "sales" ? (
-        <SalesPage />
-      ) : page === "repairs" ? (
-        <RepairsPage />
-      ) : page === "accounts" ? (
-        <AccountsPage
-          onOpenSuppliers={(supplierId) => {
-            setSupplierFocusId(supplierId ?? null);
-            setPage("suppliers");
-          }}
-        />
-      ) : page === "settings" ? (
-        <SettingsPage />
-      ) : page === "suppliers" ? (
-        <SuppliersPage
-          focusSupplierId={supplierFocusId}
-          onFocusUsed={() => setSupplierFocusId(null)}
-          onNewPurchase={(supplierId) => {
-            setPurchaseSupplierId(supplierId);
-            setPage("purchases");
-          }}
-        />
-      ) : (
-        <HomePage page={page} shopName={state.shopName} />
-      )}
-    </Shell>
+    <AuthProvider>
+      <AuthenticatedApp
+        shopName={state.shopName}
+        page={page}
+        setPage={setPage}
+        purchaseSupplierId={purchaseSupplierId}
+        setPurchaseSupplierId={setPurchaseSupplierId}
+        supplierFocusId={supplierFocusId}
+        setSupplierFocusId={setSupplierFocusId}
+      />
+    </AuthProvider>
+  );
+}
+
+function AuthenticatedApp({
+  shopName,
+  page,
+  setPage,
+  purchaseSupplierId,
+  setPurchaseSupplierId,
+  supplierFocusId,
+  setSupplierFocusId,
+}: {
+  shopName: string;
+  page: PageKey;
+  setPage: (page: PageKey) => void;
+  purchaseSupplierId: number | null;
+  setPurchaseSupplierId: (id: number | null) => void;
+  supplierFocusId: number | null;
+  setSupplierFocusId: (id: number | null) => void;
+}) {
+  const auth = useAuth();
+  useEffect(() => {
+    localStorage.setItem("app.page", page);
+  }, [page]);
+
+  const me = auth.me;
+  useEffect(() => {
+    if (!me?.user || me.is_owner) return;
+    const needed = PAGE_PERMISSIONS[page];
+    if (needed && !me.permissions.includes(needed)) setPage("dashboard");
+  }, [me, page, setPage]);
+
+  if (auth.status === "loading")
+    return (
+      <div className="h-full grid place-items-center text-slate-500">
+        {ar.common.loading}
+      </div>
+    );
+  if (auth.pairingNeeded)
+    return (
+      <PairingScreen
+        defaultName={window.cashier?.deviceName}
+        defaultLanKey={window.cashier?.accessKey}
+        onPair={auth.pair}
+      />
+    );
+  if (!me?.user) return <LoginScreen onLogin={auth.login} />;
+
+  const content =
+    page === "inventory" ? (
+      <InventoryPage />
+    ) : page === "purchases" ? (
+      <PurchasesPage
+        prefillSupplierId={purchaseSupplierId}
+        onPrefillUsed={() => setPurchaseSupplierId(null)}
+      />
+    ) : page === "sales" ? (
+      <SalesPage />
+    ) : page === "repairs" ? (
+      <RepairsPage />
+    ) : page === "accounts" ? (
+      <AccountsPage
+        onOpenSuppliers={(supplierId) => {
+          setSupplierFocusId(supplierId ?? null);
+          setPage("suppliers");
+        }}
+      />
+    ) : page === "employees" ? (
+      <EmployeesPage />
+    ) : page === "settings" ? (
+      <SettingsPage />
+    ) : page === "suppliers" ? (
+      <SuppliersPage
+        focusSupplierId={supplierFocusId}
+        onFocusUsed={() => setSupplierFocusId(null)}
+        onNewPurchase={(supplierId) => {
+          setPurchaseSupplierId(supplierId);
+          setPage("purchases");
+        }}
+      />
+    ) : (
+      <HomePage page={page} shopName={shopName} />
+    );
+
+  return (
+    <PermissionsProvider permissions={me.permissions} isOwner={me.is_owner}>
+      <Shell
+        page={page}
+        onNavigate={setPage}
+        shopName={shopName}
+        user={me.user}
+        onLock={() => void auth.lock()}
+        onLogout={() => void auth.logout()}
+      >
+        <div className={auth.locked ? "pointer-events-none select-none blur-[3px]" : ""}>
+          {content}
+        </div>
+        {auth.locked && (
+          <LockScreen onUnlock={auth.unlock} />
+        )}
+      </Shell>
+    </PermissionsProvider>
   );
 }

@@ -3,6 +3,7 @@ import { ReturnPanel, ReturnsList } from "../components/ReturnPanel";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { formatEGP } from "@cashier/shared";
 import { api, ApiRequestError } from "../lib/api";
+import { usePermissions } from "../lib/usePermissions";
 import { Button, Card, Field, Input, Select, Table } from "../components/ui";
 import { useToast } from "../components/Toast";
 import {
@@ -86,6 +87,7 @@ const SALES_SPECS: FieldSpec[] = [
 ];
 
 export function SalesPage() {
+  const { can } = usePermissions();
   const [mode, setMode] = useState<"list" | "create" | "returns">("list");
   const [data, setData] = useState<Page<Sale> | null>(null);
   const [detail, setDetail] = useState<Detail | null>(null);
@@ -143,39 +145,43 @@ export function SalesPage() {
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Button
-            variant={mode === "create" ? "ghost" : "success"}
-            onClick={() => {
-              setMode(mode === "create" ? "list" : "create");
-              setDetail(null);
-              setReceipt(null);
-            }}
-          >
-            {mode === "create" ? (
-              <>
-                <X className="ml-2 inline-block h-4 w-4" aria-hidden="true" />
-                قائمة الفواتير
-              </>
-            ) : (
-              <>
-                <FilePlus2
-                  className="ml-2 inline-block h-4 w-4"
-                  aria-hidden="true"
-                />
-                فاتورة بيع جديدة
-              </>
-            )}
-          </Button>
-          <Button
-            variant="ghost"
-            onClick={() => {
-              setMode(mode === "returns" ? "list" : "returns");
-              setDetail(null);
-            }}
-          >
-            <Undo2 className="ml-2 inline-block h-4 w-4" aria-hidden="true" />
-            {mode === "returns" ? "قائمة الفواتير" : "المرتجعات"}
-          </Button>
+          {can("tab.sales.new") && (
+            <Button
+              variant={mode === "create" ? "ghost" : "success"}
+              onClick={() => {
+                setMode(mode === "create" ? "list" : "create");
+                setDetail(null);
+                setReceipt(null);
+              }}
+            >
+              {mode === "create" ? (
+                <>
+                  <X className="ml-2 inline-block h-4 w-4" aria-hidden="true" />
+                  قائمة الفواتير
+                </>
+              ) : (
+                <>
+                  <FilePlus2
+                    className="ml-2 inline-block h-4 w-4"
+                    aria-hidden="true"
+                  />
+                  فاتورة بيع جديدة
+                </>
+              )}
+            </Button>
+          )}
+          {can("tab.sales.returns") && (
+            <Button
+              variant="ghost"
+              onClick={() => {
+                setMode(mode === "returns" ? "list" : "returns");
+                setDetail(null);
+              }}
+            >
+              <Undo2 className="ml-2 inline-block h-4 w-4" aria-hidden="true" />
+              {mode === "returns" ? "قائمة الفواتير" : "المرتجعات"}
+            </Button>
+          )}
         </div>
       </div>
       {error && (

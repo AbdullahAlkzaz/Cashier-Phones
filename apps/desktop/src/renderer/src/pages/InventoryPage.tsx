@@ -11,6 +11,7 @@ import { egpToPiasters, formatEGP } from "@cashier/shared";
 import { api, apiBlob, apiMultipart, ApiRequestError } from "../lib/api";
 import { ar } from "../lib/ar";
 import { useOwner } from "../lib/useOwner";
+import { useVisibleTabs } from "../lib/usePermissions";
 import { Button, Card, Field, Input, Select, Table } from "../components/ui";
 import { PageHeader } from "../components/PageHeader";
 import { Tabs, type TabItem } from "../components/Tabs";
@@ -133,12 +134,20 @@ function InventoryPageInner() {
         : (products?.items ?? []),
     [lowStock, products],
   );
-  const tabs: TabItem[] = [
-    { key: "products", label: ar.inventory.products, icon: Package },
-    { key: "phones", label: "الهواتف", icon: Smartphone },
-    { key: "categories", label: ar.inventory.categories, icon: Tag },
-    { key: "movements", label: "حركات المخزون", icon: ArrowLeftRight },
-  ];
+  const tabs = useVisibleTabs<TabItem>(
+    [
+      { key: "products", label: ar.inventory.products, icon: Package },
+      { key: "phones", label: "الهواتف", icon: Smartphone },
+      { key: "categories", label: ar.inventory.categories, icon: Tag },
+      { key: "movements", label: "حركات المخزون", icon: ArrowLeftRight },
+    ],
+    {
+      products: "tab.inventory.products",
+      phones: "tab.inventory.phones",
+      categories: "tab.inventory.categories",
+      movements: "tab.inventory.movements",
+    },
+  );
   const action =
     tab === "products" ? (
       <Button

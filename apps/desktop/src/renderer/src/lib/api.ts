@@ -19,10 +19,40 @@ export class ApiRequestError extends Error {
   }
 }
 
-let ownerToken: string | undefined;
+const SESSION_KEY = "cashier.session.token";
+const DEVICE_KEY = "cashier.device.token";
+const OWNER_KEY = "cashier.owner.token";
+
+/** Session/owner tokens live for one app session; the paired device token survives restarts. */
+function readToken(key: string, persistent: boolean): string | undefined {
+  try {
+    const store = persistent ? localStorage : sessionStorage;
+    return store?.getItem(key) ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+function writeToken(key: string, value: string | undefined, persistent: boolean) {
+  try {
+    const store = persistent ? localStorage : sessionStorage;
+    if (value) store?.setItem(key, value);
+    else store?.removeItem(key);
+  } catch {
+    /* storage disabled — in-memory token still works */
+  }
+}
+
+let ownerToken: string | undefined = readToken(OWNER_KEY, false);
+let sessionToken: string | undefined = readToken(SESSION_KEY, false);
+let deviceToken: string | undefined = readToken(DEVICE_KEY, true);
 const ownerListeners = new Set<(active: boolean) => void>();
+const tokenListeners = new Set<() => void>();
+const notifyTokens = () => tokenListeners.forEach((listener) => listener());
+
 export const setOwnerToken = (t: string | undefined) => {
   ownerToken = t;
+  writeToken(OWNER_KEY, t, false);
+  tokenListeners.forEach((listener) => listener());
   ownerListeners.forEach((listener) => listener(Boolean(t)));
 };
 export const clearOwnerToken = () => setOwnerToken(undefined);
@@ -31,6 +61,33 @@ export const onOwnerTokenChange = (listener: (active: boolean) => void) => {
   ownerListeners.add(listener);
   return () => ownerListeners.delete(listener);
 };
+export const getSessionToken = () => sessionToken;
+export const setSessionToken = (t: string | undefined) => {
+  sessionToken = t;
+  writeToken(SESSION_KEY, t, false);
+  notifyTokens();
+};
+export const getDeviceToken = () => deviceToken;
+export const setDeviceToken = (t: string | undefined) => {
+  deviceToken = t;
+  writeToken(DEVICE_KEY, t, true);
+  notifyTokens();
+};
+export const clearAuthTokens = () => {
+  setSessionToken(undefined);
+  clearOwnerToken();
+};
+export const onAuthTokensChange = (listener: () => void) => {
+  tokenListeners.add(listener);
+  return () => tokenListeners.delete(listener);
+};
+
+/** Session and device identity travel with every renderer request. */
+function tokenHeaders(headers: Record<string, string>): Record<string, string> {
+  if (sessionToken) headers["x-session-token"] = sessionToken;
+  if (deviceToken) headers["x-device-token"] = deviceToken;
+  return headers;
+}
 
 console.info("[Cashier API] configured", {
   apiBase: cfg.apiBase,
@@ -51,6 +108,7 @@ export async function api<T>(
   if (cfg.localSetupToken)
     headers["x-cashier-local-token"] = cfg.localSetupToken;
   if (ownerToken) headers["x-owner-token"] = ownerToken;
+  tokenHeaders(headers);
   let res: Response;
   try {
     res = await fetch(url, {
@@ -103,7 +161,7 @@ function authHeaders(): Record<string, string> {
   if (cfg.localSetupToken)
     headers["x-cashier-local-token"] = cfg.localSetupToken;
   if (ownerToken) headers["x-owner-token"] = ownerToken;
-  return headers;
+  return tokenHeaders(headers);
 }
 
 export async function apiMultipart<T>(path: string, file: File): Promise<T> {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { FastifyRequest } from "fastify";
-import { DEFAULT_TEMPLATES } from "@cashier/shared";
+import { DEFAULT_TEMPLATES, PERMISSION_CATALOG } from "@cashier/shared";
 import { buildApp } from "../src/app.js";
 import { OwnerSessions } from "../src/auth/ownerSession.js";
 import { RequestContext, createRequirePermission } from "../src/auth/requestContext.js";
@@ -53,7 +53,10 @@ describe("route permission metadata", () => {
     );
     expect(byKey.get("GET /api/v1/health")).toBe(PUBLIC);
     expect(byKey.get("POST /api/v1/devices/pair")).toBe(PUBLIC);
-    expect(byKey.get("GET /api/v1/auth/users")).toBe(PUBLIC);
+    expect(byKey.has("GET /api/v1/auth/users")).toBe(false);
+    expect(PERMISSION_CATALOG).not.toContain("action.self.changePin");
+    expect(DEFAULT_TEMPLATES.cashier).not.toContain("action.self.changePin");
+    expect(DEFAULT_TEMPLATES.technician).not.toContain("action.self.changePin");
     await app.close();
     db.close();
   });

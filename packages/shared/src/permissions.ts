@@ -79,7 +79,6 @@ export const PERMISSION_CATALOG = [
   "action.supplier.pay",
   "action.settings.logo",
   "action.settings.manage",
-  "action.self.changePin",
   "action.user.manage",
   "action.permission.manage",
   "action.device.manage",
@@ -136,7 +135,6 @@ export const DEFAULT_TEMPLATES: Readonly<
     "action.expense.create",
     "action.deposit.create",
     "action.closing.count",
-    "action.self.changePin",
     "settings.read_minimal",
   ],
   technician: [
@@ -147,7 +145,6 @@ export const DEFAULT_TEMPLATES: Readonly<
     "action.repair.addPart",
     "action.repair.requestPrice",
     "action.print.repair",
-    "action.self.changePin",
     "settings.read_minimal",
   ],
 };

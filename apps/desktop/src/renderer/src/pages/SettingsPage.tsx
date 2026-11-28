@@ -1,6 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { CreditCard, Printer, Save, Settings as SettingsIcon, Store } from "lucide-react";
+import {
+  CreditCard,
+  Printer,
+  Save,
+  Settings as SettingsIcon,
+  Shield,
+  Store,
+} from "lucide-react";
 import { api, apiBlob, apiMultipart, ApiRequestError } from "../lib/api";
+import { useVisibleTabs } from "../lib/usePermissions";
 import { useOwner } from "../lib/useOwner";
 import { useToast } from "../components/Toast";
 import { Button } from "../components/ui";
@@ -9,11 +17,12 @@ import { Tabs, type TabItem } from "../components/Tabs";
 import { ShopTab } from "./settings/ShopTab";
 import { PrintingTab } from "./settings/PrintingTab";
 import { AccountTab } from "./settings/AccountTab";
+import { SecurityTab } from "./settings/SecurityTab";
 import { KEYS, PRINTING_KEYS, SHOP_KEYS, type Values } from "./settings/shared";
 
 const errorText = (e: unknown, fallback: string) => (e instanceof ApiRequestError ? e.messageAr : fallback);
 
-const TAB_KEYS = ["shop", "printing", "account"] as const;
+const TAB_KEYS = ["shop", "printing", "account", "security"] as const;
 type TabKey = (typeof TAB_KEYS)[number];
 const isTab = (k: string): k is TabKey => (TAB_KEYS as readonly string[]).includes(k);
 
@@ -36,6 +45,7 @@ export function SettingsPage() {
   const [logoUrl, setLogoUrl] = useState<string | null>(null);
   const [logoBusy, setLogoBusy] = useState(false);
   const [logoRev, setLogoRev] = useState(0);
+  const [securityMinutes, setSecurityMinutes] = useState("10");
   const fileRef = useRef<HTMLInputElement>(null);
 
   const [tab, setTab] = useState<TabKey>(() => tabFromUrl());
@@ -115,6 +125,7 @@ export function SettingsPage() {
       setSaved(values);
       setForm(values);
       setLogoPath(s.logo_path ?? "");
+      setSecurityMinutes(String(s.auto_lock_minutes ?? "10"));
     } catch (e) {
       setLoadError(errorText(e, "تعذر تحميل الإعدادات"));
     }
@@ -159,11 +170,20 @@ export function SettingsPage() {
   const shopDirty = SHOP_KEYS.some((k) => form[k] !== saved[k]);
   const printingDirty = PRINTING_KEYS.some((k) => form[k] !== saved[k]);
 
-  const tabs: TabItem[] = [
-    { key: "shop", label: shopDirty ? "بيانات المحل •" : "بيانات المحل", icon: Store },
-    { key: "printing", label: printingDirty ? "الطباعة •" : "الطباعة", icon: Printer },
-    { key: "account", label: "حسابي", icon: CreditCard },
-  ];
+  const tabs = useVisibleTabs<TabItem>(
+    [
+      { key: "shop", label: shopDirty ? "بيانات المحل •" : "بيانات المحل", icon: Store },
+      { key: "printing", label: printingDirty ? "الطباعة •" : "الطباعة", icon: Printer },
+      { key: "account", label: "حسابي", icon: CreditCard },
+      { key: "security", label: "الأمان", icon: Shield },
+    ],
+    {
+      shop: "tab.settings.shop",
+      printing: "tab.settings.printing",
+      account: "tab.settings.account",
+      security: "action.security.manage",
+    },
+  );
 
   return (
     <div className="space-y-4">
@@ -171,12 +191,12 @@ export function SettingsPage() {
         icon={SettingsIcon}
         title="الإعدادات"
         subtitle="بيانات المحل على الفاتورة وإعدادات الطباعة"
-        action={
+        action={tab === "security" ? undefined : (
           <Button variant="success" disabled={!dirty || saving} onClick={() => void save()}>
             <Save className="ml-2 inline-block h-4 w-4" aria-hidden="true" />
             {saving ? "جاري الحفظ…" : "حفظ التغييرات"}
           </Button>
-        }
+        )}
       />
 
       <Tabs tabs={tabs} active={tab} onChange={onTab} />
@@ -199,6 +219,12 @@ export function SettingsPage() {
       )}
       {tab === "printing" && <PrintingTab values={form} set={set} dirty={dirty} logoRev={logoRev} />}
       {tab === "account" && <AccountTab />}
+      {tab === "security" && (
+        <SecurityTab
+          minutes={securityMinutes}
+          onSaved={(value) => setSecurityMinutes(value)}
+        />
+      )}
     </div>
   );
 }

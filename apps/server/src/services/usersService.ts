@@ -5,6 +5,7 @@ import * as repo from "../repositories/authRepository.js";
 import type { PublicUser, StaffRole, UserRow } from "../repositories/authRepository.js";
 import { AppError, Errors } from "../errors.js";
 import { audit } from "./auditService.js";
+import { pinInUse } from "./pinService.js";
 import type { AuthMeta } from "./authMeta.js";
 
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -49,7 +50,9 @@ export class UsersService {
   async create(input: { name: string; role: StaffRole; pin: string }, meta: AuthMeta): Promise<PublicUser> {
     const name = input.name.trim();
     if (repo.findUserByName(this.db, name)) throw Errors.duplicateUser();
-    const pinHash = await argon2.hash(this.parsePin(input.pin));
+    const pin = this.parsePin(input.pin);
+    if (await pinInUse(this.db, pin)) throw Errors.pinInUse();
+    const pinHash = await argon2.hash(pin);
     const id = this.db.transaction(() => {
       const userId = repo.insertUser(this.db, {
         name,
@@ -97,7 +100,9 @@ export class UsersService {
   async resetPin(id: number, pin: string, meta: AuthMeta): Promise<PublicUser> {
     const row = repo.findUserById(this.db, id);
     if (!row) throw Errors.userNotFound();
-    const pinHash = await argon2.hash(this.parsePin(pin));
+    const value = this.parsePin(pin);
+    if (await pinInUse(this.db, value, { exceptUserId: id })) throw Errors.pinInUse();
+    const pinHash = await argon2.hash(value);
     repo.setUserPin(this.db, id, pinHash);
     repo.setUserLock(this.db, id, 0, null);
     audit(this.db, {

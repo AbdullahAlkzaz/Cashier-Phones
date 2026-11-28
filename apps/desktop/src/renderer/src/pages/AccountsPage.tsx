@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ClipboardCheck, History, Lock, Receipt, Wallet } from "lucide-react";
 import { api } from "../lib/api";
 import { ar } from "../lib/ar";
+import { useVisibleTabs } from "../lib/usePermissions";
 import { useOwner } from "../lib/useOwner";
 import { PageHeader } from "../components/PageHeader";
 import { Tabs, type TabItem } from "../components/Tabs";
@@ -55,17 +56,31 @@ export function AccountsPage({
     void loadMeta();
   }, [loadMeta]);
 
-  const tabs: TabItem[] = [
-    { key: "closing", label: t.tabs.closing, icon: ClipboardCheck },
-    { key: "cashbox", label: t.tabs.cashbox, icon: Wallet },
-    { key: "expenses", label: t.tabs.expenses, icon: Receipt },
+  const tabs = useVisibleTabs<TabItem>(
+    [
+      { key: "closing", label: t.tabs.closing, icon: ClipboardCheck },
+      { key: "cashbox", label: t.tabs.cashbox, icon: Wallet },
+      { key: "expenses", label: t.tabs.expenses, icon: Receipt },
+      {
+        key: "log",
+        label: alertCount > 0 ? `${t.tabs.log} (${alertCount})` : t.tabs.log,
+        icon: History,
+      },
+      { key: "wallets", label: t.tabs.wallets, icon: Wallet },
+    ],
     {
-      key: "log",
-      label: alertCount > 0 ? `${t.tabs.log} (${alertCount})` : t.tabs.log,
-      icon: History,
+      closing: "tab.accounts.closing",
+      cashbox: "tab.accounts.cashbox",
+      expenses: "tab.accounts.expenses",
+      log: "tab.accounts.closings_log",
+      wallets: "tab.accounts.wallets",
     },
-    { key: "wallets", label: t.tabs.wallets, icon: Wallet },
-  ];
+  );
+  useEffect(() => {
+    const first = tabs.at(0);
+    if (first && !tabs.some((item) => item.key === tab))
+      setTab(first.key as TabKey);
+  }, [tabs, tab]);
 
   function onTab(key: string) {
     if (!isTab(key)) return;

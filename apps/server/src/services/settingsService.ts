@@ -1,6 +1,6 @@
 import type { Db } from "../db/index.js";
 
-const SECRET_KEYS = new Set(["lan_key_hash"]);
+const SECRET_KEYS = new Set(["lan_key_hash", "owner_pin_hash"]);
 type Change = { before: string | undefined; after: string };
 
 export function getSetting(db: Db, key: string): string | undefined {

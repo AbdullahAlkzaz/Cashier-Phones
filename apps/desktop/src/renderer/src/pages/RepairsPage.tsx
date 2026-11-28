@@ -1,6 +1,7 @@
 import { PaymentPanel, evaluatePayments, newPayRow, usePaymentMethods, type PayRow } from "../components/PaymentPanel";
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import {
+  AlertTriangle,
   Ban,
   CheckCircle2,
   Inbox,
@@ -15,6 +16,7 @@ import {
 import { egpToPiasters, formatEGP } from "@cashier/shared";
 import { api, ApiRequestError } from "../lib/api";
 import { useOwner } from "../lib/useOwner";
+import { usePermissions, useVisibleTabs } from "../lib/usePermissions";
 import { Button, Card, Field, Input, Select, Table } from "../components/ui";
 import { PageHeader } from "../components/PageHeader";
 import { Tabs, type TabItem } from "../components/Tabs";
@@ -46,6 +48,7 @@ type Row = {
 };
 type Part = {
   id: number;
+  source: "stock" | "customer" | "external";
   product_id: number | null;
   product_name: string | null;
   description: string | null;
@@ -112,6 +115,7 @@ const STATUS_CLASS: Record<Status, string> = {
 };
 const TABS: TabItem[] = [
   { key: "open", label: "المفتوحة", icon: Inbox },
+  { key: "work", label: "مستلمة + قيد الصيانة", icon: Wrench },
   { key: "received", label: "مستلمة", icon: Smartphone },
   { key: "in_progress", label: "قيد الصيانة", icon: Wrench },
   { key: "ready", label: "جاهزة", icon: CheckCircle2 },
@@ -119,6 +123,8 @@ const TABS: TabItem[] = [
   { key: "cancelled", label: "ملغاة", icon: Ban },
   { key: "all", label: "الكل", icon: List },
 ];
+
+const TAB_RULES: Record<string, string> = { work: "action.repair.work" };
 
 const uid = () =>
   globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`;
@@ -184,8 +190,14 @@ const areaClass =
 export function RepairsPage() {
   const toast = useToast();
   const owner = useOwner();
+  const { can } = usePermissions();
+  const canDeliver = can("action.repair.deliver");
+  const tabs = useVisibleTabs(TABS, TAB_RULES);
   const [mode, setMode] = useState<"list" | "create">("list");
-  const [status, setStatus] = useState("open");
+  const [status, setStatus] = useState(() =>
+    !can("action.repair.deliver") && can("action.repair.work") ? "work" : "ready",
+  );
+  const [readyCount, setReadyCount] = useState<number | null>(null);
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
   const [data, setData] = useState<Paged<Row> | null>(null);
@@ -195,6 +207,25 @@ export function RepairsPage() {
   const [openId, setOpenId] = useState<number | null>(null);
   const [detail, setDetail] = useState<Detail | null>(null);
   const [saving, setSaving] = useState(false);
+  const [depositTicketId, setDepositTicketId] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (!canDeliver) {
+      setReadyCount(null);
+      return;
+    }
+    let cancelled = false;
+    api<{ total: number }>("/repairs?status=ready&page=1&page_size=1")
+      .then((result) => {
+        if (!cancelled) setReadyCount(result.total);
+      })
+      .catch(() => {
+        if (!cancelled) setReadyCount(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [canDeliver, listVersion]);
 
   useEffect(() => {
     if (mode !== "list" || openId !== null) return;
@@ -264,6 +295,12 @@ export function RepairsPage() {
     }
   }
 
+  function refreshDetail(id: number) {
+    api<Detail>(`/repairs/${id}`)
+      .then((next) => setDetail(next))
+      .catch((e) => setError(errorText(e, "تعذر تحميل التذكرة")));
+  }
+
   function handleCreated(created: Detail) {
     toast.toast({
       kind: "success",
@@ -275,6 +312,8 @@ export function RepairsPage() {
     setOpenId(created.id);
     setListVersion((v) => v + 1);
     void printSticker(created.id);
+    // The deposit dialog follows a successful intake immediately, when allowed.
+    if (can("action.repair.collectPayment")) setDepositTicketId(created.id);
   }
 
   const pages = Math.max(
@@ -312,7 +351,11 @@ export function RepairsPage() {
       {openId === null && mode === "list" && (
         <div className="overflow-x-auto overflow-y-hidden rounded-2xl border border-slate-200 bg-white px-6 pt-2">
           <Tabs
-            tabs={TABS}
+            tabs={tabs.map((tab) =>
+              tab.key === "ready" && canDeliver && readyCount !== null
+                ? { ...tab, label: `جاهزة (${readyCount})` }
+                : tab,
+            )}
             active={status}
             onChange={(key) => {
               setStatus(key);
@@ -385,7 +428,6 @@ export function RepairsPage() {
                     <th className="p-3">رقم</th>
                     <th className="p-3">العميل</th>
                     <th className="p-3">الجهاز</th>
-                    <th className="p-3">العطل</th>
                     <th className="p-3">الحالة</th>
                     <th className="p-3">العربون</th>
                     <th className="p-3">التاريخ</th>
@@ -402,8 +444,10 @@ export function RepairsPage() {
                           {r.customer_phone}
                         </div>
                       </td>
-                      <td className="p-3">{r.device_model}</td>
-                      <td className="p-3 max-w-[220px] truncate">{r.fault}</td>
+                      <td className="p-3">
+                        {r.device_model}
+                        <div className="text-xs text-slate-500">{r.fault}</div>
+                      </td>
                       <td className="p-3">
                         <StatusBadge status={r.status} />
                       </td>
@@ -453,6 +497,42 @@ export function RepairsPage() {
             </>
           )}
         </Card>
+      )}
+      {depositTicketId !== null && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="العربون"
+        >
+          <Card className="w-full max-w-xl space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="text-xl font-bold">العربون</h2>
+              <Button
+                variant="ghost"
+                onClick={() => setDepositTicketId(null)}
+                aria-label="إغلاق نافذة العربون"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </Button>
+            </div>
+            <DepositForm
+              ticketId={depositTicketId}
+              busy={false}
+              onDone={() => {
+                setDepositTicketId(null);
+                refreshDetail(depositTicketId);
+                setListVersion((v) => v + 1);
+              }}
+            />
+            <Button
+              variant="ghost"
+              onClick={() => setDepositTicketId(null)}
+            >
+              بدون عربون
+            </Button>
+          </Card>
+        </div>
       )}
     </div>
   );
@@ -639,6 +719,7 @@ function TicketView({
 }) {
   const owner = useOwner();
   const toast = useToast();
+  const { can } = usePermissions();
   const [panel, setPanel] = useState<Panel>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
@@ -658,6 +739,16 @@ function TicketView({
   const [decideChannel, setDecideChannel] = useState("phone");
   const [decideNote, setDecideNote] = useState("");
 
+  const mayPrint = can("action.print.repair");
+  const mayStatus = can("action.repair.status");
+  const mayDeliver = can("action.repair.deliver");
+  const mayCollect = can("action.repair.collectPayment");
+  const mayDecidePrice = can("action.repair.decidePrice");
+  const mayRequestPrice = can("action.repair.requestPrice");
+  const mayEdit = can("action.repair.intake") || can("action.repair.work");
+  const mayCancel = can("action.repair.cancel");
+  const mayAddPart = can("action.repair.addPart");
+  const mayVoidPart = can("action.repair.voidPart");
   const isOpen =
     ticket.status === "received" ||
     ticket.status === "in_progress" ||
@@ -791,20 +882,25 @@ function TicketView({
     }
     void act(
       () =>
-        owner.run(() =>
-          post("/cancel", {
-            reason: cancelReason.trim(),
-            refund_amount: refund,
-            refund_payments: customRefund && refund > 0 ? refundPay.splits : undefined,
-            return_part_ids: returnIds,
-          }),
-        ),
+        post("/cancel", {
+          reason: cancelReason.trim(),
+          refund_amount: refund,
+          refund_payments: customRefund && refund > 0 ? refundPay.splits : undefined,
+          return_part_ids: returnIds,
+        }),
       "تم إلغاء التذكرة",
     );
   }
 
   return (
     <div className="space-y-5">
+      <div className="flex items-start gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-amber-900">
+        <AlertTriangle className="mt-0.5 h-6 w-6 shrink-0" aria-hidden="true" />
+        <div>
+          <div className="text-sm font-semibold">العطل</div>
+          <div className="text-lg font-bold leading-relaxed">{ticket.fault}</div>
+        </div>
+      </div>
       <Card>
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
@@ -812,13 +908,13 @@ function TicketView({
             <StatusBadge status={ticket.status} />
           </div>
           <div className="flex flex-wrap gap-2">
-            {ticket.status !== "cancelled" && (
+            {mayPrint && ticket.status !== "cancelled" && (
               <Button variant="success" disabled={printing} onClick={() => void printReceipt()}>
                 <Printer className="ml-2 h-4 w-4" aria-hidden="true" />
                 {printing ? "جاري الطباعة…" : "طباعة"}
               </Button>
             )}
-            {ticket.status !== "cancelled" && (
+            {mayPrint && ticket.status !== "cancelled" && (
               <Button disabled={stickerPrinting} onClick={() => void printStickerAgain()}>
                 <Printer className="ml-2 h-4 w-4" aria-hidden="true" />
                 {stickerPrinting ? "جاري الطباعة…" : "طباعة الاستيكر"}
@@ -833,7 +929,6 @@ function TicketView({
           <div>العميل: <strong>{ticket.customer_name}</strong></div>
           <div>التليفون: <strong className="ltr-num">{ticket.customer_phone}</strong></div>
           <div>الجهاز: <strong>{ticket.device_model}</strong></div>
-          <div className="md:col-span-3">العطل: <strong>{ticket.fault}</strong></div>
           {ticket.accessories && <div>الملحقات: <strong>{ticket.accessories}</strong></div>}
           <div>
             كود القفل:{" "}
@@ -856,35 +951,46 @@ function TicketView({
         </div>
         {isOpen && (
           <div className="mt-5 flex flex-wrap gap-2 border-t pt-4">
-            {ticket.status === "received" && (
+            {mayStatus && ticket.status === "received" && (
               <Button disabled={busy} onClick={() => void act(() => post("/status", { status: "in_progress" }), "بدأت الصيانة")}>
                 بدء الصيانة
               </Button>
             )}
-            {ticket.status === "in_progress" && (
+            {mayStatus && ticket.status === "in_progress" && (
               <Button variant="success" disabled={busy || Boolean(pending)} onClick={() => void act(() => post("/status", { status: "ready" }), "الجهاز جاهز للتسليم")}>
                 جاهز للتسليم
               </Button>
             )}
-            {ticket.status === "ready" && (
+            {mayDeliver && ticket.status === "ready" && (
               <Button variant="success" disabled={Boolean(pending)} onClick={() => setPanel(panel === "deliver" ? null : "deliver")}>
                 تسليم للعميل
               </Button>
             )}
-            <Button variant="ghost" onClick={() => setPanel(panel === "deposit" ? null : "deposit")}>
-              عربون
-            </Button>
-            {!pending && (
-              <Button variant="ghost" onClick={() => setPanel(panel === "price" ? null : "price")}>
-                تعديل السعر (بموافقة العميل)
+            {mayCollect && (
+              <Button variant="ghost" onClick={() => setPanel(panel === "deposit" ? null : "deposit")}>
+                عربون
               </Button>
             )}
-            <Button variant="ghost" onClick={() => setPanel(panel === "edit" ? null : "edit")}>
-              تعديل البيانات
-            </Button>
-            <Button variant="ghost" className="text-red-700" onClick={() => setPanel(panel === "cancel" ? null : "cancel")}>
-              إلغاء التذكرة
-            </Button>
+            {!pending && mayDecidePrice && (
+              <Button variant="ghost" onClick={() => setPanel(panel === "edit" ? null : "edit")}>
+                تعديل السعر
+              </Button>
+            )}
+            {!pending && !mayDecidePrice && mayRequestPrice && (
+              <Button variant="ghost" onClick={() => setPanel(panel === "price" ? null : "price")}>
+                طلب تعديل السعر
+              </Button>
+            )}
+            {mayEdit && (
+              <Button variant="ghost" onClick={() => setPanel(panel === "edit" ? null : "edit")}>
+                تعديل البيانات
+              </Button>
+            )}
+            {mayCancel && (
+              <Button variant="ghost" className="text-red-700" onClick={() => setPanel(panel === "cancel" ? null : "cancel")}>
+                إلغاء التذكرة
+              </Button>
+            )}
           </div>
         )}
         {message && (
@@ -910,17 +1016,21 @@ function TicketView({
               <Field label="ملاحظة (اختياري)">
                 <Input maxLength={300} value={decideNote} onChange={(e) => setDecideNote(e.target.value)} />
               </Field>
-              <Button variant="success" disabled={busy} onClick={() => decidePrice("approve")}>
-                العميل وافق
-              </Button>
-              <Button variant="ghost" className="text-red-700" disabled={busy} onClick={() => decidePrice("reject")}>
-                العميل رفض
-              </Button>
+              {mayDecidePrice && (
+                <>
+                  <Button variant="success" disabled={busy} onClick={() => decidePrice("approve")}>
+                    العميل وافق
+                  </Button>
+                  <Button variant="ghost" className="text-red-700" disabled={busy} onClick={() => decidePrice("reject")}>
+                    العميل رفض
+                  </Button>
+                </>
+              )}
             </div>
             <div className="text-xs text-slate-600">لحد ما العميل يرد، مش هينفع تتحط «جاهز» ولا التسليم.</div>
           </div>
         )}
-        {panel === "price" && !pending && (
+        {panel === "price" && !pending && mayRequestPrice && (
           <div className="mt-4 space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
             <p className="text-sm text-slate-600">كلّم العميل الأول. الطلب بيتسجل ومحتاج رده قبل ما السعر يتغير.</p>
             <PriceRequestForm
@@ -932,12 +1042,12 @@ function TicketView({
             />
           </div>
         )}
-        {panel === "edit" && (
+        {panel === "edit" && mayEdit && (
           <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-4">
             <TicketForm initial={ticket} withFinal busy={busy} submitLabel="حفظ التعديلات" onSubmit={saveEdit} onCancel={() => setPanel(null)} />
           </div>
         )}
-        {panel === "deposit" && (
+        {panel === "deposit" && mayCollect && (
           <DepositForm
             ticketId={ticket.id}
             busy={busy}
@@ -946,7 +1056,7 @@ function TicketView({
             }}
           />
         )}
-        {panel === "deliver" && (
+        {panel === "deliver" && mayDeliver && (
           <DeliverForm
             ticketId={ticket.id}
             held={held}
@@ -956,9 +1066,9 @@ function TicketView({
             }}
           />
         )}
-        {panel === "cancel" && (
+        {panel === "cancel" && mayCancel && (
           <div className="mt-4 space-y-3 rounded-xl border border-red-200 bg-red-50/60 p-4">
-            <p className="text-sm text-slate-600">الإلغاء يحتاج كلمة سر المالك. القطع التي لا تُحدَّد تفضل مستهلكة ومحسوبة على التذكرة.</p>
+            <p className="text-sm text-slate-600">القطع التي لا تُحدَّد تفضل مستهلكة ومحسوبة على التذكرة.</p>
             <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
               <Field label="سبب الإلغاء">
                 <Input maxLength={300} value={cancelReason} onChange={(e) => setCancelReason(e.target.value)} />
@@ -1018,6 +1128,7 @@ function TicketView({
         )}
       </Card>
 
+      {(mayAddPart || mayVoidPart) && (
       <Card>
         <h3 className="mb-3 text-lg font-bold">القطع المستخدمة</h3>
         {ticket.parts.length === 0 ? (
@@ -1039,7 +1150,8 @@ function TicketView({
                 <tr key={p.id} className={`border-t ${p.voided_at ? "text-slate-400 line-through" : ""}`}>
                   <td className="p-3">
                     {p.product_name ?? p.description ?? "—"}
-                    {p.product_id === null && <span className="mx-2 text-xs text-slate-500">(خارجية)</span>}
+                    {p.source === "customer" && <span className="mx-2 text-xs text-slate-500">(من العميل)</span>}
+                    {p.source === "external" && <span className="mx-2 text-xs text-slate-500">(من الخارج)</span>}
                     {p.voided_at && <span className="mx-2 text-xs no-underline">(مُرجعة)</span>}
                     {!p.voided_at && p.non_returnable === 1 && p.product_id !== null && (
                       <span className="mx-2 text-xs text-amber-700">(غير قابلة للإرجاع)</span>
@@ -1050,19 +1162,19 @@ function TicketView({
                   <td className="p-3">{formatEGP(p.unit_price * p.qty)}</td>
                   {fullView && <td className="p-3">{formatEGP(p.cost_total ?? 0)}</td>}
                   <td className="p-3">
-                    {partsEditable && !p.voided_at && !(p.non_returnable === 1 && p.product_id !== null) && (
+                    {partsEditable && mayVoidPart && !p.voided_at && !(p.non_returnable === 1 && p.product_id !== null) && (
                       <Button
                         variant="ghost"
                         className="h-9 px-3"
                         disabled={busy}
                         onClick={() =>
                           void act(
-                            () => owner.run(() => post(`/parts/${p.id}/void`)),
-                            p.product_id !== null ? "رجعت القطعة للمخزون" : "تم حذف القطعة",
+                            () => post(`/parts/${p.id}/void`),
+                            p.source === "stock" ? "رجعت القطعة للمخزون" : "تم حذف القطعة",
                           )
                         }
                       >
-                        {p.product_id !== null ? "إرجاع للمخزون" : "حذف"}
+                        {p.source === "stock" ? "إرجاع للمخزون" : "حذف"}
                       </Button>
                     )}
                   </td>
@@ -1071,8 +1183,9 @@ function TicketView({
             </tbody>
           </Table>
         )}
-        {partsEditable && <AddPart ticketId={ticket.id} fullView={owner.active} onAdded={onChange} />}
+        {partsEditable && mayAddPart && <AddPart ticketId={ticket.id} fullView={owner.active} onAdded={onChange} />}
       </Card>
+      )}
 
       <Card>
         <h3 className="mb-3 text-lg font-bold">الحساب</h3>
@@ -1407,7 +1520,7 @@ export function AddPart({
   const toast = useToast();
   const form = useFormValidation();
   const savingRef = useRef(false);
-  const [mode, setMode] = useState<"stock" | "external">("stock");
+  const [mode, setMode] = useState<"stock" | "customer" | "external">("stock");
   const [search, setSearch] = useState("");
   const [results, setResults] = useState<ProductRow[]>([]);
   const [picked, setPicked] = useState<ProductRow | null>(null);
@@ -1448,7 +1561,7 @@ export function AddPart({
     if (!Number.isInteger(n) || n < 1) {
       local.push({ fieldId: "qty", label: "الكمية", message: "الكمية غير صحيحة" });
     }
-    const body: Record<string, unknown> = { qty: n };
+    const body: Record<string, unknown> = { qty: n, source: mode };
     if (mode === "stock") {
       if (!picked) {
         local.push({ fieldId: "product_id", label: "ابحث عن القطعة بالاسم أو الكود", message: "اختر القطعة من المخزون" });
@@ -1457,23 +1570,30 @@ export function AddPart({
         if (nonReturnable) body.non_returnable = true;
       }
     } else {
+      const descriptionLabel = mode === "customer" ? "اسم القطعة" : "وصف القطعة";
       if (!description.trim()) {
-        local.push({ fieldId: "description", label: "وصف القطعة", message: "اكتب وصف القطعة" });
+        local.push({
+          fieldId: "description",
+          label: descriptionLabel,
+          message: mode === "customer" ? "اكتب اسم القطعة المصاحبة للجهاز" : "اكتب وصف القطعة",
+        });
       } else {
         body.description = description.trim();
       }
-      const price = priceText.trim() ? egpToPiasters(priceText) : 0;
-      if (price === null) {
-        local.push({ fieldId: "unit_price", label: "السعر للعميل (ج)", message: "سعر القطعة غير صحيح" });
-      } else {
-        body.unit_price = price;
-      }
-      if (fullView && costText.trim()) {
-        const cost = egpToPiasters(costText);
-        if (cost === null) {
-          local.push({ fieldId: "unit_cost", label: "التكلفة (ج) — للمالك فقط", message: "تكلفة القطعة غير صحيحة" });
+      if (mode === "external") {
+        const price = priceText.trim() ? egpToPiasters(priceText) : 0;
+        if (price === null) {
+          local.push({ fieldId: "unit_price", label: "السعر للعميل (ج)", message: "سعر القطعة غير صحيح" });
         } else {
-          body.unit_cost = cost;
+          body.unit_price = price;
+        }
+        if (fullView && costText.trim()) {
+          const cost = egpToPiasters(costText);
+          if (cost === null) {
+            local.push({ fieldId: "unit_cost", label: "التكلفة (ج) — للمالك فقط", message: "تكلفة القطعة غير صحيحة" });
+          } else {
+            body.unit_cost = cost;
+          }
         }
       }
     }
@@ -1501,7 +1621,12 @@ export function AddPart({
       toast.toast({
         kind: "success",
         title: "تمت إضافة القطعة",
-        message: mode === "stock" ? "اتخصمت من المخزون" : "قطعة خارجية",
+        message:
+          mode === "stock"
+            ? "اتخصمت من المخزون"
+            : mode === "customer"
+              ? "قطعة مع الجهاز — بدون تكلفة"
+              : "قطعة خارجية",
       });
     } catch (e) {
       applyServerErrors(form, ADD_SPECS, e);
@@ -1514,7 +1639,11 @@ export function AddPart({
   return (
     <div className="mt-5 space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
       <div className="flex gap-2">
-        {([["stock", "من المخزون"], ["external", "قطعة خارجية"]] as const).map(([key, label]) => (
+        {([
+          ["stock", "من المخزون"],
+          ["customer", "مع الجهاز (من العميل)"],
+          ["external", "من الخارج"],
+        ] as const).map(([key, label]) => (
           <button
             key={key}
             type="button"
@@ -1564,16 +1693,20 @@ export function AddPart({
           </div>
         ) : (
           <>
-            <FormField id="description" label="وصف القطعة" form={form}>
+            <FormField id="description" label={mode === "customer" ? "اسم القطعة" : "وصف القطعة"} form={form}>
               <Input maxLength={200} value={description} onChange={(e) => setDescription(e.target.value)} />
             </FormField>
-            <FormField id="unit_price" label="السعر للعميل (ج)" form={form}>
-              <Input inputMode="decimal" value={priceText} onChange={(e) => setPriceText(toLatinDigits(e.target.value))} />
-            </FormField>
-            {fullView && (
-              <FormField id="unit_cost" label="التكلفة (ج) — للمالك فقط" form={form}>
-                <Input inputMode="decimal" value={costText} onChange={(e) => setCostText(toLatinDigits(e.target.value))} />
-              </FormField>
+            {mode === "external" && (
+              <>
+                <FormField id="unit_price" label="السعر للعميل (ج)" form={form}>
+                  <Input inputMode="decimal" value={priceText} onChange={(e) => setPriceText(toLatinDigits(e.target.value))} />
+                </FormField>
+                {fullView && (
+                  <FormField id="unit_cost" label="التكلفة (ج) — للمالك فقط" form={form}>
+                    <Input inputMode="decimal" value={costText} onChange={(e) => setCostText(toLatinDigits(e.target.value))} />
+                  </FormField>
+                )}
+              </>
             )}
           </>
         )}

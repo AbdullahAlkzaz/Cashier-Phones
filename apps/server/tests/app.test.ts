@@ -44,6 +44,7 @@ describe("migrations", () => {
       "0022_recurring_expenses.sql",
       "0023_users_devices_actors.sql",
       "0024_user_permissions.sql",
+      "0025_repair_part_source.sql",
     ]);
     expect(migrate(d)).toEqual([]);
     const n = (

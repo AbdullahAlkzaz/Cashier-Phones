@@ -80,8 +80,11 @@ export class RequestContext {
     const token = header(req, "x-device-token");
     if (token) return this.deps.devices.resolve(token);
 
-    const { localSetupToken, isLoopback, hasLocalToken } = this.deps;
-    if (localSetupToken && isLoopback(req.ip) && hasLocalToken(req, localSetupToken))
+    // The Electron main process injects a random local token into the renderer.
+    // That token — not the source IP — identifies the embedded Cashier PC: the
+    // server binds to the LAN address, so loopback checks never match here.
+    const { localSetupToken, hasLocalToken } = this.deps;
+    if (localSetupToken && hasLocalToken(req, localSetupToken))
       return this.deps.devices.ensureLocal(localSetupToken);
 
     if (required) throw Errors.deviceTokenInvalid();

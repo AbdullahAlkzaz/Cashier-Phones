@@ -98,6 +98,8 @@ INSERT INTO settings(key,value) VALUES
  ('qr_caption','تواصل معنا'), -- small text under the QR
  ('auth_enforced','0'),       -- 0023: login rollout switch; owner enables it only after a cashier and a paired repair device exist,
  ('auto_lock_minutes','10'),  -- 0024: 0 disables idle lock; absolute 16-hour session expiry still applies
+  -- owner_pin_hash: optional 6-digit owner PIN (argon2id hash only, written at runtime by POST /auth/owner-pin).
+  -- No migration: settings(key,value) accepts it; it is a secret and is never returned by GET /settings.
  -- Printers (Xprinter). connection: 'lan' | 'usb'. LAN uses host:port (default 9100).
  ('receipt_printer_connection','lan'), ('receipt_printer_host',''), ('receipt_printer_port','9100'),
  ('receipt_printer_usb_name',''),      -- Windows printer name for USB fallback (RAW)
@@ -486,6 +488,8 @@ CREATE TABLE repair_parts (
   id INTEGER PRIMARY KEY,
   ticket_id INTEGER NOT NULL REFERENCES repair_tickets(id),
   product_id INTEGER REFERENCES products(id),  -- from shop stock => internal transfer at cost
+  -- 0025: stock | customer (with the device: no stock/cost/money) | external (cost filled by owner later)
+  source TEXT NOT NULL DEFAULT 'stock' CHECK (source IN ('stock','customer','external')),
   description TEXT, qty INTEGER NOT NULL DEFAULT 1, unit_cost INTEGER NOT NULL DEFAULT 0
 );
 

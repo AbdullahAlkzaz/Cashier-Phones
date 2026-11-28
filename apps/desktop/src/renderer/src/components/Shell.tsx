@@ -1,18 +1,20 @@
 import type { ReactNode } from "react";
 import { ar } from "../lib/ar";
-import { clearOwnerToken, hasOwnerToken, onOwnerTokenChange } from "../lib/api";
+import { api } from "../lib/api";
+import { usePermissions } from "../lib/usePermissions";
 import {
   BarChart3,
   Boxes,
   ClipboardList,
   CreditCard,
-  KeyRound,
   LayoutDashboard,
+  Lock,
+  LogOut,
   Package,
   Settings,
   ShoppingCart,
+  Users,
   Wrench,
-  X,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
@@ -26,6 +28,7 @@ const ORDER: PageKey[] = [
   "repairs",
   "stocktake",
   "accounts",
+  "employees",
   "reports",
   "settings",
 ];
@@ -38,32 +41,70 @@ const ICONS = {
   repairs: Wrench,
   stocktake: Package,
   accounts: CreditCard,
+  employees: Users,
   reports: BarChart3,
   settings: Settings,
 } as const;
+
+/** A nav item is shown only when its page/action permission is granted. */
+export const PAGE_PERMISSIONS: Partial<Record<PageKey, string>> = {
+  dashboard: "page.home",
+  inventory: "page.inventory",
+  purchases: "page.purchases",
+  suppliers: "page.suppliers",
+  sales: "page.sales",
+  repairs: "page.repairs",
+  accounts: "page.accounts",
+  employees: "action.user.manage",
+  settings: "page.settings",
+};
 
 export function Shell({
   page,
   onNavigate,
   shopName,
+  user,
+  onLock,
+  onLogout,
   children,
 }: {
   page: PageKey;
   onNavigate: (p: PageKey) => void;
   shopName: string;
+  user?: { name: string; role: string } | null;
+  onLock?: () => void;
+  onLogout?: () => void;
   children: ReactNode;
 }) {
-  const [ownerActive, setOwnerActive] = useState(hasOwnerToken());
+  const { can } = usePermissions();
+  const repairsAllowed = can("page.repairs");
+  const [readyCount, setReadyCount] = useState(0);
   const mainRef = useRef<HTMLElement>(null);
   useEffect(() => {
     mainRef.current?.scrollTo({ top: 0 });
   }, [page]);
+  // Sidebar badge: number of devices ready for delivery. Refreshed while the sidebar is shown.
   useEffect(() => {
-    const unsubscribe = onOwnerTokenChange(setOwnerActive);
+    if (!repairsAllowed) {
+      setReadyCount(0);
+      return;
+    }
+    let alive = true;
+    const load = () =>
+      api<{ total: number }>("/repairs?status=ready&page=1&page_size=1")
+        .then((result) => {
+          if (alive) setReadyCount(result.total);
+        })
+        .catch(() => {
+          if (alive) setReadyCount(0);
+        });
+    void load();
+    const timer = window.setInterval(load, 30_000);
     return () => {
-      unsubscribe();
+      alive = false;
+      window.clearInterval(timer);
     };
-  }, []);
+  }, [repairsAllowed]);
   return (
     <div className="h-full flex">
       {/* RTL: first flex child sits on the right = sidebar on the right */}
@@ -75,7 +116,7 @@ export function Shell({
           </div>
         </div>
         <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
-          {ORDER.map((k) => (
+          {ORDER.filter((k) => can(PAGE_PERMISSIONS[k] ?? "")).map((k) => (
             <button
               key={k}
               onClick={() => onNavigate(k)}
@@ -86,6 +127,11 @@ export function Shell({
                 return <Icon className="h-5 w-5 shrink-0" aria-hidden="true" />;
               })()}
               <span>{ar.nav[k]}</span>
+              {k === "repairs" && readyCount > 0 && (
+                <span className="mr-auto min-w-6 rounded-full bg-white/20 px-2 py-0.5 text-center text-xs font-bold text-white">
+                  {readyCount}
+                </span>
+              )}
             </button>
           ))}
         </nav>
@@ -93,22 +139,29 @@ export function Shell({
           <div className="truncate text-sm text-slate-400">
             {shopName || ar.appNameAr}
           </div>
-          {ownerActive && (
-            <button
-              type="button"
-              onClick={clearOwnerToken}
-              className="flex w-full items-center justify-center gap-2 rounded-lg border border-white/20 px-3 py-2 text-xs text-amber-200 transition hover:bg-white/10"
-            >
-              <X className="h-4 w-4" aria-hidden="true" />
-              إغلاق صلاحية المالك
-            </button>
+          {user && (
+            <>
+              <div className="truncate text-sm font-semibold text-white">
+                {user.name}
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={onLock}
+                  className="flex items-center justify-center gap-1 rounded-lg border border-white/20 px-2 py-2 text-xs text-amber-200 transition hover:bg-white/10"
+                >
+                  <Lock className="h-3.5 w-3.5" aria-hidden="true" /> قفل
+                </button>
+                <button
+                  type="button"
+                  onClick={onLogout}
+                  className="flex items-center justify-center gap-1 rounded-lg border border-white/20 px-2 py-2 text-xs text-slate-200 transition hover:bg-white/10"
+                >
+                  <LogOut className="h-3.5 w-3.5" aria-hidden="true" /> خروج
+                </button>
+              </div>
+            </>
           )}
-          <div className="flex items-center gap-2 text-xs text-slate-500">
-            {ownerActive && (
-              <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
-            )}{" "}
-            {ownerActive ? "جلسة المالك نشطة" : "صلاحية المالك مغلقة"}
-          </div>
         </div>
       </aside>
       <main ref={mainRef} className="flex-1 overflow-y-auto p-8">{children}</main>

@@ -336,10 +336,14 @@ describe("new auth routes", () => {
     ).map((auditRow) => auditRow.action);
     expect(auditActions).toContain("user.created");
 
-    const users = await app.inject({ url: "/api/v1/auth/users" });
-    expect(users.statusCode).toBe(200);
-    expect(users.json()).toEqual([
-      { id: expect.any(Number), name: "أحمد", role: "cashier" },
+    const removed = await app.inject({ url: "/api/v1/auth/users" });
+    expect(removed.statusCode).toBe(404);
+    const managed = await app.inject({
+      url: "/api/v1/users",
+      headers: { "x-owner-token": ownerToken },
+    });
+    expect(managed.json()).toEqual([
+      { id: expect.any(Number), name: "أحمد", role: "cashier", is_active: true },
     ]);
     await app.close();
   });
@@ -373,7 +377,7 @@ describe("new auth routes", () => {
       method: "POST",
       url: "/api/v1/auth/login",
       headers: deviceHeaders,
-      payload: { user_id: user.id, pin: PIN },
+      payload: { secret: PIN },
     });
     expect(login.statusCode).toBe(200);
     expect(login.body).not.toContain(PIN);
@@ -393,7 +397,7 @@ describe("new auth routes", () => {
           method: "POST",
           url: "/api/v1/auth/login",
           headers: deviceHeaders,
-          payload: { user_id: user.id, pin: PIN },
+          payload: { secret: PIN },
         })
       ).statusCode,
     ).toBe(401);
@@ -505,7 +509,7 @@ describe("new auth routes", () => {
       method: "POST",
       url: "/api/v1/auth/login",
       headers: deviceHeaders,
-      payload: { user_id: user.id, pin: PIN },
+      payload: { secret: PIN },
     });
     const { session_token: token } = login.json() as { session_token: string };
     const headers = { ...deviceHeaders, "x-session-token": token };
@@ -530,7 +534,7 @@ describe("new auth routes", () => {
           method: "POST",
           url: "/api/v1/auth/unlock",
           headers,
-          payload: { pin: PIN },
+          payload: { secret: PIN },
         })
       ).statusCode,
     ).toBe(200);
@@ -544,6 +548,195 @@ describe("new auth routes", () => {
       ).statusCode,
     ).toBe(200);
     await app.close();
+  });
+
+  it("refuses duplicate PINs on staff create and reset", async () => {
+    const { app, lanKey, ownerToken } = await makeApp();
+    const { code } = (
+      await app.inject({
+        method: "POST",
+        url: "/api/v1/pairing-codes",
+        headers: { "x-owner-token": ownerToken },
+        payload: { kind: "cashier_pc" },
+      })
+    ).json() as { code: string };
+    const paired = (
+      await app.inject({
+        method: "POST",
+        url: "/api/v1/devices/pair",
+        payload: { code, name: "الكاشير", lan_key: lanKey },
+      })
+    ).json() as { token: string };
+    const deviceHeaders = { "x-device-token": paired.token };
+    const owner = await app.inject({
+      method: "POST",
+      url: "/api/v1/auth/login",
+      headers: deviceHeaders,
+      payload: { secret: "supersecret1" },
+    });
+    expect(owner.statusCode).toBe(200);
+    const { owner_token, session_token } = owner.json() as {
+      owner_token: string;
+      session_token: string;
+    };
+    const headers = {
+      ...deviceHeaders,
+      "x-owner-token": owner_token,
+      "x-session-token": session_token,
+    };
+    expect(
+      (
+        await app.inject({
+          method: "POST",
+          url: "/api/v1/auth/owner-pin",
+          headers,
+          payload: { pin: "654321", current_password: "supersecret1" },
+        })
+      ).statusCode,
+    ).toBe(200);
+
+    const create = (name: string, pin: string) =>
+      app.inject({
+        method: "POST",
+        url: "/api/v1/users",
+        headers,
+        payload: { name, role: "cashier", pin },
+      });
+    const reset = (id: number, pin: string) =>
+      app.inject({
+        method: "POST",
+        url: `/api/v1/users/${id}/reset-pin`,
+        headers,
+        payload: { pin },
+      });
+
+    expect((await create("أحمد", PIN)).statusCode).toBe(201);
+    const duplicateStaff = await create("سارة", PIN);
+    expect(duplicateStaff.statusCode).toBe(400);
+    expect(duplicateStaff.json()).toMatchObject({
+      code: "PIN_IN_USE",
+      message_ar: "هذا الرمز مستخدم، اختر رمزًا آخر",
+      fields: [expect.objectContaining({ path: "pin" })],
+    });
+    expect((await create("منى", "654321")).json()).toMatchObject({
+      code: "PIN_IN_USE",
+    });
+
+    const second = await create("سارة", "2345");
+    const secondId = (second.json() as { id: number }).id;
+    expect((await reset(secondId, PIN)).json()).toMatchObject({ code: "PIN_IN_USE" });
+    expect((await reset(secondId, "654321")).json()).toMatchObject({ code: "PIN_IN_USE" });
+    expect((await reset(secondId, "3456")).statusCode).toBe(200);
+  });
+
+  it("refuses another person's PIN when unlocking a staff session", async () => {
+    const { app, lanKey, ownerToken } = await makeApp();
+    for (const [name, pin] of [
+      ["أحمد", PIN],
+      ["سارة", "2345"],
+    ]) {
+      const created = await app.inject({
+        method: "POST",
+        url: "/api/v1/users",
+        headers: { "x-owner-token": ownerToken },
+        payload: { name, role: "cashier", pin },
+      });
+      expect(created.statusCode).toBe(201);
+    }
+    const { code } = (
+      await app.inject({
+        method: "POST",
+        url: "/api/v1/pairing-codes",
+        headers: { "x-owner-token": ownerToken },
+        payload: { kind: "cashier_pc" },
+      })
+    ).json() as { code: string };
+    const paired = (
+      await app.inject({
+        method: "POST",
+        url: "/api/v1/devices/pair",
+        payload: { code, name: "الكاشير", lan_key: lanKey },
+      })
+    ).json() as { token: string };
+    const deviceHeaders = { "x-device-token": paired.token };
+    const login = await app.inject({
+      method: "POST",
+      url: "/api/v1/auth/login",
+      headers: deviceHeaders,
+      payload: { secret: PIN },
+    });
+    const { session_token: token } = login.json() as { session_token: string };
+    const headers = { ...deviceHeaders, "x-session-token": token };
+    await app.inject({ method: "POST", url: "/api/v1/auth/lock", headers });
+
+    const otherPin = await app.inject({
+      method: "POST",
+      url: "/api/v1/auth/unlock",
+      headers,
+      payload: { secret: "2345" },
+    });
+    expect(otherPin.statusCode).toBe(401);
+    expect(otherPin.json()).toMatchObject({ code: "BAD_SECRET" });
+    const ownPin = await app.inject({
+      method: "POST",
+      url: "/api/v1/auth/unlock",
+      headers,
+      payload: { secret: PIN },
+    });
+    expect(ownPin.statusCode).toBe(200);
+  });
+
+  it("locks one device after five wrong secrets and shows the remaining seconds in Arabic", async () => {
+    const { app, lanKey, ownerToken } = await makeApp();
+    const created = await app.inject({
+      method: "POST",
+      url: "/api/v1/users",
+      headers: { "x-owner-token": ownerToken },
+      payload: { name: "أحمد", role: "cashier", pin: PIN },
+    });
+    expect(created.statusCode).toBe(201);
+    const { code } = (
+      await app.inject({
+        method: "POST",
+        url: "/api/v1/pairing-codes",
+        headers: { "x-owner-token": ownerToken },
+        payload: { kind: "cashier_pc" },
+      })
+    ).json() as { code: string };
+    const paired = (
+      await app.inject({
+        method: "POST",
+        url: "/api/v1/devices/pair",
+        payload: { code, name: "الكاشير", lan_key: lanKey },
+      })
+    ).json() as { token: string };
+    const headers = { "x-device-token": paired.token };
+    const attempt = (secret: string) =>
+      app.inject({
+        method: "POST",
+        url: "/api/v1/auth/login",
+        headers,
+        payload: { secret },
+      });
+
+    for (let i = 0; i < 4; i += 1) {
+      const bad = await attempt("0000");
+      expect(bad.statusCode).toBe(401);
+      expect(bad.json()).toMatchObject({
+        code: "BAD_SECRET",
+        message_ar: "رمز الدخول غير صحيح",
+        details: { attempts_remaining: 4 - i },
+      });
+    }
+    const locked = await attempt("0000");
+    expect(locked.statusCode).toBe(429);
+    expect(locked.json()).toMatchObject({ code: "LOCKED" });
+    expect(locked.json().message_ar).toMatch(/حاول بعد \d+ ثانية/);
+    expect((await attempt(PIN)).statusCode).toBe(429);
+
+    now += 61_000;
+    expect((await attempt(PIN)).statusCode).toBe(200);
+    now = 1_000_000_000_000;
   });
 
   it("limits wrong unlock PINs per user and per device", async () => {
@@ -574,7 +767,7 @@ describe("new auth routes", () => {
       method: "POST",
       url: "/api/v1/auth/login",
       headers: deviceHeaders,
-      payload: { user_id: user.id, pin: PIN },
+      payload: { secret: PIN },
     });
     const { session_token: token } = login.json() as { session_token: string };
     const headers = { ...deviceHeaders, "x-session-token": token };
@@ -585,10 +778,10 @@ describe("new auth routes", () => {
         method: "POST",
         url: "/api/v1/auth/unlock",
         headers,
-        payload: { pin: "0000" },
+        payload: { secret: "0000" },
       });
       expect(result.statusCode).toBe(401);
-      expect(result.json()).toMatchObject({ code: "BAD_PIN" });
+      expect(result.json()).toMatchObject({ code: "BAD_SECRET" });
     }
     expect(
       (
@@ -596,7 +789,7 @@ describe("new auth routes", () => {
           method: "POST",
           url: "/api/v1/auth/unlock",
           headers,
-          payload: { pin: "0000" },
+          payload: { secret: "0000" },
         })
       ).statusCode,
     ).toBe(429);
@@ -606,7 +799,7 @@ describe("new auth routes", () => {
           method: "POST",
           url: "/api/v1/auth/unlock",
           headers,
-          payload: { pin: PIN },
+          payload: { secret: PIN },
         })
       ).statusCode,
     ).toBe(429);
@@ -617,7 +810,7 @@ describe("new auth routes", () => {
           method: "POST",
           url: "/api/v1/auth/unlock",
           headers,
-          payload: { pin: PIN },
+          payload: { secret: PIN },
         })
       ).statusCode,
     ).toBe(200);

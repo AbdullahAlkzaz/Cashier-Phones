@@ -48,7 +48,7 @@ async function make() {
       method: "POST",
       url: "/api/v1/auth/login",
       headers: { "x-device-token": deviceToken },
-      payload: { user_id: userId, pin: "1234" },
+      payload: { secret: "1234" },
     })
   ).json() as { session_token: string };
 

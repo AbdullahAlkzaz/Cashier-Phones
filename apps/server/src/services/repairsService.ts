@@ -50,6 +50,8 @@ const E = {
     new AppError(409, "REPAIR_PRICE_REQUEST_DECIDED", "تم الرد على هذا الطلب من قبل"),
   partNonReturnable: () =>
     new AppError(409, "REPAIR_PART_NON_RETURNABLE", "هذه القطعة غير قابلة للإرجاع للمخزون"),
+  badPartSource: () =>
+    new AppError(400, "REPAIR_BAD_PART_SOURCE", "مصدر القطعة لا يطابق المنتج المختار"),
 };
 
 const clean = (value: string | null | undefined): string | null =>
@@ -221,7 +223,9 @@ export function setRepairStatus(
 }
 
 // ───────── parts ─────────
+type PartSource = "stock" | "customer" | "external";
 type PartInput = {
+  source?: PartSource | undefined;
   product_id?: number | undefined;
   description?: string | undefined;
   qty: number;
@@ -234,18 +238,23 @@ export function addRepairPart(db: Db, id: number, input: PartInput): Record<stri
   return db.transaction(() => {
     const ticket = needOpen(db, id);
     if (ticket.status === "ready") throw E.partsLocked();
+    const productId = input.product_id;
+    const source = input.source ?? (productId !== undefined ? "stock" : "external");
+    if (source === "stock" && productId === undefined) throw E.badPartSource();
+    if (source !== "stock" && productId !== undefined) throw E.badPartSource();
     let partId: number;
-    if (input.product_id !== undefined) {
-      const product = sales.findProductForSale(db, input.product_id);
+    if (source === "stock" && productId !== undefined) {
+      const product = sales.findProductForSale(db, productId);
       if (!product || product.is_active !== 1) throw E.productNotAvailable();
-      const available = sales.currentProductQty(db, input.product_id);
+      const available = sales.currentProductQty(db, productId);
       if (!Number.isSafeInteger(available) || available < input.qty)
         throw Errors.insufficientStock();
       // FIFO must run before the stock movement is inserted.
-      const fifo = consumeFifo(db, input.product_id, input.qty, product.cost_price);
+      const fifo = consumeFifo(db, productId, input.qty, product.cost_price);
       partId = repo.insertPart(db, {
         ticket_id: id,
-        product_id: input.product_id,
+        product_id: productId,
+        source: "stock",
         description: clean(input.description),
         qty: input.qty,
         unit_cost: fifo.unitCost,
@@ -255,21 +264,23 @@ export function addRepairPart(db: Db, id: number, input: PartInput): Record<stri
       });
       repo.insertPartLots(db, partId, fifo.parts);
       repo.insertStockMovement(db, {
-        product_id: input.product_id,
+        product_id: productId,
         qty_change: -input.qty,
         ref_type: "repair_part",
         ref_id: partId,
         unit_cost: fifo.unitCost,
       });
-      repo.adjustProductQty(db, input.product_id, -input.qty);
+      repo.adjustProductQty(db, productId, -input.qty);
       // A stock part's cost is shop business: no transaction rows move money here (0014).
     } else {
-      const unitCost = input.unit_cost ?? 0;
+      // A part that came with the device never carries a cost, not even for the owner.
+      const unitCost = source === "customer" ? 0 : (input.unit_cost ?? 0);
       const costTotal = unitCost * input.qty;
       if (!Number.isSafeInteger(costTotal)) throw E.badTransition();
       partId = repo.insertPart(db, {
         ticket_id: id,
         product_id: null,
+        source,
         description: clean(input.description),
         qty: input.qty,
         unit_cost: unitCost,
@@ -282,7 +293,7 @@ export function addRepairPart(db: Db, id: number, input: PartInput): Record<stri
       action: "repair.part_add",
       entity: "repair_ticket",
       entityId: id,
-      after: { part_id: partId, product_id: input.product_id ?? null, qty: input.qty },
+      after: { part_id: partId, source, product_id: productId ?? null, qty: input.qty },
     });
     return detail(db, id);
   })();

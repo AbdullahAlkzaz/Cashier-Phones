@@ -1,0 +1,277 @@
+import { OWNER_ONLY } from "@cashier/shared";
+
+/** كل اسم هنا موجود في كتالوج الصلاحيات المشترك؛ لا تُضاف أسماء جديدة. */
+export interface PermissionGroup {
+  page: string;
+  label: string;
+  tabs: string[];
+  actions: string[];
+}
+
+export const PERMISSION_GROUPS: PermissionGroup[] = [
+  {
+    page: "page.home",
+    label: "لوحة التحكم",
+    tabs: [],
+    actions: [],
+  },
+  { page: "page.setup", label: "إعداد النظام", tabs: [], actions: [] },
+  {
+    page: "page.sales",
+    label: "المبيعات",
+    tabs: ["tab.sales.list", "tab.sales.new", "tab.sales.returns"],
+    actions: ["action.sale.create", "action.sale.return", "action.print.sale"],
+  },
+  {
+    page: "page.purchases",
+    label: "المشتريات",
+    tabs: [
+      "tab.purchases.list",
+      "tab.purchases.new",
+      "tab.purchases.individual",
+      "tab.purchases.returns",
+    ],
+    actions: [
+      "action.purchase.create",
+      "action.purchase.edit",
+      "action.purchase.void",
+      "action.purchase.return",
+      "action.purchase.attachment",
+    ],
+  },
+  {
+    page: "page.inventory",
+    label: "المخزون",
+    tabs: [
+      "tab.inventory.products",
+      "tab.inventory.categories",
+      "tab.inventory.phones",
+      "tab.inventory.movements",
+    ],
+    actions: [
+      "action.category.manage",
+      "action.product.manage",
+      "action.phone.manage",
+      "view.cost",
+    ],
+  },
+  {
+    page: "page.repairs",
+    label: "الصيانة",
+    tabs: [],
+    actions: [
+      "action.repair.intake",
+      "action.repair.work",
+      "action.repair.status",
+      "action.repair.addPart",
+      "action.repair.voidPart",
+      "action.repair.requestPrice",
+      "action.repair.decidePrice",
+      "action.repair.collectPayment",
+      "action.repair.deliver",
+      "action.repair.cancel",
+      "action.print.repair",
+      "view.repairs.all",
+    ],
+  },
+  {
+    page: "page.accounts",
+    label: "الحسابات",
+    tabs: [
+      "tab.accounts.cashbox",
+      "tab.accounts.expenses",
+      "tab.accounts.recurring",
+      "tab.accounts.closing",
+      "tab.accounts.closings_log",
+      "tab.accounts.wallets",
+    ],
+    actions: [
+      "action.deposit.create",
+      "action.deposit.create.owner",
+      "action.deposit.view",
+      "action.expense.create",
+      "action.cash.adjust",
+      "action.cash.transfer",
+      "action.wallet.manage",
+      "action.closing.count",
+      "action.closing.view",
+      "action.closing.review",
+      "action.closing.reopen",
+      "action.safe.count",
+      "action.ownerDraw.create",
+      "action.recurring.manage",
+      "action.recurring.pay",
+      "action.recurring.skip",
+    ],
+  },
+  {
+    page: "page.suppliers",
+    label: "الموردون",
+    tabs: [
+      "tab.suppliers.statement",
+      "tab.suppliers.purchases",
+      "tab.suppliers.products",
+      "tab.suppliers.phones",
+      "tab.suppliers.account",
+    ],
+    actions: ["action.supplier.manage", "action.supplier.pay"],
+  },
+  {
+    page: "page.settings",
+    label: "الإعدادات",
+    tabs: [
+      "tab.settings.shop",
+      "tab.settings.printing",
+      "tab.settings.account",
+    ],
+    actions: [
+      "action.settings.logo",
+      "action.settings.manage",
+      "action.print.preview",
+      "action.print.calibrate",
+      "action.print.test",
+      "settings.read_minimal",
+    ],
+  },
+];
+
+/** الأسماء التي تُعرض في الشجرة: كل ما عدا الخمسة الخاصة بالمالك. */
+export const visiblePermissions = (catalog: readonly string[]): string[] =>
+  catalog.filter((name) => !(OWNER_ONLY as readonly string[]).includes(name));
+
+export const groupChildren = (group: PermissionGroup): string[] => [
+  ...group.tabs,
+  ...group.actions,
+];
+
+/** تسمية عربية مختصرة للتبويبات والإجراءات، مشتقة من الاسم لا من صلاحية جديدة. */
+export function permissionLabel(name: string): string {
+  const labels: Record<string, string> = {
+    "page.home": "لوحة التحكم",
+    "page.setup": "إعداد النظام",
+    "page.sales": "المبيعات",
+    "page.purchases": "المشتريات",
+    "page.inventory": "المخزون",
+    "page.repairs": "الصيانة",
+    "page.accounts": "الحسابات",
+    "page.suppliers": "الموردون",
+    "page.settings": "الإعدادات",
+    "action.user.manage": "إدارة المستخدمين",
+    "action.permission.manage": "إدارة الصلاحيات",
+    "action.device.manage": "إدارة الأجهزة",
+    "action.backup.manage": "النسخ الاحتياطي",
+    "action.security.manage": "إعدادات الأمان",
+    "settings.read_minimal": "قراءة الأساسيات",
+  };
+  if (labels[name]) return labels[name]!;
+  const areas: Record<string, string> = {
+    home: "الرئيسية",
+    setup: "الإعداد الأولي",
+    sales: "المبيعات",
+    purchases: "المشتريات",
+    inventory: "المخزون",
+    repairs: "الصيانة",
+    accounts: "الحسابات",
+    suppliers: "الموردون",
+    settings: "الإعدادات",
+    sale: "البيع",
+    purchase: "الشراء",
+    category: "التصنيف",
+    product: "المنتج",
+    phone: "الهاتف",
+    repair: "الصيانة",
+    print: "الطباعة",
+    deposit: "الإيداع",
+    expense: "المصروف",
+    cash: "الخزنة",
+    wallet: "المحفظة",
+    closing: "التقفيل",
+    safe: "الخزنة الرئيسية",
+    ownerDraw: "مسحوبات المالك",
+    recurring: "المتكرر",
+    supplier: "المورد",
+    self: "الخاص بي",
+    user: "المستخدم",
+    permission: "الصلاحية",
+    device: "الجهاز",
+    backup: "النسخ الاحتياطي",
+    security: "الأمان",
+    cost: "التكلفة",
+    read: "قراءة",
+  };
+  const words: Record<string, string> = {
+    list: "قائمة",
+    new: "جديد",
+    returns: "المرتجعات",
+    individual: "أفراد",
+    products: "المنتجات",
+    categories: "التصنيفات",
+    phones: "الهواتف",
+    movements: "حركة المخزون",
+    statement: "كشف الحساب",
+    purchases: "المشتريات",
+    account: "الحساب",
+    cashbox: "الخزنة",
+    expenses: "المصروفات",
+    recurring: "المتكررة",
+    closing: "التقفيل",
+    closings_log: "سجل التقفيل",
+    wallets: "المحافظ",
+    shop: "بيانات المحل",
+    printing: "الطباعة",
+    create: "إنشاء",
+    edit: "تعديل",
+    void: "إلغاء",
+    return: "مرتجع",
+    attachment: "مرفقات",
+    manage: "إدارة",
+    intake: "استلام",
+    work: "تنفيذ",
+    status: "تغيير الحالة",
+    addPart: "إضافة قطعة",
+    voidPart: "إلغاء قطعة",
+    requestPrice: "طلب سعر",
+    decidePrice: "اعتماد السعر",
+    collectPayment: "استلام دفعة",
+    deliver: "تسليم",
+    cancel: "إلغاء",
+    sale: "البيع",
+    repair: "الصيانة",
+    preview: "معاينة",
+    calibrate: "معايرة",
+    test: "اختبار",
+    owner: "المالك",
+    view: "عرض",
+    adjust: "تعديل رصيد",
+    transfer: "تحويل",
+    count: "عدّ",
+    review: "مراجعة",
+    reopen: "إعادة فتح",
+    safe: "الخزنة الرئيسية",
+    pay: "دفع",
+    skip: "تخطي",
+    logo: "الشعار",
+    self: "الخاص بي",
+    changePin: "تغيير PIN",
+    cost: "التكلفة",
+    all: "الكل",
+    minimal: "الأساسيات",
+    read: "قراءة",
+    add: "إضافة",
+    part: "قطعة",
+    request: "طلب",
+    price: "السعر",
+    collect: "استلام",
+    payment: "دفعة",
+    decide: "اعتماد",
+    change: "تغيير",
+    pin: "PIN",
+    draw: "سحب",
+  };
+  const translate = (word: string) => words[word.toLowerCase()] ?? areas[word] ?? word;
+  const parts = name.replace(/([a-z])([A-Z])/g, "$1 $2").split(".");
+  const rest = parts.slice(1).map(translate);
+  if (parts[0] === "tab" && rest.length > 1)
+    return `${rest.slice(1).join(" ")} ${rest[0]}`;
+  return rest.join(" ");
+}

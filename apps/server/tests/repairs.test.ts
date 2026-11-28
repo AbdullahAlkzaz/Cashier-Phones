@@ -83,7 +83,13 @@ describe("repairs", () => {
 
   it("ignores a cost sent by staff on a part that is not from stock", async () => {
     const t = await create();
-    await addPart(t.id, { description: "لحام", qty: 1, unit_cost: 5000, unit_price: 9000 });
+    await addPart(t.id, {
+      source: "external",
+      description: "لحام",
+      qty: 1,
+      unit_cost: 5000,
+      unit_price: 9000,
+    });
     expect(one<Record<string, number>>("SELECT cost_total, unit_price FROM repair_parts")).toMatchObject({ cost_total: 0, unit_price: 9000 });
   });
 
@@ -113,6 +119,54 @@ describe("repairs", () => {
     expect(balance("repair")).toBe(0);
     expect(balance("shop")).toBe(0);
     expect(codeOf(() => voidRepairPart(db, t.id, partId))).toBe("REPAIR_PART_NOT_FOUND");
+  });
+
+  it("records the three part sources; a customer part moves no stock and no money", async () => {
+    const product = addProduct("شاشة A15", 400, 5);
+    const t = await create();
+    const stock = await addPart(t.id, { product_id: product, qty: 1 });
+    expect(stock.parts[0]).toMatchObject({ source: "stock", qty: 1 });
+
+    const customer = await addPart(t.id, {
+      source: "customer",
+      description: "قطعة مع الجهاز",
+      qty: 2,
+      unit_cost: 5000,
+      unit_price: 9000,
+    });
+    expect(customer.parts[1]).toMatchObject({
+      source: "customer",
+      description: "قطعة مع الجهاز",
+      qty: 2,
+      unit_price: 9000,
+    });
+    expect(customer.parts[1]).not.toHaveProperty("unit_cost");
+    expect(one<{ source: string; unit_cost: number; cost_total: number }>(
+      "SELECT source, unit_cost, cost_total FROM repair_parts WHERE id = ?",
+      customer.parts[1].id,
+    )).toMatchObject({ source: "customer", unit_cost: 0, cost_total: 0 });
+    expect(movementSum(product)).toBe(4); // only the stock part moved
+    expect(one<{ n: number }>("SELECT COUNT(*) AS n FROM stock_movements").n).toBe(2); // opening + one repair use
+    expect(one<{ n: number }>("SELECT COUNT(*) AS n FROM transactions").n).toBe(0);
+
+    const external = await addPart(t.id, {
+      source: "external",
+      description: "قطعة من الخارج",
+      qty: 1,
+    });
+    expect(external.parts[2]).toMatchObject({ source: "external", unit_price: 0 });
+    expect(one<{ n: number }>("SELECT COUNT(*) AS n FROM stock_movements").n).toBe(2);
+    expect(one<{ n: number }>("SELECT COUNT(*) AS n FROM transactions").n).toBe(0);
+
+    const mismatch = await post(`/api/v1/repairs/${t.id}/parts`, {
+      source: "customer",
+      product_id: product,
+      qty: 1,
+    });
+    expect(mismatch.statusCode).toBe(400);
+    expect(json(mismatch).fields).toEqual(
+      expect.arrayContaining([expect.objectContaining({ path: "source" })]),
+    );
   });
 
   it("locks parts once the ticket is ready", async () => {

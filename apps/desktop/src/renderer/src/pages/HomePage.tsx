@@ -6,6 +6,7 @@ import {
   ClipboardList,
   CreditCard,
   Settings,
+  Users,
   Wrench,
 } from "lucide-react";
 import type { PageKey } from "../components/Shell";
@@ -25,6 +26,7 @@ export function HomePage({
     repairs: Wrench,
     stocktake: CreditCard,
     accounts: CreditCard,
+    employees: Users,
     reports: BarChart3,
     settings: Settings,
     purchases: CreditCard,

@@ -148,6 +148,68 @@ describe("permission routes", () => {
     await app.close();
   });
 
+  it("lists active and disabled users only for the owner", async () => {
+    const { app, ownerToken } = await make();
+    const user = await createUser(app, ownerToken);
+    await app.inject({
+      method: "PATCH",
+      url: `/api/v1/users/${user.id}`,
+      headers: { "x-owner-token": ownerToken },
+      payload: { is_active: false },
+    });
+
+    expect((await app.inject({ url: "/api/v1/users" })).statusCode).toBe(403);
+    const response = await app.inject({
+      url: "/api/v1/users",
+      headers: { "x-owner-token": ownerToken },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual([
+      { id: user.id, name: "أحمد", role: "cashier", is_active: false },
+    ]);
+    await app.close();
+  });
+
+  it("saves auto_lock_minutes only for the owner and validates the range", async () => {
+    const { app, ownerToken } = await make();
+    expect(
+      (
+        await app.inject({
+          method: "PUT",
+          url: "/api/v1/settings/auto-lock",
+          payload: { auto_lock_minutes: 20 },
+        })
+      ).statusCode,
+    ).toBe(403);
+    expect(
+      (
+        await app.inject({
+          method: "PUT",
+          url: "/api/v1/settings/auto-lock",
+          headers: { "x-owner-token": ownerToken },
+          payload: { auto_lock_minutes: -1 },
+        })
+      ).statusCode,
+    ).toBe(400);
+    const saved = await app.inject({
+      method: "PUT",
+      url: "/api/v1/settings/auto-lock",
+      headers: { "x-owner-token": ownerToken },
+      payload: { auto_lock_minutes: 0 },
+    });
+    expect(saved.statusCode).toBe(200);
+    expect(saved.json()).toEqual({ auto_lock_minutes: 0 });
+    expect(
+      (
+        await app.inject({
+          url: "/api/v1/auth/me",
+          headers: { "x-owner-token": ownerToken },
+        })
+      ).json() as { auto_lock_minutes: number },
+    ).toMatchObject({ auto_lock_minutes: 0 });
+    await app.close();
+  });
+
   it("returns the catalog with only the five OWNER_ONLY names", async () => {
     const { app, ownerToken } = await make();
     const response = await app.inject({

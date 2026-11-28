@@ -1,0 +1,223 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { LoginScreen } from "./LoginScreen";
+import { PairingScreen } from "./PairingScreen";
+import { LockScreen } from "./LockScreen";
+import { ApiRequestError } from "../../lib/api";
+import { AuthProvider, useAuth } from "../../lib/useAuth";
+import {
+  PermissionsProvider,
+  useVisibleTabs,
+} from "../../lib/usePermissions";
+
+const apiMock = vi.hoisted(() => vi.fn());
+const tokenMock = vi.hoisted(() => ({
+  clearAuthTokens: vi.fn(),
+  clearOwnerToken: vi.fn(),
+  getSessionToken: vi.fn(() => "session-token"),
+  setDeviceToken: vi.fn(),
+  setOwnerToken: vi.fn(),
+  setSessionToken: vi.fn(),
+}));
+
+vi.mock("../../lib/api", () => ({
+  api: (...args: unknown[]) => apiMock(...args),
+  ...tokenMock,
+  ApiRequestError: class ApiRequestError extends Error {
+    code: string;
+    messageAr: string;
+    details?: Record<string, unknown>;
+    fields?: Array<{ path: string; message_ar: string }>;
+    constructor(
+      _status: number,
+      code: string,
+      messageAr: string,
+      details?: Record<string, unknown>,
+      fields?: Array<{ path: string; message_ar: string }>,
+    ) {
+      super(code);
+      this.code = code;
+      this.messageAr = messageAr;
+      this.details = details;
+      this.fields = fields;
+    }
+  },
+}));
+
+afterEach(() => {
+  cleanup();
+  apiMock.mockReset();
+  vi.useRealTimers();
+});
+
+describe("app-open login", () => {
+  it("shows one hidden input, no name cards, and accepts Arabic-Indic digits", async () => {
+    const user = userEvent.setup();
+    const onLogin = vi.fn().mockResolvedValue(undefined);
+    render(<LoginScreen onLogin={onLogin} />);
+
+    const input = screen.getByLabelText("رمز الدخول") as HTMLInputElement;
+    expect(input.type).toBe("password");
+    expect(screen.queryByText("أحمد")).toBeNull();
+    expect(screen.queryByText("المالك")).toBeNull();
+    expect(screen.queryByRole("button", { name: "الدخول بكلمة السر" })).toBeNull();
+
+    fireEvent.change(input, { target: { value: "١٢٣٤٥٦" } });
+    expect(input.value).toBe("123456");
+
+    await user.click(screen.getByRole("button", { name: "دخول" }));
+    expect(onLogin).toHaveBeenCalledWith("123456");
+  });
+
+  it("shows the Arabic lock error with remaining attempts", async () => {
+    const user = userEvent.setup();
+    const onLogin = vi.fn().mockRejectedValue(
+      new ApiRequestError(429, "LOCKED", "تم قفل الحساب دقيقة", {
+        attempts_remaining: 0,
+      }),
+    );
+    render(<LoginScreen onLogin={onLogin} />);
+
+    const input = screen.getByLabelText("رمز الدخول") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "000000" } });
+    await user.click(screen.getByRole("button", { name: "دخول" }));
+
+    expect(await screen.findByText(/تم قفل الحساب دقيقة/)).toBeTruthy();
+    expect(screen.getByText("المحاولات المتبقية: 0")).toBeTruthy();
+  });
+});
+
+describe("device pairing", () => {
+  it("validates fields on the form and pairs with a 6-digit ASCII code", async () => {
+    const user = userEvent.setup();
+    const onPair = vi.fn().mockResolvedValue(undefined);
+    render(<PairingScreen onPair={onPair} />);
+
+    await user.click(screen.getByRole("button", { name: "ربط الجهاز" }));
+    expect(await screen.findByText(/فيه 3 مشكلة لازم تتصلح/)).toBeTruthy();
+    expect(onPair).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByLabelText("كود الربط"), {
+      target: { value: "١٢٣٤٥٦" },
+    });
+    fireEvent.change(screen.getByLabelText("اسم الجهاز"), {
+      target: { value: "جهاز الصيانة" },
+    });
+    fireEvent.change(screen.getByLabelText("مفتاح الشبكة"), {
+      target: { value: "lan-key" },
+    });
+    await user.click(screen.getByRole("button", { name: "ربط الجهاز" }));
+
+    expect(onPair).toHaveBeenCalledWith({
+      code: "123456",
+      name: "جهاز الصيانة",
+      lan_key: "lan-key",
+    });
+  });
+});
+
+describe("lock screen", () => {
+  it("uses the same single hidden input and accepts Arabic-Indic digits", async () => {
+    const user = userEvent.setup();
+    const onUnlock = vi.fn().mockResolvedValue(undefined);
+    render(<LockScreen onUnlock={onUnlock} />);
+
+    const input = screen.getByLabelText("رمز الفتح") as HTMLInputElement;
+    expect(input.type).toBe("password");
+    expect(screen.queryByText("أحمد")).toBeNull();
+    fireEvent.change(input, { target: { value: "١٢٣٤" } });
+    expect(input.value).toBe("1234");
+    await user.click(screen.getByRole("button", { name: "دخول" }));
+    expect(onUnlock).toHaveBeenCalledWith("1234");
+  });
+});
+
+describe("auto lock", () => {
+  function Probe() {
+    const auth = useAuth();
+    return (
+      <div>
+        {auth.me?.user?.name ?? "بدون"} | {auth.locked ? "مقفل" : "مفتوح"}
+      </div>
+    );
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+    apiMock.mockReset();
+  });
+
+  it("locks after the configured idle minutes and posts /auth/lock", async () => {
+    apiMock.mockImplementation((url: string) => {
+      if (url === "/auth/me")
+        return Promise.resolve({
+          user: { id: 1, name: "أحمد", role: "cashier" },
+          device: { id: 1, name: "كاشير", kind: "cashier_pc" },
+          permissions: [],
+          is_owner: false,
+          auto_lock_minutes: 1,
+        });
+      if (url === "/auth/lock") return Promise.resolve({ ok: true });
+      return Promise.resolve({});
+    });
+
+    render(
+      <AuthProvider>
+        <Probe />
+      </AuthProvider>,
+    );
+    expect(await screen.findByText(/أحمد \| مفتوح/)).toBeTruthy();
+    await act(async () => {
+      vi.advanceTimersByTime(61_000);
+    });
+    expect(apiMock).toHaveBeenCalledWith("/auth/lock", { method: "POST" });
+    expect(apiMock).not.toHaveBeenCalledWith("/auth/users");
+    expect(screen.getByText(/أحمد \| مقفل/)).toBeTruthy();
+  });
+
+  it("never locks when auto_lock_minutes is zero", async () => {
+    apiMock.mockImplementation((url: string) => {
+      if (url === "/auth/me")
+        return Promise.resolve({
+          user: { id: 1, name: "أحمد", role: "cashier" },
+          device: { id: 1, name: "كاشير", kind: "cashier_pc" },
+          permissions: [],
+          is_owner: false,
+          auto_lock_minutes: 0,
+        });
+      return Promise.resolve({});
+    });
+
+    render(
+      <AuthProvider>
+        <Probe />
+      </AuthProvider>,
+    );
+    expect(await screen.findByText(/أحمد \| مفتوح/)).toBeTruthy();
+    await act(async () => {
+      vi.advanceTimersByTime(61_000);
+    });
+    expect(apiMock).not.toHaveBeenCalledWith("/auth/lock", { method: "POST" });
+  });
+});
+
+describe("permission-based hiding", () => {
+  it("filters tabs without the granted permission", () => {
+    function Tabs() {
+      const tabs = useVisibleTabs([{ key: "products" }, { key: "movements" }], {
+        products: "tab.inventory.products",
+        movements: "tab.inventory.movements",
+      });
+      return <div>{tabs.map((tab) => <span key={tab.key}>{tab.key}</span>)}</div>;
+    }
+    render(
+      <PermissionsProvider permissions={["tab.inventory.products"]} isOwner={false}>
+        <Tabs />
+      </PermissionsProvider>,
+    );
+    expect(screen.getByText("products")).toBeTruthy();
+    expect(screen.queryByText("movements")).toBeNull();
+  });
+});

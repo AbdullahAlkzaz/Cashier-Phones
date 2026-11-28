@@ -179,6 +179,10 @@ const ROUTE_PERMISSIONS: Record<string, RoutePermission> = {
   [`POST /api/v1/users/:id/apply-template`]: "action.permission.manage",
   [`GET /api/v1/permissions/catalog`]: "action.permission.manage",
 
+  [`GET /api/v1/backups`]: "action.backup.manage",
+  [`POST /api/v1/backups`]: "action.backup.manage",
+  [`POST /api/v1/backups/:id/restore`]: "action.backup.manage",
+
   [`OPTIONS *`]: PUBLIC,
   [`OPTIONS /*`]: PUBLIC,
 };

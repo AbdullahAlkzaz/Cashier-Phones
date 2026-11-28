@@ -246,4 +246,40 @@ export const Errors = {
       undefined,
       "permissions",
     ),
+  backupNotFound: () =>
+    new AppError(404, "BACKUP_NOT_FOUND", "النسخة الاحتياطية غير موجودة"),
+  backupInvalidId: () =>
+    new AppError(400, "BACKUP_INVALID_ID", "اسم النسخة الاحتياطية غير صحيح"),
+  backupRestoreFailed: () =>
+    new AppError(500, "BACKUP_RESTORE_FAILED", "تعذر استرجاع النسخة الاحتياطية"),
+  restoreInProgress: () =>
+    new AppError(
+      503,
+      "RESTORE_IN_PROGRESS",
+      "جارٍ استرجاع النسخة، حاول بعد لحظات",
+    ),
+  backupFailed: () =>
+    new AppError(500, "BACKUP_FAILED", "تعذر إنشاء النسخة الاحتياطية"),
+  backupCorrupt: () =>
+    new AppError(400, "BACKUP_CORRUPT", "النسخة المختارة تالفة أو غير صالحة للاسترجاع"),
+  backupAccessDenied: () =>
+    new AppError(403, "BACKUP_ACCESS_DENIED", "لا تملك صلاحية قراءة ملف النسخة الاحتياطية"),
+  backupCantOpen: () =>
+    new AppError(400, "BACKUP_CANT_OPEN", "تعذر فتح ملف النسخة الاحتياطية"),
+  backupNotDatabase: () =>
+    new AppError(400, "BACKUP_NOT_DATABASE", "الملف المختار ليس قاعدة بيانات صالحة"),
+  backupIncomplete: () =>
+    new AppError(400, "BACKUP_INCOMPLETE", "النسخة ناقصة أو غير مكتملة"),
+  backupProgramMigrations: () =>
+    new AppError(
+      500,
+      "BACKUP_PROGRAM_MIGRATIONS",
+      "تعذر التحقق من هجرات البرنامج؛ أعد تشغيل التطبيق",
+    ),
+  backupNewerMigration: (backup: string, program: string) =>
+    new AppError(
+      400,
+      "BACKUP_NEWER_MIGRATION",
+      `النسخة أحدث من البرنامج (${backup || "غير معروف"} > ${program || "لا توجد هجرات"})؛ حدّث البرنامج قبل الاسترجاع`,
+    ),
 };

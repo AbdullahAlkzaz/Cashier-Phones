@@ -1,3 +1,4 @@
+import path from "node:path";
 import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
 import cors from "@fastify/cors";
 import helmet from "@fastify/helmet";
@@ -48,6 +49,11 @@ import { registerPurchaseAttachmentRoutes } from "./routes/purchaseAttachmentRou
 import { registerPrintRoutes } from "./routes/printRoutes.js";
 import { registerLogoRoutes } from "./routes/logoRoutes.js";
 import { registerAuthRoutes } from "./routes/authRoutes.js";
+import {
+  createRestoreGate,
+  isRestorePath,
+  registerBackupRoutes,
+} from "./routes/backupRoutes.js";
 import { UserSessions } from "./services/userSessionsService.js";
 
 export interface AppDeps {
@@ -55,6 +61,8 @@ export interface AppDeps {
   sessions?: OwnerSessions;
   localSetupToken?: string;
   imageDir?: string;
+  dataDir?: string;
+  reloadDatabase?: (sourceFile: string) => void | Promise<void>;
   authClock?: () => number;
 }
 
@@ -92,8 +100,11 @@ export async function buildApp({
   sessions,
   localSetupToken,
   imageDir,
+  dataDir,
+  reloadDatabase,
   authClock = Date.now,
 }: AppDeps): Promise<FastifyInstance> {
+  const backupDataDir = dataDir ?? (imageDir ? path.dirname(imageDir) : path.resolve("data"));
   // An injected session keeps tests deterministic; production reads auto_lock_minutes live.
   const ownerSessions = sessions ?? new OwnerSessions(authClock, () => auth.autoLockMs(db));
   const staffSessions = new UserSessions(db, authClock);
@@ -118,6 +129,7 @@ export async function buildApp({
     };
   };
   const app = Fastify({ logger: false, bodyLimit: 1_000_000 });
+  const restoreGate = createRestoreGate();
   registerRoutePermissions(app);
   await app.register(helmet, { contentSecurityPolicy: false });
   await app.register(multipart, {
@@ -171,6 +183,12 @@ export async function buildApp({
     return reply
       .status(500)
       .send({ code: "INTERNAL", message_ar: "حدث خطأ غير متوقع" });
+  });
+
+  // During restore only the restore route itself is allowed; everything else gets 503.
+  // In normal operation the flag is false, so this hook is a no-op.
+  app.addHook("onRequest", async (req) => {
+    if (restoreGate.active && !isRestorePath(req.url)) throw Errors.restoreInProgress();
   });
 
   // LAN access: loopback (the Cashier PC itself) is trusted; other devices need the LAN key.
@@ -452,6 +470,19 @@ export async function buildApp({
     imageDir,
   });
   registerRecurringExpensesRoutes(app, { db, requireOwner, deviceName });
+  registerBackupRoutes(app, {
+    db,
+    dataDir: backupDataDir,
+    imageDir: imageDir ?? path.join(backupDataDir, "images"),
+    reloadDatabase:
+      reloadDatabase ??
+      (() => {
+        throw new Error("استبدال قاعدة البيانات غير متاح في هذه البيئة");
+      }),
+    requireOwner,
+    deviceName,
+    restoreGate,
+  });
   registerPrintRoutes(app, { db, imageDir, requireOwner });
   registerLogoRoutes(app, { db, requireOwner, imageDir });
 

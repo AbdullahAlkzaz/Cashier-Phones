@@ -50,6 +50,25 @@ export function SettingsPage() {
   const fileRef = useRef<HTMLInputElement>(null);
 
   const [tab, setTab] = useState<TabKey>(() => tabFromUrl());
+
+  // Hooks must run in the same order on every render, including loading/error states.
+  const shopDirty = SHOP_KEYS.some((k) => Boolean(saved && form[k] !== saved[k]));
+  const printingDirty = PRINTING_KEYS.some((k) => Boolean(saved && form[k] !== saved[k]));
+  const tabs = useVisibleTabs<TabItem>(
+    [
+      { key: "shop", label: shopDirty ? "بيانات المحل •" : "بيانات المحل", icon: Store },
+      { key: "printing", label: printingDirty ? "الطباعة •" : "الطباعة", icon: Printer },
+      { key: "account", label: "حسابي", icon: CreditCard },
+      { key: "security", label: "الأمان", icon: Shield },
+    ],
+    {
+      shop: "tab.settings.shop",
+      printing: "tab.settings.printing",
+      account: "tab.settings.account",
+      security: "action.security.manage",
+    },
+  );
+
   function onTab(key: string) {
     if (!isTab(key)) return;
     setTab(key);
@@ -168,24 +187,6 @@ export function SettingsPage() {
       </div>
     );
   if (!saved) return <div className="py-8 text-center text-slate-500">جاري التحميل…</div>;
-
-  const shopDirty = SHOP_KEYS.some((k) => form[k] !== saved[k]);
-  const printingDirty = PRINTING_KEYS.some((k) => form[k] !== saved[k]);
-
-  const tabs = useVisibleTabs<TabItem>(
-    [
-      { key: "shop", label: shopDirty ? "بيانات المحل •" : "بيانات المحل", icon: Store },
-      { key: "printing", label: printingDirty ? "الطباعة •" : "الطباعة", icon: Printer },
-      { key: "account", label: "حسابي", icon: CreditCard },
-      { key: "security", label: "الأمان", icon: Shield },
-    ],
-    {
-      shop: "tab.settings.shop",
-      printing: "tab.settings.printing",
-      account: "tab.settings.account",
-      security: "action.security.manage",
-    },
-  );
 
   return (
     <div className="space-y-4">

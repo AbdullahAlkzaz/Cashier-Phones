@@ -3,10 +3,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ApiRequestError } from "../../lib/api";
+import { PermissionsProvider } from "../../lib/usePermissions";
 import { SecurityTab } from "./SecurityTab";
 
 const apiMock = vi.hoisted(() => vi.fn());
 const toastMock = vi.hoisted(() => vi.fn());
+const ownerActive = vi.hoisted(() => ({ value: true }));
 
 vi.mock("../../lib/api", () => ({
   api: (...args: unknown[]) => apiMock(...args),
@@ -33,7 +35,7 @@ vi.mock("../../lib/api", () => ({
 
 vi.mock("../../lib/useOwner", () => ({
   useOwner: () => ({
-    active: true,
+    active: ownerActive.value,
     request: async () => true,
     run: async <T,>(action: () => Promise<T>) => action(),
     close: vi.fn(),
@@ -52,6 +54,7 @@ vi.mock("../../components/Toast", () => ({
 beforeEach(() => {
   apiMock.mockReset();
   toastMock.mockReset();
+  ownerActive.value = true;
   apiMock.mockResolvedValue({ auto_lock_minutes: 0 });
 });
 
@@ -77,7 +80,7 @@ describe("security tab", () => {
     fireEvent.change(input, { target: { value: "" } });
     await user.click(screen.getByRole("button", { name: "حفظ إعداد الأمان" }));
     expect(await screen.findByText(/مشكلة لازم تتصلح/)).toBeTruthy();
-    expect(apiMock).not.toHaveBeenCalled();
+    expect(apiMock).not.toHaveBeenCalledWith("/settings/auto-lock", expect.anything());
     expect(onSaved).not.toHaveBeenCalled();
 
     fireEvent.change(input, { target: { value: "0" } });
@@ -158,5 +161,117 @@ describe("security tab", () => {
       await screen.findByText("لا يمكن التفعيل: سجّل جهاز الكاشير المحلي"),
     ).toBeTruthy();
     expect(onEnforcementChanged).toHaveBeenCalledTimes(1);
+  });
+
+  it("lists backups with date, size and images, and creates a new one", async () => {
+    const user = userEvent.setup();
+    const items = [
+      {
+        id: "20261128090000-000",
+        at: "2026-11-28T09:00:00.000Z",
+        size_bytes: 2_500_000,
+        has_images: true,
+        is_safety: false,
+        warnings: [],
+      },
+    ];
+    apiMock.mockImplementation(async (path: string, options?: { method?: string }) => {
+      if (path === "/backups" && !options?.method) return { items };
+      if (path === "/backups" && options?.method === "POST") return { ...items[0] };
+      return { auto_lock_minutes: 0 };
+    });
+    render(
+      <SecurityTab
+        minutes="10"
+        enforced={false}
+        onSaved={vi.fn()}
+        onEnforcementChanged={vi.fn()}
+      />,
+    );
+
+    expect(await screen.findByText(/فيها صور/)).toBeTruthy();
+    expect(screen.getByText(/2\.4 م\.ب/)).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "نسخ احتياطي الآن" }));
+    expect(
+      await screen.findByText("تم إنشاء نسخة احتياطية جديدة"),
+    ).toBeTruthy();
+    expect(apiMock).toHaveBeenCalledWith("/backups", { method: "POST" });
+  });
+
+  it("asks for confirmation before restoring and reports success", async () => {
+    const user = userEvent.setup();
+    const items = [
+      {
+        id: "20261128090000-000",
+        at: "2026-11-28T09:00:00.000Z",
+        size_bytes: 1024,
+        has_images: false,
+        is_safety: false,
+        warnings: [],
+      },
+    ];
+    apiMock.mockImplementation(async (path: string, options?: { method?: string }) => {
+      if (path === "/backups" && !options?.method) return { items };
+      if (path.includes("/restore")) return { restored_database: true };
+      return { auto_lock_minutes: 0 };
+    });
+    render(
+      <SecurityTab
+        minutes="10"
+        enforced={false}
+        onSaved={vi.fn()}
+        onEnforcementChanged={vi.fn()}
+      />,
+    );
+
+    await user.click(await screen.findByRole("button", { name: "استرجاع" }));
+    const dialog = await screen.findByRole("dialog", { name: "تأكيد الاسترجاع" });
+    expect(dialog.textContent).toContain("سيستبدل الاسترجاع البيانات الحالية");
+    expect(dialog.textContent).toContain("نسخة أمان كاملة تلقائيًا");
+    await user.click(screen.getByRole("button", { name: "إلغاء" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "استرجاع" }));
+    await user.click(screen.getByRole("button", { name: "تأكيد الاسترجاع" }));
+    expect(await screen.findByText("تم استرجاع النسخة بنجاح")).toBeTruthy();
+    expect(apiMock).toHaveBeenCalledWith("/backups/20261128090000-000/restore", {
+      method: "POST",
+    });
+  });
+
+  it("shows backup errors in the page", async () => {
+    const user = userEvent.setup();
+    apiMock.mockImplementation(async (path: string, options?: { method?: string }) => {
+      if (path === "/backups" && !options?.method) return { items: [] };
+      throw new ApiRequestError(500, "BACKUP_FAILED", "تعذر إنشاء النسخة الاحتياطية");
+    });
+    render(
+      <SecurityTab
+        minutes="10"
+        enforced={false}
+        onSaved={vi.fn()}
+        onEnforcementChanged={vi.fn()}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "نسخ احتياطي الآن" }));
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "تعذر إنشاء النسخة الاحتياطية",
+    );
+  });
+
+  it("hides backup controls from staff without the permission", async () => {
+    render(
+      <PermissionsProvider permissions={[]} isOwner={false}>
+        <SecurityTab
+          minutes="10"
+          enforced={false}
+          onSaved={vi.fn()}
+          onEnforcementChanged={vi.fn()}
+        />
+      </PermissionsProvider>,
+    );
+
+    expect(screen.queryByRole("button", { name: "نسخ احتياطي الآن" })).toBeNull();
   });
 });

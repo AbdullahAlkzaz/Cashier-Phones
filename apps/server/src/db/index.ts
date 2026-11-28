@@ -16,12 +16,17 @@ export function openDb(file: string): Db {
   return db;
 }
 
+/**
+ * Directory of numbered SQL migrations. Resolved relative to this module so it
+ * works from TypeScript source and from the bundled Electron main process.
+ */
+export function migrationsDir(): string {
+  return path.join(path.dirname(fileURLToPath(import.meta.url)), "migrations");
+}
+
 /** Applies src/db/migrations/*.sql in name order, each in its own transaction, once. */
 export function migrate(db: Db): string[] {
-  const dir = path.join(
-    path.dirname(fileURLToPath(import.meta.url)),
-    "migrations",
-  );
+  const dir = migrationsDir();
   db.exec(
     "CREATE TABLE IF NOT EXISTS _migrations (name TEXT PRIMARY KEY, applied_at TEXT NOT NULL DEFAULT (datetime('now')))",
   );

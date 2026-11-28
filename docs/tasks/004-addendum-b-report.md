@@ -2595,3 +2595,504 @@ TOTAL 0
 ### شكوك
 
 لا يوجد.
+
+---
+
+# ملحق — نسخ احتياطي بالصور واسترجاع آمن (بدون commit)
+
+تم العمل داخل `/Users/abdullahalkzaz/Documents/Cashier` فقط. لم يُنفَّذ commit، ولا توجد هجرات بيانات جديدة، و`auth_enforced` لم يُغيَّر، ولم تلمس `apps/*/data`. أُضيف ملف مساعد واحد `apps/server/src/db/liveDb.ts` لأن `better-sqlite3` لا يستطيع إعادة فتح اتصال مغلق؛ الملف يوفّر proxy ثابتًا يستخدمه بقية السيرفر، ويغلق الاتصال ويستبدل الملف ويحذف `-wal`/`-shm` ثم يعيد الفتح أثناء الاسترجاع.
+
+ما تغيّر: نسخ احتياطي كامل (قاعدة + كل الصور) عبر SQLite backup API، قائمة `GET /api/v1/backups` تعرض التاريخ والحجم و`has_images` بلا مسارات، إنشاء يدوي واسترجاع للمالك فقط عبر `action.backup.manage`، نسخة أمان `pre-restore-*` قبل كل استرجاع، رفض النسخة التالفة أو الأحدث هجرةً برسائل عربية واضحة، تراجع كامل عند أي فشل بعد نسخة الأمان، مجدول ساعي يفحص كل ساعة ولا ينشئ نسخة عند الفتح، وتقليل الاحتفاظ إلى 7 نسخ يومية مع عدم حذف نسخ الأمان. واجهة عربية RTL في `SecurityTab` فيها زر «نسخ احتياطي الآن» وقائمة النسخ وتأكيد استرجاع يشرح الاستبدال والنسخة التلقائية، مع حالات تحميل/خطأ/نجاح.
+
+## `pwd`
+
+```text
+/Users/abdullahalkzaz/Documents/Cashier
+```
+
+## `git status --short`
+
+```text
+ M apps/desktop/src/renderer/src/pages/settings/SecurityTab.test.tsx
+ M apps/desktop/src/renderer/src/pages/settings/SecurityTab.tsx
+ M apps/server/src/app.ts
+ M apps/server/src/auth/routePermissions.ts
+ M apps/server/src/errors.ts
+ M apps/server/src/runtime.ts
+ M docs/tasks/004-addendum-b-report.md
+?? apps/server/src/db/liveDb.ts
+?? apps/server/src/routes/backupRoutes.ts
+?? apps/server/src/services/backupService.ts
+?? apps/server/tests/backup.test.ts
+```
+
+## `git diff --stat`
+
+```text
+ .../src/pages/settings/SecurityTab.test.tsx        | 119 ++++++++++++-
+ .../renderer/src/pages/settings/SecurityTab.tsx    | 187 ++++++++++++++++++++-
+ apps/server/src/app.ts                             |  19 +++
+ apps/server/src/auth/routePermissions.ts           |   4 +
+ apps/server/src/errors.ts                          |  16 ++
+ apps/server/src/runtime.ts                         |  22 ++-
+ docs/tasks/004-addendum-b-report.md                | 119 +++++++++++++
+ 7 files changed, 480 insertions(+), 6 deletions(-)
+```
+
+## `pnpm lint`
+
+```text
+> cashier@0.1.0 lint /Users/abdullahalkzaz/Documents/Cashier
+> pnpm -r lint
+
+Scope: 3 of 4 workspace projects
+packages/shared lint$ tsc -p . --noEmit
+packages/shared lint: Done
+apps/desktop lint$ tsc -p . --noEmit
+apps/server lint$ tsc -p . --noEmit
+apps/server lint: Done
+apps/desktop lint: Done
+```
+
+## `pnpm typecheck`
+
+```text
+> cashier@0.1.0 typecheck /Users/abdullahalkzaz/Documents/Cashier
+> pnpm -r typecheck
+
+Scope: 3 of 4 workspace projects
+packages/shared typecheck$ tsc -p .
+packages/shared typecheck: Done
+apps/desktop typecheck$ tsc -p .
+apps/server typecheck$ tsc -p .
+apps/server typecheck: Done
+apps/desktop typecheck: Done
+```
+
+## `pnpm test` — آخر 20 سطرًا
+
+```text
+apps/server test:  RUN  v5.1.0 /Users/abdullahalkzaz/Documents/Cashier/apps/server
+apps/desktop test:  RUN  v5.1.0 /Users/abdullahalkzaz/Documents/Cashier/apps/desktop
+apps/desktop test: (node:53462) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///Users/abdullahalkzaz/Documents/Cashier/apps/desktop/postcss.config.js?t=1795851665384 is not specified and it doesn't parse as CommonJS.
+apps/desktop test: Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+apps/desktop test: To eliminate this warning, add "type": "module" to /Users/abdullahalkzaz/Documents/Cashier/apps/desktop/package.json.
+apps/desktop test: (Use `node --trace-warnings ...` to show where the warning was created)
+apps/desktop test:  Test Files  21 passed (21)
+apps/desktop test:       Tests  97 passed (97)
+apps/desktop test:    Start at  09:41:05
+apps/desktop test:    Duration  7.25s (environment 40%, tests 30%, import 24%, transform 4%, setup 1%)
+apps/desktop test:     Isolate  21 workers spawned · ~915ms startup each (spawn + environment, per file)
+apps/desktop test:              at least ~1.83s faster with isolate: false — reuses workers across files instead of once per file
+apps/desktop test: Done
+apps/server test:  Test Files  62 passed (62)
+apps/server test:       Tests  432 passed | 2 skipped (434)
+apps/server test:    Start at  09:41:05
+apps/server test:    Duration  9.92s (tests 71%, import 26%, transform 3%)
+apps/server test:     Isolate  62 workers spawned · ~98ms startup each (spawn + environment, per file)
+apps/server test:              at least ~768ms faster with isolate: false — reuses workers across files instead of once per file
+apps/server test: Done
+```
+
+## سطر `packages/shared` من `pnpm test`
+
+```text
+packages/shared test:  Test Files  2 passed (2)
+packages/shared test:       Tests  19 passed (19)
+```
+
+## فحص الحروف غير المألوفة
+
+```text
+node /private/var/folders/vq/yd09f6rd4slgbn6s8pdn9t640000gn/T/opencode/weird-chars.mjs
+```
+
+```text
+TOTAL 0
+```
+
+## شكوك
+
+لا يوجد.
+
+---
+
+# تحديث ثانٍ — جدولة النسخ، الاستبدال الذري، وقفل الاسترجاع (بدون commit)
+
+تم العمل في `/Users/abdullahalkzaz/Documents/Cashier`. لا commit جديد، لا migrations، `auth_enforced` بقي 0، ولم تلمس `apps/*/data` أو `AGENTS.md`. التعديل محصور في النسخ الاحتياطي فقط.
+
+- `startBackupScheduler`: أول فحص بعد 60 ثانية (`FIRST_BACKUP_CHECK_MS = 60000`) عبر `runBackupCheck` فقط، ثم فحص كل ساعة. عند وجود نسخة عمرها ساعة لا يُنشأ شيء، وعند غياب النسخ يُنشأ نسخة واحدة. اختبارات الحالتين مضافتان.
+- `liveDb.replaceFromFile`: ينسخ ملف النسخة إلى ملف مؤقت بجوار `cashier.db`، يتحقق أن حجمه > 0، يغلق الاتصال، يحتفظ بنسخة من الملف الأصلي، يحذف `-wal`/`-shm`، يعمل `rename` ذرّيًا فوق `cashier.db`، ثم يفتح الاتصال. أي فشل بعد الإغلاق يعيد فتح الملف الأصلي ويُبقي النسخة الاحتياطية الأصلية على القرص عند تعذر ذلك.
+- قفل الاسترجاع: علم داخلي لكل نسخة من `buildApp` (لا حالة عامة في الموديول) في `onRequest`. أثناء الاسترجاع يُرد 503 `{ code, message_ar }` للرسالة «جارٍ استرجاع النسخة، حاول بعد لحظات» لكل مسار عدا مسار الاسترجاع نفسه، ثم يعود السيرفر للعمل في `finally`. في الأوضاع العادية العلم false ولا أثر للـhook.
+- فحص استخدام الاتصال: `runtime.ts` ينشئ `createLiveDb` ويمرر `live.db` إلى `buildApp` والجدولة؛ `buildApp` يمرر نفس الكائن إلى `RequestContext`، الجلسات، الأجهزة، فلتر التقنين، كل المسارات والخدمات. repositories كلها دوال تستقبل `db` كوسيط ولا تحفظ `db.prepare` على مستوى الموديول (`module-level db.prepare: 0`). إنشاء الاتصال المباشر محصور في `db/index.ts` (التعريف)، `db/liveDb.ts` (الحامل الحي)، و`backupService.ts` (لقطة تحقق منفصلة لملف النسخة فقط)؛ لا يوجد اتصال مباشر في مسار التطبيق الحي.
+- اختبار تكاملي جديد: بيع عبر API → نسخة → بيع ثانٍ → استرجاع → `GET /api/v1/sales` يُظهر البيعة الأولى فقط → بيع ثالث ينجح برقم 2. واختبار منفصل يثبت رد 503 أثناء الاسترجاع وعودة المسارات للعمل بعده.
+
+## `pwd`
+
+```text
+/Users/abdullahalkzaz/Documents/Cashier
+```
+
+## `git status --short`
+
+```text
+ M apps/desktop/src/renderer/src/pages/settings/SecurityTab.test.tsx
+ M apps/desktop/src/renderer/src/pages/settings/SecurityTab.tsx
+ M apps/server/src/app.ts
+ M apps/server/src/auth/routePermissions.ts
+ M apps/server/src/errors.ts
+ M apps/server/src/runtime.ts
+ M docs/tasks/004-addendum-b-report.md
+?? apps/server/src/db/liveDb.ts
+?? apps/server/src/routes/backupRoutes.ts
+?? apps/server/src/services/backupService.ts
+?? apps/server/tests/backup.test.ts
+```
+
+## `git diff --stat`
+
+```text
+ .../src/pages/settings/SecurityTab.test.tsx        | 119 ++++++++++++-
+ .../renderer/src/pages/settings/SecurityTab.tsx    | 187 ++++++++++++++++++++-
+ apps/server/src/app.ts                             |  31 ++++
+ apps/server/src/auth/routePermissions.ts           |   4 +
+ apps/server/src/errors.ts                          |  22 +++
+ apps/server/src/runtime.ts                         |  22 ++-
+ docs/tasks/004-addendum-b-report.md                | 243 +++++++++++++++++++++
+ 7 files changed, 622 insertions(+), 6 deletions(-)
+```
+
+## `pnpm lint`
+
+```text
+> cashier@0.1.0 lint /Users/abdullahalkzaz/Documents/Cashier
+> pnpm -r lint
+
+Scope: 3 of 4 workspace projects
+packages/shared lint$ tsc -p . --noEmit
+packages/shared lint: Done
+apps/desktop lint$ tsc -p . --noEmit
+apps/server lint$ tsc -p . --noEmit
+apps/server lint: Done
+apps/desktop lint: Done
+```
+
+## `pnpm typecheck`
+
+```text
+> cashier@0.1.0 typecheck /Users/abdullahalkzaz/Documents/Cashier
+> pnpm -r typecheck
+
+Scope: 3 of 4 workspace projects
+packages/shared typecheck$ tsc -p .
+packages/shared typecheck: Done
+apps/desktop typecheck$ tsc -p .
+apps/server typecheck$ tsc -p .
+apps/server typecheck: Done
+apps/desktop typecheck: Done
+```
+
+## `pnpm test` — آخر 20 سطرًا
+
+```text
+apps/server test:  RUN  v5.1.0 /Users/abdullahalkzaz/Documents/Cashier/apps/server
+apps/desktop test:  RUN  v5.1.0 /Users/abdullahalkzaz/Documents/Cashier/apps/desktop
+apps/desktop test: (node:65790) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///Users/abdullahalkzaz/Documents/Cashier/apps/desktop/postcss.config.js?t=1795852285555 is not specified and it doesn't parse as CommonJS.
+apps/desktop test: Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+apps/desktop test: To eliminate this warning, add "type": "module" to /Users/abdullahalkzaz/Documents/Cashier/apps/desktop/package.json.
+apps/desktop test: (Use `node --trace-warnings ...` to show where the warning was created)
+apps/desktop test:  Test Files  21 passed (21)
+apps/desktop test:       Tests  97 passed (97)
+apps/desktop test:    Start at  09:51:25
+apps/desktop test:    Duration  6.86s (environment 41%, tests 30%, import 24%, transform 4%, setup 1%)
+apps/desktop test:     Isolate  21 workers spawned · ~884ms startup each (spawn + environment, per file)
+apps/desktop test:              at least ~1.77s faster with isolate: false — reuses workers across files instead of once per file
+apps/desktop test: Done
+apps/server test:  Test Files  62 passed (62)
+apps/server test:       Tests  438 passed | 2 skipped (440)
+apps/server test:    Start at  09:51:25
+apps/server test:    Duration  9.25s (tests 73%, import 25%, transform 2%)
+apps/server test:     Isolate  62 workers spawned · ~91ms startup each (spawn + environment, per file)
+apps/server test:              at least ~717ms faster with isolate: false — reuses workers across files instead of once per file
+apps/server test: Done
+```
+
+## سطر `packages/shared` من `pnpm test`
+
+```text
+packages/shared test:  RUN  v5.1.0 /Users/abdullahalkzaz/Documents/Cashier/packages/shared
+packages/shared test:  Test Files  2 passed (2)
+packages/shared test:       Tests  19 passed (19)
+```
+
+## فحص الحروف غير المألوفة
+
+```text
+node /private/var/folders/vq/yd09f6rd4slgbn6s8pdn9t640000gn/T/opencode/weird-chars.mjs
+```
+
+```text
+TOTAL 0
+```
+
+## شكوك
+
+لا يوجد.
+
+---
+
+# تحديث ثالث — ترتيب الـ hooks في SettingsPage ومراجعة باقي الصفحات (بدون commit)
+
+تم العمل في `/Users/abdullahalkzaz/Documents/Cashier`. لا commit، لا migrations، `auth_enforced` بقي 0، ولم تلمس `apps/*/data` أو `AGENTS.md`. التعديل محصور في إصلاح ترتيب الـ hooks واختباره.
+
+## ما تغيّر
+- `SettingsPage.tsx`: نُقل `useVisibleTabs` (وكان يستدعي `useContext` داخليًا) وحساب `shopDirty`/`printingDirty` إلى أعلى المكوّن بعد كل الـ `useState`/`useRef` وقبل أي `if (loadError) return` أو `if (!saved) return`. ترتيب الـ hooks صار ثابتًا في كل render. لا change في السلوك: حساب الـ dirty صار محميًا بـ `Boolean(saved && ...)` لأن `saved` قد يكون `null` قبل التحميل.
+- اختبار jsdom جديد `SettingsPage.test.tsx`: يعمل render أولًا بدون صلاحيات، ينتظر انتهاء التحميل، ثم يعمل rerender بالصلاحيات، ويراقب `console.error` ويُصفّي تحذيرات ترتيب الـ hooks (`order of Hooks` / `Rendered more hooks` / `change in the order`) ويتأكد أنها فارغة. تحققت أن الاختبار يفشل فعلًا على الملف قبل الإصلاح بنفس تحذير `useContext` then ينجح بعده.
+- مراجعة باقي الصفحات اللي اتعدّلت في جلسات الصلاحيات بنفس الطريقة: **AccountsPage، RepairsPage، SecurityTab، InventoryPage، PurchasesPage، SalesPage** — لم يُعثر على أي hook يُستدعى بعد return شرطي داخل نفس المكوّن. في كلها الـ hooks (`usePermissions`، `useOwner`، `useVisibleTabs`، `useFormValidation`، `usePaymentMethods`، `useState`، `useEffect`، `useRef`، `useMemo`) في أعلى كل مكوّن قبل أول return. الحالات اللي ظهرت في الفحص الآلي كانت إما نهاية دالة مساعدة أو بداية مكوّن مختلف (false positives)، فلم يلزم أي تعديل فيها.
+
+## `pwd`
+
+```text
+/Users/abdullahalkzaz/Documents/Cashier
+```
+
+## `git status --short`
+
+```text
+ M apps/desktop/src/renderer/src/pages/SettingsPage.tsx
+ M apps/desktop/src/renderer/src/pages/settings/SecurityTab.test.tsx
+ M apps/desktop/src/renderer/src/pages/settings/SecurityTab.tsx
+ M apps/server/src/app.ts
+ M apps/server/src/auth/routePermissions.ts
+ M apps/server/src/errors.ts
+ M apps/server/src/runtime.ts
+ M docs/tasks/004-addendum-b-report.md
+?? apps/desktop/src/renderer/src/pages/SettingsPage.test.tsx
+?? apps/server/src/db/liveDb.ts
+?? apps/server/src/routes/backupRoutes.ts
+?? apps/server/src/services/backupService.ts
+?? apps/server/tests/backup.test.ts
+```
+
+## `git diff --stat`
+
+```text
+ .../src/renderer/src/pages/SettingsPage.tsx        |  37 ++--
+ .../src/pages/settings/SecurityTab.test.tsx        | 119 +++++++++-
+ .../renderer/src/pages/settings/SecurityTab.tsx    | 187 +++++++++++++++-
+ apps/server/src/app.ts                             |  31 +++
+ apps/server/src/auth/routePermissions.ts           |   4 +
+ apps/server/src/errors.ts                          |  22 ++
+ apps/server/src/runtime.ts                         |  22 +-
+ docs/tasks/004-addendum-b-report.md                | 369 +++++++++++++++++++++
+ 8 files changed, 767 insertions(+), 24 deletions(-)
+```
+
+## `pnpm lint`
+
+```text
+> cashier@0.1.0 lint /Users/abdullahalkzaz/Documents/Cashier
+> pnpm -r lint
+
+Scope: 3 of 4 workspace projects
+packages/shared lint$ tsc -p . --noEmit
+packages/shared lint: Done
+apps/desktop lint$ tsc -p . --noEmit
+apps/server lint$ tsc -p . --noEmit
+apps/server lint: Done
+apps/desktop lint: Done
+```
+
+## `pnpm typecheck`
+
+```text
+> cashier@0.1.0 typecheck /Users/abdullahalkzaz/Documents/Cashier
+> pnpm -r typecheck
+
+Scope: 3 of 4 workspace projects
+packages/shared typecheck$ tsc -p .
+packages/shared typecheck: Done
+apps/desktop typecheck$ tsc -p .
+apps/server typecheck$ tsc -p .
+apps/server typecheck: Done
+apps/desktop typecheck: Done
+```
+
+## `pnpm test` — آخر 20 سطرًا
+
+```text
+apps/server test:  RUN  v5.1.0 /Users/abdullahalkzaz/Documents/Cashier/apps/server
+apps/desktop test:  RUN  v5.1.0 /Users/abdullahalkzaz/Documents/Cashier/apps/desktop
+apps/desktop test: (node:76609) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///Users/abdullahalkzaz/Documents/Cashier/apps/desktop/postcss.config.js?t=1795852815998 is not specified and it doesn't parse as CommonJS.
+apps/desktop test: Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+apps/desktop test: To eliminate this warning, add "type": "module" to /Users/abdullahalkzaz/Documents/Cashier/apps/desktop/package.json.
+apps/desktop test: (Use `node --trace-warnings ...` to show where the warning was created)
+apps/desktop test:  Test Files  22 passed (22)
+apps/desktop test:       Tests  98 passed (98)
+apps/desktop test:    Start at  10:00:15
+apps/desktop test:    Duration  7.40s (environment 43%, tests 29%, import 25%, transform 3%, setup 1%)
+apps/desktop test:     Isolate  22 workers spawned · ~989ms startup each (spawn + environment, per file)
+apps/desktop test:              at least ~2.12s faster with isolate: false — reuses workers across files instead of one per file
+apps/desktop test: Done
+apps/server test:  Test Files  62 passed (62)
+apps/server test:       Tests  438 passed | 2 skipped (440)
+apps/server test:    Start at  10:00:15
+apps/server test:    Duration  10.01s (tests 72%, import 25%, transform 2%)
+apps/server test:     Isolate  62 workers spawned · ~94ms startup each (spawn + environment, per file)
+apps/server test:              at least ~742ms faster with isolate: false — reuses workers across files instead of once per file
+apps/server test: Done
+```
+
+## سطر `packages/shared` من `pnpm test`
+
+```text
+packages/shared test:  RUN  v5.1.0 /Users/abdullahalkzaz/Documents/Cashier/packages/shared
+packages/shared test:  Test Files  2 passed (2)
+packages/shared test:       Tests  19 passed (19)
+```
+
+## فحص الحروف غير المألوفة
+
+```text
+node /private/var/folders/vq/yd09f6rd4slgbn6s8pdn9t640000gn/T/opencode/weird-chars.mjs
+```
+
+```text
+TOTAL 0
+```
+
+## شكوك
+
+لا يوجد.
+
+---
+
+# تحديث رابع — سبب رفض استرجاع نسخة سليمة وإصلاح `validateBackup` (بدون commit)
+
+تم العمل في `/Users/abdullahalkzaz/Documents/Cashier`. لا commit، لا migrations، `auth_enforced` بقي 0، ولم تلمس `apps/*/data` (قرأت النسخة الحقيقية بنسخها إلى مجلد مؤقت فقط) أو `AGENTS.md`.
+
+## السبب الفعلي (بلا تخمين)
+النسخة نفسها سليمة: نسختُ `apps/desktop/data/backups/20261128075419-277` إلى مجلد مؤقت وشغّلت الفحوص يدويًا ثم عبر `validateBackup` من المصدر — `integrity_check=ok`، `journal_mode=wal`، آخر هجرة `0026_expense_receipt_image.sql`، و91 معاملة، وكل الفحوص نجحت في بيئة المصدر. الفشل كان في **فحص هجرات البرنامج** داخل `validateBackup` في التطبيق المبني: `programMigrationNames()` كان يحلّ المسار `../db/migrations` بالنسبة لملف الحزم `apps/desktop/out/main/index.js`، أي `apps/desktop/out/db/migrations` — وهذا المجلد **غير موجود**. البناء يُصدر الهجرات إلى `apps/desktop/out/main/migrations` (يحتوي 0026). `readdirSync` رمى `ENOENT`، والـ`catch` العام القديم حوّل كل خطأ غير `AppError` إلى `Errors.backupCorrupt()`، فظهر للمستخدم 400 «النسخة المختارة تالفة أو غير صالحة للاسترجاع» رغم سلامة قاعدة البيانات. تحققت من ذلك بقراءة سطر المسار في `out/main/index.js` قبل الإصلاح والتأكد من غياب `out/db/migrations` ووجود `out/main/migrations`.
+
+## ما أُصلح
+- `db/index.ts`: أضفت `migrationsDir()` مرة واحدة؛ `migrate()` و`programMigrationNames()` يستخدمانها الآن. في الحزم تصبح `out/main/migrations` (تحققت بعد إعادة البناء). هذا يزيل السبب الفعلي.
+- `validateBackup`: ينسخ ملف النسخة إلى مجلد جديد تحت `os.tmpdir()` ويفتح النسخة هناك، فلا تظهر `-wal`/`-shm` في مجلد النسخة، ويُنظّف المؤقت في `finally` في كل الحالات. فحوص integrity/schema/الهجرات تعمل على النسخة المؤقتة قبل أي كتابة.
+- أخطاء مميّزة برسائل عربية بدل رسالة «تالفة» العامة: `EACCES` → `BACKUP_ACCESS_DENIED`، `SQLITE_CANTOPEN` → `BACKUP_CANT_OPEN`، `NOTADB` → `BACKUP_NOT_DATABASE`، تالفة فعليًا → `BACKUP_CORRUPT`، أحدث من البرنامج → `BACKUP_NEWER_MIGRATION`، ناقصة/فارغة → `BACKUP_INCOMPLETE`، وتعذر قراءة هجرات البرنامج → `BACKUP_PROGRAM_MIGRATIONS`. السبب الحقيقي (المرحلة، الكود، والرسالة الأصلية) يُسجَّل في log السيرفر عبر `console.error` قبل إرجاع الخطأ.
+- اختبارات: نسخة WAL فيها 5000 معاملة → `createBackup` ثم `restore` مباشرة ينجح وبدون `-wal`/`-shm` في مجلد النسخة؛ اختبار لكل نوع رفض مع الرسالة العربية وسبب الـlog؛ فحص تنظيف المؤقت عند النجاح والفشل؛ تحديث اختبار NOTADB القديم.
+
+## `pwd`
+
+```text
+/Users/abdullahalkzaz/Documents/Cashier
+```
+
+## `git status --short`
+
+```text
+ M apps/desktop/src/renderer/src/pages/SettingsPage.tsx
+ M apps/desktop/src/renderer/src/pages/settings/SecurityTab.test.tsx
+ M apps/desktop/src/renderer/src/pages/settings/SecurityTab.tsx
+ M apps/server/src/app.ts
+ M apps/server/src/auth/routePermissions.ts
+ M apps/server/src/db/index.ts
+ M apps/server/src/errors.ts
+ M apps/server/src/runtime.ts
+ M docs/tasks/004-addendum-b-report.md
+?? apps/desktop/src/renderer/src/pages/SettingsPage.test.tsx
+?? apps/server/src/db/liveDb.ts
+?? apps/server/src/routes/backupRoutes.ts
+?? apps/server/src/services/backupService.ts
+?? apps/server/tests/backup.test.ts
+```
+
+## `git diff --stat`
+
+```text
+ .../src/renderer/src/pages/SettingsPage.tsx        |  37 ++-
+ .../src/pages/settings/SecurityTab.test.tsx        | 119 +++++++++-
+ .../renderer/src/pages/settings/SecurityTab.tsx    | 187 +++++++++++++++-
+ apps/server/src/app.ts                             |  31 ++
+ apps/server/src/auth/routePermissions.ts           |   4 +
+ apps/server/src/db/index.ts                        |  13 +-
+ apps/server/src/errors.ts                          |  36 ++
+ apps/server/src/runtime.ts                         |  22 +-
+ docs/tasks/004-addendum-b-report.md                | 501 +++++++++++++++++++++
+ 9 files changed, 922 insertions(+), 28 deletions(-)
+```
+
+## `pnpm lint`
+
+```text
+> cashier@0.1.0 lint /Users/abdullahalkzaz/Documents/Cashier
+> pnpm -r lint
+
+Scope: 3 of 4 workspace projects
+packages/shared lint$ tsc -p . --noEmit
+packages/shared lint: Done
+apps/desktop lint$ tsc -p . --noEmit
+apps/server lint$ tsc -p . --noEmit
+apps/server lint: Done
+apps/desktop lint: Done
+```
+
+## `pnpm typecheck`
+
+```text
+> cashier@0.1.0 typecheck /Users/abdullahalkzaz/Documents/Cashier
+> pnpm -r typecheck
+
+Scope: 3 of 4 workspace projects
+packages/shared typecheck$ tsc -p .
+packages/shared typecheck: Done
+apps/desktop typecheck$ tsc -p .
+apps/server typecheck$ tsc -p .
+apps/server typecheck: Done
+apps/desktop typecheck: Done
+```
+
+## `pnpm test` — آخر 20 سطرًا
+
+```text
+apps/desktop test:  RUN  v5.1.0 /Users/abdullahalkzaz/Documents/Cashier/apps/desktop
+apps/desktop test: (node:90436) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///Users/abdullahalkzaz/Documents/Cashier/apps/desktop/postcss.config.js?t=1795853519131 is not specified and it doesn't parse as CommonJS.
+apps/desktop test: Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+apps/desktop test: To eliminate this warning, add "type": "module" to /Users/abdullahalkzaz/Documents/Cashier/apps/desktop/package.json.
+apps/desktop test: (Use `node --trace-warnings ...` to show where the warning was created)
+apps/desktop test:  Test Files  22 passed (22)
+apps/desktop test:       Tests  98 passed (98)
+apps/desktop test:    Start at  10:11:59
+apps/desktop test:    Duration  7.73s (environment 43%, tests 28%, import 25%, transform 3%, setup 1%)
+apps/desktop test:      Import  86 modules were evaluated 369 times · 11.40s total, 25% of tracked time
+apps/desktop test:              ~565ms faster with isolate: false — shared modules are evaluated once per worker instead of once per file
+apps/desktop test:              learn more: https://vitest.dev/guide/improving-performance#test-isolation
+apps/desktop test: Done
+apps/server test:  Test Files  62 passed (62)
+apps/server test:       Tests  446 passed | 2 skipped (448)
+apps/server test:    Start at  10:11:59
+apps/server test:    Duration  10.38s (tests 71%, import 26%, transform 3%)
+apps/server test:     Isolate  62 workers spawned · ~100ms startup each (spawn + environment, per file)
+apps/server test:              at least ~785ms faster with isolate: false — reuses workers across files instead of once per file
+apps/server test: Done
+```
+
+## سطر `packages/shared` من `pnpm test`
+
+```text
+packages/shared test:  RUN  v5.1.0 /Users/abdullahalkzaz/Documents/Cashier/packages/shared
+packages/shared test:  Test Files  2 passed (2)
+packages/shared test:       Tests  19 passed (19)
+```
+
+## فحص الحروف غير المألوفة
+
+```text
+node /private/var/folders/vq/yd09f6rd4slgbn6s8pdn9t640000gn/T/opencode/weird-chars.mjs
+```
+
+```text
+TOTAL 0
+```
+
+## شكوك
+
+لا يوجد.

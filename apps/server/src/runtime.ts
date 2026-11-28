@@ -2,13 +2,16 @@ import path from "node:path";
 import type { FastifyInstance } from "fastify";
 import { buildApp } from "./app.js";
 import { loadConfig, type Config } from "./config.js";
-import { openDb, migrate, type Db } from "./db/index.js";
+import { migrate, type Db } from "./db/index.js";
+import { createLiveDb } from "./db/liveDb.js";
+import { startBackupScheduler } from "./services/backupService.js";
 
 export interface ServerRuntime {
   app: FastifyInstance;
   db: Db;
   config: Config;
   address: string;
+  stopBackups?: () => void;
 }
 
 export type ServerListen = (
@@ -38,7 +41,8 @@ async function createRuntime(
   },
 ): Promise<ServerRuntime> {
   const config = loadConfig(process.env, overrides);
-  const db = openDb(dbFile(config.dataDir));
+  const live = createLiveDb(dbFile(config.dataDir));
+  const db: Db = live.db;
   let app: FastifyInstance | undefined;
 
   try {
@@ -47,13 +51,24 @@ async function createRuntime(
     app = await buildApp({
       db,
       localSetupToken: config.localSetupToken,
+      dataDir: config.dataDir,
+      reloadDatabase: live.replaceFromFile,
       imageDir:
         config.dataDir === ":memory:"
           ? path.resolve("data/images")
           : path.join(config.dataDir, "images"),
     });
     await listen(app, config);
-    return { app, db, config, address: formatAddress(app, config) };
+    const stopBackups =
+      config.dataDir === ":memory:"
+        ? undefined
+        : startBackupScheduler({
+            db,
+            dataDir: config.dataDir,
+            imageDir: path.join(config.dataDir, "images"),
+            onError: (error) => console.error("Daily backup failed", error),
+          });
+    return { app, db, config, stopBackups, address: formatAddress(app, config) };
   } catch (error) {
     if (app) await app.close().catch(() => undefined);
     db.close();
@@ -86,6 +101,7 @@ export function stopServer(): Promise<void> {
     const runtime = active;
     active = undefined;
     if (!runtime) return;
+    runtime.stopBackups?.();
     await runtime.app.close();
     runtime.db.close();
   })().finally(() => {

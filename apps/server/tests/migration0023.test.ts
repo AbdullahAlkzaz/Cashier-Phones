@@ -42,7 +42,7 @@ describe.skipIf(!fs.existsSync(backup))("0023 migration on a backup copy", () =>
       )
         .map((row) => row.name)
         .filter((name) => !newTables.includes(name));
-      // The migration adds one settings row (auth_enforced); every old row stays as-is.
+      // Later migrations add auth_enforced and auto_lock_minutes; every old row stays as-is.
       const counts = () =>
         Object.fromEntries(
           oldTables.map((table) => [
@@ -51,7 +51,7 @@ describe.skipIf(!fs.existsSync(backup))("0023 migration on a backup copy", () =>
               ? (
                   db
                     .prepare(
-                      "SELECT COUNT(*) n FROM settings WHERE key <> 'auth_enforced'",
+                      "SELECT COUNT(*) n FROM settings WHERE key NOT IN ('auth_enforced','auto_lock_minutes')",
                     )
                     .get() as { n: number }
                 ).n

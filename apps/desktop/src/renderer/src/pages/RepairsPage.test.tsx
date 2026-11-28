@@ -2,9 +2,22 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { AddPart, DepositForm, DeliverForm, PriceRequestForm, TicketForm } from "./RepairsPage";
+import {
+  AddPart,
+  DepositForm,
+  DeliverForm,
+  PriceRequestForm,
+  TicketForm,
+  priceRequestDecisionPath,
+} from "./RepairsPage";
 
 afterEach(cleanup);
+
+it("يستخدم مسار اعتماد طلب السعر المسجّل في السيرفر", () => {
+  expect(priceRequestDecisionPath(5, 7)).toBe(
+    "/repairs/5/price-requests/7/decide",
+  );
+});
 
 const apiMock = vi.hoisted(() => vi.fn());
 

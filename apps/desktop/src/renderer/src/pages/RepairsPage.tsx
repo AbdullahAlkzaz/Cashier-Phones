@@ -620,6 +620,11 @@ export function TicketForm({
   );
 }
 
+/** Full API path; the server registers POST /repairs/:id/price-requests/:reqId/decide. */
+export function priceRequestDecisionPath(ticketId: number, requestId: number): string {
+  return `/repairs/${ticketId}/price-requests/${requestId}/decide`;
+}
+
 // ───────────────────────── ticket screen ─────────────────────────
 type Panel = null | "edit" | "deposit" | "deliver" | "cancel" | "price";
 
@@ -710,7 +715,11 @@ function TicketView({
   function decidePrice(decision: "approve" | "reject") {
     if (!pending) return;
     void act(
-      () => post(`/price-requests/${pending.id}/decide`, { decision, channel: decideChannel, note: decideNote.trim() || undefined }),
+      () =>
+        api<Detail>(priceRequestDecisionPath(ticket.id, pending.id), {
+          method: "POST",
+          body: { decision, channel: decideChannel, note: decideNote.trim() || undefined },
+        }),
       decision === "approve" ? "وافق العميل وتم تحديث السعر" : "تم تسجيل رفض العميل",
     );
   }

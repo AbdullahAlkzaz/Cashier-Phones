@@ -200,3 +200,24 @@ export function endSession(db: Db, id: number, at: string): void {
     "UPDATE user_sessions SET ended_at = ? WHERE id = ? AND ended_at IS NULL",
   ).run(at, id);
 }
+
+export function listUserPermissions(db: Db, userId: number): string[] {
+  return (
+    db
+      .prepare("SELECT permission FROM user_permissions WHERE user_id = ? ORDER BY permission")
+      .all(userId) as { permission: string }[]
+  ).map((row) => row.permission);
+}
+
+/** Caller must wrap this with the audit write in one transaction. */
+export function replaceUserPermissions(
+  db: Db,
+  userId: number,
+  permissions: readonly string[],
+): void {
+  db.prepare("DELETE FROM user_permissions WHERE user_id = ?").run(userId);
+  const insert = db.prepare(
+    "INSERT INTO user_permissions(user_id, permission) VALUES (?,?)",
+  );
+  for (const permission of permissions) insert.run(userId, permission);
+}

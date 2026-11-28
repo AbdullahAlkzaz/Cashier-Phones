@@ -1,5 +1,5 @@
 import argon2 from "@node-rs/argon2";
-import { pinSchema } from "@cashier/shared";
+import { DEFAULT_TEMPLATES, pinSchema } from "@cashier/shared";
 import type { Db } from "../db/index.js";
 import * as repo from "../repositories/authRepository.js";
 import type { PublicUser, StaffRole, UserRow } from "../repositories/authRepository.js";
@@ -39,22 +39,33 @@ export class UsersService {
     return repo.listPublicUsers(this.db);
   }
 
+  /** Internal helper for PIN verification/lockout; never returned by a route. */
+  findById(id: number): UserRow {
+    const row = repo.findUserById(this.db, id);
+    if (!row) throw Errors.userNotFound();
+    return row;
+  }
+
   async create(input: { name: string; role: StaffRole; pin: string }, meta: AuthMeta): Promise<PublicUser> {
     const name = input.name.trim();
     if (repo.findUserByName(this.db, name)) throw Errors.duplicateUser();
     const pinHash = await argon2.hash(this.parsePin(input.pin));
-    const id = repo.insertUser(this.db, {
-      name,
-      role: input.role,
-      pinHash,
-      createdAt: iso(this.now()),
-    });
-    audit(this.db, {
-      action: "user.created",
-      entity: "user",
-      entityId: id,
-      ...meta,
-    });
+    const id = this.db.transaction(() => {
+      const userId = repo.insertUser(this.db, {
+        name,
+        role: input.role,
+        pinHash,
+        createdAt: iso(this.now()),
+      });
+      repo.replaceUserPermissions(this.db, userId, DEFAULT_TEMPLATES[input.role]);
+      audit(this.db, {
+        action: "user.created",
+        entity: "user",
+        entityId: userId,
+        ...meta,
+      });
+      return userId;
+    })();
     const row = repo.findUserById(this.db, id)!;
     return this.publicUser(row);
   }

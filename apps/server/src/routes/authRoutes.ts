@@ -5,6 +5,7 @@ import {
   ownerLoginSchema,
   pairDeviceSchema,
   pairingCodeCreateSchema,
+  permissionsUpdateSchema,
   pinUnlockSchema,
   resetPinSchema,
   userCreateSchema,
@@ -17,6 +18,7 @@ import * as authService from "../services/authService.js";
 import { audit } from "../services/auditService.js";
 import { DevicesService } from "../services/devicesService.js";
 import { loginWithPin } from "../services/staffLoginService.js";
+import { PermissionsService } from "../services/permissionsService.js";
 import { UserSessions } from "../services/userSessionsService.js";
 import { UsersService } from "../services/usersService.js";
 
@@ -42,6 +44,7 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): v
   const clock = deps.authClock ?? Date.now;
   const users = new UsersService(db, clock);
   const devices = new DevicesService(db, clock);
+  const permissions = new PermissionsService(db);
   const P = "/api/v1";
 
   const meta = (req: FastifyRequest, deviceId: number | null = null) => ({
@@ -75,6 +78,7 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): v
       { code: body.code, name: body.name, lanKey: body.lan_key },
       authService.lanKeyMatches(db, body.lan_key),
       meta(req),
+      req.ip,
     );
     return reply.status(201).send(result);
   });
@@ -122,12 +126,47 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): v
   app.post(`${P}/auth/unlock`, async (req) => {
     const { pin } = pinUnlockSchema.parse(req.body);
     const { token, session } = sessionContext(req, true);
-    const ok =
-      session.user_id === null
-        ? await authService.verifyOwnerPassword(db, pin)
-        : await users.verifyPinForUser(session.user_id, pin);
-    if (!ok)
-      throw session.user_id === null ? Errors.badPassword() : Errors.badPin();
+
+    if (session.user_id === null) {
+      const client = req.ip;
+      const wait = ownerSessions.lockedFor(client);
+      if (wait) throw Errors.locked(wait);
+      if (!(await authService.verifyOwnerPassword(db, pin))) {
+        const failure = ownerSessions.recordFailure(client);
+        audit(db, { action: "auth.unlock_failed", deviceName: deviceName(req) });
+        throw Errors.badPassword(failure.remaining);
+      }
+      ownerSessions.recordSuccess(client);
+      staffSessions.unlock(token);
+      return { ok: true };
+    }
+
+    const user = users.findById(session.user_id);
+    if (!user.is_active) throw Errors.userInactive();
+    const userWait = users.lockRemaining(user);
+    const deviceWait = staffSessions.lockedForDevice(user.id, session.device_id);
+    if (userWait) throw Errors.locked(userWait);
+    if (deviceWait) throw Errors.locked(deviceWait);
+
+    if (!(await users.verifyPin(user, pin))) {
+      const userResult = users.recordFailure(user);
+      const deviceResult = staffSessions.recordDeviceFailure(
+        user.id,
+        session.device_id,
+      );
+      audit(db, {
+        action: "auth.unlock_failed",
+        entity: "user",
+        entityId: user.id,
+        userId: user.id,
+        deviceId: session.device_id,
+        deviceName: deviceName(req),
+      });
+      if (userResult.locked || deviceResult.locked) throw Errors.locked(60);
+      throw Errors.badPin(userResult.remaining);
+    }
+    users.recordSuccess(user);
+    staffSessions.recordDeviceSuccess(user.id, session.device_id);
     staffSessions.unlock(token);
     return { ok: true };
   });
@@ -188,4 +227,48 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): v
       return devices.revoke(id, meta(req, optionalDeviceId(req)));
     },
   );
+
+  app.get(
+    `${P}/users/:id/permissions`,
+    { preHandler: requireOwner },
+    async (req) => {
+      const { id } = idParamSchema.parse(req.params);
+      const result = permissions.list(id);
+      audit(db, {
+        action: "permissions.read",
+        entity: "user",
+        entityId: id,
+        ...meta(req, optionalDeviceId(req)),
+      });
+      return result;
+    },
+  );
+
+  app.put(
+    `${P}/users/:id/permissions`,
+    { preHandler: requireOwner },
+    async (req) => {
+      const { id } = idParamSchema.parse(req.params);
+      const body = permissionsUpdateSchema.parse(req.body);
+      return permissions.replace(id, body.permissions, meta(req, optionalDeviceId(req)));
+    },
+  );
+
+  app.post(
+    `${P}/users/:id/apply-template`,
+    { preHandler: requireOwner },
+    async (req) => {
+      const { id } = idParamSchema.parse(req.params);
+      return permissions.applyTemplate(id, meta(req, optionalDeviceId(req)));
+    },
+  );
+
+  app.get(`${P}/permissions/catalog`, { preHandler: requireOwner }, async (req) => {
+    const result = permissions.catalog();
+    audit(db, {
+      action: "permissions.catalog_read",
+      ...meta(req, optionalDeviceId(req)),
+    });
+    return result;
+  });
 }

@@ -456,7 +456,7 @@ describe("new auth routes", () => {
     };
     expect(body.owner_token).toHaveLength(64);
     expect(body.session_token).toHaveLength(64);
-    expect(body.expires_in).toBe(600);
+    expect(body.expires_in).toBe(57600);
     expect(body.session_expires_in).toBe(57600);
     const row = db
       .prepare("SELECT user_id, device_id FROM user_sessions WHERE token_hash = ?")
@@ -543,6 +543,135 @@ describe("new auth routes", () => {
         })
       ).statusCode,
     ).toBe(200);
+    await app.close();
+  });
+
+  it("limits wrong unlock PINs per user and per device", async () => {
+    const { app, lanKey, ownerToken } = await makeApp();
+    const created = await app.inject({
+      method: "POST",
+      url: "/api/v1/users",
+      headers: { "x-owner-token": ownerToken },
+      payload: { name: "منى", role: "cashier", pin: PIN },
+    });
+    const user = created.json() as { id: number };
+    const codeRes = await app.inject({
+      method: "POST",
+      url: "/api/v1/pairing-codes",
+      headers: { "x-owner-token": ownerToken },
+      payload: { kind: "cashier_pc" },
+    });
+    const { code } = codeRes.json() as { code: string };
+    const paired = (
+      await app.inject({
+        method: "POST",
+        url: "/api/v1/devices/pair",
+        payload: { code, name: "الكاشير", lan_key: lanKey },
+      })
+    ).json() as { token: string };
+    const deviceHeaders = { "x-device-token": paired.token };
+    const login = await app.inject({
+      method: "POST",
+      url: "/api/v1/auth/login",
+      headers: deviceHeaders,
+      payload: { user_id: user.id, pin: PIN },
+    });
+    const { session_token: token } = login.json() as { session_token: string };
+    const headers = { ...deviceHeaders, "x-session-token": token };
+    await app.inject({ method: "POST", url: "/api/v1/auth/lock", headers });
+
+    for (let i = 0; i < 4; i++) {
+      const result = await app.inject({
+        method: "POST",
+        url: "/api/v1/auth/unlock",
+        headers,
+        payload: { pin: "0000" },
+      });
+      expect(result.statusCode).toBe(401);
+      expect(result.json()).toMatchObject({ code: "BAD_PIN" });
+    }
+    expect(
+      (
+        await app.inject({
+          method: "POST",
+          url: "/api/v1/auth/unlock",
+          headers,
+          payload: { pin: "0000" },
+        })
+      ).statusCode,
+    ).toBe(429);
+    expect(
+      (
+        await app.inject({
+          method: "POST",
+          url: "/api/v1/auth/unlock",
+          headers,
+          payload: { pin: PIN },
+        })
+      ).statusCode,
+    ).toBe(429);
+    now += 60 * 1000 + 1;
+    expect(
+      (
+        await app.inject({
+          method: "POST",
+          url: "/api/v1/auth/unlock",
+          headers,
+          payload: { pin: PIN },
+        })
+      ).statusCode,
+    ).toBe(200);
+    now = 1_000_000_000_000;
+    await app.close();
+  });
+
+  it("locks device pairing by IP after five wrong attempts", async () => {
+    const { app, lanKey, ownerToken } = await makeApp();
+    const codeRes = await app.inject({
+      method: "POST",
+      url: "/api/v1/pairing-codes",
+      headers: { "x-owner-token": ownerToken },
+      payload: { kind: "repair_pc" },
+    });
+    const { code } = codeRes.json() as { code: string };
+    for (let i = 0; i < 4; i++) {
+      const result = await app.inject({
+        method: "POST",
+        url: "/api/v1/devices/pair",
+        payload: { code: "000000", name: "الصيانة", lan_key: lanKey },
+      });
+      expect(result.statusCode).toBe(400);
+      expect(result.json()).toMatchObject({ code: "BAD_PAIRING_CODE" });
+    }
+    expect(
+      (
+        await app.inject({
+          method: "POST",
+          url: "/api/v1/devices/pair",
+          payload: { code: "000000", name: "الصيانة", lan_key: lanKey },
+        })
+      ).statusCode,
+    ).toBe(429);
+    expect(
+      (
+        await app.inject({
+          method: "POST",
+          url: "/api/v1/devices/pair",
+          payload: { code, name: "الصيانة", lan_key: lanKey },
+        })
+      ).statusCode,
+    ).toBe(429);
+    now += 60 * 1000 + 1;
+    expect(
+      (
+        await app.inject({
+          method: "POST",
+          url: "/api/v1/devices/pair",
+          payload: { code, name: "الصيانة", lan_key: lanKey },
+        })
+      ).statusCode,
+    ).toBe(201);
+    now = 1_000_000_000_000;
     await app.close();
   });
 });

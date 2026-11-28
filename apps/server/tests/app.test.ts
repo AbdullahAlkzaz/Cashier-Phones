@@ -43,6 +43,7 @@ describe("migrations", () => {
       "0021_owner_draws_and_low_balance.sql",
       "0022_recurring_expenses.sql",
       "0023_users_devices_actors.sql",
+      "0024_user_permissions.sql",
     ]);
     expect(migrate(d)).toEqual([]);
     const n = (
@@ -52,7 +53,7 @@ describe("migrations", () => {
         )
         .get() as { c: number }
     ).c;
-    expect(n).toBe(44); // 0019 archives closings; 0020 adds safe_counts and cash_deposits; 0022 adds recurring expenses; 0023 adds users, devices, pairing_codes and user_sessions
+    expect(n).toBe(45); // 0019 archives closings; 0020 adds safe_counts and cash_deposits; 0022 adds recurring expenses; 0023 adds users/devices/pairing_codes/user_sessions; 0024 adds user_permissions
     expect(
       (
         d
@@ -352,6 +353,54 @@ describe("setup + owner auth", () => {
         })
       ).statusCode,
     ).toBe(403);
+  });
+
+  it("auto_lock_minutes = 0 disables idle lock until absolute expiry", async () => {
+    const localDb = openDb(":memory:");
+    migrate(localDb);
+    localDb
+      .prepare("UPDATE settings SET value='0' WHERE key='auto_lock_minutes'")
+      .run();
+    let localNow = 1_000_000;
+    const localApp = await buildApp({ db: localDb, authClock: () => localNow });
+    await localApp.inject({
+      method: "POST",
+      url: "/api/v1/setup",
+      payload: { password: "supersecret1" },
+    });
+    const { token } = json(
+      await localApp.inject({
+        method: "POST",
+        url: "/api/v1/owner/unlock",
+        payload: { password: "supersecret1" },
+      }),
+    );
+
+    localNow += 11 * 60_000;
+    expect(
+      (
+        await localApp.inject({
+          method: "PUT",
+          url: "/api/v1/settings",
+          headers: { "x-owner-token": token },
+          payload: { shop_phone: "1" },
+        })
+      ).statusCode,
+    ).toBe(200);
+
+    localNow += 16 * 60 * 60 * 1000;
+    expect(
+      (
+        await localApp.inject({
+          method: "PUT",
+          url: "/api/v1/settings",
+          headers: { "x-owner-token": token },
+          payload: { shop_phone: "2" },
+        })
+      ).statusCode,
+    ).toBe(403);
+    await localApp.close();
+    localDb.close();
   });
 
   it("audit log stores the decoded Arabic device name", async () => {

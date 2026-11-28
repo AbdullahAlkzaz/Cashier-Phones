@@ -25,7 +25,9 @@ import * as service from "../services/accountsService.js";
 export interface AccountsRouteDeps {
   db: Db;
   requireOwner: (req: FastifyRequest) => Promise<void>;
+  requireExpense: (req: FastifyRequest) => Promise<void>;
   isOwner: (req: FastifyRequest) => boolean;
+  isStaff: (req: FastifyRequest) => boolean;
   deviceName: (req: FastifyRequest) => string | undefined;
 }
 
@@ -36,8 +38,9 @@ function numericParam(request: FastifyRequest, name: string): number {
 }
 
 export function registerAccountsRoutes(app: FastifyInstance, deps: AccountsRouteDeps): void {
-  const { db, requireOwner, isOwner, deviceName } = deps;
+  const { db, requireOwner, requireExpense, isOwner, isStaff, deviceName } = deps;
   const owner = { preHandler: requireOwner };
+  const expense = { preHandler: requireExpense };
   const P = "/api/v1/accounts";
   const codeParam = (req: FastifyRequest) => (req.params as { code: string }).code;
 
@@ -52,16 +55,17 @@ export function registerAccountsRoutes(app: FastifyInstance, deps: AccountsRoute
   app.get(`${P}/:code/statement`, owner, async (req) =>
     service.getStatement(db, codeParam(req), statementQuerySchema.parse(req.query)),
   );
-  app.get(`${P}/expense-categories`, owner, async (req) =>
-    service.getExpenseCategories(db, { isOwner: isOwner(req) }),
+  app.get(`${P}/expense-categories`, expense, async (req) =>
+    service.getExpenseCategories(db, { isOwner: isOwner(req), isStaff: isStaff(req) }),
   );
-  app.post(`${P}/expenses`, owner, async (req, reply) =>
+  app.post(`${P}/expenses`, expense, async (req, reply) =>
     reply
       .status(201)
       .send(
         service.addExpense(db, expenseCreateSchema.parse(req.body), {
           deviceName: deviceName(req),
           isOwner: isOwner(req),
+          isStaff: isStaff(req),
         }),
       ),
   );

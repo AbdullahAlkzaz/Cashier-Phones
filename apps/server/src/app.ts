@@ -13,12 +13,18 @@ import { arabicZodMessage } from "./validationMessages.js";
 import type { Db } from "./db/index.js";
 import { AppError, Errors } from "./errors.js";
 import { OwnerSessions } from "./auth/ownerSession.js";
+import { createRequirePermission } from "./auth/permissionGuard.js";
+import { registerRoutePermissions } from "./auth/routePermissions.js";
 import * as auth from "./services/authService.js";
 import {
   getPublicSettings,
+  getSetting,
   updateSettings,
 } from "./services/settingsService.js";
 import { audit } from "./services/auditService.js";
+import { DevicesService } from "./services/devicesService.js";
+import { listUserPermissions } from "./repositories/authRepository.js";
+import { can } from "@cashier/shared";
 import { registerInventoryRoutes } from "./routes/inventoryRoutes.js";
 import { registerPurchasesRoutes } from "./routes/purchasesRoutes.js";
 import { registerSuppliersRoutes } from "./routes/suppliersRoutes.js";
@@ -72,12 +78,40 @@ const hasLocalToken = (
 
 export async function buildApp({
   db,
-  sessions = new OwnerSessions(),
+  sessions,
   localSetupToken,
   imageDir,
   authClock = Date.now,
 }: AppDeps): Promise<FastifyInstance> {
+  // An injected session keeps tests deterministic; production reads auto_lock_minutes live.
+  const ownerSessions = sessions ?? new OwnerSessions(authClock, () => auth.autoLockMs(db));
+  const staffSessions = new UserSessions(db, authClock);
+  const authDevices = new DevicesService(db, authClock);
+  const staffSession = (req: FastifyRequest) => {
+    if (getSetting(db, "auth_enforced") !== "1") return null;
+    try {
+      const device = authDevices.resolve(req.headers["x-device-token"] as string | undefined);
+      const session = staffSessions.resolve(
+        req.headers["x-session-token"] as string | undefined,
+        device.id,
+      );
+      return { device, session };
+    } catch {
+      return null;
+    }
+  };
+  /** Server-side technician scope; inert while auth_enforced = 0. */
+  const repairScope = (req: FastifyRequest) => {
+    const found = staffSession(req);
+    if (!found) return undefined;
+    if (found.session.user_id === null) return { userId: null, canViewAll: true };
+    return {
+      userId: found.session.user_id,
+      canViewAll: can(listUserPermissions(db, found.session.user_id), "view.repairs.all"),
+    };
+  };
   const app = Fastify({ logger: false, bodyLimit: 1_000_000 });
+  registerRoutePermissions(app);
   await app.register(helmet, { contentSecurityPolicy: false });
   await app.register(multipart, {
     limits: { fileSize: 10 * 1024 * 1024, files: 5, fields: 2 },
@@ -147,12 +181,26 @@ export async function buildApp({
       throw Errors.badLanKey();
   });
 
+  app.addHook("preHandler", createRequirePermission(db));
+
   const requireOwner = async (req: FastifyRequest) => {
-    if (!sessions.check(req.headers["x-owner-token"] as string | undefined))
+    if (!ownerSessions.check(req.headers["x-owner-token"] as string | undefined))
       throw Errors.ownerRequired();
   };
   const isOwner = (req: FastifyRequest): boolean =>
-    Boolean(sessions.check(req.headers["x-owner-token"] as string | undefined));
+    Boolean(ownerSessions.check(req.headers["x-owner-token"] as string | undefined));
+  const isStaff = (req: FastifyRequest): boolean => {
+    const found = staffSession(req);
+    return found?.session.user_id !== null && found?.session.user_id !== undefined;
+  };
+  const requireExpense = async (req: FastifyRequest) => {
+    if (getSetting(db, "auth_enforced") !== "1") return requireOwner(req);
+    const found = staffSession(req);
+    if (!found) throw Errors.permissionRequired();
+    if (found.session.user_id === null) return;
+    if (!can(listUserPermissions(db, found.session.user_id), "action.expense.create"))
+      throw Errors.permissionRequired();
+  };
   const requireOwnerIfPriceChange = async (req: FastifyRequest) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
     if ("cost_price" in body || "sale_price" in body) await requireOwner(req);
@@ -190,26 +238,26 @@ export async function buildApp({
   app.post("/api/v1/owner/unlock", async (req) => {
     const { password } = unlockSchema.parse(req.body);
     const client = req.ip;
-    const wait = sessions.lockedFor(client);
+    const wait = ownerSessions.lockedFor(client);
     if (wait) throw Errors.locked(wait);
     if (!(await auth.verifyOwnerPassword(db, password))) {
-      const failure = sessions.recordFailure(client);
+      const failure = ownerSessions.recordFailure(client);
       audit(db, { action: "owner.unlock_failed", deviceName: deviceName(req) });
       throw Errors.badPassword(failure.remaining);
     }
-    sessions.recordSuccess(client);
-    const s = sessions.create();
+    ownerSessions.recordSuccess(client);
+    const s = ownerSessions.create();
     return { token: s.token, expires_in: s.expiresInSec };
   });
 
   app.post("/api/v1/owner/lock", async (req) => {
-    sessions.revoke(req.headers["x-owner-token"] as string | undefined);
+    ownerSessions.revoke(req.headers["x-owner-token"] as string | undefined);
     return { ok: true };
   });
 
   app.post("/api/v1/owner/reset", async (req) => {
     const { recovery_code, new_password } = resetSchema.parse(req.body);
-    const wait = sessions.lockedFor(req.ip);
+    const wait = ownerSessions.lockedFor(req.ip);
     if (wait) throw Errors.locked(wait);
     try {
       const { recoveryCode } = await auth.resetPassword(
@@ -217,12 +265,12 @@ export async function buildApp({
         recovery_code,
         new_password,
       );
-      sessions.recordSuccess(req.ip);
-      sessions.revokeAll();
+      ownerSessions.recordSuccess(req.ip);
+      ownerSessions.revokeAll();
       return { recovery_code: recoveryCode };
     } catch (e) {
       if (e instanceof AppError && e.code === "BAD_RECOVERY_CODE")
-        sessions.recordFailure(req.ip);
+        ownerSessions.recordFailure(req.ip);
       throw e;
     }
   });
@@ -257,16 +305,15 @@ export async function buildApp({
   registerPurchaseAttachmentRoutes(app, { db, requireOwner, imageDir });
   registerSalesRoutes(app, db);
   registerReturnsRoutes(app, { db, requireOwner, isOwner });
-  registerRepairsRoutes(app, { db, requireOwner });
-  registerAccountsRoutes(app, { db, requireOwner, isOwner, deviceName });
+  registerRepairsRoutes(app, { db, requireOwner, scope: repairScope });
+  registerAccountsRoutes(app, { db, requireOwner, requireExpense, isOwner, isStaff, deviceName });
   registerRecurringExpensesRoutes(app, { db, requireOwner, deviceName });
-  registerPrintRoutes(app, { db, imageDir });
+  registerPrintRoutes(app, { db, imageDir, requireOwner });
   registerLogoRoutes(app, { db, requireOwner, imageDir });
 
-  const staffSessions = new UserSessions(db, authClock);
   registerAuthRoutes(app, {
     db,
-    ownerSessions: sessions,
+    ownerSessions,
     staffSessions,
     requireOwner,
     deviceName,

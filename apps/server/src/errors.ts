@@ -17,6 +17,8 @@ export const Errors = {
   badLanKey: () => new AppError(401, "BAD_ACCESS_KEY", "مفتاح الشبكة غير صحيح"),
   ownerRequired: () =>
     new AppError(403, "OWNER_REQUIRED", "هذه العملية تتطلب كلمة سر المالك"),
+  permissionRequired: () =>
+    new AppError(403, "PERMISSION_REQUIRED", "لا تملك صلاحية هذه العملية"),
   badPassword: (remaining?: number) =>
     new AppError(
       401,
@@ -197,4 +199,20 @@ export const Errors = {
   sessionInvalid: () => new AppError(401, "SESSION_INVALID", "الجلسة غير صالحة"),
   sessionExpired: () => new AppError(401, "SESSION_EXPIRED", "انتهت صلاحية الجلسة"),
   sessionLocked: () => new AppError(423, "SESSION_LOCKED", "الجلسة مقفلة. افتحها بـ PIN"),
+  unknownPermission: (permission: string) =>
+    new AppError(
+      400,
+      "UNKNOWN_PERMISSION",
+      `اسم صلاحية غير معروف: ${permission}`,
+      undefined,
+      "permissions",
+    ),
+  ownerOnlyPermission: (permission: string) =>
+    new AppError(
+      400,
+      "OWNER_ONLY_PERMISSION",
+      `هذه الصلاحية للمالك وحده: ${permission}`,
+      undefined,
+      "permissions",
+    ),
 };

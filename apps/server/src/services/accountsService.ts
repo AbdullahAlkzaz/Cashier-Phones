@@ -42,6 +42,8 @@ const E = {
   reasonRequired: () => new AppError(400, "CLOSING_REASON_REQUIRED", "في عجز في الخزنة. اكتب سبب العجز قبل التقفيل"),
   closingNotFound: () => new AppError(404, "CLOSING_NOT_FOUND", "التقفيل غير موجود"),
   ownerRequired: () => new AppError(403, "OWNER_REQUIRED", "هذا الإجراء للمالك فقط"),
+  ownerOnlyOperation: () =>
+    new AppError(403, "OWNER_ONLY_OPERATION", "هذا الإجراء للمالك فقط"),
   useServiceClosing: () =>
     new AppError(409, "USE_SERVICE_CLOSING", "حسابات الخدمات بتتقفل من تقفيل الخدمات"),
   noServiceAccounts: () => new AppError(409, "NO_SERVICE_ACCOUNTS", "لا توجد حسابات خدمات مفعّلة"),
@@ -389,15 +391,23 @@ export function getPaymentMethods(db: Db, unit: "shop" | "repair") {
     .map((a) => ({ code: a.code, name: a.name, type: a.type, identifier: a.identifier, brand: a.brand, holder_name: a.holder_name ?? null }));
 }
 
-export function getExpenseCategories(db: Db, ctx: Ctx & { isOwner?: boolean } = {}) {
-  // Owner draws are a private owner action: staff never see the category.
-  return repo.listExpenseCategories(db).filter((row) => ctx.isOwner === true || profitAffectingCategory(row));
+export function getExpenseCategories(
+  db: Db,
+  ctx: Ctx & { isOwner?: boolean; isStaff?: boolean } = {},
+) {
+  // Owner draws are private; salary and recurring categories are not staff-level expenses.
+  return repo.listExpenseCategories(db).filter(
+    (row) =>
+      ctx.isOwner === true ||
+      (profitAffectingCategory(row) &&
+        !(ctx.isStaff === true && row.name === SALARY_CATEGORY)),
+  );
 }
 
 export function addExpense(
   db: Db,
   input: Input<typeof expenseCreateSchema>,
-  ctx: Ctx & { isOwner?: boolean },
+  ctx: Ctx & { isOwner?: boolean; isStaff?: boolean },
   /** Recurring expenses link the posted cash row back to their definition. */
   ref?: { type: string; id: number },
 ) {
@@ -405,6 +415,11 @@ export function addExpense(
     const acc = activeAccount(db, input.account);
     const category = repo.findExpenseCategory(db, input.category_id);
     if (!category) throw E.categoryNotFound();
+    if (ctx.isStaff === true) {
+      if (acc.code !== "shop" && acc.code !== "repair") throw E.ownerOnlyOperation();
+      if (category.name === SALARY_CATEGORY || ref) throw E.ownerOnlyOperation();
+      if (!profitAffectingCategory(category)) throw E.ownerOnlyOperation();
+    }
     if (!profitAffectingCategory(category) && ctx.isOwner !== true) throw E.ownerRequired();
     const description = input.description ?? category.name;
     const unit = unitFor(acc, input.business_unit);

@@ -94,7 +94,11 @@ type ListQuery = {
   page: number;
   page_size: number;
 };
-export function getRepairs(db: Db, input: ListQuery) {
+export function getRepairs(
+  db: Db,
+  input: ListQuery,
+  technicianScope?: { userId: number | null },
+) {
   return repo.listTickets(db, {
     search: input.search,
     status: input.status,
@@ -102,6 +106,7 @@ export function getRepairs(db: Db, input: ListQuery) {
     dateTo: input.date_to,
     page: input.page,
     pageSize: input.page_size,
+    technicianScope,
   });
 }
 
@@ -193,6 +198,7 @@ export function setRepairStatus(
   db: Db,
   id: number,
   status: "in_progress" | "ready",
+  technicianId?: number | null,
 ): Record<string, unknown> {
   return db.transaction(() => {
     const ticket = needOpen(db, id);
@@ -201,7 +207,7 @@ export function setRepairStatus(
       (ticket.status === "in_progress" && status === "ready");
     if (!allowed) throw E.badTransition();
     if (status === "ready" && repo.findPendingPriceRequest(db, id)) throw E.pricePending();
-    if (status === "in_progress") repo.markInProgress(db, id);
+    if (status === "in_progress") repo.markInProgress(db, id, technicianId);
     else repo.markReady(db, id);
     audit(db, {
       action: "repair.status",

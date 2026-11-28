@@ -42,6 +42,11 @@ export const userUpdateSchema = z
 
 export const resetPinSchema = z.object({ pin: pinSchema });
 
+/** Names are checked against PERMISSION_CATALOG by the server, not by Zod. */
+export const permissionsUpdateSchema = z.object({
+  permissions: z.array(z.string().trim().min(1, "اسم الصلاحية مطلوب")).max(200),
+});
+
 export const pairingCodeCreateSchema = z.object({ kind: deviceKindSchema });
 
 export const idParamSchema = z.object({

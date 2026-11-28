@@ -1,30 +1,47 @@
 # Addendum B — تقرير فقط: صلاحيات لكل مستخدم، صفحات/تبويبات/أفعال، وقفل تلقائي قابل للضبط
 
-هذا تقرير فقط. لم يُكتب كود، لم تُنشأ migration، ولم يُعمل commit. مصدر الجرد هو الملفات الموجودة فعليًا في `apps/desktop` و`apps/server`. جدول المسارات استُخرج من جدول مسارات Fastify الفعلي على قاعدة مؤقتة في الذاكرة، ثم استُبعدت الـ15 method المضافة في الخطوة 2A للوصول إلى الـ175 الأصلية التي ذكرها Addendum A. أسماء الصلاحيات أدناه مقترحة؛ ليست مسارات ولا أسماء مكوّنات.
+هذا تقرير جرد محدَّث بعد تنفيذ الخطوة 2B. الخطوة 2A في `832b239`، والخطوة 2B لم يُعمل لها commit. مصدر الجرد هو الملفات الموجودة فعليًا في `apps/desktop` و`apps/server`. جدول المسارات استُخرج من جدول مسارات Fastify الفعلي على قاعدة مؤقتة في الذاكرة، ثم استُبعدت الـ15 method المضافة في الخطوة 2A للوصول إلى الـ175 الأصلية التي ذكرها Addendum A. بعد الخطوة 2B أصبح الجدول الحي 195 method؛ اختبار السجل يعدّ الجدول الحي بلا رقم ثابت. أسماء الصلاحيات أدناه هي الأسماء المنفذة في الكتالوج؛ ليست مسارات ولا أسماء مكوّنات.
 
 ## git status --short
 
 ```text
  M AGENTS.md
+ M apps/desktop/src/renderer/src/pages/RepairsPage.test.tsx
+ M apps/desktop/src/renderer/src/pages/RepairsPage.tsx
  M apps/server/src/app.ts
+ M apps/server/src/auth/ownerSession.ts
  M apps/server/src/errors.ts
- M apps/server/src/services/auditService.ts
- M apps/server/tests/recurringExpenses.test.ts
+ M apps/server/src/repositories/authRepository.ts
+ M apps/server/src/repositories/repairsRepository.ts
+ M apps/server/src/routes/accountsRoutes.ts
+ M apps/server/src/routes/authRoutes.ts
+ M apps/server/src/routes/printRoutes.ts
+ M apps/server/src/routes/repairsRoutes.ts
+ M apps/server/src/services/accountsService.ts
+ M apps/server/src/services/authService.ts
+ M apps/server/src/services/devicesService.ts
+ M apps/server/src/services/repairsService.ts
+ M apps/server/src/services/userSessionsService.ts
+ M apps/server/src/services/usersService.ts
+ M apps/server/tests/accounts.test.ts
+ M apps/server/tests/app.test.ts
+ M apps/server/tests/migration0023.test.ts
+ M apps/server/tests/staffAuth.test.ts
+ M docs/schema.sql
+ M docs/tasks/004-addendum-b-report.md
  M docs/tasks/004-users-roles-pairing.md
- M packages/shared/src/index.ts
-?? apps/server/src/repositories/authRepository.ts
-?? apps/server/src/routes/authRoutes.ts
-?? apps/server/src/services/authMeta.ts
-?? apps/server/src/services/devicesService.ts
-?? apps/server/src/services/staffLoginService.ts
-?? apps/server/src/services/userSessionsService.ts
-?? apps/server/src/services/usersService.ts
-?? apps/server/tests/migration0023.test.ts
-?? apps/server/tests/staffAuth.test.ts
-?? docs/tasks/004-addendum-b-report.md
-?? packages/shared/src/authSchemas.ts
-?? packages/shared/src/permissions.ts
-?? packages/shared/tests/permissions.test.ts
+ M packages/shared/src/authSchemas.ts
+ M packages/shared/src/permissions.ts
+ M packages/shared/tests/permissions.test.ts
+?? apps/server/src/auth/permissionGuard.ts
+?? apps/server/src/auth/routePermissions.ts
+?? apps/server/src/db/migrations/0024_user_permissions.sql
+?? apps/server/src/services/permissionsService.ts
+?? apps/server/tests/expensePermissions.test.ts
+?? apps/server/tests/migration0024.test.ts
+?? apps/server/tests/permissionRoutes.test.ts
+?? apps/server/tests/repairVisibility.test.ts
+?? apps/server/tests/routePermissions.test.ts
 ```
 
 ## 1) جرد الواجهة
@@ -51,7 +68,7 @@
 | المبيعات — `pages/SalesPage.tsx` | «المبيعات» / «بيع المنتجات والهواتف وتسجيل المقبوضات» (`:139-142`) | `:146-178` «قائمة الفواتير»، «فاتورة بيع جديدة»، «المرتجعات» | «متابعة للدفع» (`:507-508`)، «تأكيد الدفع وإصدار الفاتورة» (`:435-436`) ← `POST /sales` (`:351-372`)؛ «التفاصيل» (`:812-818`) ← `GET /sales/${id}`؛ «طباعة» (`:883-885`) ← `POST /print/sales/${sale.id}`؛ «مرتجع» (`:889-890`) ← عبر `ReturnPanel`؛ «السابق» / «التالي» (`:827-844`) |
 | المشتريات — `pages/PurchasesPage.tsx` | «المشتريات» / «إضافة البضاعة إلى المخزون وخزينة المحل» (`:224-227`) | `:231-295` «قائمة الفواتير»، «فاتورة شراء جديدة»، «مشتريات الأفراد»، «مرتجعات الشراء» (كلها بموافقة المالك) | «اعتماد فاتورة الشراء» (`:1011-1016`) ← `POST /purchases`؛ «تعديل» (`:1989-1991`) ← `PATCH /purchases/${purchase.id}`؛ «مرتجع للمورد» (`:1985-1986`)؛ «عرض المرفقات (يتطلب كلمة سر المالك)» (`:2233-2242`) ← `GET /purchases/${id}/attachments`؛ «رفع صورة أو PDF» (`:2252`)، «تنزيل» (`:2291`)، «حذف» / «تأكيد الحذف» (`:2302,2322`) |
 | مشتريات الأفراد — `pages/IndividualPurchases.tsx` | «مشتريات الأفراد» (`:98`)، تحذير «هواتف مستعملة اشتريتها من أفراد. بيانات البائعين للمالك فقط.» (`:100`) | وضع مستقل داخل المشتريات | «التفاصيل» (`:155-162`) ← `GET /individual-purchases/${id}`؛ البحث ← `GET /individual-purchases?${query.toString()}`؛ «السابق» / «التالي» (`:170-187`)؛ «إغلاق» (`:198-199`) — القائمة والتفاصيل عبر `owner.run` |
-| الصيانة — `pages/RepairsPage.tsx` | «الصيانة» / «استلام الأجهزة ومتابعة الإصلاح والعربون والتسليم» (`:287-290`) | `:113-121` «المفتوحة»، «مستلمة»، «قيد الصيانة»، «جاهزة»، «مسلّمة»، «ملغاة»، «الكل» | «استلام جهاز» / «رجوع للقائمة» (`:293-307`)؛ «حفظ التذكرة» (`:336-338`) ← `POST /repairs`؛ «طباعة الاستيكر» (`:813-815`) ← `POST /print/repairs/${id}/sticker`؛ «طباعة» (`:807-809`) ← `POST /print/repairs/${ticket.id}`؛ «بدء الصيانة» / «جاهز للتسليم» ← `POST /repairs/${ticket.id}/status`؛ «تسليم للعميل»، «عربون»، «تعديل السعر (بموافقة العميل)»، «تعديل البيانات»، «إلغاء التذكرة» (`:860-877`)؛ إلغاء بموافقة المالك (`:783-794`)؛ «العميل وافق» / «العميل رفض» (`:904-908`) ← `post('/price-requests/${pending.id}/decide')`؛ «إضافة القطعة» (`:1586-1587`) ← `POST /repairs/${ticketId}/parts`؛ «إرجاع للمخزون» / «حذف» (`:1056`) ← `POST /repairs/${ticket.id}/parts/${p.id}/void`؛ «تسجيل العربون» (`:1208-1209`) ← `POST /repairs/${ticketId}/deposit`؛ «تأكيد التسليم وقبض المتبقي» (`:1303-1304`) ← `POST /repairs/${ticketId}/deliver` |
+| الصيانة — `pages/RepairsPage.tsx` | «الصيانة» / «استلام الأجهزة ومتابعة الإصلاح والعربون والتسليم» (`:287-290`) | `:113-121` «المفتوحة»، «مستلمة»، «قيد الصيانة»، «جاهزة»، «مسلّمة»، «ملغاة»، «الكل» | «استلام جهاز» / «رجوع للقائمة» (`:293-307`)؛ «حفظ التذكرة» (`:336-338`) ← `POST /repairs`؛ «طباعة الاستيكر» (`:813-815`) ← `POST /print/repairs/${id}/sticker`؛ «طباعة» (`:807-809`) ← `POST /print/repairs/${ticket.id}`؛ «بدء الصيانة» / «جاهز للتسليم» ← `POST /repairs/${ticket.id}/status`؛ «تسليم للعميل»، «عربون»، «تعديل السعر (بموافقة العميل)»، «تعديل البيانات»، «إلغاء التذكرة» (`:860-877`)؛ إلغاء بموافقة المالك (`:783-794`)؛ «العميل وافق» / «العميل رفض» (`:904-908`) ← `post('/api/v1/repairs/${ticket.id}/price-requests/${pending.id}/decide')`؛ «إضافة القطعة» (`:1586-1587`) ← `POST /repairs/${ticketId}/parts`؛ «إرجاع للمخزون» / «حذف» (`:1056`) ← `POST /repairs/${ticket.id}/parts/${p.id}/void`؛ «تسجيل العربون» (`:1208-1209`) ← `POST /repairs/${ticketId}/deposit`؛ «تأكيد التسليم وقبض المتبقي» (`:1303-1304`) ← `POST /repairs/${ticketId}/deliver` |
 | الحسابات — `pages/AccountsPage.tsx` | `ar.nav.accounts` «الحسابات» (`:80`) / «الخزنتان والمصروفات والتقفيل اليومي» (`ar.ts:33`) | `:58-68` «التقفيل اليومي»، «الخزنة»، «المصروفات»، `سجل التقفيل (${alertCount})` | تنبيه «تقفيل بفرق لم تتم مراجعته» مع «مراجعة» (`:84-95`)؛ «هذا القسم يحتاج صلاحية المالك» + «فتح صلاحية المالك» (`:104-106`)؛ تفاصيل الأزرار في الصفوف التالية |
 | ├ التقفيل — `pages/accounts/ClosingTab.tsx` | — | — | «تقفيل الخزنة» / «تأكيد التقفيل» (`:456-466`) ← `POST /accounts/closings`؛ «إعادة فتح التقفيل» / «تأكيد إعادة الفتح» (`:305-324`) ← `POST /accounts/closings/${id}/reopen` بموافقة المالك؛ «تقفيل الخدمات» / «تأكيد التقفيل» (`:621-630`) ← `POST /accounts/service-closings`؛ «تسجيل الجرد» / «تأكيد الجرد» (`:836-846`) ← `POST /accounts/main/count` بموافقة المالك |
 | ├ الخزنة — `pages/accounts/CashboxTab.tsx` | — | — | «إيداع في الخزنة الرئيسية» / «تسوية يدوية» (`:392-406`)؛ «تسجيل الإيداع» (`:737-738`) ← `POST /accounts/deposits` أو `POST /accounts/owner/deposits` للخدمات؛ «حفظ التسوية» (`:846-847`) ← `POST /accounts/adjustments` بموافقة المالك |
@@ -119,9 +136,9 @@
 | `pages/settings/PrintingTab.tsx` | `:36` `POST /print/test`؛ `:49` `POST /print/label-test`؛ `:62` `POST /print/label-calibrate` |
 | `pages/settings/PrintPreview.tsx` | `:49` `POST /print/preview/${kind}` |
 
-ملاحظة جردية مهمة للقسم 2: الواجهة تستدعي `POST /price-requests/${pending.id}/decide` في `RepairsPage.tsx:713`، بينما مسار السيرفر المسجّل هو `POST /api/v1/repairs/:id/price-requests/:reqId/decide`. هذا يحتاج تحققًا عند ربط الصلاحيات، ولا يُعدّل ضمن هذا التقرير.
+ملاحظة جردية مهمة للقسم 2: كان استدعاء قرار السعر في `RepairsPage.tsx:713` يستخدم مسارًا غير مسجّل؛ في الخطوة 2B صار صراحةً `POST /api/v1/repairs/:id/price-requests/:reqId/decide`، وأُضيف اختبار للمطابقة في `RepairsPage.test.tsx`.
 
-## 2) كتالوج الصلاحيات المقترح وربطه بالمسارات الـ175
+## 2) كتالوج الصلاحيات المنفَّذ وربطه بالمسارات الـ175
 
 ### 2.1 اصطلاحات الجدول
 
@@ -427,7 +444,7 @@
 
 هذه مضافة في الخطوة 2A؛ لا تدخل في عدد الـ175، لكنها تحتاج نفس المعاملة عند تفعيل النموذج الجديد:
 
-| Method | Path | الصلاحية المقترحة |
+| Method | Path | الصلاحية المنفَّذة |
 | --- | --- | --- |
 | POST | `/api/v1/pairing-codes` | `action.device.manage` |
 | POST | `/api/v1/auth/login` | PUBLIC مع device token + PIN |
@@ -445,7 +462,7 @@
 | PATCH | `/api/v1/users/:id` | `action.user.manage` |
 | POST | `/api/v1/users/:id/reset-pin` | `action.user.manage` |
 
-لا يوجد حاليًا مسار لتغيير المستخدم PIN الخاص به ولا مسار لتعديل صلاحيات مستخدم؛ يُقترح إضافة `action.self.changePin` و`action.permission.manage` في مرحلة لاحقة.
+أُضيفت في Step 2B أربعة مسارات لإدارة الصلاحيات: `GET/PUT /users/:id/permissions` و`POST /users/:id/apply-template` و`GET /permissions/catalog`، كلها تحت `action.permission.manage`. مسار تغيير PIN الخاص بالمستخدم ما زال غير موجود؛ `action.self.changePin` موجود في الكتالوج والقوالب.
 
 ## 3) القوالب الافتراضية
 
@@ -477,16 +494,15 @@
 
 ### 3.3 صلاحيات لا تُمنح لغير المالك أبدًا (OWNER_ONLY)
 
-- `action.user.manage`, `action.permission.manage`, `action.device.manage`
-- `action.backup.manage`, `action.security.manage`
-- `action.settings.manage`, `action.settings.logo`
-- `action.supplier.manage`, `action.supplier.pay`
-- `page.purchases`, `action.purchase.*`, `action.phone.manage`, `action.product.manage`, `action.category.manage`
-- `action.ownerDraw.create`, `action.deposit.create.owner`, `action.safe.count`, `action.closing.reopen`, `action.cash.adjust`, `action.cash.transfer`, `action.wallet.manage`
-- `action.recurring.manage`, `action.recurring.pay`, `action.recurring.skip`
-- `action.print.test`, `action.print.calibrate`, `action.print.preview`
+بالضبط خمسة أسماء:
 
-السيرفر يرفض أي محاولة لمنح هذه الصلاحيات لمستخدم غير مالك، وتتطلب جلسة مالك (`owner-login`). `action.expense.create` ليست من هذه القائمة، لكن قيود الحساب/الفئة تطبّق في السيرفر.
+- `action.user.manage`
+- `action.permission.manage`
+- `action.device.manage`
+- `action.backup.manage`
+- `action.security.manage`
+
+هذه وحدها `OWNER_ONLY`: السيرفر يرفض منحها لأي مستخدم عادي حتى مع جلسة مالك، وتتطلب جلسة `owner-login`. ما عداها قابل للمنح، لكنه خارج قوالب الموظفين حتى يُمنح صراحةً. العمليات الحساسة الأخرى (مثل `action.settings.manage` و`action.supplier.pay` و`action.print.test` و`action.print.calibrate` و`action.print.preview`) ما زالت تحت `requireOwner` الحالية، وليست ضمن الخمسة. `action.expense.create` ليست من القائمة، لكن قيود الحساب/الفئة تطبّق في السيرفر.
 
 ## 4) هل تذكرة الصيانة فيها عمود يحدد الفني المسؤول؟
 
@@ -527,9 +543,9 @@ ALTER TABLE repair_tickets ADD COLUMN delivered_by INTEGER;
 
 لا يوجد عمود باسم `assigned_to` أو `assigned_technician_id` في `docs/schema.sql`. قرار المالك (هـ) اعتمد `technician_id` نفسه، مع فلتر سيرفر: بدون `view.repairs.all` يرى الفني التذاكر غير المسندة (`technician_id IS NULL`) والمسندة إليه فقط.
 
-## 5) تصميم مقترح لـ migration 0024
+## 5) migration 0024
 
-مسودة تصميم فقط؛ لم تُنفّذ.
+نُفّذت في `apps/server/src/db/migrations/0024_user_permissions.sql` و`docs/schema.sql`، مع اختبار على نسخة مؤقتة من `apps/desktop/data/cashier.db.bak-before-0023`. وُجدت نسخة `apps/desktop/data/cashier.db.bak-before-0024` قبل أي ترحيل حقيقي؛ لم تُطبَّق 0024 على قاعدة البيانات الحقيقية.
 
 ```sql
 -- 0024: per-user permissions + configurable auto-lock
@@ -559,7 +575,7 @@ INSERT OR IGNORE INTO settings(key, value) VALUES ('auto_lock_minutes', '10');
 - `permissionRoles` و`can(role, permission)` في `packages/shared/src/permissions.ts:50-95` يتوقفان عن كونهما مصدر القرار؛ يُستبدلان بـ `DEFAULT_TEMPLATES` للكاشير والفني و`OWNER_ONLY` set. تغيير الدور لا يعيد نسخ القالب؛ «تطبيق القالب» إجراء منفصل.
 - السيرفر يستبدل فحص الدور بفحص `user_permissions` عبر `requirePermission`؛ owner token يمرّ عبر short-circuit.
 - اختبارات مصفوفة الأدوار الحالية في `packages/shared/tests/permissions.test.ts` تُعاد كتابتها لاحقًا لاختبار القوالب + منح/منع المستخدم + قائمة المالك فقط.
-- مسارات إدارة الصلاحيات نفسها تحتاج صلاحية `action.permission.manage` جديدة؛ لا توجد حاليًا.
+- مسارات إدارة الصلاحيات نفسها أُضيفت تحت `action.permission.manage`، وكُتب اختبار لمنع الأسماء غير المعروفة.
 
 ## 6) تعارضات مع الملف الأصلي وAddendum A
 
@@ -622,45 +638,186 @@ INSERT OR IGNORE INTO settings(key, value) VALUES ('auto_lock_minutes', '10');
 
 ## 7) نقاط الشك
 
-- اكتُشف أثناء الجرد أن `RepairsPage.tsx:713` يستدعي `POST /price-requests/${pending.id}/decide` بينما المسار المسجّل في `apps/server/src/routes/repairsRoutes.ts:104` هو `POST /api/v1/repairs/:id/price-requests/:reqId/decide`. لم أعدّله؛ ربط الصلاحية يحتاج حسم هذا الاختلاف أولًا.
-- أضفت `view.repairs.all` إلى قالب الكاشير حتى يرى كل التذاكر؛ قرار المالك ذكر الصلاحية للفني فقط، فهل الكاشير يراها بالوراثة أم يُمنح صراحةً؟
-- عمّمت قاعدة القراءة المشتركة لتشمل مسارات الصور `/products/:id/image` و`/phones/:id/images...` لأن قالب الكاشير لم يعد يحمل `tab.inventory.*`؛ القرار ذكر قوائم `/products` و`/phones` و`/categories` فقط.
-- لم أضف صلاحية `page.repairs` للتبويبات؛ التبويبات المطلوبة في القرار لم تشمل تبويبات الصيانة، وحالتها الحالية هي «المفتوحة/مستلمة/...».
+لا يوجد.
 
 ## 8) git status --short
 
 ```text
  M AGENTS.md
+ M apps/desktop/src/renderer/src/pages/RepairsPage.test.tsx
+ M apps/desktop/src/renderer/src/pages/RepairsPage.tsx
  M apps/server/src/app.ts
+ M apps/server/src/auth/ownerSession.ts
  M apps/server/src/errors.ts
- M apps/server/src/services/auditService.ts
- M apps/server/tests/recurringExpenses.test.ts
+ M apps/server/src/repositories/authRepository.ts
+ M apps/server/src/repositories/repairsRepository.ts
+ M apps/server/src/routes/accountsRoutes.ts
+ M apps/server/src/routes/authRoutes.ts
+ M apps/server/src/routes/printRoutes.ts
+ M apps/server/src/routes/repairsRoutes.ts
+ M apps/server/src/services/accountsService.ts
+ M apps/server/src/services/authService.ts
+ M apps/server/src/services/devicesService.ts
+ M apps/server/src/services/repairsService.ts
+ M apps/server/src/services/userSessionsService.ts
+ M apps/server/src/services/usersService.ts
+ M apps/server/tests/accounts.test.ts
+ M apps/server/tests/app.test.ts
+ M apps/server/tests/migration0023.test.ts
+ M apps/server/tests/staffAuth.test.ts
+ M docs/schema.sql
+ M docs/tasks/004-addendum-b-report.md
  M docs/tasks/004-users-roles-pairing.md
- M packages/shared/src/index.ts
-?? apps/server/src/repositories/authRepository.ts
-?? apps/server/src/routes/authRoutes.ts
-?? apps/server/src/services/authMeta.ts
-?? apps/server/src/services/devicesService.ts
-?? apps/server/src/services/staffLoginService.ts
-?? apps/server/src/services/userSessionsService.ts
-?? apps/server/src/services/usersService.ts
-?? apps/server/tests/migration0023.test.ts
-?? apps/server/tests/staffAuth.test.ts
-?? docs/tasks/004-addendum-b-report.md
-?? packages/shared/src/authSchemas.ts
-?? packages/shared/src/permissions.ts
-?? packages/shared/tests/permissions.test.ts
+ M packages/shared/src/authSchemas.ts
+ M packages/shared/src/permissions.ts
+ M packages/shared/tests/permissions.test.ts
+?? apps/server/src/auth/permissionGuard.ts
+?? apps/server/src/auth/routePermissions.ts
+?? apps/server/src/db/migrations/0024_user_permissions.sql
+?? apps/server/src/services/permissionsService.ts
+?? apps/server/tests/expensePermissions.test.ts
+?? apps/server/tests/migration0024.test.ts
+?? apps/server/tests/permissionRoutes.test.ts
+?? apps/server/tests/repairVisibility.test.ts
+?? apps/server/tests/routePermissions.test.ts
 ```
 
 ## 9) git diff --stat
 
 ```text
- AGENTS.md                                   | 13 ++++++++-----
- apps/server/src/app.ts                      | 14 ++++++++++++++
- apps/server/src/errors.ts                   | 21 +++++++++++++++++
- apps/server/src/services/auditService.ts    |  7 ++++++-
- apps/server/tests/recurringExpenses.test.ts |  7 +++++--
- docs/tasks/004-users-roles-pairing.md       | 16 ++++++++++++++++
- packages/shared/src/index.ts                |  2 ++
- 7 files changed, 72 insertions(+), 8 deletions(-)
+ AGENTS.md                                          |   2 +-
+ .../src/renderer/src/pages/RepairsPage.test.tsx    |  15 +-
+ .../desktop/src/renderer/src/pages/RepairsPage.tsx |  11 +-
+ apps/server/src/app.ts                             |  81 +++++--
+ apps/server/src/auth/ownerSession.ts               |  34 ++-
+ apps/server/src/errors.ts                          |  18 ++
+ apps/server/src/repositories/authRepository.ts     |  21 ++
+ apps/server/src/repositories/repairsRepository.ts  |  26 ++-
+ apps/server/src/routes/accountsRoutes.ts           |  12 +-
+ apps/server/src/routes/authRoutes.ts               |  95 +++++++-
+ apps/server/src/routes/printRoutes.ts              |  24 +-
+ apps/server/src/routes/repairsRoutes.ts            |  33 ++-
+ apps/server/src/services/accountsService.ts        |  23 +-
+ apps/server/src/services/authService.ts            |   8 +
+ apps/server/src/services/devicesService.ts         |  90 +++++---
+ apps/server/src/services/repairsService.ts         |  10 +-
+ apps/server/src/services/userSessionsService.ts    |  15 ++
+ apps/server/src/services/usersService.ts           |  37 ++--
+ apps/server/tests/accounts.test.ts                 |  15 ++
+ apps/server/tests/app.test.ts                      |  51 ++++-
+ apps/server/tests/migration0023.test.ts            |   4 +-
+ apps/server/tests/staffAuth.test.ts                | 131 ++++++++++-
+ docs/schema.sql                                    |  11 +-
+ docs/tasks/004-addendum-b-report.md                | 281 ++++++++++++++++-----
+ docs/tasks/004-users-roles-pairing.md              |   6 +-
+ packages/shared/src/authSchemas.ts                 |   5 +
+ packages/shared/src/permissions.ts                 | 243 +++++++++++++--------
+ packages/shared/tests/permissions.test.ts          | 113 +++++-----
+ 28 files changed, 1091 insertions(+), 324 deletions(-)
 ```
+
+## 10) مخرجات التحقق الخام
+
+### 10.1 `pnpm lint`
+
+```text
+
+> cashier@0.1.0 lint /Users/abdullahalkzaz/Documents/Cashier
+> pnpm -r lint
+
+Scope: 3 of 4 workspace projects
+packages/shared lint$ tsc -p . --noEmit
+packages/shared lint: Done
+apps/desktop lint$ tsc -p . --noEmit
+apps/server lint$ tsc -p . --noEmit
+apps/server lint: Done
+apps/desktop lint: Done
+```
+
+### 10.2 `pnpm typecheck`
+
+```text
+
+> cashier@0.1.0 typecheck /Users/abdullahalkzaz/Documents/Cashier
+> pnpm -r typecheck
+
+Scope: 3 of 4 workspace projects
+packages/shared typecheck$ tsc -p .
+packages/shared typecheck: Done
+apps/desktop typecheck$ tsc -p .
+apps/server typecheck$ tsc -p .
+apps/server typecheck: Done
+apps/desktop typecheck: Done
+```
+
+### 10.3 `pnpm test` — سطر `packages/shared`
+
+```text
+packages/shared test:       Tests  19 passed (19)
+```
+
+### 10.4 `pnpm test` — آخر 20 سطرًا
+
+```text
+apps/desktop test: Set `VITE_CONFIG_NATIVE_IGNORE_WARNING=true` to suppress this warning.
+apps/desktop test:  RUN  v5.1.0 /Users/abdullahalkzaz/Documents/Cashier/apps/desktop
+apps/desktop test: (node:12156) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///Users/abdullahalkzaz/Documents/Cashier/apps/desktop/postcss.config.js?t=1795829113995 is not specified and it doesn't parse as CommonJS.
+apps/desktop test: Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+apps/desktop test: To eliminate this warning, add "type": "module" to /Users/abdullahalkzaz/Documents/Cashier/apps/desktop/package.json.
+apps/desktop test: (Use `node --trace-warnings ...` to show where the warning was created)
+apps/desktop test:  Test Files  14 passed (14)
+apps/desktop test:       Tests  52 passed (52)
+apps/desktop test:    Start at  03:25:13
+apps/desktop test:    Duration  4.06s (environment 42%, tests 26%, import 24%, transform 6%, worker 1%, setup 1%)
+apps/desktop test:     Isolate  14 workers spawned · ~780ms startup each (spawn + environment, per file)
+apps/desktop test:              at least ~780ms faster with isolate: false — reuses workers across files instead of one per file
+apps/desktop test: Done
+apps/server test:  Test Files  54 passed (54)
+apps/server test:       Tests  376 passed | 1 skipped (377)
+apps/server test:    Start at  03:25:13
+apps/server test:    Duration  6.76s (tests 66%, import 29%, transform 5%, worker 1%)
+apps/server test:     Isolate  54 workers spawned · ~94ms startup each (spawn + environment, per file)
+apps/server test:              at least ~634ms faster with isolate: false — reuses workers across files instead of one per file
+apps/server test: Done
+```
+
+### 10.5 فحص الحروف غير المألوفة
+
+يفحص السكربت الملفات الظاهرة في `git status --short`، ويُبلّغ عن أي حرف ليس لاتينيًا أو عربيًا أو أي حرف تحكم غير مرئي، ثم يطبع `TOTAL`.
+
+```text
+node /private/var/folders/vq/yd09f6rd4slgbn6s8pdn9t640000gn/T/opencode/weird-chars.mjs
+```
+
+```text
+TOTAL 0
+```
+
+## 11) حالة بنود الخطوة 2B
+
+| البند | الحالة | الدليل |
+| --- | --- | --- |
+| كتالوج واحد للصلاحيات، قوالب افتراضية، و`OWNER_ONLY` من خمسة أسماء | تم | `packages/shared/src/permissions.ts`, `packages/shared/tests/permissions.test.ts` |
+| `user_permissions` بصف لكل صلاحية مسموحة بلا عمود `allowed` | تم | `apps/server/src/db/migrations/0024_user_permissions.sql`, `docs/schema.sql` |
+| نسخ القالب عند إنشاء المستخدم فقط؛ تغيير الدور لا يلمس الصلاحيات؛ «تطبيق القالب» صريح ومُدقق | تم | `apps/server/src/services/usersService.ts`, `apps/server/src/services/permissionsService.ts`, `apps/server/tests/permissionRoutes.test.ts` |
+| رفض الاسم غير المعروف ورفض منح أي اسم من `OWNER_ONLY` لمستخدم عادي | تم | `packages/shared/src/authSchemas.ts`, `apps/server/src/services/permissionsService.ts`, `apps/server/tests/permissionRoutes.test.ts` |
+| مسارات قراءة/تبديل صلاحيات المستخدم وكتالوج الصلاحيات | تم | `apps/server/src/routes/authRoutes.ts`, `apps/server/tests/permissionRoutes.test.ts` |
+| سجل مسارات حي بلا عدد ثابت، مع `PUBLIC` ووراثة `HEAD` من `GET` | تم | `apps/server/src/auth/routePermissions.ts`, `apps/server/tests/routePermissions.test.ts` |
+| `requirePermission` لا يغيّر سلوك السيرفر ما دام `auth_enforced = 0`، وكل `requireOwner` السابق باقٍ | تم | `apps/server/src/auth/permissionGuard.ts`, `apps/server/tests/routePermissions.test.ts` |
+| `auto_lock_minutes` افتراضه `10` و`0` يعطّل القفل حتى الانتهاء المطلق بعد 16 ساعة | تم | `apps/server/src/services/authService.ts`, `apps/server/src/auth/ownerSession.ts`, `apps/server/src/services/userSessionsService.ts`, `apps/server/tests/app.test.ts`, `apps/server/tests/staffAuth.test.ts` |
+| مدة `owner_token` تتبع الجلسة بدل 10 دقائق ثابتة | تم | `apps/server/src/auth/ownerSession.ts`, `apps/server/tests/staffAuth.test.ts` |
+| فلتر السيرفر لتذاكر الفني: غير المسندة + المسندة له، بلا `view.repairs.all` | تم | `apps/server/src/repositories/repairsRepository.ts`, `apps/server/src/services/repairsService.ts`, `apps/server/src/routes/repairsRoutes.ts`, `apps/server/tests/repairVisibility.test.ts` |
+| تعيين `repair_tickets.technician_id = user_id` عند `in_progress` | تم | `apps/server/src/repositories/repairsRepository.ts`, `apps/server/src/services/repairsService.ts`, `apps/server/tests/repairVisibility.test.ts` |
+| `preHandler` على مسارات اختبار الطابعة/الملصق/المعاينة فقط دون تغيير منطق الطباعة | تم | `apps/server/src/routes/printRoutes.ts`, `apps/server/tests/routePermissions.test.ts` |
+| مسار قرار السعر في الواجهة مطابق للمسار المسجّل في السيرفر | تم | `apps/desktop/src/renderer/src/pages/RepairsPage.tsx`, `apps/desktop/src/renderer/src/pages/RepairsPage.test.tsx` |
+| قيود حساب الكاشير: `shop`/`repair` فقط، لا `main` ولا الرواتب ولا مسحوبات المالك ولا المتكررة | تم | `apps/server/src/routes/accountsRoutes.ts`, `apps/server/src/services/accountsService.ts`, `apps/server/tests/accounts.test.ts`, `apps/server/tests/expensePermissions.test.ts` |
+| المشتريات خارج قالب الكاشير؛ لا `page.purchases` ولا `action.purchase.*` | تم | `packages/shared/src/permissions.ts`, `apps/server/tests/routePermissions.test.ts` |
+| حدود محاولات `/auth/unlock` وربط الأجهزة لكل IP | تم | `apps/server/src/routes/authRoutes.ts`, `apps/server/src/services/devicesService.ts`, `apps/server/tests/staffAuth.test.ts` |
+| ترحيل 0024 على نسخة مؤقتة من `cashier.db.bak-before-0023` وإجهاض عند إدخال غير صالح | تم | `apps/server/tests/migration0024.test.ts` |
+| الثوابت المحاسبية: الرصيد = مجموع الحركات، لا `business_unit = NULL`، و`0 <= remaining <= total`، والمرتجع لا يجعل المتبقي سالبًا | تم | `apps/server/tests/*` عبر `pnpm test` |
+| `pnpm lint`, `pnpm typecheck`, `pnpm test` | تم | القسم 10 |
+
+## 12) الخلاصة
+
+الخطوة 2B جاهزة للمراجعة، وكل تغييراتها غير مُودَعة في Git. أحدث commit ما زال `832b239` (الخطوة 2A). لا توجد شكوك متبقية (`لا يوجد` في القسم 7).
+

@@ -24,9 +24,15 @@ function param(request: FastifyRequest, name: "id" | "partId" | "reqId"): number
 
 export function registerRepairsRoutes(
   app: FastifyInstance,
-  deps: { db: Db; requireOwner: Guard },
+  deps: {
+    db: Db;
+    requireOwner: Guard;
+    scope?: (request: FastifyRequest) =>
+      | { userId: number | null; canViewAll: boolean }
+      | undefined;
+  },
 ): void {
-  const { db, requireOwner } = deps;
+  const { db, requireOwner, scope } = deps;
   const isOwner = async (request: FastifyRequest): Promise<boolean> => {
     try {
       await requireOwner(request);
@@ -39,9 +45,13 @@ export function registerRepairsRoutes(
   const view = async (request: FastifyRequest, result: Record<string, unknown>) =>
     (await isOwner(request)) ? result : service.redactForStaff(result);
 
-  app.get("/api/v1/repairs", async (request) =>
-    service.getRepairs(db, repairListSchema.parse(request.query)),
-  );
+  app.get("/api/v1/repairs", async (request) => {
+    const viewer = scope?.(request);
+    // No session while auth is enforced means no rows, not every row.
+    const technicianScope =
+      viewer && !viewer.canViewAll ? { userId: viewer.userId } : undefined;
+    return service.getRepairs(db, repairListSchema.parse(request.query), technicianScope);
+  });
   app.get("/api/v1/repairs/:id", async (request) =>
     view(request, service.getRepairById(db, param(request, "id"))),
   );
@@ -56,12 +66,15 @@ export function registerRepairsRoutes(
       service.updateRepair(db, param(request, "id"), repairUpdateSchema.parse(request.body)),
     ),
   );
-  app.post("/api/v1/repairs/:id/status", async (request) =>
-    view(
+  app.post("/api/v1/repairs/:id/status", async (request) => {
+    const body = repairStatusSchema.parse(request.body);
+    const viewer = scope?.(request);
+    const technicianId = body.status === "in_progress" ? viewer?.userId : undefined;
+    return view(
       request,
-      service.setRepairStatus(db, param(request, "id"), repairStatusSchema.parse(request.body).status),
-    ),
-  );
+      service.setRepairStatus(db, param(request, "id"), body.status, technicianId),
+    );
+  });
   app.post("/api/v1/repairs/:id/parts", async (request, reply) => {
     const body = repairPartSchema.parse(request.body);
     // Staff cannot set a cost: it would let them hide it or distort the profit.

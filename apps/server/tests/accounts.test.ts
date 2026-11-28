@@ -99,6 +99,17 @@ describe("expenses and adjustments", () => {
     expect(codeOf(() => svc.addExpense(db, { account: "shop", category_id: 999, amount: 100 }, {}))).toBe("EXPENSE_CATEGORY_NOT_FOUND");
     expect((db.prepare("SELECT COUNT(*) AS n FROM transactions").get() as { n: number }).n).toBe(0);
   });
+  it("a staff cashier may post only ordinary shop/repair expenses", () => {
+    const cashier = { isOwner: false, isStaff: true };
+    expect(codeOf(() => svc.addExpense(db, { account: "main", category_id: categoryId("كهرباء"), amount: 100 }, cashier))).toBe("OWNER_ONLY_OPERATION");
+    expect(codeOf(() => svc.addExpense(db, { account: "shop", category_id: categoryId("مرتبات"), amount: 100 }, cashier))).toBe("OWNER_ONLY_OPERATION");
+    expect(codeOf(() => svc.addExpense(db, { account: "shop", category_id: categoryId("كهرباء"), amount: 100 }, cashier, { type: "recurring_expense", id: 1 }))).toBe("OWNER_ONLY_OPERATION");
+    expect(svc.getExpenseCategories(db, cashier).some((c) => c.name === "مرتبات")).toBe(false);
+    expect(svc.getExpenseCategories(db, cashier).some((c) => c.name === "مسحوبات المالك")).toBe(false);
+    expect((db.prepare("SELECT COUNT(*) AS n FROM transactions").get() as { n: number }).n).toBe(0);
+    const ok = svc.addExpense(db, { account: "shop", category_id: categoryId("كهرباء"), amount: 100 }, cashier);
+    expect(ok.balance).toBe(-100);
+  });
   it("manual adjustment moves the balance in the requested direction and is audited", () => {
     svc.addAdjustment(db, { account: "shop", direction: "in", amount: 200_000, reason: "رصيد افتتاحي" }, { deviceName: "كاشير" });
     expect(balance("shop")).toBe(200_000);
@@ -411,7 +422,11 @@ describe("HTTP access rules and validation", () => {
       requireOwner: async (req) => {
         if (!isOwner(req)) throw Errors.ownerRequired();
       },
+      requireExpense: async (req) => {
+        if (!isOwner(req)) throw Errors.ownerRequired();
+      },
       isOwner,
+      isStaff: () => false,
       deviceName: () => "اختبار",
     });
     return app;

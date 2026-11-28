@@ -66,6 +66,14 @@ CREATE TABLE user_sessions (
   ended_at TEXT
 );
 
+-- 0024: per-user permissions. A row means allowed; there is no allowed column.
+-- Roles are default templates copied at creation; changing role never edits these rows.
+CREATE TABLE user_permissions (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  permission TEXT NOT NULL,                       -- catalog: packages/shared/src/permissions.ts
+  PRIMARY KEY (user_id, permission)
+);
+
 CREATE TABLE counters (              -- gap-free numbering, updated inside transactions
   name TEXT PRIMARY KEY,             -- 'purchase','sale','repair'
   last_value INTEGER NOT NULL DEFAULT 0
@@ -88,7 +96,8 @@ INSERT INTO settings(key,value) VALUES
  ('qr_enabled','0'),          -- print QR on sales receipt
  ('qr_value',''),             -- any text/URL: WhatsApp link, Facebook page, Google Maps...
  ('qr_caption','تواصل معنا'), -- small text under the QR
- ('auth_enforced','0'),       -- 0023: login rollout switch; owner enables it only after a cashier and a paired repair device exist
+ ('auth_enforced','0'),       -- 0023: login rollout switch; owner enables it only after a cashier and a paired repair device exist,
+ ('auto_lock_minutes','10'),  -- 0024: 0 disables idle lock; absolute 16-hour session expiry still applies
  -- Printers (Xprinter). connection: 'lan' | 'usb'. LAN uses host:port (default 9100).
  ('receipt_printer_connection','lan'), ('receipt_printer_host',''), ('receipt_printer_port','9100'),
  ('receipt_printer_usb_name',''),      -- Windows printer name for USB fallback (RAW)

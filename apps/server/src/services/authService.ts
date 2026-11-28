@@ -34,6 +34,14 @@ export function isSetup(db: Db): boolean {
   return !!db.prepare("SELECT 1 FROM owner_auth WHERE id = 1").get();
 }
 
+/** auto_lock_minutes = 0 disables idle lock; the 16-hour absolute expiry still applies. */
+export function autoLockMs(db: Db): number {
+  const raw = getSetting(db, "auto_lock_minutes") ?? "10";
+  const minutes = Number(raw);
+  if (!Number.isFinite(minutes) || minutes < 0) return 10 * 60 * 1000;
+  return minutes * 60 * 1000;
+}
+
 export async function setupOwner(db: Db, password: string, shopName?: string) {
   if (isSetup(db)) throw Errors.alreadySetup();
   const recoveryCode = newRecoveryCode();

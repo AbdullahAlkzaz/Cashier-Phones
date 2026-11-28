@@ -1,76 +1,69 @@
-import { describe, it, expect } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
-  PERMISSIONS,
-  ROLES,
+  DEFAULT_TEMPLATES,
+  OWNER_ONLY,
+  PERMISSION_CATALOG,
+  PERMISSION_SET,
   can,
-  permissionRoles,
-  type Role,
+  isPermission,
 } from "../src";
 
-describe("permission matrix", () => {
-  it("gives the owner every permission", () => {
-    for (const permission of PERMISSIONS) expect(can("owner", permission)).toBe(true);
-  });
-
-  it("never leaves a permission without a role", () => {
-    for (const permission of PERMISSIONS) {
-      expect(permissionRoles[permission].length).toBeGreaterThan(0);
-      for (const role of permissionRoles[permission]) expect(ROLES).toContain(role);
+describe("per-user permission catalog", () => {
+  it("has unique, well-formed permission names", () => {
+    expect(new Set(PERMISSION_CATALOG).size).toBe(PERMISSION_CATALOG.length);
+    for (const permission of PERMISSION_CATALOG) {
+      expect(permission).toMatch(/^(page|tab|action|view|settings)\./);
+      expect(isPermission(permission)).toBe(true);
     }
   });
 
-  it("keeps purchases owner-only for now", () => {
-    expect(can("cashier", "purchases.create")).toBe(false);
-    expect(can("technician", "purchases.create")).toBe(false);
-    expect(can("owner", "purchases.create")).toBe(true);
-    expect(can("cashier", "purchases.view")).toBe(false);
-    expect(can("owner", "purchases.view")).toBe(true);
+  it("keeps OWNER_ONLY to exactly the five session-only permissions", () => {
+    expect([...OWNER_ONLY].sort()).toEqual(
+      [
+        "action.backup.manage",
+        "action.device.manage",
+        "action.permission.manage",
+        "action.security.manage",
+        "action.user.manage",
+      ].sort(),
+    );
+    for (const permission of OWNER_ONLY) expect(PERMISSION_SET.has(permission)).toBe(true);
   });
 
-  it("keeps price decisions and sales away from the technician", () => {
-    expect(can("cashier", "repairs.decide_price")).toBe(true);
-    expect(can("technician", "repairs.decide_price")).toBe(false);
-    expect(can("cashier", "sales.create")).toBe(true);
-    expect(can("technician", "sales.create")).toBe(false);
-    expect(can("technician", "sales.return")).toBe(false);
-    expect(can("technician", "repairs.request_price")).toBe(true);
-    expect(can("cashier", "repairs.request_price")).toBe(false);
-  });
-
-  it("maps printing and reduced settings exactly as decided", () => {
-    expect(can("cashier", "print.sale")).toBe(true);
-    expect(can("technician", "print.sale")).toBe(false);
-    expect(can("cashier", "print.repair")).toBe(true);
-    expect(can("technician", "print.repair")).toBe(true);
-    for (const permission of [
-      "print.test",
-      "print.label_test",
-      "print.label_calibrate",
-      "print.preview",
-    ] as const) {
-      expect(can("cashier", permission)).toBe(false);
-      expect(can("technician", permission)).toBe(false);
-      expect(can("owner", permission)).toBe(true);
+  it("never puts OWNER_ONLY or money-reading permissions in staff templates", () => {
+    for (const template of Object.values(DEFAULT_TEMPLATES)) {
+      expect(new Set(template).size).toBe(template.length);
+      for (const permission of template) expect(isPermission(permission)).toBe(true);
+      for (const permission of OWNER_ONLY) expect(template).not.toContain(permission);
+      expect(template).not.toContain("view.cost");
+      expect(template).not.toContain("page.purchases");
     }
-    for (const role of ROLES) expect(can(role, "settings.read_minimal")).toBe(true);
-    expect(can("cashier", "settings.manage")).toBe(false);
-    expect(can("technician", "settings.manage")).toBe(false);
   });
 
-  it("returns false for a role that is not in the matrix entry", () => {
-    expect(can("technician" as Role, "suppliers.pay")).toBe(false);
-    expect(can("cashier", "cashbox.view")).toBe(false);
-    expect(can("cashier", "safe.count")).toBe(false);
-    expect(can("cashier", "reports.view")).toBe(false);
+  it("keeps the cashier and technician templates distinct", () => {
+    expect(DEFAULT_TEMPLATES.cashier).toContain("action.sale.create");
+    expect(DEFAULT_TEMPLATES.cashier).toContain("action.expense.create");
+    expect(DEFAULT_TEMPLATES.cashier).toContain("view.repairs.all");
+    expect(DEFAULT_TEMPLATES.cashier).toContain("action.print.repair");
+    expect(DEFAULT_TEMPLATES.technician).toContain("action.repair.work");
+    expect(DEFAULT_TEMPLATES.technician).toContain("action.print.repair");
+    expect(DEFAULT_TEMPLATES.technician).not.toContain("view.repairs.all");
+    for (const money of [
+      "action.sale.create",
+      "action.expense.create",
+      "action.deposit.create",
+      "action.repair.collectPayment",
+      "action.repair.deliver",
+      "action.repair.decidePrice",
+    ])
+      expect(DEFAULT_TEMPLATES.technician).not.toContain(money);
   });
 
-  it("keeps staff money rules distinct", () => {
-    expect(can("cashier", "closing.count")).toBe(true);
-    expect(can("technician", "closing.count")).toBe(false);
-    expect(can("cashier", "deposits.create")).toBe(true);
-    expect(can("technician", "deposits.create")).toBe(false);
-    expect(can("cashier", "inventory.view")).toBe(true);
-    expect(can("technician", "inventory.view")).toBe(true);
-    expect(can("technician", "inventory.manage")).toBe(false);
+  it("checks membership in a per-user permission set, not a role", () => {
+    const cashier = new Set(DEFAULT_TEMPLATES.cashier);
+    expect(can(cashier, "action.sale.create")).toBe(true);
+    expect(can(cashier, "action.supplier.pay")).toBe(false);
+    expect(can(cashier, "made.up.permission")).toBe(false);
+    expect(can([], "action.sale.create")).toBe(false);
   });
 });

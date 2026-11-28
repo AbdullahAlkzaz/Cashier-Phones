@@ -3,6 +3,7 @@ import type { Db } from "../db/index.js";
 import * as repo from "../repositories/authRepository.js";
 import type { SessionRow } from "../repositories/authRepository.js";
 import { Errors } from "../errors.js";
+import { getSetting } from "./settingsService.js";
 
 const iso = (ms: number) => new Date(ms).toISOString();
 export const sessionTokenHash = (token: string) =>
@@ -42,6 +43,13 @@ export class UserSessions {
     return { session_id: sessionId, token, expires_in: this.absoluteMs / 1000 };
   }
 
+  private autoLockMs(): number {
+    const raw = getSetting(this.db, "auto_lock_minutes") ?? "10";
+    const minutes = Number(raw);
+    if (!Number.isFinite(minutes) || minutes < 0) return 10 * 60 * 1000;
+    return minutes * 60 * 1000;
+  }
+
   resolve(
     token: string | undefined,
     deviceId: number,
@@ -54,6 +62,13 @@ export class UserSessions {
     if (row.device_id !== deviceId) throw Errors.sessionInvalid();
     if (Date.parse(row.expires_at) <= this.now()) throw Errors.sessionExpired();
     if (!opts.allowLocked && this.lockedTokens.has(hash)) throw Errors.sessionLocked();
+    const idle = this.autoLockMs();
+    if (
+      !opts.allowLocked &&
+      idle > 0 &&
+      this.now() - Date.parse(row.last_active_at) > idle
+    )
+      throw Errors.sessionLocked();
     repo.touchSession(this.db, row.id, iso(this.now()));
     return row;
   }

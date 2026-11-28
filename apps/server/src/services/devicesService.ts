@@ -20,10 +20,14 @@ export interface SafeDevice {
 
 /** Pairing codes and device tokens. Raw code/token are returned once; only hashes are stored. */
 export class DevicesService {
+  private pairFails = new Map<string, { count: number; lockedUntil: number }>();
+
   constructor(
     private db: Db,
     private now: () => number = Date.now,
     private codeTtlMs = 5 * 60 * 1000,
+    private maxPairFails = 5,
+    private pairLockMs = 60 * 1000,
   ) {}
 
   createPairingCode(kind: DeviceKind, meta: AuthMeta): { code: string; expires_in: number } {
@@ -45,39 +49,71 @@ export class DevicesService {
     return { code, expires_in: this.codeTtlMs / 1000 };
   }
 
+  /** Seconds remaining before this IP can try pairing again. */
+  lockedForIp(ip: string | undefined): number {
+    if (!ip) return 0;
+    const fail = this.pairFails.get(ip);
+    if (!fail || fail.lockedUntil <= this.now()) return 0;
+    return Math.ceil((fail.lockedUntil - this.now()) / 1000);
+  }
+
+  private recordPairFailure(ip: string | undefined, meta: AuthMeta): void {
+    if (!ip) return;
+    const fail = this.pairFails.get(ip) ?? { count: 0, lockedUntil: 0 };
+    fail.count += 1;
+    if (fail.count >= this.maxPairFails - 1) {
+      fail.lockedUntil = this.now() + this.pairLockMs;
+      fail.count = 0;
+    }
+    this.pairFails.set(ip, fail);
+    audit(this.db, { action: "device.pair_failed", deviceName: meta.deviceName, ...meta });
+  }
+
   pair(
     input: { code: string; name: string; lanKey: string },
     lanKeyValid: boolean,
     meta: AuthMeta,
+    clientIp?: string,
   ): { device_id: number; token: string; kind: DeviceKind; name: string } {
-    if (!lanKeyValid) throw Errors.badLanKey();
-    const codeHash = sha256(input.code);
-    const codeRow = repo.findPairingCodeByHash(this.db, codeHash);
-    if (!codeRow) throw Errors.badPairingCode();
-    const a = Buffer.from(codeRow.code_hash, "hex");
-    const b = Buffer.from(codeHash, "hex");
-    if (a.length !== b.length || !timingSafeEqual(a, b)) throw Errors.badPairingCode();
-    if (Date.parse(codeRow.expires_at) <= this.now()) throw Errors.pairingCodeExpired();
-
-    const token = randomBytes(32).toString("hex");
-    const name = input.name.trim();
-    return this.db.transaction(() => {
-      if (!repo.consumePairingCode(this.db, codeRow.id, iso(this.now())))
+    const wait = this.lockedForIp(clientIp);
+    if (wait) throw Errors.locked(wait);
+    try {
+      if (!lanKeyValid) throw Errors.badLanKey();
+      const codeHash = sha256(input.code);
+      const codeRow = repo.findPairingCodeByHash(this.db, codeHash);
+      if (!codeRow) throw Errors.badPairingCode();
+      const a = Buffer.from(codeRow.code_hash, "hex");
+      const b = Buffer.from(codeHash, "hex");
+      if (a.length !== b.length || !timingSafeEqual(a, b))
         throw Errors.badPairingCode();
-      const deviceId = repo.insertDevice(this.db, {
-        name,
-        kind: codeRow.kind,
-        tokenHash: sha256(token),
-        pairedAt: iso(this.now()),
-      });
-      audit(this.db, {
-        action: "device.paired",
-        entity: "device",
-        entityId: deviceId,
-        ...meta,
-      });
-      return { device_id: deviceId, token, kind: codeRow.kind, name };
-    })();
+      if (Date.parse(codeRow.expires_at) <= this.now())
+        throw Errors.pairingCodeExpired();
+
+      const token = randomBytes(32).toString("hex");
+      const name = input.name.trim();
+      const result = this.db.transaction(() => {
+        if (!repo.consumePairingCode(this.db, codeRow.id, iso(this.now())))
+          throw Errors.badPairingCode();
+        const deviceId = repo.insertDevice(this.db, {
+          name,
+          kind: codeRow.kind,
+          tokenHash: sha256(token),
+          pairedAt: iso(this.now()),
+        });
+        audit(this.db, {
+          action: "device.paired",
+          entity: "device",
+          entityId: deviceId,
+          ...meta,
+        });
+        return { device_id: deviceId, token, kind: codeRow.kind, name };
+      })();
+      this.pairFails.delete(clientIp ?? "");
+      return result;
+    } catch (error) {
+      this.recordPairFailure(clientIp, meta);
+      throw error;
+    }
   }
 
   resolve(token: string | undefined): DeviceRow {

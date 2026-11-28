@@ -148,13 +148,14 @@ export function listTickets(
     dateTo?: string | undefined;
     page: number;
     pageSize: number;
+    technicianScope?: { userId: number | null };
   },
 ) {
   const where: string[] = [
     "(CAST(t.number AS TEXT) LIKE ? OR t.customer_name LIKE ? OR t.customer_phone LIKE ? OR t.device_model LIKE ?)",
   ];
   const like = `%${input.search}%`;
-  const params: Array<string | number> = [like, like, like, like];
+  const params: Array<string | number | null> = [like, like, like, like];
   if (input.status === "open")
     where.push("t.status IN ('received','in_progress','ready')");
   else if (input.status !== "all") {
@@ -168,6 +169,15 @@ export function listTickets(
   if (input.dateTo !== undefined) {
     where.push("substr(t.received_at, 1, 10) <= ?");
     params.push(input.dateTo);
+  }
+  // A technician without view.repairs.all sees unassigned tickets plus their own.
+  // userId = null means no session while auth is enforced: show nothing.
+  if (input.technicianScope !== undefined) {
+    if (input.technicianScope.userId === null) where.push("0 = 1");
+    else {
+      where.push("(t.technician_id IS NULL OR t.technician_id = ?)");
+      params.push(input.technicianScope.userId);
+    }
   }
   const filter = where.join(" AND ");
   const total = (
@@ -200,8 +210,18 @@ export function updateTicket(
   ).run(...keys.map((key) => fields[key] as string | number | null), id);
 }
 
-export function markInProgress(db: Db, id: number): void {
-  db.prepare("UPDATE repair_tickets SET status = 'in_progress' WHERE id = ?").run(id);
+export function markInProgress(
+  db: Db,
+  id: number,
+  technicianId?: number | null,
+): void {
+  if (technicianId === undefined || technicianId === null) {
+    db.prepare("UPDATE repair_tickets SET status = 'in_progress' WHERE id = ?").run(id);
+    return;
+  }
+  db.prepare(
+    "UPDATE repair_tickets SET status = 'in_progress', technician_id = ? WHERE id = ?",
+  ).run(technicianId, id);
 }
 export function markReady(db: Db, id: number): void {
   db.prepare(

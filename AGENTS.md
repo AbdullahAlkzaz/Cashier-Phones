@@ -96,14 +96,17 @@ Two drawers stay: one per person/PC, so blind counting is accountable per person
 - Statement per party: documents, payments, returns, remaining — each line with date and device name.
 
 ## 5. Auth model
-Two layers: (1) WHO is using the app (staff user with a PIN, or the owner), (2) the OWNER PASSWORD for sensitive actions.
-- Roles: cashier, technician (staff), owner. Permissions live in ONE map: `packages/shared/src/permissions.ts`. The server enforces it in a preHandler (`requirePermission`); the UI only hides what the server would refuse. Never rely on the UI for security.
+One login when the app opens; two session kinds: staff user (PIN) and owner (`owner-login` with the owner password). No owner password per operation: whoever holds the permission executes, and the UI hides only what the server refuses.
+- Roles (cashier, technician, owner) are default templates only. Per-user permissions live in `user_permissions`: a row means allowed, there is NO `allowed` column. Templates are copied at user creation. Changing `users.role` never touches permissions; "apply template" is an explicit separate action written to `audit_log`. Every permission name must exist in the ONE catalog in `packages/shared/src/permissions.ts`; the server rejects unknown names and a test covers it. The server enforces in `requirePermission`; never rely on the UI for security.
 - Staff log in by tapping their name + a 4–6 digit PIN, hashed with argon2id, never logged. 5 wrong tries => that user is locked for 1 minute (per user and per device).
-- The owner logs in with the owner password (argon2id, existing). Recovery via the one-time recovery code (existing).
-- Sensitive operations still need the owner password even inside a staff session: price/cost edits, editing/deleting saved invoices, reports & profit, salaries/expenses and recurring expenses, owner draws, settings, backup/restore, paying suppliers, counting the main safe, reopening a closing, voiding payments, debt write-offs, managing users and devices.
+- The owner logs in with the owner password (argon2id, existing). Recovery via the one-time recovery code (existing). An owner session grants every permission for the whole session (with auto-lock), and the owner token lifetime follows the session instead of a fixed 10 minutes.
+- `OWNER_ONLY` permissions require an owner session and are never granted to a staff user: managing users/permissions/devices, backup/restore, settings, reports & profit, supplier management and payments, main-safe count, closing reopen, salaries/recurring expenses, owner draws and owner `services` deposits, purchases, and print test/calibration/preview. Price/cost edits, voiding saved invoices, voiding payments and debt write-offs stay owner-controlled.
+- `auto_lock_minutes` defaults to 10; `0` disables auto-lock until the absolute 16-hour session expiry.
+- Cashier: an ordinary expense from `shop`/`repair` only via `action.expense.create`; the server rejects `main`, salary categories, owner draws (`affects_profit=0`) and recurring expenses. Staff may deposit only `shop`/`repair` and never receive balances.
+- Technician: `repair_tickets.technician_id` is set to the user on `in_progress`. Without `view.repairs.all`, only unassigned tickets plus tickets assigned to that technician are returned by the server filter. Technician sees no costs, profit, supplier balances or cash. Cashier sees no supplier balances, no main-safe numbers and no profit.
 - Devices: each device (cashier PC, repair PC, phone) is paired once by the owner with a one-time 6-digit code (valid 5 minutes) and receives a random token; only the token's SHA-256 is stored. Revoking a device blocks it immediately. The shared LAN key is accepted ONLY by the pairing endpoint.
+- `preHandler` checks may be added to printing routes only; do not change printing logic.
 - Every sensitive action is written to `audit_log` with user_id and device_id.
-- Technician sees no costs, profit, supplier balances or cash. Cashier sees no supplier balances, no main-safe numbers and no profit.
 
 ## 6. Architecture rules
 - UI never touches DB. UI -> REST API (Zod-validated) -> service layer -> repository -> DB.

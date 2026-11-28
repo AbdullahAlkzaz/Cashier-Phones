@@ -147,3 +147,19 @@ PINs and tokens travel over plain HTTP on the LAN until TLS is added. The shop W
 7. Local device: requests from loopback (the Cashier PC itself) are trusted today. When `auth_enforced = 1` the Cashier PC must still identify as a device and users log in with a PIN: create an implicit `cashier_pc` device for the local Electron app (no pairing code), identified by the existing local token, and report how you did it. Remote devices need pairing.
 8. Failed-attempt limits: PIN login is limited per user and per device; the existing owner-password limit (per IP) stays as is.
 9. Repository hygiene: `apps/server/data/cashier.db` is a tracked development database and a Step 0 run modified it. It must never be committed. The owner untracks it and adds `apps/server/data/*.db*` to `.gitignore`. Tests and scripts must never write to `apps/server/data` or `apps/desktop/data` (use temporary databases).
+
+## Addendum B — قرارات المالك (تلغي ما يخالفها في ما سبق)
+
+أ) **الصلاحيات لكل مستخدم.** تُخزَّن في `user_permissions`: وجود الصف يعني السماح، ولا يوجد عمود `allowed`. الأدوار `owner` / `cashier` / `technician` تبقى قوالب افتراضية تُنسخ للمستخدم عند إنشائه فقط. تغيير `users.role` لا يمس الصلاحيات؛ «تطبيق القالب» فعل صريح منفصل يُسجَّل في `audit_log` بـ`user_id` و`device_id`. أي اسم صلاحية يُكتب يجب أن يكون في كتالوج `packages/shared/src/permissions.ts`؛ السيرفر يرفض الأسماء غير المعروفة ويوجد اختبار يغطّي ذلك. السيرفر هو المُنفِّذ والواجهة تخفي فقط ما يمنعه السيرفر.
+
+ب) **الدخول والجلسة.** الدخول مرة واحدة عند فتح التطبيق. لا كلمة سر مالك لكل عملية: من يملك الصلاحية ينفّذ، ومن لا يملكها لا يرى الزر. جلسة المالك (`owner-login`) تمنح كل الصلاحيات طوال الجلسة مع القفل التلقائي، ومدة owner token تتبع الجلسة بدل 10 دقائق ثابتة. صلاحيات `OWNER_ONLY` تتطلب جلسة مالك ولا تُمنح لمستخدم عادي أبدًا، حتى لو حاول owner token منحها.
+
+ج) **القفل التلقائي.** الإعداد `auto_lock_minutes` افتراضه `10`، و`0` يعني معطّل حتى الانتهاء المطلق للجلسة بعد 16 ساعة.
+
+د) **مصروف الكاشير.** يسمح بـ`action.expense.create` لمصروف عادي من `shop` / `repair` فقط. السيرفر يرفض `main`، وفئات الرواتب، ومسحوبات المالك (التصنيف `affects_profit=0`)، والمصروفات المتكررة. الرواتب والمتكررة وسحوبات المالك تبقى `OWNER_ONLY`.
+
+هـ) **الفني وتذاكره.** عند «بدء الصيانة» (`status = in_progress`) يُعيَّن `repair_tickets.technician_id = user_id`. بدون `view.repairs.all` يرى الفني التذاكر غير المسندة والمسندة له فقط؛ هذا فلتر إجباري في السيرفر لا إخفاء في الواجهة. تُضاف `view.repairs.all` إلى الكتالوج.
+
+و) **المشتريات.** تبقى خارج قالب الكاشير: لا `page.purchases` ولا `action.purchase.*` للكاشير، والقراءة للمالك (Addendum A/5).
+
+ز) **الطباعة.** يُسمح بإضافة `preHandler` لمسارات الطباعة فقط لتطبيق الصلاحيات، دون تغيير منطق الطباعة أو ملفاتها. `action.print.repair` تُمنح للفني والكاشير؛ اختبار الطابعة/الملصق/المعاينة تبقى `OWNER_ONLY`.

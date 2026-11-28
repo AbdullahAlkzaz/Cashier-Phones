@@ -1,0 +1,666 @@
+# Addendum B — تقرير فقط: صلاحيات لكل مستخدم، صفحات/تبويبات/أفعال، وقفل تلقائي قابل للضبط
+
+هذا تقرير فقط. لم يُكتب كود، لم تُنشأ migration، ولم يُعمل commit. مصدر الجرد هو الملفات الموجودة فعليًا في `apps/desktop` و`apps/server`. جدول المسارات استُخرج من جدول مسارات Fastify الفعلي على قاعدة مؤقتة في الذاكرة، ثم استُبعدت الـ15 method المضافة في الخطوة 2A للوصول إلى الـ175 الأصلية التي ذكرها Addendum A. أسماء الصلاحيات أدناه مقترحة؛ ليست مسارات ولا أسماء مكوّنات.
+
+## git status --short
+
+```text
+ M AGENTS.md
+ M apps/server/src/app.ts
+ M apps/server/src/errors.ts
+ M apps/server/src/services/auditService.ts
+ M apps/server/tests/recurringExpenses.test.ts
+ M docs/tasks/004-users-roles-pairing.md
+ M packages/shared/src/index.ts
+?? apps/server/src/repositories/authRepository.ts
+?? apps/server/src/routes/authRoutes.ts
+?? apps/server/src/services/authMeta.ts
+?? apps/server/src/services/devicesService.ts
+?? apps/server/src/services/staffLoginService.ts
+?? apps/server/src/services/userSessionsService.ts
+?? apps/server/src/services/usersService.ts
+?? apps/server/tests/migration0023.test.ts
+?? apps/server/tests/staffAuth.test.ts
+?? docs/tasks/004-addendum-b-report.md
+?? packages/shared/src/authSchemas.ts
+?? packages/shared/src/permissions.ts
+?? packages/shared/tests/permissions.test.ts
+```
+
+## 1) جرد الواجهة
+
+### 1.1 القائمة الجانبية والتوجيه
+
+- `apps/desktop/src/renderer/src/components/Shell.tsx:20-31`: ترتيب القائمة `dashboard`, `inventory`, `purchases`, `suppliers`, `sales`, `repairs`, `stocktake`, `accounts`, `reports`, `settings`.
+- `apps/desktop/src/renderer/src/lib/ar.ts:5-16`: التسميات بالترتيب `لوحة التحكم`, `المخزون`, `المشتريات`, `الموردون`, `المبيعات`, `الصيانة`, `الجرد`, `الحسابات`, `التقارير`, `الإعدادات`. كل عنصر `<button>` في `Shell.tsx:78-89` يستخدم `ar.nav[k]`؛ لا يستدعي API مباشرة.
+- `Shell.tsx:96-110`: أسفل القائمة «إغلاق صلاحية المالك» (`:103`) والحالة «جلسة المالك نشطة» / «صلاحية المالك مغلقة» (`:110`)؛ فتح المالك العام عبر `POST /owner/unlock` في `lib/useOwner.tsx:106-109`، عنوانه «تحقق من صلاحية المالك» (`:137`) وأزراره «إلغاء» (`:174`) و«تأكيد» / «جارٍ التحقق…» (`:182`)، مع «المحاولات المتبقية: {remaining}» (`:163`). النسخة المدمجة في `components/OwnerUnlock.tsx:31-67` تستدعي نفس المسار بزر «فتح الصلاحية».
+- `apps/desktop/src/renderer/src/App.tsx:54-57`: عند الإقلاع `GET /setup/status` ثم `GET /settings`؛ `:89-120` يوجّه صراحةً `inventory`, `purchases`, `suppliers`, `sales`, `repairs`, `accounts`, `settings`، والباقي يقع إلى `HomePage` (`:118-120`).
+- `pages/SetupPage.tsx`: «إعداد النظام لأول مرة» (`:74`)، «احفظ هذه البيانات الآن» (`:45`)، «دخول النظام» (`:60-61`)، زر «حفظ ومتابعة» (`:95-96`)، و`POST /setup` (`:25-28`).
+- `pages/HomePage.tsx:37-40`: عنوان `ar.nav[page]` ووصف «إدارة الموردين» لصفحة `suppliers` فقط، والمحتوى «مرحباً…» أو `ar.common.soon` (`:96-98`)؛ بلا API.
+
+### 1.2 عناوين الصفحات وتبويباتها وأزرارها
+
+الـAPI في الجدول أدناه هو المسار كما يستدعيه الكود؛ البادئة `/api/v1` تُضاف في `lib/api.ts:45`.
+
+| الصفحة (الملف) | العنوان | التبويبات / الأوضاع | أزرار وإجراءات مهمة ← المسار |
+| --- | --- | --- | --- |
+| المخزون — `pages/InventoryPage.tsx` | «المخزون والمنتجات» / «إدارة المنتجات والتصنيفات ومتابعة الأرصدة» (`:200-203`) | `:136-141` «المنتجات»، «الهواتف»، «التصنيفات»، «حركات المخزون» | «إضافة منتج» / «إغلاق النموذج» (`:159-168`) بشرط `owner.request()`؛ «حفظ المنتج» / «حفظ التعديل» (`:548-551`) ← `PATCH /products/${editing.id}` أو `POST /products`؛ صورة ← `POST /products/${id}/image`، `DELETE /products/${editing.id}/image`؛ «تعديل» (`:736-746`)؛ «تعطيل» / «تفعيل» (`:748-762`) ← `POST /products/${product.id}/${active ? "activate" : "deactivate"}`؛ «حفظ التصنيف» (`:929-932`) ← `POST /categories`؛ «تعديل الاسم» (`:1003-1016`) ← `PATCH /categories/${category.id}`؛ حذف/تعطيل (`:1018-1029`) ← `POST /categories/${category.id}/deactivate` أو `DELETE /categories/${category.id}` |
+| ملف المنتج — `pages/ProductHeader.tsx`, `pages/ProductProfile.tsx` | اسم المنتج ديناميكيًا (`:103-105`) | `:280-285` «حركات المنتج»، «تغيّرات السعر»، «المشتريات»، «المبيعات» | «تعديل المنتج» (`:124-127`) بشرط `owner.request()`؛ «تفعيل» ← `POST /products/${product.id}/activate` (`:73-79`)؛ «تعطيل» ← `POST /products/${product.id}/deactivate` (`:85-92`) |
+| الهواتف — `pages/PhonesPanel.tsx` | داخل تبويب «الهواتف» | بحث/قائمة `:188-190`، موديلات `:199` | «إضافة هاتف (رصيد افتتاحي)» (`:269-278`) بموافقة المالك؛ «تفاصيل الهاتف» (`:343-352`)؛ «تحديث السعر» (`:390`) ← `PATCH /phones/${details.id}`؛ `POST /phones/new` (`:538-552`) أو `POST /phones/used` (`:565-572`) + رفع صور؛ «إضافة وحدة» (`:741-760`)؛ «حفظ» / «إلغاء» (`:783-790`)؛ حذف صورة ← `DELETE /phones/${phoneId}/images/${imageId}` (`:206-210`) |
+| حركة المخزون — `pages/MovementsPanel.tsx` | داخل تبويب «حركات المخزون» | فلاتر ثم `GET /inventory/ledger?${q}` (`:35-40`) | زر الإغلاق `ar.common.close` (`:124-127`) |
+| المبيعات — `pages/SalesPage.tsx` | «المبيعات» / «بيع المنتجات والهواتف وتسجيل المقبوضات» (`:139-142`) | `:146-178` «قائمة الفواتير»، «فاتورة بيع جديدة»، «المرتجعات» | «متابعة للدفع» (`:507-508`)، «تأكيد الدفع وإصدار الفاتورة» (`:435-436`) ← `POST /sales` (`:351-372`)؛ «التفاصيل» (`:812-818`) ← `GET /sales/${id}`؛ «طباعة» (`:883-885`) ← `POST /print/sales/${sale.id}`؛ «مرتجع» (`:889-890`) ← عبر `ReturnPanel`؛ «السابق» / «التالي» (`:827-844`) |
+| المشتريات — `pages/PurchasesPage.tsx` | «المشتريات» / «إضافة البضاعة إلى المخزون وخزينة المحل» (`:224-227`) | `:231-295` «قائمة الفواتير»، «فاتورة شراء جديدة»، «مشتريات الأفراد»، «مرتجعات الشراء» (كلها بموافقة المالك) | «اعتماد فاتورة الشراء» (`:1011-1016`) ← `POST /purchases`؛ «تعديل» (`:1989-1991`) ← `PATCH /purchases/${purchase.id}`؛ «مرتجع للمورد» (`:1985-1986`)؛ «عرض المرفقات (يتطلب كلمة سر المالك)» (`:2233-2242`) ← `GET /purchases/${id}/attachments`؛ «رفع صورة أو PDF» (`:2252`)، «تنزيل» (`:2291`)، «حذف» / «تأكيد الحذف» (`:2302,2322`) |
+| مشتريات الأفراد — `pages/IndividualPurchases.tsx` | «مشتريات الأفراد» (`:98`)، تحذير «هواتف مستعملة اشتريتها من أفراد. بيانات البائعين للمالك فقط.» (`:100`) | وضع مستقل داخل المشتريات | «التفاصيل» (`:155-162`) ← `GET /individual-purchases/${id}`؛ البحث ← `GET /individual-purchases?${query.toString()}`؛ «السابق» / «التالي» (`:170-187`)؛ «إغلاق» (`:198-199`) — القائمة والتفاصيل عبر `owner.run` |
+| الصيانة — `pages/RepairsPage.tsx` | «الصيانة» / «استلام الأجهزة ومتابعة الإصلاح والعربون والتسليم» (`:287-290`) | `:113-121` «المفتوحة»، «مستلمة»، «قيد الصيانة»، «جاهزة»، «مسلّمة»، «ملغاة»، «الكل» | «استلام جهاز» / «رجوع للقائمة» (`:293-307`)؛ «حفظ التذكرة» (`:336-338`) ← `POST /repairs`؛ «طباعة الاستيكر» (`:813-815`) ← `POST /print/repairs/${id}/sticker`؛ «طباعة» (`:807-809`) ← `POST /print/repairs/${ticket.id}`؛ «بدء الصيانة» / «جاهز للتسليم» ← `POST /repairs/${ticket.id}/status`؛ «تسليم للعميل»، «عربون»، «تعديل السعر (بموافقة العميل)»، «تعديل البيانات»، «إلغاء التذكرة» (`:860-877`)؛ إلغاء بموافقة المالك (`:783-794`)؛ «العميل وافق» / «العميل رفض» (`:904-908`) ← `post('/price-requests/${pending.id}/decide')`؛ «إضافة القطعة» (`:1586-1587`) ← `POST /repairs/${ticketId}/parts`؛ «إرجاع للمخزون» / «حذف» (`:1056`) ← `POST /repairs/${ticket.id}/parts/${p.id}/void`؛ «تسجيل العربون» (`:1208-1209`) ← `POST /repairs/${ticketId}/deposit`؛ «تأكيد التسليم وقبض المتبقي» (`:1303-1304`) ← `POST /repairs/${ticketId}/deliver` |
+| الحسابات — `pages/AccountsPage.tsx` | `ar.nav.accounts` «الحسابات» (`:80`) / «الخزنتان والمصروفات والتقفيل اليومي» (`ar.ts:33`) | `:58-68` «التقفيل اليومي»، «الخزنة»، «المصروفات»، `سجل التقفيل (${alertCount})` | تنبيه «تقفيل بفرق لم تتم مراجعته» مع «مراجعة» (`:84-95`)؛ «هذا القسم يحتاج صلاحية المالك» + «فتح صلاحية المالك» (`:104-106`)؛ تفاصيل الأزرار في الصفوف التالية |
+| ├ التقفيل — `pages/accounts/ClosingTab.tsx` | — | — | «تقفيل الخزنة» / «تأكيد التقفيل» (`:456-466`) ← `POST /accounts/closings`؛ «إعادة فتح التقفيل» / «تأكيد إعادة الفتح» (`:305-324`) ← `POST /accounts/closings/${id}/reopen` بموافقة المالك؛ «تقفيل الخدمات» / «تأكيد التقفيل» (`:621-630`) ← `POST /accounts/service-closings`؛ «تسجيل الجرد» / «تأكيد الجرد» (`:836-846`) ← `POST /accounts/main/count` بموافقة المالك |
+| ├ الخزنة — `pages/accounts/CashboxTab.tsx` | — | — | «إيداع في الخزنة الرئيسية» / «تسوية يدوية» (`:392-406`)؛ «تسجيل الإيداع» (`:737-738`) ← `POST /accounts/deposits` أو `POST /accounts/owner/deposits` للخدمات؛ «حفظ التسوية» (`:846-847`) ← `POST /accounts/adjustments` بموافقة المالك |
+| ├ المصروفات — `pages/accounts/ExpensesTab.tsx` | — | — | «حفظ المصروف» (`:231-232`) ← `POST /accounts/expenses` عبر `owner.run` |
+| └ سجل التقفيل — `pages/accounts/ClosingsLogTab.tsx` | — | — | «تمت المراجعة» (`:229-230`) ← `POST /accounts/closings/${closing.id}/review` بموافقة المالك |
+| الموردون — `pages/SuppliersPage.tsx` | مقفل: «الموردون» / «بيانات الموردين سرية وتتطلب كلمة سر المالك» (`:201-202`)؛ مفتوح: «الموردون» / «إدارة بيانات الموردين وتفعيلهم وتعطيلهم» (`:234-235`) | — | «فتح صلاحية المالك» (`:196-210`) ← `POST /owner/unlock`؛ «إضافة مورد» (`:236`)، «حفظ» / «إلغاء» (`:296-311`) ← `POST /suppliers` أو `PATCH /suppliers/${editingId}`؛ «تأكيد التعطيل» / «تأكيد التفعيل» (`:338-348`) ← `PATCH /suppliers/${id}/status`؛ «التفاصيل» / «تعديل» / «تعطيل» (`:430-453`) |
+| تفاصيل المورد — `pages/SupplierDetails.tsx` | اسم المورد ديناميكيًا (`:421-422`) | `:102-107` «فواتير الشراء»، «الأصناف المشتراة»، «الهواتف»، «الحساب» | «سدّد دفعة» (`:536-542`)، «احسب التحصيل» (`:586-592`)، «تأكيد الدفع» (`:595-600`) ← `POST /suppliers/${id}/payments` (معاينة `dry_run: true` ثم اعتماد)؛ «فاتورة شراء جديدة» (`:439-446`)، «تعديل» (`:448-454`)، «رجوع للموردين» (`:455-460`) |
+
+### 1.3 صفحة الإعدادات
+
+الملف: `apps/desktop/src/renderer/src/pages/SettingsPage.tsx`. العنوان في `:172` «الإعدادات» والوصف في `:173` «بيانات المحل على الفاتورة وإعدادات الطباعة». التبويبات في `:162-166`: `shopDirty ? "بيانات المحل •" : "بيانات المحل"`، `printingDirty ? "الطباعة •" : "الطباعة"`، `"حسابي"`.
+
+| الزر / الإجراء | النص | المسار |
+| --- | --- | --- |
+| حفظ التغييرات (`:175-178`) | `"حفظ التغييرات"` / `"جاري الحفظ…"` | `PUT /settings` (`:140`) |
+| إعادة المحاولة (`:154`) | `"إعادة المحاولة"` | عبر `load()` → `GET /settings` (`:113`) |
+| الشعار (`:58`, `:83`, `:99`) | `"اختيار شعار"` / `"تغيير الشعار"` / `"حذف الشعار"` | `GET /settings/logo`, `POST /settings/logo`, `DELETE /settings/logo` |
+
+- `apps/desktop/src/renderer/src/pages/settings/ShopTab.tsx`: بطاقات «شعار المحل»، «بيانات المحل»، «QR على الإيصال»؛ بلا استدعاء API مباشر (كل الإجراءات عبر props من `SettingsPage`). النص في `:65`: «رفع الشعار أو حذفه ينفذ فورًا ويحتاج كلمة سر المالك، ولا يحتاج "حفظ التغييرات"».
+- `apps/desktop/src/renderer/src/pages/settings/PrintingTab.tsx`: «طباعة صفحة تجربة» (`:120-123`) → `POST /print/test` (`:36`)؛ «طباعة استيكر تجربة» (`:202-205`) → `POST /print/label-test` (`:49`)؛ «معايرة الورق» (`:209-212`) → `POST /print/label-calibrate` (`:62`).
+- `apps/desktop/src/renderer/src/pages/settings/AccountTab.tsx:4-8`: عنصر placeholder («حسابي» / «قريباً») بلا API.
+- `apps/desktop/src/renderer/src/pages/settings/PrintPreview.tsx:49`: `POST /print/preview/${kind}`؛ `kind` إما `"receipt"` أو `"sticker"` (مُمرر من `PrintingTab.tsx:222-223`).
+
+### 1.4 مكوّنات مشتركة لها أزرار/مسارات
+
+- `apps/desktop/src/renderer/src/components/PaymentPanel.tsx:43` — `GET /accounts/payment-methods?unit=${unit}`؛ أزرار «إضافة صرف آخر» / «دفع بأكثر من وسيلة» (`:312`) و«حذف وسيلة الدفع» (`:290`) بلا مسار خاص.
+- `apps/desktop/src/renderer/src/components/ReturnPanel.tsx`: `GET /sales/${invoiceId}/returnable` أو `GET /purchases/${invoiceId}/returnable` (`:86-90`)؛ `POST /sale-returns` (`:141-152`)؛ `POST /purchase-returns` (`:154-164`)؛ قائمة المرتجعات `GET ${base}?${query}` ثم `GET ${base}/${id}` (`:355,372,397`). زر الاعتماد «اعتماد المرتجع» في `:318`، و«إرجاع» في `:248`، و«إلغاء» في `:321`.
+- `apps/desktop/src/renderer/src/components/SaleReceipt.tsx`: `GET /settings` (`:39`) و`POST /print/sales/${sale.id}` (`:49`)؛ زر «طباعة الإيصال (F9)» (`:143`) و«فاتورة جديدة (F2)» (`:147`).
+- `apps/desktop/src/renderer/src/components/OwnerUnlock.tsx:34-37` و`apps/desktop/src/renderer/src/lib/useOwner.tsx:106-109`: `POST /owner/unlock`؛ النص في `OwnerUnlock.tsx:40` «تم فتح الصلاحية لمدة 10 دقائق من آخر نشاط».
+- لا استدعاءات API في `HomePage.tsx` و`Shell.tsx` و`PageHeader.tsx` و`SectionCard.tsx` و`Tabs.tsx` و`Toast.tsx` و`CashCounter.tsx` و`ui.tsx` و`components/forms/*`.
+
+### 1.5 فهرس مواقع استدعاء الـAPI في الواجهة (كامل، كما ورد في الجرد)
+
+البادئة الكاملة في `apps/desktop/src/renderer/src/lib/api.ts`: `` `${cfg.apiBase}/api/v1${path}` ``؛ `GET` هو الافتراض عند عدم تمرير method.
+
+| الملف | المواقع |
+| --- | --- |
+| `App.tsx` | `:54` `GET /setup/status`؛ `:56` `GET /settings` |
+| `pages/SetupPage.tsx` | `:25-28` `POST /setup` |
+| `lib/useOwner.tsx` | `:106-109` `POST /owner/unlock` |
+| `components/OwnerUnlock.tsx` | `:34-37` `POST /owner/unlock` |
+| `pages/AccountsPage.tsx` | `:43` `GET /accounts`؛ `:44` `GET /accounts/closings/alerts` |
+| `pages/accounts/ClosingTab.tsx` | `:87` `GET /accounts/closing/today`؛ `:210-211` `POST /accounts/closings`؛ `:252-253` `POST /accounts/closings/${acc.closing!.id}/reopen`؛ `:534-535` `POST /accounts/service-closings`؛ `:692-695` `POST /accounts/main/count` |
+| `pages/accounts/CashboxTab.tsx` | `:152-160` `GET /accounts/${code}/transactions?${qs}`؛ `:179-180` و`:202-203` `GET /accounts/activity?limit=${PAGE_SIZE}` (+`&after_id=`)؛ `:219` `GET /suppliers/debts`؛ `:684-690` `POST /accounts/owner/deposits` عند `code === "services"` وإلا `POST /accounts/deposits`؛ `:781-782` `POST /accounts/adjustments` |
+| `pages/accounts/ExpensesTab.tsx` | `:68` `GET /accounts/expense-categories`؛ `:88-93` `GET /accounts/${account}/transactions?page=1&pageSize=${RECENT}&kind=${kind}` (`expense` و`salary`)؛ `:141-142` `POST /accounts/expenses` |
+| `pages/accounts/ClosingsLogTab.tsx` | `:45` `GET /accounts/closings/alerts`؛ `:46` `GET /accounts/closings?page=${page}&pageSize=${PAGE_SIZE}`؛ `:184-185` `POST /accounts/closings/${closing.id}/review` |
+| `pages/accounts/WalletsTab.tsx` | `:92` `GET /accounts`؛ `:161-162` `POST /accounts/channels`؛ `:217-219` و`:250-253` `PATCH /accounts/channels/${code}`؛ `:269` `POST /accounts/channels/${code}/activate` |
+| `pages/accounts/RecurringExpensesManager.tsx` | `:79` `GET /recurring-expenses`؛ `:80` `GET /accounts/expense-categories`؛ `:166-172` `POST /recurring-expenses` / `PATCH /recurring-expenses/${editing}`؛ `:188` `POST /recurring-expenses/${id}/deactivate` |
+| `pages/accounts/RecurringExpensesPanel.tsx` | `:92` `GET /recurring-expenses/due`؛ `:151-158` `POST /recurring-expenses/${payTarget.item.id}/pay`؛ `:188-191` `POST /recurring-expenses/${skipTarget.item.id}/skip` |
+| `components/PaymentPanel.tsx` | `:43` `GET /accounts/payment-methods?unit=${unit}` |
+| `pages/InventoryPage.tsx` | `:87` `GET /categories`؛ `:95-96` `` GET `/products?page=${page}&page_size=12&search=${encodeURIComponent(search)}${suffix}` ``؛ `:338,809` `GET /products/${id}/image?variant=thumb`؛ `:394-395` `PATCH /products/${editing.id}`؛ `:398` `POST /products`؛ `:401` `POST /products/${id}/image`؛ `:427` `DELETE /products/${editing.id}/image`؛ `:655-657` `POST /products/${product.id}/${active ? "activate" : "deactivate"}`؛ `:855` `POST /categories`؛ `:871-874` `PATCH /categories/${category.id}`؛ `:896-899` `POST /categories/${category.id}/deactivate` أو `DELETE /categories/${category.id}` |
+| `pages/ProductHeader.tsx` | `:20` `GET /products/${product.id}/image?variant=thumb`؛ `:60` `GET /categories`؛ `:77-79` `POST /products/${product.id}/activate`؛ `:90-92` `POST /products/${product.id}/deactivate` |
+| `pages/ProductProfile.tsx` | `:209` `GET /products/${id}/profile` |
+| `pages/MovementsPanel.tsx` | `:35-39` `GET /inventory/ledger?${q}` |
+| `pages/PhonesPanel.tsx` | `:53,100` `GET /phones/${phoneId}/images/${imageId}`؛ `:168-171` `PATCH /phones/${details.id}`؛ `:188-190` `` GET `/phones?page=1&page_size=40&search=${encodeURIComponent(search)}${status ? `&status=${status}` : ""}${condition ? `&condition=${condition}` : ""}` ``؛ `:199` `GET /products?page=1&page_size=50&search=`؛ `:209` `DELETE /phones/${phoneId}/images/${imageId}`؛ `:538-540` `POST /phones/new`؛ `:556-559` و`:580-583` `POST /phones/${id}/images`؛ `:565-567` `POST /phones/used` |
+| `pages/PurchasesPage.tsx` | `:178-185` `` GET `/purchases?${query.toString()}` ``؛ `:208` `GET /purchases/${id}`؛ `:427` و`:1923` `GET /suppliers`؛ `:430` `GET /categories`؛ `:435` `GET /settings`؛ `:444` `GET /accounts`؛ `:451-452,1138-1139` `GET /products?...`؛ `:468-469` `GET /individual-purchases/lookup?phone=...`؛ `:631-632` `POST /purchases`؛ `:677-679,2173-2175` `POST /purchases/${id}/attachments`؛ `:700-702` `POST /phones/${phoneId}/images`؛ `:1405-1406` `GET /products/${product.id}/image?variant=thumb`؛ `:1945-1946` `PATCH /purchases/${purchase.id}`؛ `:2145` `GET /purchases/${purchaseId}/attachments`؛ `:2192-2193` `GET /purchases/${purchaseId}/attachments/${item.id}`؛ `:2206-2209` `DELETE /purchases/${purchaseId}/attachments/${item.id}` |
+| `pages/IndividualPurchases.tsx` | `:64` `GET /individual-purchases?${query.toString()}`؛ `:85` `GET /individual-purchases/${id}` |
+| `pages/SalesPage.tsx` | `:103-110` `` GET `/sales?${q}` ``؛ `:126` `GET /sales/${id}`؛ `:242` `GET /settings`؛ `:252-253` `GET /products?...active=1...`؛ `:263-264` `GET /phones?page=1&page_size=20&status=in_stock&search=...`؛ `:351-352` `POST /sales`؛ `:862` `POST /print/sales/${sale.id}` |
+| `components/SaleReceipt.tsx` | `:39` `GET /settings`؛ `:49` `POST /print/sales/${sale.id}` |
+| `components/ReturnPanel.tsx` | `:86-90` `GET /sales/${invoiceId}/returnable` / `GET /purchases/${invoiceId}/returnable`؛ `:141-152` `POST /sale-returns`؛ `:154-164` `POST /purchase-returns`؛ `:355,372` `GET ${base}?${query}`؛ `:397` `GET ${base}/${id}` |
+| `pages/RepairsPage.tsx` | `:205-211` `GET /repairs?${q}`؛ `:235` `GET /repairs/${openId}`؛ `:253,678` `POST /print/repairs/${id}/sticker`؛ `:568` `POST /repairs`؛ `:696` `POST /print/repairs/${ticket.id}`؛ `:713` `POST /price-requests/${pending.id}/decide`؛ `:738-739` `POST /repairs/${ticket.id}${path}` (_paths_: `/update`, `/cancel`, `/status`, `/parts/${p.id}/void`)؛ `:1182` `POST /repairs/${ticketId}/deposit`؛ `:1266` `POST /repairs/${ticketId}/deliver`؛ `:1349` `POST /repairs/${ticketId}/price-requests`؛ `:1420` `GET /products?${q}`؛ `:1483` `POST /repairs/${ticketId}/parts` |
+| `pages/SuppliersPage.tsx` | `:84-85` `GET /suppliers?search=...&status=...`؛ `:155` `POST /suppliers`؛ `:156-157` `PATCH /suppliers/${editingId}`؛ `:178-180` `PATCH /suppliers/${target.id}/status` |
+| `pages/SupplierDetails.tsx` | `:232,247` `GET /suppliers/${supplier.id}/statement`؛ `:267-270` `POST /suppliers/${supplier.id}/payments` بـ`dry_run: true`؛ `:291-294` نفس المسار للاعتماد النهائي؛ `:318` `GET /suppliers/${supplier.id}/summary?${rangeKey}`؛ `:333-334` `GET /suppliers/${supplier.id}/purchases?...`؛ `:350-351` `GET /suppliers/${supplier.id}/top-products?...`؛ `:369-370` `GET /suppliers/${supplier.id}/phones?...`؛ `:388-389` `GET /purchases/${invoiceId}` |
+| `pages/SettingsPage.tsx` | `:58` `GET /settings/logo`؛ `:83` `POST /settings/logo`؛ `:99` `DELETE /settings/logo`؛ `:113` `GET /settings`؛ `:140` `PUT /settings` |
+| `pages/settings/PrintingTab.tsx` | `:36` `POST /print/test`؛ `:49` `POST /print/label-test`؛ `:62` `POST /print/label-calibrate` |
+| `pages/settings/PrintPreview.tsx` | `:49` `POST /print/preview/${kind}` |
+
+ملاحظة جردية مهمة للقسم 2: الواجهة تستدعي `POST /price-requests/${pending.id}/decide` في `RepairsPage.tsx:713`، بينما مسار السيرفر المسجّل هو `POST /api/v1/repairs/:id/price-requests/:reqId/decide`. هذا يحتاج تحققًا عند ربط الصلاحيات، ولا يُعدّل ضمن هذا التقرير.
+
+## 2) كتالوج الصلاحيات المقترح وربطه بالمسارات الـ175
+
+### 2.1 اصطلاحات الجدول
+
+- `PUBLIC` يعني إدخالًا صريحًا في قائمة السماح العام، وليس مسارًا بلا حماية.
+- `HEAD` يتبع `GET` دائمًا؛ أُدرج مستقلًا لأنه method مسجّل في جدول Fastify.
+- `+ view.cost` تعني AND: الصلاحية الأساسية تسمح بالصفحة/العملية، و`view.cost` تسمح بإرسال حقول التكلفة/الربح. بدونها يُسقِط السيرفر البيانات بدون تلك الحقول.
+- `OR` تعني أن أيًا من الصلاحيتين تسمح بالمسار، مع اختلاف العرض حسب الصلاحية.
+- `(cost fields only)` تعني أن الصلاحية الإضافية مطلوبة فقط للحقول الحساسة، لا لفتح المسار نفسه.
+- كل `tab.*` مشروط بـ`page.*` المقابل (AND): لا يُعرض التبويب ولا يُخدم مساره إلا لجلسة تملك صفحته.
+- `settings.read_minimal` ضمنية لأي جلسة صالحة؛ لا تحتاج صفًا في `user_permissions`، وتكفي للقراءة المختصرة لـ`GET /settings`.
+- عناصر القائمة `dashboard` و`stocktake` و`reports` تقع حاليًا على `HomePage` (`App.tsx:118-120`) ولا تحتاج صلاحيات الآن؛ «التقارير» ليست صلاحية مطبّقة بعد.
+
+### 2.2 الكتالوج
+
+| النوع | الاسم | الوصف |
+| --- | --- | --- |
+| page | `page.home` | فتح الشاشة الرئيسية |
+| page | `page.setup` | شاشة الإعداد الأولي |
+| page | `page.sales` | فتح صفحة البيع ومرتجعات البيع |
+| page | `page.purchases` | فتح صفحة المشتريات، مرتجعاتها، والمشتريات الفردية |
+| page | `page.inventory` | فتح صفحة المخزون |
+| page | `page.repairs` | فتح صفحة الصيانة |
+| page | `page.accounts` | فتح صفحة الحسابات |
+| page | `page.suppliers` | فتح صفحة الموردين وتفاصيل المورد |
+| page | `page.settings` | فتح صفحة الإعدادات |
+| tab | `tab.inventory.products` | تبويب المنتجات في المخزون |
+| tab | `tab.inventory.categories` | تبويب التصنيفات في المخزون |
+| tab | `tab.inventory.phones` | تبويب الهواتف وصورها |
+| tab | `tab.inventory.movements` | تبويب حركة المخزون وسجله |
+| tab | `tab.sales.list` | وضع «قائمة الفواتير» في المبيعات |
+| tab | `tab.sales.new` | وضع «فاتورة بيع جديدة» |
+| tab | `tab.sales.returns` | وضع «المرتجعات» في المبيعات |
+| tab | `tab.purchases.list` | وضع «قائمة الفواتير» في المشتريات |
+| tab | `tab.purchases.new` | وضع «فاتورة شراء جديدة» |
+| tab | `tab.purchases.individual` | وضع «مشتريات الأفراد» |
+| tab | `tab.purchases.returns` | وضع «مرتجعات الشراء» |
+| tab | `tab.suppliers.statement` | كشف المورد وملخصه وعملياته |
+| tab | `tab.suppliers.purchases` | تبويب «فواتير الشراء» في تفاصيل المورد |
+| tab | `tab.suppliers.products` | تبويب «الأصناف المشتراة» في تفاصيل المورد |
+| tab | `tab.suppliers.phones` | تبويب «الهواتف» في تفاصيل المورد |
+| tab | `tab.suppliers.account` | تبويب «الحساب» في تفاصيل المورد |
+| tab | `tab.accounts.cashbox` | الخزنات/الصناديق، النشاط، كشف الحساب |
+| tab | `tab.accounts.expenses` | تبويب المصروفات وفئاتها |
+| tab | `tab.accounts.recurring` | تبويب المصروفات المتكررة |
+| tab | `tab.accounts.closing` | تبويب «التقفيل اليومي» |
+| tab | `tab.accounts.closings_log` | تبويب «سجل التقفيل» |
+| tab | `tab.accounts.wallets` | تبويب المحافظ/إنستاباي |
+| tab | `tab.settings.shop` | تبويب «بيانات المحل» |
+| tab | `tab.settings.printing` | تبويب «الطباعة» |
+| tab | `tab.settings.account` | تبويب «حسابي» |
+| action | `action.sale.create` | حفظ فاتورة بيع |
+| action | `action.sale.return` | حفظ مرتجع بيع |
+| action | `action.purchase.create` | حفظ فاتورة شراء |
+| action | `action.purchase.edit` | تعديل فاتورة شراء محفوظة |
+| action | `action.purchase.void` | إلغاء فاتورة شراء بإجراء عكسي |
+| action | `action.purchase.return` | حفظ مرتجع شراء |
+| action | `action.purchase.attachment` | رفع/تنزيل/حذف مرفق فاتورة الشراء |
+| action | `action.category.manage` | إضافة/تعديل/حذف/تعطيل التصنيف |
+| action | `action.product.manage` | إضافة/تعديل/تعطيل/تفعيل المنتج وصورته |
+| action | `action.phone.manage` | إضافة/تعديل الهاتف وصوره |
+| action | `action.repair.intake` | استلام تذكرة صيانة جديدة |
+| action | `action.repair.work` | تحديث بيانات التذكرة بواسطة الفني |
+| action | `action.repair.status` | تحديث حالة التذكرة |
+| action | `action.repair.addPart` | إضافة قطعة للتذكرة |
+| action | `action.repair.voidPart` | إلغاء قطعة محفوظة في التذكرة |
+| action | `action.repair.requestPrice` | طلب تعديل السعر |
+| action | `action.repair.decidePrice` | اعتماد السعر النهائي |
+| action | `action.repair.collectPayment` | تحصيل عربون/مبلغ من التذكرة |
+| action | `action.repair.deliver` | تسليم الجهاز للعميل |
+| action | `action.repair.cancel` | إلغاء التذكرة |
+| action | `action.print.sale` | طباعة إيصال البيع |
+| action | `action.print.repair` | طباعة إيصال/ملصق الصيانة |
+| action | `action.print.preview` | معاينة الإيصال أو الملصق |
+| action | `action.print.calibrate` | اختبار/معايرة ملصق الورق |
+| action | `action.print.test` | اختبار الطابعة |
+| action | `action.deposit.create` | إيداع درج `shop`/`repair` في الخزنة الرئيسية |
+| action | `action.deposit.create.owner` | إيداع درج `services` في الخزنة الرئيسية — جلسة مالك فقط |
+| action | `action.deposit.view` | عرض سجل الإيصالات |
+| action | `action.expense.create` | تسجيل مصروف من الدرجة المسموحة |
+| action | `action.cash.adjust` | قيد تسوية نقدية |
+| action | `action.cash.transfer` | تحويل بين الحسابات |
+| action | `action.wallet.manage` | إدارة قنوات المحفظة/إنستاباي |
+| action | `action.closing.count` | تقفيل الدرجة وتسجيل العدّ |
+| action | `action.closing.view` | عرض سجل التقفيلات والتنبيهات |
+| action | `action.closing.review` | مراجعة تقفيل |
+| action | `action.closing.reopen` | إعادة فتح تقفيل بكلمة سر المالك |
+| action | `action.safe.count` | عدّ الخزنة الرئيسية |
+| action | `action.ownerDraw.create` | مسحوبات المالك |
+| action | `action.recurring.manage` | تعريف/تعديل/تعطيل مصروف متكرر |
+| action | `action.recurring.pay` | دفع مستحق متكرر |
+| action | `action.recurring.skip` | تخطي مستحق متكرر |
+| action | `action.supplier.manage` | إضافة/تعديل المورد وحالته |
+| action | `action.supplier.pay` | سداد المورد |
+| action | `action.settings.logo` | رفع/حذف شعار المحل |
+| action | `action.settings.manage` | تعديل الإعدادات كاملة |
+| action | `action.self.changePin` | تغيير PIN الخاص بالمستخدم |
+| action | `action.user.manage` | إضافة/تعديل/تعطيل المستخدمين — للمالك فقط |
+| action | `action.permission.manage` | تعديل صلاحيات مستخدم — للمالك فقط |
+| action | `action.device.manage` | إدارة الأجهزة وأكواد الربط — للمالك فقط |
+| action | `action.backup.manage` | نسخ احتياطي/استرجاع — للمالك فقط، لا يوجد مسار HTTP حاليًا |
+| action | `action.security.manage` | إعدادات الأمان — للمالك فقط |
+| view | `view.cost` | رؤية/إرسال التكلفة والربح وتفاصيل التكلفة |
+| view | `view.repairs.all` | رؤية كل تذاكر الصيانة؛ بدونها يرى الفني غير المسند + المسندة له فقط |
+| view | `settings.read_minimal` | هوية المحل اللازمة للإيصال؛ تُمنح ضمنيًا لأي جلسة صالحة |
+
+### 2.3 الـ175 مسارًا والصلاحية المطلوبة
+
+| Method | Path | الصلاحية |
+| --- | --- | --- |
+| GET | `/api/v1/health` | PUBLIC |
+| HEAD | `/api/v1/health` | PUBLIC |
+| POST | `/api/v1/setup` | PUBLIC |
+| GET | `/api/v1/setup/status` | PUBLIC |
+| HEAD | `/api/v1/setup/status` | PUBLIC |
+| GET | `/api/v1/settings` | settings.read_minimal (أي جلسة صالحة) أو action.settings.manage (الكامل) |
+| HEAD | `/api/v1/settings` | settings.read_minimal (أي جلسة صالحة) أو action.settings.manage (الكامل) |
+| PUT | `/api/v1/settings` | action.settings.manage |
+| GET | `/api/v1/settings/logo` | PUBLIC |
+| HEAD | `/api/v1/settings/logo` | PUBLIC |
+| POST | `/api/v1/settings/logo` | action.settings.logo |
+| DELETE | `/api/v1/settings/logo` | action.settings.logo |
+| GET | `/api/v1/suppliers` | page.suppliers |
+| HEAD | `/api/v1/suppliers` | page.suppliers |
+| POST | `/api/v1/suppliers` | action.supplier.manage |
+| GET | `/api/v1/suppliers/debts` | tab.suppliers.account |
+| HEAD | `/api/v1/suppliers/debts` | tab.suppliers.account |
+| PATCH | `/api/v1/suppliers/:id` | action.supplier.manage |
+| PATCH | `/api/v1/suppliers/:id/status` | action.supplier.manage |
+| GET | `/api/v1/suppliers/:id/statement` | tab.suppliers.account |
+| HEAD | `/api/v1/suppliers/:id/statement` | tab.suppliers.account |
+| GET | `/api/v1/suppliers/:id/summary` | tab.suppliers.account |
+| HEAD | `/api/v1/suppliers/:id/summary` | tab.suppliers.account |
+| GET | `/api/v1/suppliers/:id/purchases` | tab.suppliers.purchases |
+| HEAD | `/api/v1/suppliers/:id/purchases` | tab.suppliers.purchases |
+| GET | `/api/v1/suppliers/:id/phones` | tab.suppliers.phones |
+| HEAD | `/api/v1/suppliers/:id/phones` | tab.suppliers.phones |
+| POST | `/api/v1/suppliers/:id/payments` | action.supplier.pay |
+| GET | `/api/v1/suppliers/:id/top-products` | tab.suppliers.products |
+| HEAD | `/api/v1/suppliers/:id/top-products` | tab.suppliers.products |
+| GET | `/api/v1/sales` | page.sales + view.cost (cost fields only) |
+| HEAD | `/api/v1/sales` | page.sales + view.cost (cost fields only) |
+| POST | `/api/v1/sales` | action.sale.create |
+| GET | `/api/v1/sales/:id` | page.sales + view.cost (cost fields only) |
+| HEAD | `/api/v1/sales/:id` | page.sales + view.cost (cost fields only) |
+| GET | `/api/v1/sales/:id/returnable` | page.sales + view.cost (cost fields only) |
+| HEAD | `/api/v1/sales/:id/returnable` | page.sales + view.cost (cost fields only) |
+| GET | `/api/v1/sale-returns` | page.sales + view.cost (cost fields only) |
+| HEAD | `/api/v1/sale-returns` | page.sales + view.cost (cost fields only) |
+| POST | `/api/v1/sale-returns` | action.sale.return |
+| GET | `/api/v1/sale-returns/:id` | page.sales + view.cost (cost fields only) |
+| HEAD | `/api/v1/sale-returns/:id` | page.sales + view.cost (cost fields only) |
+| POST | `/api/v1/owner/unlock` | PUBLIC |
+| POST | `/api/v1/owner/lock` | PUBLIC |
+| POST | `/api/v1/owner/reset` | PUBLIC |
+| GET | `/api/v1/categories` | tab.inventory.categories OR action.sale.create OR action.repair.addPart |
+| HEAD | `/api/v1/categories` | tab.inventory.categories OR action.sale.create OR action.repair.addPart |
+| POST | `/api/v1/categories` | action.category.manage |
+| PATCH | `/api/v1/categories/:id` | action.category.manage |
+| DELETE | `/api/v1/categories/:id` | action.category.manage |
+| POST | `/api/v1/categories/:id/deactivate` | action.category.manage |
+| GET | `/api/v1/products` | (tab.inventory.products OR action.sale.create OR action.repair.addPart) + view.cost (cost fields only) |
+| HEAD | `/api/v1/products` | (tab.inventory.products OR action.sale.create OR action.repair.addPart) + view.cost (cost fields only) |
+| POST | `/api/v1/products` | action.product.manage + view.cost |
+| PATCH | `/api/v1/products/:id` | action.product.manage + view.cost |
+| POST | `/api/v1/products/:id/deactivate` | action.product.manage + view.cost |
+| POST | `/api/v1/products/:id/activate` | action.product.manage + view.cost |
+| POST | `/api/v1/products/:id/image` | action.product.manage |
+| DELETE | `/api/v1/products/:id/image` | action.product.manage |
+| GET | `/api/v1/products/:id/image` | tab.inventory.products OR action.sale.create OR action.repair.addPart |
+| HEAD | `/api/v1/products/:id/image` | tab.inventory.products OR action.sale.create OR action.repair.addPart |
+| GET | `/api/v1/products/:id/profile` | (tab.inventory.products OR action.sale.create OR action.repair.addPart) + view.cost (cost fields only) |
+| HEAD | `/api/v1/products/:id/profile` | (tab.inventory.products OR action.sale.create OR action.repair.addPart) + view.cost (cost fields only) |
+| POST | `/api/v1/print/sales/:id` | action.print.sale |
+| POST | `/api/v1/print/repairs/:id` | action.print.repair |
+| POST | `/api/v1/print/repairs/:id/sticker` | action.print.repair |
+| POST | `/api/v1/print/label-test` | action.print.calibrate |
+| POST | `/api/v1/print/label-calibrate` | action.print.calibrate |
+| POST | `/api/v1/print/preview/receipt` | action.print.preview |
+| POST | `/api/v1/print/preview/sticker` | action.print.preview |
+| POST | `/api/v1/print/test` | action.print.test |
+| GET | `/api/v1/phones` | (tab.inventory.phones OR action.sale.create OR action.repair.addPart) + view.cost (cost fields only) |
+| HEAD | `/api/v1/phones` | (tab.inventory.phones OR action.sale.create OR action.repair.addPart) + view.cost (cost fields only) |
+| POST | `/api/v1/phones` | action.phone.manage + view.cost |
+| POST | `/api/v1/phones/new` | action.phone.manage + view.cost |
+| POST | `/api/v1/phones/used` | action.phone.manage + view.cost |
+| PATCH | `/api/v1/phones/:id` | action.phone.manage + view.cost |
+| GET | `/api/v1/phones/:id/images` | tab.inventory.phones OR action.sale.create OR action.repair.addPart |
+| HEAD | `/api/v1/phones/:id/images` | tab.inventory.phones OR action.sale.create OR action.repair.addPart |
+| POST | `/api/v1/phones/:id/images` | action.phone.manage |
+| DELETE | `/api/v1/phones/:id/images/:imageId` | action.phone.manage |
+| GET | `/api/v1/phones/:id/images/:imageId` | tab.inventory.phones OR action.sale.create OR action.repair.addPart |
+| HEAD | `/api/v1/phones/:id/images/:imageId` | tab.inventory.phones OR action.sale.create OR action.repair.addPart |
+| GET | `/api/v1/purchases` | page.purchases + view.cost (cost fields only) |
+| HEAD | `/api/v1/purchases` | page.purchases + view.cost (cost fields only) |
+| POST | `/api/v1/purchases` | action.purchase.create + view.cost |
+| GET | `/api/v1/purchases/:id` | page.purchases + view.cost (cost fields only) |
+| HEAD | `/api/v1/purchases/:id` | page.purchases + view.cost (cost fields only) |
+| PATCH | `/api/v1/purchases/:id` | action.purchase.edit + view.cost |
+| POST | `/api/v1/purchases/:id/void` | action.purchase.void + view.cost |
+| GET | `/api/v1/purchases/:id/attachments` | page.purchases + view.cost (cost fields only) |
+| HEAD | `/api/v1/purchases/:id/attachments` | page.purchases + view.cost (cost fields only) |
+| POST | `/api/v1/purchases/:id/attachments` | action.purchase.attachment |
+| GET | `/api/v1/purchases/:id/attachments/:attId` | page.purchases + view.cost (cost fields only) |
+| HEAD | `/api/v1/purchases/:id/attachments/:attId` | page.purchases + view.cost (cost fields only) |
+| DELETE | `/api/v1/purchases/:id/attachments/:attId` | action.purchase.attachment |
+| GET | `/api/v1/purchases/:id/returnable` | page.purchases + view.cost (cost fields only) |
+| HEAD | `/api/v1/purchases/:id/returnable` | page.purchases + view.cost (cost fields only) |
+| GET | `/api/v1/purchase-returns` | page.purchases + view.cost (cost fields only) |
+| HEAD | `/api/v1/purchase-returns` | page.purchases + view.cost (cost fields only) |
+| POST | `/api/v1/purchase-returns` | action.purchase.return + view.cost |
+| GET | `/api/v1/purchase-returns/:id` | page.purchases + view.cost (cost fields only) |
+| HEAD | `/api/v1/purchase-returns/:id` | page.purchases + view.cost (cost fields only) |
+| GET | `/api/v1/inventory/movements` | tab.inventory.movements + view.cost (cost fields only) |
+| HEAD | `/api/v1/inventory/movements` | tab.inventory.movements + view.cost (cost fields only) |
+| GET | `/api/v1/inventory/ledger` | tab.inventory.movements + view.cost (cost fields only) |
+| HEAD | `/api/v1/inventory/ledger` | tab.inventory.movements + view.cost (cost fields only) |
+| GET | `/api/v1/individual-purchases` | page.purchases + view.cost (cost fields only) |
+| HEAD | `/api/v1/individual-purchases` | page.purchases + view.cost (cost fields only) |
+| GET | `/api/v1/individual-purchases/lookup` | page.purchases + view.cost (cost fields only) |
+| HEAD | `/api/v1/individual-purchases/lookup` | page.purchases + view.cost (cost fields only) |
+| GET | `/api/v1/individual-purchases/:id` | page.purchases + view.cost (cost fields only) |
+| HEAD | `/api/v1/individual-purchases/:id` | page.purchases + view.cost (cost fields only) |
+| GET | `/api/v1/repairs` | page.repairs + view.cost (cost fields only)؛ فلتر السيرفر حسب view.repairs.all |
+| HEAD | `/api/v1/repairs` | page.repairs + view.cost (cost fields only)؛ فلتر السيرفر حسب view.repairs.all |
+| POST | `/api/v1/repairs` | action.repair.intake |
+| GET | `/api/v1/repairs/:id` | page.repairs + view.cost (cost fields only)؛ الفني بدون view.repairs.all مقيّد بتذاكره |
+| HEAD | `/api/v1/repairs/:id` | page.repairs + view.cost (cost fields only)؛ الفني بدون view.repairs.all مقيّد بتذاكره |
+| POST | `/api/v1/repairs/:id/update` | action.repair.work |
+| POST | `/api/v1/repairs/:id/status` | action.repair.status؛ عند `in_progress` يُعيّن `technician_id = user_id` |
+| POST | `/api/v1/repairs/:id/parts` | action.repair.addPart (+ view.cost only for unit_cost) |
+| POST | `/api/v1/repairs/:id/parts/:partId/void` | action.repair.voidPart |
+| POST | `/api/v1/repairs/:id/price-requests` | action.repair.requestPrice |
+| POST | `/api/v1/repairs/:id/price-requests/:reqId/decide` | action.repair.decidePrice |
+| POST | `/api/v1/repairs/:id/deposit` | action.repair.collectPayment |
+| POST | `/api/v1/repairs/:id/deliver` | action.repair.deliver |
+| POST | `/api/v1/repairs/:id/cancel` | action.repair.cancel |
+| GET | `/api/v1/recurring-expenses` | tab.accounts.recurring |
+| HEAD | `/api/v1/recurring-expenses` | tab.accounts.recurring |
+| POST | `/api/v1/recurring-expenses` | action.recurring.manage |
+| GET | `/api/v1/recurring-expenses/due` | tab.accounts.recurring |
+| HEAD | `/api/v1/recurring-expenses/due` | tab.accounts.recurring |
+| GET | `/api/v1/recurring-expenses/:id` | tab.accounts.recurring |
+| HEAD | `/api/v1/recurring-expenses/:id` | tab.accounts.recurring |
+| PATCH | `/api/v1/recurring-expenses/:id` | action.recurring.manage |
+| POST | `/api/v1/recurring-expenses/:id/deactivate` | action.recurring.manage |
+| POST | `/api/v1/recurring-expenses/:id/pay` | action.recurring.pay |
+| POST | `/api/v1/recurring-expenses/:id/skip` | action.recurring.skip |
+| GET | `/api/v1/accounts` | tab.accounts.cashbox |
+| HEAD | `/api/v1/accounts` | tab.accounts.cashbox |
+| GET | `/api/v1/accounts/activity` | tab.accounts.cashbox |
+| HEAD | `/api/v1/accounts/activity` | tab.accounts.cashbox |
+| POST | `/api/v1/accounts/adjustments` | action.cash.adjust |
+| GET | `/api/v1/accounts/expense-categories` | tab.accounts.expenses |
+| HEAD | `/api/v1/accounts/expense-categories` | tab.accounts.expenses |
+| POST | `/api/v1/accounts/expenses` | action.expense.create |
+| POST | `/api/v1/accounts/transfers` | action.cash.transfer |
+| GET | `/api/v1/accounts/payment-methods` | action.sale.create OR action.repair.collectPayment OR action.deposit.create OR action.expense.create |
+| HEAD | `/api/v1/accounts/payment-methods` | action.sale.create OR action.repair.collectPayment OR action.deposit.create OR action.expense.create |
+| POST | `/api/v1/accounts/deposits` | action.deposit.create |
+| GET | `/api/v1/accounts/deposits` | action.deposit.view |
+| HEAD | `/api/v1/accounts/deposits` | action.deposit.view |
+| POST | `/api/v1/accounts/owner/deposits` | action.deposit.create.owner (تسليم درج `services` للخزنة؛ ليس سحب مالك) |
+| POST | `/api/v1/accounts/channels` | action.wallet.manage |
+| PATCH | `/api/v1/accounts/channels/:code` | action.wallet.manage |
+| POST | `/api/v1/accounts/channels/:code/activate` | action.wallet.manage |
+| GET | `/api/v1/accounts/closings` | action.closing.view |
+| HEAD | `/api/v1/accounts/closings` | action.closing.view |
+| POST | `/api/v1/accounts/closings` | action.closing.count |
+| GET | `/api/v1/accounts/closings/alerts` | action.closing.view |
+| HEAD | `/api/v1/accounts/closings/alerts` | action.closing.view |
+| POST | `/api/v1/accounts/closings/:id/review` | action.closing.review |
+| POST | `/api/v1/accounts/closings/:id/reopen` | action.closing.reopen |
+| GET | `/api/v1/accounts/closing/today` | action.closing.count |
+| HEAD | `/api/v1/accounts/closing/today` | action.closing.count |
+| POST | `/api/v1/accounts/main/count` | action.safe.count |
+| GET | `/api/v1/accounts/service-closings` | action.closing.view |
+| HEAD | `/api/v1/accounts/service-closings` | action.closing.view |
+| POST | `/api/v1/accounts/service-closings` | action.closing.count |
+| POST | `/api/v1/accounts/service-closings/:id/review` | action.closing.review |
+| GET | `/api/v1/accounts/:code/transactions` | tab.accounts.cashbox |
+| HEAD | `/api/v1/accounts/:code/transactions` | tab.accounts.cashbox |
+| GET | `/api/v1/accounts/:code/statement` | tab.accounts.cashbox |
+| HEAD | `/api/v1/accounts/:code/statement` | tab.accounts.cashbox |
+| OPTIONS | `*` | PUBLIC |
+
+### 2.4 مسارات تحتاج صلاحيتين أو أكثر بوضوح
+
+| المسار | النوع | الصلاحيات | السبب |
+| --- | --- | --- | --- |
+| GET/HEAD `/api/v1/settings` | OR | `settings.read_minimal` لأي جلسة صالحة أو `action.settings.manage` للكامل | هوية المحل للإيصال؛ العناوين والمفاتيح للمالك فقط |
+| GET/HEAD `/api/v1/categories`، `/api/v1/products`، `/api/v1/products/:id/image`، `/api/v1/products/:id/profile`، `/api/v1/phones`، `/api/v1/phones/:id/images`، `/api/v1/phones/:id/images/:imageId` | OR ثم AND | `tab.inventory.*` أو `action.sale.create` أو `action.repair.addPart` + `view.cost` عند وجود حقول تكلفة | الكاشير والفني يحتاجان المنتجات/الهواتف للبيع ولإضافة القطع دون رؤية التكلفة |
+| GET/HEAD `/api/v1/inventory/movements`، `/api/v1/inventory/ledger` | AND | `tab.inventory.movements` + `view.cost` | سجل الحركة يحمل تكاليف |
+| GET/HEAD `/api/v1/sales`، `/api/v1/sales/:id`، `/api/v1/sales/:id/returnable`، `/api/v1/sale-returns`، `/api/v1/sale-returns/:id` | AND | `page.sales` + `view.cost` | منع تسريب تكلفة/ربح للكاشير والفني |
+| GET/HEAD `/api/v1/purchases`، `/api/v1/purchases/:id`، `/api/v1/purchases/:id/attachments`، `/api/v1/purchases/:id/returnable`، `/api/v1/purchase-returns`، `/api/v1/individual-purchases` | AND | `page.purchases` + `view.cost` | المشتريات owners-only وتحمل تكاليف وموردين |
+| POST/PATCH `/api/v1/products`، `/api/v1/products/:id`، `/api/v1/phones`، `/api/v1/phones/new`، `/api/v1/phones/used`، `/api/v1/purchases`، `/api/v1/purchases/:id`، `/api/v1/purchases/:id/void`، `/api/v1/purchase-returns` | AND | action المعني + `view.cost` | إدخال قيم التكلفة/السعر ليس كالتعديل العادي |
+| POST `/api/v1/repairs/:id/parts` | AND مشروط | `action.repair.addPart` + `view.cost` فقط عند إرسال `unit_cost` | الفني يضيف القطعة بدون تكلفة؛ المالك فقط يرسل التكلفة |
+| GET/HEAD `/api/v1/repairs`، `/api/v1/repairs/:id` | AND مشروط | `page.repairs` + `view.cost` للحقول الكاملة | projection مختلف حسب الدور |
+| GET/HEAD `/api/v1/accounts/payment-methods` | OR | `action.sale.create` أو `action.repair.collectPayment` أو `action.deposit.create` أو `action.expense.create` | أسماء وسائل الدفع مطلوبة للبيع والتحصيل والإيداع والمصروف، دون كشف أرصدة الخزنة الرئيسية |
+| GET/HEAD `/api/v1/repairs`، `/api/v1/repairs/:id` | AND + فلتر | `page.repairs` + `view.cost`؛ و`view.repairs.all` يتحكم في نطاق الصفوف | بدون `view.repairs.all` يرى الفني التذاكر غير المسندة والمسندة له فقط |
+| POST `/api/v1/repairs/:id/status` | AND | `action.repair.status` + تعيين `technician_id = user_id` عند `in_progress` | «بدء الصيانة» هو لحظة الإسناد |
+
+### 2.5 المسارات الـ15 الإضافية خارج الـ175
+
+هذه مضافة في الخطوة 2A؛ لا تدخل في عدد الـ175، لكنها تحتاج نفس المعاملة عند تفعيل النموذج الجديد:
+
+| Method | Path | الصلاحية المقترحة |
+| --- | --- | --- |
+| POST | `/api/v1/pairing-codes` | `action.device.manage` |
+| POST | `/api/v1/auth/login` | PUBLIC مع device token + PIN |
+| POST | `/api/v1/auth/logout` | جلسة صالحة (أي مستخدم) |
+| POST | `/api/v1/auth/lock` | جلسة صالحة (أي مستخدم) |
+| POST | `/api/v1/auth/owner-login` | PUBLIC مع device token + كلمة سر المالك |
+| POST | `/api/v1/auth/unlock` | جلسة مقفلة + PIN أو كلمة سر المالك |
+| GET | `/api/v1/auth/users` | PUBLIC (الأسماء والأدوار فقط) |
+| HEAD | `/api/v1/auth/users` | PUBLIC |
+| GET | `/api/v1/devices` | `action.device.manage` |
+| HEAD | `/api/v1/devices` | `action.device.manage` |
+| POST | `/api/v1/devices/pair` | PUBLIC مع LAN key |
+| POST | `/api/v1/devices/:id/revoke` | `action.device.manage` |
+| POST | `/api/v1/users` | `action.user.manage` |
+| PATCH | `/api/v1/users/:id` | `action.user.manage` |
+| POST | `/api/v1/users/:id/reset-pin` | `action.user.manage` |
+
+لا يوجد حاليًا مسار لتغيير المستخدم PIN الخاص به ولا مسار لتعديل صلاحيات مستخدم؛ يُقترح إضافة `action.self.changePin` و`action.permission.manage` في مرحلة لاحقة.
+
+## 3) القوالب الافتراضية
+
+القوالب تُنسخ إلى `user_permissions` عند إنشاء المستخدم؛ **وجود الصف يعني السماح، ولا يوجد عمود `allowed`**. تغيير `users.role` لا يمس الصلاحيات، و«تطبيق القالب» فعل صريح منفصل يُسجّل في `audit_log`. كل اسم صلاحية يُكتب يجب أن يكون في كتالوج 2.2؛ السيرفر يتحقق منه وهناك اختبار يرفض الأسماء غير المعروفة. المالك ليس صفًا في `users`؛ جلسة `owner-login` (`user_sessions.user_id = NULL`) تمنح كل الصلاحيات طوال الجلسة مع القفل التلقائي.
+
+### 3.1 كاشير
+
+| الصلاحيات | ملاحظة |
+| --- | --- |
+| `page.home`, `page.sales`, `page.repairs`, `page.inventory`, `page.accounts` | فتح الصفحات؛ `tab.sales.list`, `tab.sales.new`, `tab.sales.returns`, `tab.accounts.closing`, `tab.accounts.expenses` |
+| `action.sale.create`, `action.sale.return`, `action.print.sale` | البيع والمرتجع والطباعة؛ «بدون تبويبات مخزون» لأن قراءة المنتجات/الهواتف تأتي عبر `action.sale.create` |
+| `action.repair.intake`, `action.repair.decidePrice`, `action.repair.deliver`, `action.repair.collectPayment`, `action.print.repair`, `view.repairs.all` | استلام وتسليم وتحصيل وتحديد سعر الصيانة لكل التذاكر |
+| `action.expense.create`, `action.deposit.create`, `action.closing.count` | مصروف عادي من `shop`/`repair` فقط؛ السيرفر يرفض `main` وفئات الرواتب ومسحوبات المالك والمتكررة. وسائل الدفع عبر `action.sale.create` أو `action.repair.collectPayment` أو `action.expense.create` أو `action.deposit.create` |
+| `action.self.changePin` | تغيير PIN الخاص به |
+
+لا يحصل الكاشير على: `tab.inventory.*`، `view.cost`، `tab.accounts.cashbox` الكاملة، `action.safe.count`، `action.closing.reopen`، `tab.suppliers.*`، `action.supplier.pay`، `page.purchases`، ولا على أي صلاحية من `OWNER_ONLY`. المشتريات خارج قالب الكاشير (قرارات المالك، ف).
+
+### 3.2 فني
+
+| الصلاحيات | ملاحظة |
+| --- | --- |
+| `page.home`, `page.repairs` | عرض التذاكر غير المسندة والمسندة له فقط؛ بلا `tab.inventory.products` وبلا `view.repairs.all` |
+| `action.repair.work`, `action.repair.status`, `action.repair.addPart`, `action.repair.requestPrice`, `action.print.repair` | تحديث الحالة وطلب السعر دون اعتماده؛ «بدء الصيانة» (`in_progress`) يعيّن `technician_id = user_id` |
+| `action.self.changePin` | تغيير PIN الخاص به |
+
+قراءة المنتجات/الهواتف للفني تأتي عبر `action.repair.addPart` دون حقول تكلفة. لا يحصل الفني على أي صلاحية مال، ولا `view.cost`، ولا `action.repair.decidePrice`، ولا `action.repair.collectPayment`، ولا `action.repair.deliver`.
+
+تقييد «تذاكره فقط» فلترٌ في السيرفر على `repair_tickets.technician_id` (غير المسندة + المسندة له)، وليس إخفاءً في الواجهة.
+
+### 3.3 صلاحيات لا تُمنح لغير المالك أبدًا (OWNER_ONLY)
+
+- `action.user.manage`, `action.permission.manage`, `action.device.manage`
+- `action.backup.manage`, `action.security.manage`
+- `action.settings.manage`, `action.settings.logo`
+- `action.supplier.manage`, `action.supplier.pay`
+- `page.purchases`, `action.purchase.*`, `action.phone.manage`, `action.product.manage`, `action.category.manage`
+- `action.ownerDraw.create`, `action.deposit.create.owner`, `action.safe.count`, `action.closing.reopen`, `action.cash.adjust`, `action.cash.transfer`, `action.wallet.manage`
+- `action.recurring.manage`, `action.recurring.pay`, `action.recurring.skip`
+- `action.print.test`, `action.print.calibrate`, `action.print.preview`
+
+السيرفر يرفض أي محاولة لمنح هذه الصلاحيات لمستخدم غير مالك، وتتطلب جلسة مالك (`owner-login`). `action.expense.create` ليست من هذه القائمة، لكن قيود الحساب/الفئة تطبّق في السيرفر.
+
+## 4) هل تذكرة الصيانة فيها عمود يحدد الفني المسؤول؟
+
+نعم يوجد عمود اسمه `technician_id`، وهو عمود actor قابل للـ NULL أُضيف في 0023. حسب قرار المالك (هـ) يُعيَّن تلقائيًا عندما يضغط المستخدم «بدء الصيانة» (`status = in_progress`) على المستخدم الحالي؛ لا حاجة لعمود جديد.
+
+من `docs/schema.sql`:
+
+```sql
+-- line 457
+CREATE TABLE repair_tickets (
+  id INTEGER PRIMARY KEY,
+  number INTEGER NOT NULL UNIQUE,
+  customer_name TEXT NOT NULL, customer_phone TEXT NOT NULL,
+  device_model TEXT NOT NULL,
+  fault TEXT NOT NULL,
+  accessories TEXT,
+  lock_code TEXT,
+  status TEXT NOT NULL DEFAULT 'received'
+    CHECK (status IN ('received','in_progress','ready','delivered','cancelled')),
+  estimated_price INTEGER, final_price INTEGER,
+  received_at TEXT NOT NULL DEFAULT (datetime('now')),
+  ready_at TEXT, delivered_at TEXT,
+  related_ticket_id INTEGER REFERENCES repair_tickets(id),
+  notes TEXT
+);
+```
+
+الأعمدة المضافة لاحقًا في نفس الملف:
+
+```sql
+-- line 539
+ALTER TABLE repair_tickets ADD COLUMN received_by INTEGER;
+-- line 540
+ALTER TABLE repair_tickets ADD COLUMN technician_id INTEGER;
+-- line 541
+ALTER TABLE repair_tickets ADD COLUMN delivered_by INTEGER;
+```
+
+لا يوجد عمود باسم `assigned_to` أو `assigned_technician_id` في `docs/schema.sql`. قرار المالك (هـ) اعتمد `technician_id` نفسه، مع فلتر سيرفر: بدون `view.repairs.all` يرى الفني التذاكر غير المسندة (`technician_id IS NULL`) والمسندة إليه فقط.
+
+## 5) تصميم مقترح لـ migration 0024
+
+مسودة تصميم فقط؛ لم تُنفّذ.
+
+```sql
+-- 0024: per-user permissions + configurable auto-lock
+CREATE TABLE user_permissions (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  permission TEXT NOT NULL,
+  PRIMARY KEY (user_id, permission)
+);
+
+INSERT OR IGNORE INTO settings(key, value) VALUES ('auto_lock_minutes', '10');
+```
+
+نقاط التصميم:
+
+- `users.role` يبقى كما هو في `docs/schema.sql:32`: `CHECK (role IN ('cashier','technician'))`. يُستخدم فقط لمعرفة القالب الذي نُسخ عند الإنشاء، وليس لاتخاذ قرار الصلاحية وقت الطلب.
+- عند إنشاء مستخدم جديد، يُنسخ قالب الدور إلى `user_permissions` في نفس transaction؛ وجود الصف = مسموح، ولا يوجد عمود `allowed`. يعدّل المالك صفوف هذا المستخدم فقط.
+- تغيير `users.role` لا يلمس `user_permissions`؛ «تطبيق القالب» إجراء صريح منفصل يُسجَّل في `audit_log` بـ`user_id` و`device_id`.
+- المستخدمون الحاليون يُ_seedون من قالب `users.role` داخل نفس الـmigration؛ لا تُلمس أي صفوف مالية.
+- المالك لا يُضاف إلى `user_permissions` لأن `users` لا يحتوي دور `owner`؛ جلسة `owner-login` (`user_id = NULL`) تمنح كل الصلاحيات طوال الجلسة، مع القفل التلقائي، ومدة owner token تتبع الجلسة بدل 10 دقائق ثابتة.
+- `auto_lock_minutes = 0` يعني تعطيل القفل التلقائي؛ القيمة الافتراضية `10`. الانتهاء المطلق للجلسة بعد 16 ساعة يبقى كما هو في `docs/schema.sql:65`.
+- التحقق في نهاية الـmigration: الجدول موجود، `auto_lock_minutes = '10'`، كل مستخدم غير مالك له صفوف قالب، كل اسم صلاحية موجود في الكتالوج، ولا يوجد صف يمنح صلاحية `OWNER_ONLY` لمستخدم عادي.
+- قبل تنفيذها على بيانات حقيقية يُعمل backup وفق `AGENTS.md:48` باسم `cashier.db.bak-before-0024`.
+
+### أثر ذلك على `packages/shared/src/permissions.ts`
+
+- `PERMISSIONS` يتحول إلى كتالوج الأسماء الجديد (`page.*`, `tab.*.*`, `action.*`, `view.*`، و`settings.read_minimal`) بدل الأسماء الحالية مثل `sales.create` و`print.test`؛ أي اسم خارج الكتالوج يُرفض في السيرفر ويغطّيه اختبار.
+- `permissionRoles` و`can(role, permission)` في `packages/shared/src/permissions.ts:50-95` يتوقفان عن كونهما مصدر القرار؛ يُستبدلان بـ `DEFAULT_TEMPLATES` للكاشير والفني و`OWNER_ONLY` set. تغيير الدور لا يعيد نسخ القالب؛ «تطبيق القالب» إجراء منفصل.
+- السيرفر يستبدل فحص الدور بفحص `user_permissions` عبر `requirePermission`؛ owner token يمرّ عبر short-circuit.
+- اختبارات مصفوفة الأدوار الحالية في `packages/shared/tests/permissions.test.ts` تُعاد كتابتها لاحقًا لاختبار القوالب + منح/منع المستخدم + قائمة المالك فقط.
+- مسارات إدارة الصلاحيات نفسها تحتاج صلاحية `action.permission.manage` جديدة؛ لا توجد حاليًا.
+
+## 6) تعارضات مع الملف الأصلي وAddendum A
+
+حسمها المالك في «Addendum B — قرارات المالك» (آخر `docs/tasks/004-users-roles-pairing.md`): القرارات أ، ب، ج، د، هـ، و، ز تحسم التعارضات 1، 10، 5، 3، 4، 7، 6 على التوالي، وتُحدّث `AGENTS.md:98-106`وفقها. ما بقي مفتوحًا هو التنفيذ (الخطوة 2) لا القرار.
+
+1. **مصفوفة الأدوار الثابتة مقابل صلاحيات لكل مستخدم**
+   - `docs/tasks/004-users-roles-pairing.md:92`: «one typed map `permission -> roles[]` plus `can(role, permission)`»؛ و`:93-95` منح ثابت للكاشير والفني والمالك.
+   - `AGENTS.md:100`: «Permissions live in ONE map: `packages/shared/src/permissions.ts`. The server enforces it in a preHandler (`requirePermission`); the UI only hides what the server would refuse.»
+   - `docs/tasks/004-users-roles-pairing.md:104` يشترط «role-based projection in the repair routes/services»، و`:114` «Hide menu items the role cannot use».
+   - الكود الحالي: `packages/shared/src/permissions.ts:50` (`permissionRoles`) و`:93` (`can`)؛ `packages/shared/src/authSchemas.ts:8,26-30` يستخدم role enum فقط؛ `apps/server/src/routes/authRoutes.ts:82-92,141` يُرجع `role` لا صلاحيات.
+   - الحسم (أ): الأدوار قوالب تُنسخ عند الإنشاء، و`can` يتوقف عن كونه مصدر القرار. تغيير `users.role` لا يمس الصلاحيات، و«تطبيق القالب» إجراء صريح مسجّل في `audit_log`.
+
+2. **أساس الـ175 مقابل الـ15 method المضافة في الخطوة 2A**
+   - `docs/tasks/004-users-roles-pairing.md:136`: «the real route table has 175 registered methods (HEAD follows GET). Today 101 are `requireOwner` and 74 have no route guard.»
+   - `docs/tasks/004-users-roles-pairing.md:97`: «NO route left without an explicit permission or an explicit entry in a public allowlist.»؛ و`:118` اختبار route-registry؛ و`:96,137` قائمة السماح العام؛ و`:98` مسارات المستخدمين/الأجهزة للمالك.
+   - الكود الحالي: `apps/server/src/routes/authRoutes.ts:39` يقول «New routes only. Existing routes and guards are not touched here.»؛ أضيفت 13 method صريحة (10 POST، 2 GET، 1 PATCH) + HEAD تلقائي للـGET = 15. الجدول الفعلي الآن 190.
+   - `/auth/owner-login` في `apps/server/src/routes/authRoutes.ts:94-114` ليس في قائمة السماح العام في `:137`؛ `/auth/lock` و`/auth/unlock` و`/auth/logout` في `:116-139` تتحقق من الجلسة بلا صلاحية مسجّلة؛ إدارة المستخدمين/الأجهزة في `:143-190` ما زالت `requireOwner` لا `requirePermission`. لم أجد اختبار route-registry في `apps/server/tests`.
+   - المطلوب: اختبارRegistration يعدد الجدول الحي لا يثبّت 175، وتصنيف الـ15 صراحةً.
+
+3. **مصروف الكاشير من الدرجة مقابل كلمة سر المالك**
+   - `AGENTS.md:103` و`docs/tasks/004-users-roles-pairing.md:27` يشترطان كلمة سر المالك للمصروفات/الرواتب والمصروفات المتكررة وسحوبات المالك.
+   - `docs/tasks/004-users-roles-pairing.md:95` يجعل `recurring.manage` و`recurring.pay` و`owner_draw.create` للمالك وحده.
+   - `AGENTS.md:84`: سحوبات المالك في فئة «مسحوبات المالك» (`affects_profit=0`) وليست مصروفًا؛ `AGENTS.md:81`: الموظف يودع فقط `shop`/`repair` ولا يستلم أرصدة؛ `docs/tasks/004-users-roles-pairing.md:10`: الفني لا يمس المال.
+   - الكود الحالي: لا توجد صلاحية مصروف في `packages/shared/src/permissions.ts:5-46`؛ `apps/server/src/routes/accountsRoutes.ts:58` يفرض المالك على `POST /accounts/expenses`؛ `apps/server/src/routes/recurringExpensesRoutes.ts:29-35` يفرض المالك كذلك.
+   - الحسم (د): `action.expense.create` للكاشير بمصروف عادي من `shop`/`repair` فقط؛ السيرفر يرفض `main` وفئات الرواتب ومسحوبات المالك (`affects_profit=0`) والمتكررة. لا كلمة سر مالك لكل عملية؛ الرواتب والمتكررة والسحوبات تبقى `OWNER_ONLY`. تحذير الرصيد المنخفض في `AGENTS.md:85` تنبيه لا منع.
+
+4. **«أجهزة الفني الخاصة» مقابل أعمدة تذاكر الصيانة**
+   - `docs/tasks/004-users-roles-pairing.md:13`: كل فعل مال/مخزون/تذكرة يسجّل مَن فعله وعلى أي جهاز؛ `:47-55` جدول `devices` بلا مالك مستخدم؛ `:63-71` `user_sessions` يربط `user_id` بـ`device_id` للجلسة فقط؛ `:80-82` تضيف `received_by` و`technician_id` و`delivered_by` لتذاكر الصيانة.
+   - `AGENTS.md:44`: «Never invent tables/columns.» و`AGENTS.md:66`: كل زيارة تذكرة جديدة.
+   - `docs/schema.sql:539-541` تؤكد الأعمدة الثلاثة؛ `apps/server/src/repositories/authRepository.ts:21-29` (`DeviceRow`) بلا حقل مالك؛ `packages/shared/src/permissions.ts:60` يمنح `repairs.work` للفني بلا تقييد.
+   - الحسم (هـ): «خاصة به» = تذاكر مُسندة عبر `technician_id` + غير المسندة؛ «بدء الصيانة» يعيّن العمود للمستخدم، و`view.repairs.all` يفتح كل التذاكر. لا عمود جديد.
+
+5. **القفل التلقائي القابل للضبط مقابل 10 دقائق ثابتة**
+   - `docs/tasks/004-users-roles-pairing.md:12` يُبقي فتح المالك الحالي «10 minutes idle, in server memory»؛ `:99` «idle lock handled by the client (10 minutes, PIN to resume); absolute expiry 16 hours»؛ `:111` و`:124` يثبّتان 10 دقائق؛ `:70` الانتهاء المطلق 16 ساعة.
+   - الكود الحالي: `apps/server/src/auth/ownerSession.ts:10` (`idleMs = 10 * 60 * 1000`)؛ `apps/desktop/src/renderer/src/components/OwnerUnlock.tsx:40` يعرض «10 دقائق»؛ `apps/server/tests/staffAuth.test.ts:459-460` يتوقع 600 / 57600 ثانية؛ `apps/server/src/services/userSessionsService.ts:11-15,65-72` يحفظ القفل في الذاكرة.
+   - الحسم (ب، ج): `auto_lock_minutes` افتراضه 10 و`0` يعطّل القفل حتى الانتهاء المطلق بعد 16 ساعة؛ مدة owner token تتبع الجلسة بدل 10 دقائق ثابتة. الدخول مرة واحدة عند فتح التطبيق.
+
+6. **طباعة الفني**
+   - `docs/tasks/004-users-roles-pairing.md:5`: «Do not touch printing/sticker files»؛ `:141` يسمح للفني بطباعة الصيانة والملصق ويجعل اختبار الطابعة/الملصق/المعاينة للمالك وحده؛ `:143` هوية محل مخفضة للموظفين والعناوين الكاملة للمالك؛ `AGENTS.md:128`: خدمة الطباعة في السيرفر.
+   - الكود الحالي: `apps/server/src/routes/printRoutes.ts:17-45` بلا حماية مسار؛ `apps/server/src/app.ts:263` يسجّلها بلا حماية؛ `packages/shared/src/permissions.ts:85-90` و`packages/shared/tests/permissions.test.ts:40-54` يثبّتان منح الطباعة حسب الدور.
+   - الحسم (ز): `action.print.repair` يصير صلاحية مستخدم من قالب الفني، وتبقى اختبارات الطابعة/الملصق/المعاينة `OWNER_ONLY`. يُسمح بإضافة `preHandler` لمسارات الطباعة فقط دون تغيير منطق الطباعة.
+
+7. **`purchases.create` OFF مقابل المصفوفة الأصلية**
+   - `docs/tasks/004-users-roles-pairing.md:93` يضع `purchases.create` في قالب الكاشير؛ `:145` يقول: «The cashier permission `purchases.create` from the matrix above stays OFF until the owner decides» ويجعل القراءة للمالك أيضًا.
+   - الكود الحالي: `packages/shared/src/permissions.ts:54-55` يجعل `purchases.view` و`purchases.create` للمالك؛ `packages/shared/tests/permissions.test.ts:22-28` يؤكد ذلك؛ `apps/server/src/routes/purchasesRoutes.ts:26-30` قراءات بلا حماية و`:32-60` كتابات للمالك.
+   - الحسم (و): المشتريات تبقى خارج قالب الكاشير؛ لا `page.purchases` ولا `action.purchase.*` للكاشير، والقراءة للمالك.
+
+8. **الاختبارات وسجل المسارات**
+   - `docs/tasks/004-users-roles-pairing.md:117-127` يسرد توقعات Vitest؛ `:118` اختبار السجل؛ `:119` «Permission matrix: for every route group and each role»؛ `:124` فتح المالك يرفع جلسة الكاشير وينتهي بعد 10 دقائق؛ `AGENTS.md:136`: «Every route has a permission test per role and a route-registry test»؛ `AGENTS.md:137` الثوابت المحاسبية؛ `docs/tasks/004-users-roles-pairing.md:6,89` النسخ الاحتياطي والتحقق من الـmigration.
+   - الكود الحالي: `packages/shared/tests/permissions.test.ts:10-75` كله قائم على مصفوفة الأدوار؛ `apps/server/tests/staffAuth.test.ts:307-345,427-460,480-546` يتوقع حمولة على شكل role و600 ثانية ثابتة؛ `apps/server/tests/migration0023.test.ts:29-102` يختبر ترحيل الأطراف الحالي. لا يوجد اختبار route-registry.
+   - الحسم/المطلوب: اختبارات منح/منع لكل مستخدم بدل «كل دور»، والإبقاء على اختبارات `OWNER_ONLY`، وتوسيع السجل إلى الجدول الحي ذي الـ190 method، واختبارات للقفل القابل للضبط بما فيه `0`، وتقييد الفني، ومنح الطباعة، وقيد حساب المصروف، وإبقاء المشتريات OFF، ورفض أي اسم صلاحية خارج الكتالوج، وتدقيق «تطبيق القالب»، وكل الثوابت المحاسبية. أي تخزين جديد للصلاحيات يحتاج نسخًا احتياطيًا وتحققًا من الـmigration وفق `AGENTS.md:48-50`.
+
+9. **قائمة «لا تُمنح لغير المالك» مقابل إدارة المسارات الحالية**
+   - `AGENTS.md:103` و`docs/tasks/004-users-roles-pairing.md:27` هناك قائمة العمليات الحساسة؛ `:95` المالك يملك كل شيء بما فيه `users.manage` و`devices.manage` و`settings.manage` و`reports.view` و`cashbox.view` و`safe.count` و`closing.reopen`؛ `:98` كل إدارة المستخدمين/الأجهزة بجلسة المالك وكلمة سره؛ `:137` قائمة السماح العام؛ `:141,143,145` الطباعة/الإعدادات/المشتريات للمالك؛ `:146` `POST /owner/lock` يجب أن يقتل token السيرفر؛ `AGENTS.md:105` كل عملية حساسة تُسجّل في `audit_log` بـ`user_id` و`device_id`.
+   - الكود الحالي: `packages/shared/src/permissions.ts:73-90` يسردها كمدخلات دور عادية؛ `apps/server/src/app.ts:150-153,232` يستخدم `requireOwner`؛ `apps/server/src/routes/authRoutes.ts:143-190` و`recurringExpensesRoutes.ts:29-35` و`accountsRoutes.ts:58` كذلك.
+   - الحسم (ب): مجموعة `OWNER_ONLY` يفرضها السيرفر وتُرفض عند محاولة منحها لمستخدم عادي؛ هذه المسارات تتطلب جلسة `owner-login` بدل كلمة سر لكل عملية. هوية المالك تعتمد على الجلسة/الـtoken لا على قالب منسوخ.
+
+10. **«الدخول مرة واحدة عند فتح التطبيق» مقابل طبقة كلمة سر المالك**
+    - الحسم (ب): لا كلمة سر مالك لكل عملية. من يملك الصلاحية ينفّذ ومن لا يملكها لا يرى الزر. جلسة `owner-login` تمنح كل الصلاحيات طوال الجلسة. `AGENTS.md:99-106` عُدّل وفق هذا القرار.
+
+## 7) نقاط الشك
+
+- اكتُشف أثناء الجرد أن `RepairsPage.tsx:713` يستدعي `POST /price-requests/${pending.id}/decide` بينما المسار المسجّل في `apps/server/src/routes/repairsRoutes.ts:104` هو `POST /api/v1/repairs/:id/price-requests/:reqId/decide`. لم أعدّله؛ ربط الصلاحية يحتاج حسم هذا الاختلاف أولًا.
+- أضفت `view.repairs.all` إلى قالب الكاشير حتى يرى كل التذاكر؛ قرار المالك ذكر الصلاحية للفني فقط، فهل الكاشير يراها بالوراثة أم يُمنح صراحةً؟
+- عمّمت قاعدة القراءة المشتركة لتشمل مسارات الصور `/products/:id/image` و`/phones/:id/images...` لأن قالب الكاشير لم يعد يحمل `tab.inventory.*`؛ القرار ذكر قوائم `/products` و`/phones` و`/categories` فقط.
+- لم أضف صلاحية `page.repairs` للتبويبات؛ التبويبات المطلوبة في القرار لم تشمل تبويبات الصيانة، وحالتها الحالية هي «المفتوحة/مستلمة/...».
+
+## 8) git status --short
+
+```text
+ M AGENTS.md
+ M apps/server/src/app.ts
+ M apps/server/src/errors.ts
+ M apps/server/src/services/auditService.ts
+ M apps/server/tests/recurringExpenses.test.ts
+ M docs/tasks/004-users-roles-pairing.md
+ M packages/shared/src/index.ts
+?? apps/server/src/repositories/authRepository.ts
+?? apps/server/src/routes/authRoutes.ts
+?? apps/server/src/services/authMeta.ts
+?? apps/server/src/services/devicesService.ts
+?? apps/server/src/services/staffLoginService.ts
+?? apps/server/src/services/userSessionsService.ts
+?? apps/server/src/services/usersService.ts
+?? apps/server/tests/migration0023.test.ts
+?? apps/server/tests/staffAuth.test.ts
+?? docs/tasks/004-addendum-b-report.md
+?? packages/shared/src/authSchemas.ts
+?? packages/shared/src/permissions.ts
+?? packages/shared/tests/permissions.test.ts
+```
+
+## 9) git diff --stat
+
+```text
+ AGENTS.md                                   | 13 ++++++++-----
+ apps/server/src/app.ts                      | 14 ++++++++++++++
+ apps/server/src/errors.ts                   | 21 +++++++++++++++++
+ apps/server/src/services/auditService.ts    |  7 ++++++-
+ apps/server/tests/recurringExpenses.test.ts |  7 +++++--
+ docs/tasks/004-users-roles-pairing.md       | 16 ++++++++++++++++
+ packages/shared/src/index.ts                |  2 ++
+ 7 files changed, 72 insertions(+), 8 deletions(-)
+```

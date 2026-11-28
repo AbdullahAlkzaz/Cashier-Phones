@@ -30,6 +30,26 @@ export interface LedgerRow {
   business_unit: BusinessUnit | null;
   at: string;
   balance_after: number;
+  /** 1 when the expense has an invoice photo; the raw path is never returned. */
+  has_receipt_image: number;
+}
+/** Expense rows posted by the signed-in user; actor_name comes from the existing users table. */
+export interface MyExpenseRow {
+  id: number;
+  at: string;
+  expense_category: string | null;
+  amount: number;
+  description: string | null;
+  actor_name: string | null;
+  /** 1 when the expense has an invoice photo; the raw path is never returned. */
+  has_receipt_image: number;
+}
+/** Internal row for the permission-checked image service; never serialized to the UI. */
+export interface ExpenseImageRow {
+  id: number;
+  user_id: number | null;
+  expense_image_path: string | null;
+  at: string;
 }
 export interface ActivityRow {
   id: number;
@@ -251,6 +271,7 @@ export function listLedger(
   const inner = `
     SELECT t.id, t.direction, t.amount, t.kind, t.description, t.ref_type, t.ref_id,
            t.expense_category_id, c.name AS expense_category, t.business_unit, t.at,
+           CASE WHEN t.expense_image_path IS NULL THEN 0 ELSE 1 END AS has_receipt_image,
            SUM(${SIGNED}) OVER (ORDER BY datetime(t.at), t.id) AS balance_after
     FROM transactions t LEFT JOIN expense_categories c ON c.id = t.expense_category_id
     WHERE t.account_id = ?`;
@@ -261,6 +282,65 @@ export function listLedger(
     .prepare(`SELECT * FROM (${inner}) ${whereSql} ORDER BY datetime(at) DESC, id DESC LIMIT ? OFFSET ?`)
     .all(input.accountId, ...params, input.limit, input.offset) as LedgerRow[];
   return { items, total };
+}
+
+/** Only today's expenses of one user. No other user, no older row, no balance leakage. */
+export function listMyExpenses(
+  db: Db,
+  input: { userId: number; fromUtc: string; toUtc: string; limit: number; offset: number },
+): { items: MyExpenseRow[]; count: number; totalAmount: number } {
+  const where = `WHERE t.user_id = ? AND datetime(t.at) >= ? AND datetime(t.at) < ?
+                 AND t.kind IN ('expense', 'salary')`;
+  const params: Array<string | number> = [input.userId, input.fromUtc, input.toUtc];
+  const totals = db
+    .prepare(
+      `SELECT COUNT(*) AS count, COALESCE(SUM(t.amount), 0) AS total_amount
+       FROM transactions t ${where}`,
+    )
+    .get(...params) as { count: number; total_amount: number };
+  const items = db
+    .prepare(
+      `SELECT t.id, t.at, c.name AS expense_category, t.amount, t.description, u.name AS actor_name,
+              CASE WHEN t.expense_image_path IS NULL THEN 0 ELSE 1 END AS has_receipt_image
+       FROM transactions t
+       LEFT JOIN expense_categories c ON c.id = t.expense_category_id
+       LEFT JOIN users u ON u.id = t.user_id
+       ${where}
+       ORDER BY datetime(t.at) DESC, t.id DESC
+       LIMIT ? OFFSET ?`,
+    )
+    .all(...params, input.limit, input.offset) as MyExpenseRow[];
+  return { items, count: totals.count, totalAmount: totals.total_amount };
+}
+
+/** Image lookups are internal: callers must apply the same owner/own-today filter as the expense list. */
+export function findExpenseImageRow(
+  db: Db,
+  input: { id: number; userId?: number | undefined; fromUtc?: string | undefined; toUtc?: string | undefined },
+): ExpenseImageRow | undefined {
+  const where = ["id = ?", "kind IN ('expense', 'salary')"];
+  const params: Array<string | number> = [input.id];
+  if (input.userId !== undefined) {
+    where.push("user_id = ?");
+    params.push(input.userId);
+  }
+  if (input.fromUtc) {
+    where.push("datetime(at) >= ?");
+    params.push(input.fromUtc);
+  }
+  if (input.toUtc) {
+    where.push("datetime(at) < ?");
+    params.push(input.toUtc);
+  }
+  return db
+    .prepare(
+      `SELECT id, user_id, expense_image_path, at FROM transactions WHERE ${where.join(" AND ")}`,
+    )
+    .get(...params) as ExpenseImageRow | undefined;
+}
+
+export function setExpenseImagePath(db: Db, id: number, imagePath: string | null): void {
+  db.prepare("UPDATE transactions SET expense_image_path = ? WHERE id = ?").run(imagePath, id);
 }
 
 /** Newest-first cross-account feed, ordered by id so the cursor is index-friendly. */

@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { PermissionsProvider } from "../../lib/usePermissions";
 import { RecurringExpensesManager } from "./RecurringExpensesManager";
+import type { RecurringItem } from "./RecurringExpensesPanel";
 
 const apiMock = vi.hoisted(() => vi.fn());
 const toastMock = vi.hoisted(() => vi.fn());
@@ -19,15 +21,6 @@ vi.mock("../../lib/api", () => ({
       this.messageAr = messageAr;
     }
   },
-}));
-
-vi.mock("../../lib/useOwner", () => ({
-  useOwner: () => ({
-    active: true,
-    run: async <T,>(action: () => Promise<T>) => action(),
-    request: async () => true,
-    close: vi.fn(),
-  }),
 }));
 
 vi.mock("../../components/Toast", () => ({
@@ -74,5 +67,42 @@ describe("RecurringExpensesManager", () => {
       (screen.getByLabelText("الخزنة الافتراضية") as HTMLSelectElement).options,
     ).map((option) => option.value);
     expect(options).toEqual(["", "main", "shop"]);
+  });
+
+  it("hides management actions without permission", async () => {
+    const item: RecurringItem = {
+      id: 1,
+      name: "إيجار المحل",
+      category_id: 1,
+      category_name: "إيجار",
+      amount: 100000,
+      is_variable: true,
+      period: "monthly",
+      due_day: 28,
+      due_month: null,
+      default_account: "main",
+      business_unit: "shop",
+      remind_days_before: 3,
+      start_date: "2026-12-01",
+      is_active: true,
+      handled_periods: [],
+      periods: [],
+    };
+    apiMock.mockImplementation(async (url: string) =>
+      String(url) === "/accounts/expense-categories"
+        ? [{ id: 1, name: "إيجار", is_recurring: 1, affects_profit: 1 }]
+        : { items: [item] },
+    );
+
+    render(
+      <PermissionsProvider permissions={[]} isOwner={false}>
+        <RecurringExpensesManager accounts={accounts} onChanged={vi.fn()} />
+      </PermissionsProvider>,
+    );
+
+    await waitFor(() => expect(screen.getByText("إيجار المحل")).toBeTruthy());
+    expect(screen.queryByRole("button", { name: "إضافة بند دوري" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "تعديل" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "إيقاف" })).toBeNull();
   });
 });

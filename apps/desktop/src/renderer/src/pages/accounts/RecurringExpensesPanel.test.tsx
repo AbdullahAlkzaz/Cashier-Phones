@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { PermissionsProvider } from "../../lib/usePermissions";
 import { RecurringExpensesPanel, type RecurringItem } from "./RecurringExpensesPanel";
 
 const apiMock = vi.hoisted(() => vi.fn());
@@ -19,15 +20,6 @@ vi.mock("../../lib/api", () => ({
       this.messageAr = messageAr;
     }
   },
-}));
-
-vi.mock("../../lib/useOwner", () => ({
-  useOwner: () => ({
-    active: true,
-    run: async <T,>(action: () => Promise<T>) => action(),
-    request: async () => true,
-    close: vi.fn(),
-  }),
 }));
 
 vi.mock("../../components/Toast", () => ({
@@ -137,5 +129,17 @@ describe("RecurringExpensesPanel", () => {
     fireEvent.click(submit);
     expect(screen.getByText("اكتب سبب التخطي")).toBeTruthy();
     expect(apiMock.mock.calls.some(([, options]) => options?.method === "POST")).toBe(false);
+  });
+
+  it("hides pay and skip actions without permissions", async () => {
+    render(
+      <PermissionsProvider permissions={[]} isOwner={false}>
+        <RecurringExpensesPanel accounts={accounts} onChanged={vi.fn()} />
+      </PermissionsProvider>,
+    );
+
+    await waitFor(() => expect(screen.getByText("إيجار المحل")).toBeTruthy());
+    expect(screen.queryByRole("button", { name: "ادفع" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "تخطي" })).toBeNull();
   });
 });

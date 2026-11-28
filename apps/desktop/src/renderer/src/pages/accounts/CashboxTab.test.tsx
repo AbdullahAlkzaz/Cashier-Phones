@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { PermissionsProvider } from "../../lib/usePermissions";
 import { CashboxTab, groupAccounts } from "./CashboxTab";
 import { BalanceArrow } from "./shared";
 import type { Account } from "./shared";
@@ -22,15 +23,6 @@ vi.mock("../../lib/api", () => ({
       this.messageAr = messageAr;
     }
   },
-}));
-
-vi.mock("../../lib/useOwner", () => ({
-  useOwner: () => ({
-    active: true,
-    run: async <T,>(action: () => Promise<T>) => action(),
-    request: async () => true,
-    close: vi.fn(),
-  }),
 }));
 
 vi.mock("../../components/Toast", () => ({
@@ -378,5 +370,18 @@ describe("CashboxTab", () => {
       title: "تم الإيداع — إيصال رقم 7",
       message: "",
     });
+  });
+
+  it("hides deposit and adjustment actions without permissions", async () => {
+    const user = userEvent.setup();
+    render(
+      <PermissionsProvider permissions={[]} isOwner={false}>
+        <CashboxTab accounts={accounts} onChanged={vi.fn()} />
+      </PermissionsProvider>,
+    );
+
+    await user.click(await screen.findByRole("button", { name: /خزنة المحل/ }));
+    expect(screen.queryByRole("button", { name: "إيداع في الخزنة الرئيسية" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "تسوية يدوية" })).toBeNull();
   });
 });

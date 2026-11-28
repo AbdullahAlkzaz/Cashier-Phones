@@ -2,6 +2,7 @@ export * from "./money";
 export * from "./cashVariance";
 export * from "./profit";
 export * from "./recurring";
+export * from "./staffExpenses";
 export * from "./permissions";
 export * from "./authSchemas";
 export * from "./tax";

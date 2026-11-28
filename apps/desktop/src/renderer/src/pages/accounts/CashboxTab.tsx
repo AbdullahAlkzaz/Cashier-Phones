@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Plus, X } from "lucide-react";
 import { api, ApiRequestError } from "../../lib/api";
 import { ar } from "../../lib/ar";
-import { useOwner } from "../../lib/useOwner";
+import { usePermissions } from "../../lib/usePermissions";
 import { useToast } from "../../components/Toast";
 import { Button, Card, Field, Input, Select, Table } from "../../components/ui";
 import { ErrorSummary } from "../../components/forms/ErrorSummary";
@@ -124,7 +124,7 @@ export function CashboxTab({
   const [tick, setTick] = useState(0);
   const [adjusting, setAdjusting] = useState(false);
   const [depositing, setDepositing] = useState(false);
-  const owner = useOwner();
+  const { can } = usePermissions();
   const activityRef = useRef<ActivityItem[]>([]);
   activityRef.current = activity;
 
@@ -264,9 +264,10 @@ export function CashboxTab({
 
   const canDeposit =
     current !== null &&
-    (current.code === "shop" ||
-      current.code === "repair" ||
-      (current.code === "services" && owner.active));
+    (current.code === "shop" || current.code === "repair"
+      ? can("action.deposit.create")
+      : current.code === "services" && can("action.deposit.create.owner"));
+  const canAdjust = can("action.cash.adjust");
   const visibleActivity = activity.filter((r) => withinFilters(r, filters));
 
   return (
@@ -396,14 +397,16 @@ export function CashboxTab({
                   {depositing ? ar.common.close : t.closing.depositTitle}
                 </Button>
               )}
-              <Button variant="ghost" onClick={() => setAdjusting((v) => !v)}>
-                {adjusting ? (
-                  <X className="ml-2 h-4 w-4" aria-hidden="true" />
-                ) : (
-                  <Plus className="ml-2 h-4 w-4" aria-hidden="true" />
-                )}
-                {adjusting ? ar.common.close : t.cashbox.adjust}
-              </Button>
+              {canAdjust && (
+                <Button variant="ghost" onClick={() => setAdjusting((v) => !v)}>
+                  {adjusting ? (
+                    <X className="ml-2 h-4 w-4" aria-hidden="true" />
+                  ) : (
+                    <Plus className="ml-2 h-4 w-4" aria-hidden="true" />
+                  )}
+                  {adjusting ? ar.common.close : t.cashbox.adjust}
+                </Button>
+              )}
             </div>
           )}
         </div>
@@ -639,7 +642,6 @@ function DepositForm({
   onClose: () => void;
   onSaved: () => void;
 }) {
-  const owner = useOwner();
   const { toast } = useToast();
   const [amount, setAmount] = useState("");
   const [note, setNote] = useState("");
@@ -682,13 +684,10 @@ function DepositForm({
     setError("");
     try {
       const url = code === "services" ? "/accounts/owner/deposits" : "/accounts/deposits";
-      const body = { from: code, amount: piasters, note: note.trim() || undefined };
-      const request = () =>
-        api<{ number: number }>(url, {
-          method: "POST",
-          body,
-        });
-      const res = code === "services" ? await owner.run(request) : await request();
+      const res = await api<{ number: number }>(url, {
+        method: "POST",
+        body: { from: code, amount: piasters, note: note.trim() || undefined },
+      });
       toast({
         kind: "success",
         title: `${t.closing.depositSaved} — ${t.closing.receiptNumber} ${res.number}`,
@@ -755,7 +754,6 @@ function AdjustmentForm({
   onClose: () => void;
   onSaved: () => void;
 }) {
-  const owner = useOwner();
   const { toast } = useToast();
   const [direction, setDirection] = useState<"in" | "out">("in");
   const [amount, setAmount] = useState("");
@@ -777,17 +775,15 @@ function AdjustmentForm({
     setBusy(true);
     setError("");
     try {
-      const res = await owner.run(() =>
-        api<{ id: number; balance: number }>("/accounts/adjustments", {
-          method: "POST",
-          body: {
-            account: account.code,
-            direction,
-            amount: piasters,
-            reason: reason.trim(),
-          },
-        }),
-      );
+      const res = await api<{ id: number; balance: number }>("/accounts/adjustments", {
+        method: "POST",
+        body: {
+          account: account.code,
+          direction,
+          amount: piasters,
+          reason: reason.trim(),
+        },
+      });
       toast({
         kind: "success",
         title: t.cashbox.adjustSaved,

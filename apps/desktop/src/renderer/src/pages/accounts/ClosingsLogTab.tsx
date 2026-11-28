@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "../../lib/api";
 import { ar } from "../../lib/ar";
-import { useOwner } from "../../lib/useOwner";
+import { usePermissions } from "../../lib/usePermissions";
 import { useToast } from "../../components/Toast";
 import { Button, Card, Input, Table } from "../../components/ui";
 import {
@@ -169,7 +169,8 @@ function AlertCard({
   closing: ClosingView;
   onReviewed: () => void;
 }) {
-  const owner = useOwner();
+  const { can } = usePermissions();
+  const canReview = can("action.closing.review");
   const { toast } = useToast();
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
@@ -180,12 +181,10 @@ function AlertCard({
     setBusy(true);
     setError("");
     try {
-      await owner.run(() =>
-        api<ClosingView>(`/accounts/closings/${closing.id}/review`, {
-          method: "POST",
-          body: { note: note.trim() || undefined },
-        }),
-      );
+      await api<ClosingView>(`/accounts/closings/${closing.id}/review`, {
+        method: "POST",
+        body: { note: note.trim() || undefined },
+      });
       toast({
         kind: "success",
         title: t.log.reviewedToast,
@@ -217,19 +216,21 @@ function AlertCard({
         {t.log.reason}: {closing.notes ?? "—"}
       </p>
       {error && <ErrorBox>{error}</ErrorBox>}
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="min-w-56 flex-1">
-          <Input
-            maxLength={300}
-            placeholder={t.log.notePlaceholder}
-            value={note}
-            onChange={(event) => setNote(event.target.value)}
-          />
+      {canReview && (
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="min-w-56 flex-1">
+            <Input
+              maxLength={300}
+              placeholder={t.log.notePlaceholder}
+              value={note}
+              onChange={(event) => setNote(event.target.value)}
+            />
+          </div>
+          <Button variant="success" disabled={busy} onClick={() => void review()}>
+            {busy ? ar.common.loading : t.log.markReviewed}
+          </Button>
         </div>
-        <Button variant="success" disabled={busy} onClick={() => void review()}>
-          {busy ? ar.common.loading : t.log.markReviewed}
-        </Button>
-      </div>
+      )}
     </div>
   );
 }

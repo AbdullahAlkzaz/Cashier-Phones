@@ -1,8 +1,10 @@
+import { createReadStream } from "node:fs";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import {
   activityQuerySchema,
   adjustmentCreateSchema,
   channelCreateSchema,
+  expenseImageQuerySchema,
   channelUpdateSchema,
   closingCreateSchema,
   closingListSchema,
@@ -12,6 +14,7 @@ import {
   expenseCreateSchema,
   ledgerQuerySchema,
   mainSafeCountSchema,
+  myExpensesQuerySchema,
   ownerDrawerDepositSchema,
   paymentMethodsQuerySchema,
   serviceClosingSchema,
@@ -19,16 +22,20 @@ import {
   transferCreateSchema,
 } from "@cashier/shared";
 import type { Db } from "../db/index.js";
-import { Errors } from "../errors.js";
+import { AppError, Errors } from "../errors.js";
 import * as service from "../services/accountsService.js";
+import * as expenseImageService from "../services/expenseReceiptImageService.js";
 
 export interface AccountsRouteDeps {
   db: Db;
   requireOwner: (req: FastifyRequest) => Promise<void>;
   requireExpense: (req: FastifyRequest) => Promise<void>;
   isOwner: (req: FastifyRequest) => boolean;
+  /** Owner session only: a staff session carrying a legacy owner token does not qualify. */
+  isOwnerSession: (req: FastifyRequest) => boolean;
   isStaff: (req: FastifyRequest) => boolean;
   deviceName: (req: FastifyRequest) => string | undefined;
+  imageDir?: string;
 }
 
 function numericParam(request: FastifyRequest, name: string): number {
@@ -38,11 +45,40 @@ function numericParam(request: FastifyRequest, name: string): number {
 }
 
 export function registerAccountsRoutes(app: FastifyInstance, deps: AccountsRouteDeps): void {
-  const { db, requireOwner, requireExpense, isOwner, isStaff, deviceName } = deps;
+  const {
+    db,
+    requireOwner,
+    requireExpense,
+    isOwner,
+    isOwnerSession,
+    isStaff,
+    deviceName,
+    imageDir = "./data/images",
+  } = deps;
   const owner = { preHandler: requireOwner };
   const expense = { preHandler: requireExpense };
+  // Runs in onRequest: reject before multipart/body parsing or any other handler.
+  const requireExpenseImageOwner = async (req: FastifyRequest) => {
+    if (!isOwnerSession(req)) throw Errors.expenseImageOwnerOnly();
+  };
+  const ownerImage = { onRequest: requireExpenseImageOwner };
   const P = "/api/v1/accounts";
   const codeParam = (req: FastifyRequest) => (req.params as { code: string }).code;
+  const readImagePart = async (req: FastifyRequest): Promise<Buffer> => {
+    const part = await req.file();
+    if (!part || part.fieldname !== "image")
+      throw new AppError(400, "EXPENSE_IMAGE_MISSING", "اختر صورة الفاتورة");
+    let buffer: Buffer;
+    try {
+      buffer = await part.toBuffer();
+    } catch (error) {
+      if ((error as { code?: string }).code === "FST_REQ_FILE_TOO_LARGE")
+        throw Errors.imageTooLarge();
+      throw error;
+    }
+    if (part.file.truncated) throw Errors.imageTooLarge();
+    return buffer;
+  };
 
   // Owner: balances, ledger, expenses, adjustments, review
   app.get(P, owner, async () => service.getAccounts(db));
@@ -69,6 +105,54 @@ export function registerAccountsRoutes(app: FastifyInstance, deps: AccountsRoute
         }),
       ),
   );
+  // Staff-only view: own expenses for today. No balances, no other user, no password.
+  app.get(`${P}/my-expenses`, expense, async (req) =>
+    service.getMyExpenses(db, myExpensesQuerySchema.parse(req.query)),
+  );
+
+  // One optional invoice photo per expense. Attach with action.expense.create; change/delete is owner-only.
+  app.post(`${P}/expenses/:id/image`, expense, async (req, reply) =>
+    reply.status(201).send(
+      await expenseImageService.attachExpenseReceipt(
+        db,
+        numericParam(req, "id"),
+        await readImagePart(req),
+        imageDir,
+        { isOwner: isOwner(req), deviceName: deviceName(req) },
+      ),
+    ),
+  );
+  app.get(`${P}/expenses/:id/image`, expense, async (req, reply) => {
+    const query = expenseImageQuerySchema.parse(req.query);
+    const file = expenseImageService.expenseReceiptFile(
+      db,
+      numericParam(req, "id"),
+      query.variant,
+      imageDir,
+      isOwner(req),
+    );
+    if (!file)
+      throw new AppError(404, "EXPENSE_IMAGE_NOT_FOUND", "لا توجد صورة لهذا المصروف");
+    return reply.type("image/webp").send(createReadStream(file));
+  });
+  app.put(`${P}/expenses/:id/image`, ownerImage, async (req) =>
+    expenseImageService.replaceExpenseReceipt(
+      db,
+      numericParam(req, "id"),
+      await readImagePart(req),
+      imageDir,
+      { isOwner: true, deviceName: deviceName(req) },
+    ),
+  );
+  app.delete(`${P}/expenses/:id/image`, ownerImage, async (req) =>
+    expenseImageService.removeExpenseReceipt(
+      db,
+      numericParam(req, "id"),
+      imageDir,
+      { isOwner: true, deviceName: deviceName(req) },
+    ),
+  );
+
   app.post(`${P}/adjustments`, owner, async (req, reply) =>
     reply
       .status(201)

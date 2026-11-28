@@ -17,6 +17,12 @@ export const Errors = {
   badLanKey: () => new AppError(401, "BAD_ACCESS_KEY", "مفتاح الشبكة غير صحيح"),
   ownerRequired: () =>
     new AppError(403, "OWNER_REQUIRED", "هذه العملية تتطلب كلمة سر المالك"),
+  expenseImageOwnerOnly: () =>
+    new AppError(
+      403,
+      "EXPENSE_IMAGE_OWNER_ONLY",
+      "تغيير صورة الفاتورة أو حذفها للمالك فقط",
+    ),
   permissionRequired: () =>
     new AppError(403, "PERMISSION_REQUIRED", "لا تملك صلاحية هذه العملية"),
   authNotReady: (missing?: string[]) =>

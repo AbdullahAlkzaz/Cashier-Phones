@@ -628,6 +628,17 @@ export const expenseCreateSchema = z.object({
   description: acctReason(300),
 });
 
+/** Read-only list of the signed-in user's own expenses for today (Cairo day). */
+export const myExpensesQuerySchema = z.object({
+  page: acctPage,
+  pageSize: acctPageSize,
+});
+
+/** Expense receipt images are served through a permission-checked path, never as raw paths. */
+export const expenseImageQuerySchema = z.object({
+  variant: z.enum(["thumb", "full"]).optional().default("thumb"),
+});
+
 export const adjustmentCreateSchema = z.object({
   account: acctCode,
   direction: z.enum(["in", "out"], { message: "الاتجاه غير صحيح" }),

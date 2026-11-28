@@ -9,6 +9,7 @@ import type {
   expenseCreateSchema,
   ledgerQuerySchema,
   mainSafeCountSchema,
+  myExpensesQuerySchema,
   serviceClosingSchema,
   statementQuerySchema,
   transferCreateSchema,
@@ -16,6 +17,7 @@ import type {
 import {
   channelIdentifierError,
   isCashVariance,
+  isStaffExpenseCategory,
   normalizeChannelIdentifier,
   profitAffectingCategory,
 } from "@cashier/shared";
@@ -24,6 +26,7 @@ import type { Db } from "../db/index.js";
 import { AppError } from "../errors.js";
 import * as repo from "../repositories/accountsRepository.js";
 import { audit } from "./auditService.js";
+import { currentActor } from "./actorContext.js";
 import { cairoDate, cairoDayRange } from "./cairoTime.js";
 import { drawerShortWarning, type PaymentWarning } from "./paymentsService.js";
 
@@ -44,6 +47,8 @@ const E = {
   ownerRequired: () => new AppError(403, "OWNER_REQUIRED", "هذا الإجراء للمالك فقط"),
   ownerOnlyOperation: () =>
     new AppError(403, "OWNER_ONLY_OPERATION", "هذا الإجراء للمالك فقط"),
+  staffCategory: () =>
+    new AppError(403, "EXPENSE_CATEGORY_OWNER_ONLY", "هذا التصنيف للمالك فقط"),
   useServiceClosing: () =>
     new AppError(409, "USE_SERVICE_CLOSING", "حسابات الخدمات بتتقفل من تقفيل الخدمات"),
   noServiceAccounts: () => new AppError(409, "NO_SERVICE_ACCOUNTS", "لا توجد حسابات خدمات مفعّلة"),
@@ -395,13 +400,35 @@ export function getExpenseCategories(
   db: Db,
   ctx: Ctx & { isOwner?: boolean; isStaff?: boolean } = {},
 ) {
-  // Owner draws are private; salary and recurring categories are not staff-level expenses.
-  return repo.listExpenseCategories(db).filter(
-    (row) =>
-      ctx.isOwner === true ||
-      (profitAffectingCategory(row) &&
-        !(ctx.isStaff === true && row.name === SALARY_CATEGORY)),
-  );
+  const rows = repo.listExpenseCategories(db);
+  if (ctx.isOwner === true) return rows;
+  // A staff session sees only the two hardcoded ordinary categories, from one shared list.
+  if (ctx.isStaff === true) return rows.filter((row) => isStaffExpenseCategory(row.name));
+  // Legacy callers (auth_enforced = 0) keep the old rule: no owner draws.
+  return rows.filter(profitAffectingCategory);
+}
+
+/** Signed-in user's own expenses for the current Cairo day. Never exposes other actors or balances. */
+export function getMyExpenses(db: Db, q: Input<typeof myExpensesQuerySchema>) {
+  const actor = currentActor();
+  if (actor.userId === null)
+    return { items: [], count: 0, total_amount: 0, actor_name: null, page: q.page, pageSize: q.pageSize };
+  const range = cairoDayRange(cairoDate());
+  const result = repo.listMyExpenses(db, {
+    userId: actor.userId,
+    fromUtc: range.from,
+    toUtc: range.to,
+    limit: q.pageSize,
+    offset: (q.page - 1) * q.pageSize,
+  });
+  return {
+    items: result.items,
+    count: result.count,
+    total_amount: result.totalAmount,
+    actor_name: result.items[0]?.actor_name ?? null,
+    page: q.page,
+    pageSize: q.pageSize,
+  };
 }
 
 export function addExpense(
@@ -417,8 +444,9 @@ export function addExpense(
     if (!category) throw E.categoryNotFound();
     if (ctx.isStaff === true) {
       if (acc.code !== "shop" && acc.code !== "repair") throw E.ownerOnlyOperation();
-      if (category.name === SALARY_CATEGORY || ref) throw E.ownerOnlyOperation();
-      if (!profitAffectingCategory(category)) throw E.ownerOnlyOperation();
+      // Recurring stays owner-only; only the shared two category names are allowed.
+      if (ref) throw E.ownerOnlyOperation();
+      if (!isStaffExpenseCategory(category.name)) throw E.staffCategory();
     }
     if (!profitAffectingCategory(category) && ctx.isOwner !== true) throw E.ownerRequired();
     const description = input.description ?? category.name;

@@ -186,18 +186,28 @@ describe("task 004 step 2C — enforcement", () => {
     const routes = routeRegistry(f.app).filter(
       (route) => route.permission !== undefined && route.permission !== PUBLIC && route.method !== "OPTIONS",
     );
+    // These image routes are grantable for create/read but owner-only for change/delete.
+    const routeOwnerOnly = new Set([
+      "PUT /api/v1/accounts/expenses/:id/image",
+      "DELETE /api/v1/accounts/expenses/:id/image",
+    ]);
     expect(routes.length).toBeGreaterThan(150);
 
     for (const route of routes) {
       const request = { method: route.method, url: route.url };
       const anonymous = await f.app.inject(request);
-      expect(anonymous.statusCode, `anonymous ${route.method} ${route.url}`).toBe(401);
+      const keyForAnonymous = `${route.method} ${route.url}`;
+      expect(
+        anonymous.statusCode,
+        `anonymous ${route.method} ${route.url}`,
+      ).toBe(routeOwnerOnly.has(keyForAnonymous) ? 403 : 401);
 
       const noPermission = await f.app.inject({ ...request, headers: denied.headers });
       expect(noPermission.statusCode, `denied ${route.method} ${route.url}`).toBe(403);
 
       const staff = await f.app.inject({ ...request, headers: allowed.headers });
-      if (OWNER_ONLY_SET.has(route.permission as string)) {
+      const key = `${route.method} ${route.url}`;
+      if (OWNER_ONLY_SET.has(route.permission as string) || routeOwnerOnly.has(key)) {
         expect(staff.statusCode, `OWNER_ONLY ${route.method} ${route.url}`).toBe(403);
       } else {
         expect([401, 403].includes(staff.statusCode), `staff ${route.method} ${route.url}: ${staff.statusCode}`).toBe(false);
@@ -205,6 +215,103 @@ describe("task 004 step 2C — enforcement", () => {
 
       const asOwner = await f.app.inject({ ...request, headers: owner });
       expect([401, 403].includes(asOwner.statusCode), `owner ${route.method} ${route.url}: ${asOwner.statusCode}`).toBe(false);
+    }
+
+    await f.app.close();
+    f.db.close();
+  });
+
+  it("rejects staff on owner-only expense image routes with enforcement off and on", async () => {
+    const f = await make();
+    const staff = await pairedHeaders(
+      f,
+      "cashier",
+      PERMISSION_CATALOG.filter((permission) => !OWNER_ONLY_SET.has(permission)),
+      "كاشير الصور",
+      "4567",
+    );
+    const ownerToken = f.sessions.create().token;
+    const owner = ownerHeaders(
+      f,
+      staff.deviceId,
+      { "x-device-token": staff.headers["x-device-token"]! },
+      ownerToken,
+    );
+    const elevated = { ...staff.headers, "x-owner-token": ownerToken };
+
+    for (const enabled of [false, true]) {
+      if (enabled) enforce(f.db);
+      else f.db.prepare("UPDATE settings SET value='0' WHERE key='auth_enforced'").run();
+      for (const method of ["PUT", "DELETE"] as const) {
+        const url = `/api/v1/accounts/expenses/1/image`;
+        for (const headers of [staff.headers, elevated]) {
+          const res = await f.app.inject({ method, url, headers, payload: { ignored: true } });
+          expect(res.statusCode, `${method} enforcement=${enabled}`).toBe(403);
+          expect(res.json(), `${method} enforcement=${enabled}`).toMatchObject({
+            code: "EXPENSE_IMAGE_OWNER_ONLY",
+            message_ar: "تغيير صورة الفاتورة أو حذفها للمالك فقط",
+          });
+        }
+        const asOwner = await f.app.inject({
+          method,
+          url,
+          headers: owner,
+          payload: { ignored: true },
+        });
+        expect([401, 403].includes(asOwner.statusCode), `owner ${method} enforcement=${enabled}`).toBe(false);
+      }
+    }
+
+    await f.app.close();
+    f.db.close();
+  });
+
+  it("honours staff route permissions on role-used account screens with enforcement off", async () => {
+    const f = await make();
+    const cashier = await pairedHeaders(
+      f,
+      "cashier",
+      [
+        "tab.accounts.cashbox",
+        "action.cash.adjust",
+        "action.wallet.manage",
+        "action.deposit.view",
+        "action.closing.view",
+        "action.closing.review",
+      ],
+      "كاشير الحسابات",
+      "5678",
+    );
+    const denied = await pairedHeaders(f, "cashier", [], "بلا صلاحيات حسابات", "6789");
+
+    for (const url of [
+      "/api/v1/accounts",
+      "/api/v1/accounts/activity?limit=1",
+      "/api/v1/accounts/shop/transactions",
+      "/api/v1/accounts/closings",
+      "/api/v1/accounts/closings/alerts",
+      "/api/v1/accounts/deposits",
+    ]) {
+      expect((await f.app.inject({ url })).statusCode, `anonymous ${url}`).toBe(403);
+      expect(
+        (await f.app.inject({ url, headers: denied.headers })).statusCode,
+        `denied ${url}`,
+      ).toBe(403);
+      expect(
+        (await f.app.inject({ url, headers: cashier.headers })).statusCode,
+        `cashier ${url}`,
+      ).toBe(200);
+    }
+
+    // Owner-only paths stay on the old owner-token rule.
+    for (const [method, url] of [
+      ["POST", "/api/v1/accounts/main/count"],
+      ["POST", "/api/v1/accounts/owner/deposits"],
+      ["POST", "/api/v1/recurring-expenses"],
+    ] as const) {
+      const res = await f.app.inject({ method, url, headers: cashier.headers, payload: {} });
+      expect(res.statusCode, `${method} ${url}`).toBe(403);
+      expect(res.json().code).toBe("OWNER_REQUIRED");
     }
 
     await f.app.close();

@@ -2,10 +2,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { PermissionsProvider } from "../../lib/usePermissions";
 import { ClosingTab } from "./ClosingTab";
 
 const apiMock = vi.hoisted(() => vi.fn());
-const ownerState = vi.hoisted(() => ({ active: true }));
 
 vi.mock("../../lib/api", () => ({
   api: (...args: unknown[]) => apiMock(...args),
@@ -21,15 +21,6 @@ vi.mock("../../lib/api", () => ({
       this.messageAr = messageAr;
     }
   },
-}));
-
-vi.mock("../../lib/useOwner", () => ({
-  useOwner: () => ({
-    active: ownerState.active,
-    run: async <T,>(action: () => Promise<T>) => action(),
-    request: async () => true,
-    close: vi.fn(),
-  }),
 }));
 
 vi.mock("../../components/Toast", () => ({
@@ -66,7 +57,6 @@ function postBody(urlPart: string) {
 describe("ClosingTab", () => {
   beforeEach(() => {
     apiMock.mockReset();
-    ownerState.active = true;
   });
   afterEach(cleanup);
 
@@ -183,7 +173,7 @@ describe("ClosingTab", () => {
     });
   });
 
-  it("owner sees the optional main-safe card and numbered receipts; staff see neither", async () => {
+  it("owner sees the optional main-safe card and numbered receipts; staff see neither without permission", async () => {
     const mainStatus = {
       ...status([], { accounts: [], closed: true }),
       main: {
@@ -200,7 +190,11 @@ describe("ClosingTab", () => {
     };
     mockStatus(mainStatus);
     const user = userEvent.setup();
-    render(<ClosingTab onChanged={vi.fn()} />);
+    render(
+      <PermissionsProvider permissions={[]} isOwner={true}>
+        <ClosingTab onChanged={vi.fn()} />
+      </PermissionsProvider>,
+    );
 
     expect((await screen.findAllByText("الخزنة الرئيسية")).length).toBeGreaterThan(0);
     expect(screen.getByText(/إيداعات منذ آخر جرد/)).toBeTruthy();
@@ -218,14 +212,96 @@ describe("ClosingTab", () => {
     });
 
     cleanup();
-    ownerState.active = false;
     apiMock.mockReset();
     mockStatus(mainStatus);
-    render(<ClosingTab onChanged={vi.fn()} />);
+    render(
+      <PermissionsProvider permissions={[]} isOwner={false}>
+        <ClosingTab onChanged={vi.fn()} />
+      </PermissionsProvider>,
+    );
     await screen.findByText(/تاريخ اليوم/);
     expect(screen.queryAllByText("الخزنة الرئيسية")).toHaveLength(0);
     expect(screen.queryByText("إيصالات الإيداع")).toBeNull();
     expect(screen.queryByText(/إيداعات منذ آخر جرد/)).toBeNull();
+  });
+
+  it("shows closing and deposit receipts to a cashier with permissions, but never the main safe", async () => {
+    mockStatus({
+      ...status([account()]),
+      main: {
+        code: "main",
+        name: "الخزنة الرئيسية",
+        balance: 50_000,
+        is_first: true,
+        last_counted_at: null,
+        deposits_since_count: { count: 0, total: 0 },
+      },
+      deposits: [
+        { number: 7, from: "shop", amount: 12_000, note: null, created_at: "2026-11-27 10:00:00" },
+      ],
+    });
+    render(
+      <PermissionsProvider
+        permissions={["action.closing.count", "action.deposit.view"]}
+        isOwner={false}
+      >
+        <ClosingTab onChanged={vi.fn()} />
+      </PermissionsProvider>,
+    );
+
+    expect(await screen.findByRole("button", { name: "تقفيل الخزنة" })).toBeTruthy();
+    expect(screen.getByText("إيصالات الإيداع")).toBeTruthy();
+    expect(screen.getByText("إيصال رقم")).toBeTruthy();
+    expect(screen.queryAllByText("الخزنة الرئيسية")).toHaveLength(0);
+  });
+
+  it("hides closing, reopen, service and safe-count actions without permissions", async () => {
+    const closed = account({
+      code: "repair",
+      name: "خزنة الصيانة",
+      closed: true,
+      closing: {
+        id: 9,
+        account: "repair",
+        account_name: "خزنة الصيانة",
+        closing_date: "2026-11-27",
+        expected_cash: 1_000,
+        actual_cash: 1_000,
+        difference: 0,
+        result: "balanced",
+        notes: null,
+        closed_at: "2026-11-27 10:00:00",
+        closed_by_owner: false,
+        reviewed_at: null,
+      },
+    });
+    mockStatus({
+      ...status([account(), closed], {
+        closed: false,
+        accounts: [{ code: "services", name: "خزنة الخدمات", type: "cash", closed: false }],
+      }),
+      main: {
+        code: "main",
+        name: "الخزنة الرئيسية",
+        balance: 50_000,
+        is_first: true,
+        last_counted_at: null,
+        deposits_since_count: { count: 0, total: 0 },
+      },
+      deposits: [],
+    });
+
+    render(
+      <PermissionsProvider permissions={[]} isOwner={false}>
+        <ClosingTab onChanged={vi.fn()} />
+      </PermissionsProvider>,
+    );
+
+    await screen.findByText(/تاريخ اليوم/);
+    expect(screen.queryByRole("button", { name: "تقفيل الخزنة" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "إعادة فتح التقفيل" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "تقفيل الخدمات" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "تسجيل الجرد" })).toBeNull();
   });
 
   it("main-safe count with no amount shows field and summary errors and sends nothing", async () => {
@@ -242,7 +318,11 @@ describe("ClosingTab", () => {
       deposits: [],
     });
     const user = userEvent.setup();
-    render(<ClosingTab onChanged={vi.fn()} />);
+    render(
+      <PermissionsProvider permissions={[]} isOwner={true}>
+        <ClosingTab onChanged={vi.fn()} />
+      </PermissionsProvider>,
+    );
     const submit = await screen.findByRole("button", { name: "تسجيل الجرد" });
     await user.click(submit);
 

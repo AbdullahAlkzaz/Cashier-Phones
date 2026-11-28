@@ -556,3 +556,6 @@ ALTER TABLE daily_closings ADD COLUMN closed_by INTEGER;
 ALTER TABLE service_closings ADD COLUMN closed_by INTEGER;
 ALTER TABLE cash_deposits ADD COLUMN created_by INTEGER;
 ALTER TABLE recurring_expense_payments ADD COLUMN paid_by INTEGER;
+
+-- 0026: optional invoice photo on an expense transaction (relative path under data/images/expenses).
+ALTER TABLE transactions ADD COLUMN expense_image_path TEXT;

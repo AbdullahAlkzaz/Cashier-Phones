@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { api, ApiRequestError } from "../../lib/api";
 import { ar } from "../../lib/ar";
-import { useOwner } from "../../lib/useOwner";
+import { usePermissions } from "../../lib/usePermissions";
 import { useToast } from "../../components/Toast";
 import { Button, Card, Input } from "../../components/ui";
 import { CashCounter, type CashCount } from "../../components/CashCounter";
@@ -75,7 +75,7 @@ const egpInput = (piasters: number) => (piasters / 100).toFixed(2);
 const isCashAccount = (type: AccountType | undefined) => type === "cash" || type === undefined;
 
 export function ClosingTab({ onChanged }: { onChanged: () => void }) {
-  const owner = useOwner();
+  const { can, isOwner } = usePermissions();
   const [status, setStatus] = useState<Status | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -92,10 +92,10 @@ export function ClosingTab({ onChanged }: { onChanged: () => void }) {
     }
   }, []);
 
-  // Re-load when the owner session changes: the owner also receives the expected amount.
+  // Re-load when the session changes: the owner also receives the expected amount.
   useEffect(() => {
     void load();
-  }, [load, owner.active]);
+  }, [load, isOwner]);
 
   if (!status && loading)
     return <p className="text-slate-500">{ar.common.loading}</p>;
@@ -120,14 +120,14 @@ export function ClosingTab({ onChanged }: { onChanged: () => void }) {
       {error && <ErrorBox>{error}</ErrorBox>}
       <div className="grid gap-6 lg:grid-cols-2">
         {status.accounts.map((acc) => (
-          <ClosingCard key={acc.code} acc={acc} isOwner={owner.active} onDone={done} />
+          <ClosingCard key={acc.code} acc={acc} isOwner={isOwner} onDone={done} />
         ))}
       </div>
       {status.service && status.service.accounts.length > 0 && (
         <ServiceClosingCard service={status.service} onDone={done} />
       )}
-      {owner.active && status.main && <MainSafeCard main={status.main} onDone={done} />}
-      {owner.active && status.deposits && <DepositReceipts deposits={status.deposits} />}
+      {isOwner && status.main && <MainSafeCard main={status.main} onDone={done} />}
+      {can("action.deposit.view") && status.deposits && <DepositReceipts deposits={status.deposits} />}
     </div>
   );
 }
@@ -141,9 +141,11 @@ function ClosingCard({
   isOwner: boolean;
   onDone: () => void;
 }) {
-  const owner = useOwner();
+  const { can } = usePermissions();
   const { toast } = useToast();
   const isCash = isCashAccount(acc.type);
+  const canCount = can("action.closing.count");
+  const canReopen = can("action.closing.reopen");
   const [actual, setActual] = useState("");
   const [reason, setReason] = useState("");
   const [denominations, setDenominations] = useState<CashCount["denominations"]>(null);
@@ -248,12 +250,10 @@ function ClosingCard({
     setReopenBusy(true);
     setError("");
     try {
-      await owner.run(() =>
-        api<ClosingView>(`/accounts/closings/${acc.closing!.id}/reopen`, {
-          method: "POST",
-          body: { reason: reopenReason.trim() },
-        }),
-      );
+      await api<ClosingView>(`/accounts/closings/${acc.closing!.id}/reopen`, {
+        method: "POST",
+        body: { reason: reopenReason.trim() },
+      });
       onDone();
     } catch (e) {
       if (e instanceof ApiRequestError && e.fields?.length) {
@@ -299,7 +299,7 @@ function ClosingCard({
               {c.notes}
             </p>
           )}
-          {isOwner && (
+          {canReopen && (
             <div className="space-y-3 border-t border-line pt-3">
               {!reopening ? (
                 <Button type="button" variant="ghost" onClick={() => setReopening(true)}>
@@ -445,27 +445,28 @@ function ClosingCard({
         </FormField>
         {error && <ErrorBox>{error}</ErrorBox>}
         <ErrorSummary form={form} />
-        {confirming && amount !== null ? (
-          <div className="space-y-3 rounded-xl border border-amber-200 bg-amber-50 p-4">
-            <p className="text-sm font-semibold text-amber-900">
-              {confirmText} <Money value={amount} />
-              {" — "}
-              {t.closing.irreversible}
-            </p>
-            <div className="flex gap-2">
-              <Button type="button" variant="success" disabled={busy} onClick={() => void submit()}>
-                {busy ? ar.common.loading : t.closing.confirm}
-              </Button>
-              <Button type="button" variant="ghost" disabled={busy} onClick={() => setConfirming(false)}>
-                {ar.common.cancel}
-              </Button>
+        {canCount &&
+          (confirming && amount !== null ? (
+            <div className="space-y-3 rounded-xl border border-amber-200 bg-amber-50 p-4">
+              <p className="text-sm font-semibold text-amber-900">
+                {confirmText} <Money value={amount} />
+                {" — "}
+                {t.closing.irreversible}
+              </p>
+              <div className="flex gap-2">
+                <Button type="button" variant="success" disabled={busy} onClick={() => void submit()}>
+                  {busy ? ar.common.loading : t.closing.confirm}
+                </Button>
+                <Button type="button" variant="ghost" disabled={busy} onClick={() => setConfirming(false)}>
+                  {ar.common.cancel}
+                </Button>
+              </div>
             </div>
-          </div>
-        ) : (
-          <Button type="submit" variant="success" disabled={busy}>
-            {busy ? ar.common.loading : submitLabel}
-          </Button>
-        )}
+          ) : (
+            <Button type="submit" variant="success" disabled={busy}>
+              {busy ? ar.common.loading : submitLabel}
+            </Button>
+          ))}
       </form>
     </Card>
   );
@@ -479,7 +480,9 @@ function ServiceClosingCard({
   service: { accounts: ServiceAccount[]; closed: boolean };
   onDone: () => void;
 }) {
+  const { can } = usePermissions();
   const { toast } = useToast();
+  const canCount = can("action.closing.count");
   const [amounts, setAmounts] = useState<Record<string, string>>({});
   const [counted, setCounted] = useState<Record<string, number>>({});
   const [reason, setReason] = useState("");
@@ -616,20 +619,21 @@ function ServiceClosingCard({
         </FormField>
         {error && <ErrorBox>{error}</ErrorBox>}
         <ErrorSummary form={form} />
-        {confirming ? (
-          <div className="flex gap-2 rounded-xl border border-amber-200 bg-amber-50 p-4">
-            <Button type="button" variant="success" disabled={busy} onClick={() => void submit()}>
-              {busy ? ar.common.loading : t.closing.confirm}
+        {canCount &&
+          (confirming ? (
+            <div className="flex gap-2 rounded-xl border border-amber-200 bg-amber-50 p-4">
+              <Button type="button" variant="success" disabled={busy} onClick={() => void submit()}>
+                {busy ? ar.common.loading : t.closing.confirm}
+              </Button>
+              <Button type="button" variant="ghost" disabled={busy} onClick={() => setConfirming(false)}>
+                {ar.common.cancel}
+              </Button>
+            </div>
+          ) : (
+            <Button type="submit" variant="success" disabled={busy}>
+              {busy ? ar.common.loading : t.closing.serviceSubmit}
             </Button>
-            <Button type="button" variant="ghost" disabled={busy} onClick={() => setConfirming(false)}>
-              {ar.common.cancel}
-            </Button>
-          </div>
-        ) : (
-          <Button type="submit" variant="success" disabled={busy}>
-            {busy ? ar.common.loading : t.closing.serviceSubmit}
-          </Button>
-        )}
+          ))}
       </form>
     </Card>
   );
@@ -637,8 +641,9 @@ function ServiceClosingCard({
 
 /** Owner-only, optional count of the bulk cash box. It never blocks the drawers' daily closing. */
 function MainSafeCard({ main, onDone }: { main: MainStatus; onDone: () => void }) {
-  const owner = useOwner();
+  const { can } = usePermissions();
   const { toast } = useToast();
+  const canCount = can("action.safe.count");
   const [actual, setActual] = useState("");
   const [denominations, setDenominations] = useState<CashCount["denominations"]>(null);
   const [countedTotal, setCountedTotal] = useState<number | null>(null);
@@ -688,19 +693,18 @@ function MainSafeCard({ main, onDone }: { main: MainStatus; onDone: () => void }
     setBusy(true);
     setError("");
     try {
-      const res = await owner.run(() =>
-        api<{ result: "balanced" | "shortage" | "surplus"; is_opening: boolean; difference: number }>(
-          "/accounts/main/count",
-          {
-            method: "POST",
-            body: {
-              actual_cash: amount,
-              denominations: mode === "notes" ? denominations : null,
-              reason: reason.trim() || undefined,
-            },
-          },
-        ),
-      );
+      const res = await api<{
+        result: "balanced" | "shortage" | "surplus";
+        is_opening: boolean;
+        difference: number;
+      }>("/accounts/main/count", {
+        method: "POST",
+        body: {
+          actual_cash: amount,
+          denominations: mode === "notes" ? denominations : null,
+          reason: reason.trim() || undefined,
+        },
+      });
       toast({
         kind: res.result === "shortage" && !res.is_opening ? "warning" : "success",
         title: t.closing.mainDone,
@@ -825,27 +829,28 @@ function MainSafeCard({ main, onDone }: { main: MainStatus; onDone: () => void }
         </FormField>
         {error && <ErrorBox>{error}</ErrorBox>}
         <ErrorSummary form={form} />
-        {confirming && amount !== null ? (
-          <div className="space-y-3 rounded-xl border border-amber-200 bg-amber-50 p-4">
-            <p className="text-sm font-semibold text-amber-900">
-              {t.closing.mainDone} <Money value={amount} />
-              {" — "}
-              {t.closing.irreversible}
-            </p>
-            <div className="flex gap-2">
-              <Button type="button" variant="success" disabled={busy} onClick={() => void submit()}>
-                {busy ? ar.common.loading : t.closing.mainConfirm}
-              </Button>
-              <Button type="button" variant="ghost" disabled={busy} onClick={() => setConfirming(false)}>
-                {ar.common.cancel}
-              </Button>
+        {canCount &&
+          (confirming && amount !== null ? (
+            <div className="space-y-3 rounded-xl border border-amber-200 bg-amber-50 p-4">
+              <p className="text-sm font-semibold text-amber-900">
+                {t.closing.mainDone} <Money value={amount} />
+                {" — "}
+                {t.closing.irreversible}
+              </p>
+              <div className="flex gap-2">
+                <Button type="button" variant="success" disabled={busy} onClick={() => void submit()}>
+                  {busy ? ar.common.loading : t.closing.mainConfirm}
+                </Button>
+                <Button type="button" variant="ghost" disabled={busy} onClick={() => setConfirming(false)}>
+                  {ar.common.cancel}
+                </Button>
+              </div>
             </div>
-          </div>
-        ) : (
-          <Button type="submit" variant="success" disabled={busy}>
-            {busy ? ar.common.loading : t.closing.mainSubmit}
-          </Button>
-        )}
+          ) : (
+            <Button type="submit" variant="success" disabled={busy}>
+              {busy ? ar.common.loading : t.closing.mainSubmit}
+            </Button>
+          ))}
       </form>
     </Card>
   );

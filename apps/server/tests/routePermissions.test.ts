@@ -76,6 +76,9 @@ describe("route permission metadata", () => {
 
     expect(cashier.has("action.expense.create")).toBe(true);
     expect(byKey.get("POST /api/v1/accounts/expenses")).toBe("action.expense.create");
+    expect(byKey.get("GET /api/v1/accounts/my-expenses")).toBe("action.expense.create");
+    for (const method of ["POST", "GET", "PUT", "DELETE"])
+      expect(byKey.get(`${method} /api/v1/accounts/expenses/:id/image`)).toBe("action.expense.create");
     expect(cashier.has("action.safe.count")).toBe(false);
 
     expect(cashier.has("action.print.repair")).toBe(true);

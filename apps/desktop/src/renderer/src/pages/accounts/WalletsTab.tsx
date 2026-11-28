@@ -5,7 +5,7 @@ import { ErrorSummary } from "../../components/forms/ErrorSummary";
 import { FormField } from "../../components/forms/FormField";
 import { serverErrorsToFormErrors } from "../../components/forms/serverErrors";
 import { useFormValidation, type FieldSpec, type FormError } from "../../components/forms/useFormValidation";
-import { useOwner } from "../../lib/useOwner";
+import { usePermissions } from "../../lib/usePermissions";
 import { useToast } from "../../components/Toast";
 import { Button, Card, Field, Input, Select, Table } from "../../components/ui";
 import { WalletIcon } from "../../components/WalletIcon";
@@ -62,7 +62,8 @@ export function WalletsTab({
   accounts: Account[];
   onChanged: () => void;
 }) {
-  const owner = useOwner();
+  const { can } = usePermissions();
+  const canManage = can("action.wallet.manage");
   const { toast } = useToast();
   const [loading, setLoading] = useState(false);
   const [rows, setRows] = useState<WalletRow[] | null>(null);
@@ -157,20 +158,18 @@ export function WalletsTab({
     }
     setSaving(true);
     try {
-      await owner.run(() =>
-        api("/accounts/channels", {
-          method: "POST",
-          body: {
-            type: form.isService ? "instapay" : "wallet",
-            name,
-            identifier,
-            holder_name: form.holderName.trim() || null,
-            is_service: form.isService,
-            brand: form.company || null,
-            opening_balance: opening ?? 0,
-          },
-        }),
-      );
+      await api("/accounts/channels", {
+        method: "POST",
+        body: {
+          type: form.isService ? "instapay" : "wallet",
+          name,
+          identifier,
+          holder_name: form.holderName.trim() || null,
+          is_service: form.isService,
+          brand: form.company || null,
+          opening_balance: opening ?? 0,
+        },
+      });
       toast({
         kind: "success",
         title: "تمت إضافة المحفظة",
@@ -213,17 +212,15 @@ export function WalletsTab({
     setBusy(editing.code);
     setError("");
     try {
-      await owner.run(() =>
-        api(`/accounts/channels/${editing.code}`, {
-          method: "PATCH",
-          body: {
-            name: editForm.name.trim(),
-            identifier: editForm.identifier.trim(),
-            holder_name: editForm.holderName.trim() || null,
-            brand: editForm.company || null,
-          },
-        }),
-      );
+      await api(`/accounts/channels/${editing.code}`, {
+        method: "PATCH",
+        body: {
+          name: editForm.name.trim(),
+          identifier: editForm.identifier.trim(),
+          holder_name: editForm.holderName.trim() || null,
+          brand: editForm.company || null,
+        },
+      });
       setEditing(null);
       await refresh();
       onChanged();
@@ -246,12 +243,10 @@ export function WalletsTab({
     setBusy(row.code);
     setError("");
     try {
-      await owner.run(() =>
-        api(`/accounts/channels/${row.code}`, {
-          method: "PATCH",
-          body: { is_active: false },
-        }),
-      );
+      await api(`/accounts/channels/${row.code}`, {
+        method: "PATCH",
+        body: { is_active: false },
+      });
       await refresh();
       onChanged();
     } catch (err) {
@@ -266,7 +261,7 @@ export function WalletsTab({
     setError("");
     setActivateInsteadCode("");
     try {
-      await owner.run(() => api(`/accounts/channels/${code}/activate`, { method: "POST", body: {} }));
+      await api(`/accounts/channels/${code}/activate`, { method: "POST", body: {} });
       await refresh();
       onChanged();
     } catch (err) {
@@ -283,6 +278,7 @@ export function WalletsTab({
     <div className="space-y-6">
       {error && <ErrorBox>{error}</ErrorBox>}
 
+      {canManage && (
       <Card>
         <form className="space-y-4" onSubmit={(e) => void createWallet(e)}>
           <h2 className="text-lg font-bold">إضافة محفظة</h2>
@@ -351,16 +347,18 @@ export function WalletsTab({
           {createForm.errors.length > 0 && activateInsteadCode && (
             <ErrorBox>
               <div>{createForm.errors.map((e) => `${e.label}: ${e.message}`).join("\n")}</div>
-              <div className="mt-2">
-                <Button
-                  type="button"
-                  variant="success"
-                  onClick={() => void activateWallet(activateInsteadCode)}
-                  disabled={busy === activateInsteadCode}
-                >
-                  إعادة تفعيل
-                </Button>
-              </div>
+              {canManage && (
+                <div className="mt-2">
+                  <Button
+                    type="button"
+                    variant="success"
+                    onClick={() => void activateWallet(activateInsteadCode)}
+                    disabled={busy === activateInsteadCode}
+                  >
+                    إعادة تفعيل
+                  </Button>
+                </div>
+              )}
             </ErrorBox>
           )}
           <Button type="submit" variant="success" disabled={saving}>
@@ -368,8 +366,9 @@ export function WalletsTab({
           </Button>
         </form>
       </Card>
+      )}
 
-      {editing && (
+      {canManage && editing && (
         <Card>
           <form className="space-y-4" onSubmit={(e) => void saveEdit(e)}>
             <h3 className="font-bold">تعديل: {editing.name}</h3>
@@ -472,7 +471,9 @@ export function WalletsTab({
                   </td>
                   <td className="p-3">{row.is_active ? "نشطة" : "معطلة"}</td>
                   <td className="p-3">
-                    {!row.is_active ? (
+                    {!canManage ? (
+                      "—"
+                    ) : !row.is_active ? (
                       <Button
                         type="button"
                         variant="ghost"

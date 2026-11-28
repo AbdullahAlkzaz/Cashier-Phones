@@ -102,10 +102,11 @@ describe("expenses and adjustments", () => {
   it("a staff cashier may post only ordinary shop/repair expenses", () => {
     const cashier = { isOwner: false, isStaff: true };
     expect(codeOf(() => svc.addExpense(db, { account: "main", category_id: categoryId("كهرباء"), amount: 100 }, cashier))).toBe("OWNER_ONLY_OPERATION");
-    expect(codeOf(() => svc.addExpense(db, { account: "shop", category_id: categoryId("مرتبات"), amount: 100 }, cashier))).toBe("OWNER_ONLY_OPERATION");
+    expect(codeOf(() => svc.addExpense(db, { account: "shop", category_id: categoryId("مرتبات"), amount: 100 }, cashier))).toBe("EXPENSE_CATEGORY_OWNER_ONLY");
+    for (const name of ["إيجار", "إنترنت", "مرتبات", "مسحوبات المالك"])
+      expect(codeOf(() => svc.addExpense(db, { account: "shop", category_id: categoryId(name), amount: 100 }, cashier))).toBe("EXPENSE_CATEGORY_OWNER_ONLY");
     expect(codeOf(() => svc.addExpense(db, { account: "shop", category_id: categoryId("كهرباء"), amount: 100 }, cashier, { type: "recurring_expense", id: 1 }))).toBe("OWNER_ONLY_OPERATION");
-    expect(svc.getExpenseCategories(db, cashier).some((c) => c.name === "مرتبات")).toBe(false);
-    expect(svc.getExpenseCategories(db, cashier).some((c) => c.name === "مسحوبات المالك")).toBe(false);
+    expect(svc.getExpenseCategories(db, cashier).map((c) => c.name).sort()).toEqual(["كهرباء", "متنوعة"]);
     expect((db.prepare("SELECT COUNT(*) AS n FROM transactions").get() as { n: number }).n).toBe(0);
     const ok = svc.addExpense(db, { account: "shop", category_id: categoryId("كهرباء"), amount: 100 }, cashier);
     expect(ok.balance).toBe(-100);
@@ -426,6 +427,7 @@ describe("HTTP access rules and validation", () => {
         if (!isOwner(req)) throw Errors.ownerRequired();
       },
       isOwner,
+      isOwnerSession: isOwner,
       isStaff: () => false,
       deviceName: () => "اختبار",
     });

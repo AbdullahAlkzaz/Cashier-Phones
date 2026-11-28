@@ -23,6 +23,7 @@ import {
   isAuthEnforced,
   requestAuth,
   requestActor,
+  routePermission,
 } from "./auth/requestContext.js";
 import { registerRoutePermissions } from "./auth/routePermissions.js";
 import { createCostRedactionHook } from "./auth/responseRedaction.js";
@@ -203,16 +204,73 @@ export async function buildApp({
     const ctx = requestAuth(req) ?? context.resolve(req);
     return Boolean(ctx?.isOwnerSession || ctx?.elevated);
   };
+  /** Actual owner session only; a staff session carrying an owner token is excluded. */
+  const isOwnerSession = (req: FastifyRequest): boolean => {
+    const rawToken = req.headers["x-owner-token"];
+    const ownerTokenValid =
+      typeof rawToken === "string" && ownerSessions.check(rawToken);
+    try {
+      const ctx = requestAuth(req) ?? context.resolve(req);
+      if (ctx && ctx.userId !== null) return false;
+      if (ownerTokenValid) return true;
+      return Boolean(ctx?.isOwnerSession);
+    } catch {
+      // An owner token alone is enough while enforcement is off; an invalid
+      // staff session never turns a plain staff request into an owner request.
+      return ownerTokenValid;
+    }
+  };
   const isStaff = (req: FastifyRequest): boolean => {
     const ctx = requestAuth(req) ?? context.resolve(req);
     return Boolean(ctx && !ctx.isOwnerSession && ctx.userId !== null);
   };
   const requireExpense = async (req: FastifyRequest) => {
-    if (!isAuthEnforced(db)) return legacyRequireOwner(req);
-    const ctx = requestAuth(req) ?? context.resolve(req, { required: true });
-    if (!ctx) throw Errors.sessionInvalid();
+    const enforced = isAuthEnforced(db);
+    let ctx: ReturnType<typeof requestAuth>;
+    try {
+      ctx = requestAuth(req) ?? context.resolve(req, { required: enforced });
+    } catch (error) {
+      // Without enforcement an invalid session must not break the old flow;
+      // a valid owner token still passes through legacyRequireOwner below.
+      if (enforced) throw error;
+    }
+    if (!ctx) {
+      if (enforced) throw Errors.sessionInvalid();
+      return legacyRequireOwner(req);
+    }
     if (ctx.isOwnerSession || ctx.elevated) return;
     if (!canWithContext(ctx, "action.expense.create")) throw Errors.permissionRequired();
+  };
+  /**
+   * Legacy bridge for role-used account screens. Enforcement off still means "no
+   * session -> old owner-token rule", but a valid staff session now obeys the
+   * same route permission it obeys when enforcement is on. Owner-only paths are
+   * deliberately absent, so they keep the old owner-token requirement.
+   */
+  const LEGACY_ROLE_PERMISSIONS = new Set<string>([
+    "tab.accounts.cashbox",
+    "action.cash.adjust",
+    "action.cash.transfer",
+    "action.wallet.manage",
+    "action.deposit.view",
+    "action.closing.view",
+    "action.closing.review",
+    "action.closing.reopen",
+  ]);
+  const legacyRoleRequireOwner = async (req: FastifyRequest) => {
+    if (isAuthEnforced(db)) return requireOwner(req);
+    const permission = routePermission(req);
+    if (!permission || !LEGACY_ROLE_PERMISSIONS.has(permission))
+      return legacyRequireOwner(req);
+    let ctx: ReturnType<typeof requestAuth>;
+    try {
+      ctx = requestAuth(req) ?? context.resolve(req);
+    } catch {
+      return legacyRequireOwner(req);
+    }
+    if (!ctx) return legacyRequireOwner(req);
+    if (ctx.isOwnerSession || ctx.elevated) return;
+    if (!canWithContext(ctx, permission)) throw Errors.permissionRequired();
   };
   const requireOwnerIfPriceChange = async (req: FastifyRequest) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
@@ -383,7 +441,16 @@ export async function buildApp({
   registerSalesRoutes(app, db);
   registerReturnsRoutes(app, { db, requireOwner, isOwner });
   registerRepairsRoutes(app, { db, requireOwner, scope: repairScope });
-  registerAccountsRoutes(app, { db, requireOwner, requireExpense, isOwner, isStaff, deviceName });
+  registerAccountsRoutes(app, {
+    db,
+    requireOwner: legacyRoleRequireOwner,
+    requireExpense,
+    isOwner,
+    isOwnerSession,
+    isStaff,
+    deviceName,
+    imageDir,
+  });
   registerRecurringExpensesRoutes(app, { db, requireOwner, deviceName });
   registerPrintRoutes(app, { db, imageDir, requireOwner });
   registerLogoRoutes(app, { db, requireOwner, imageDir });

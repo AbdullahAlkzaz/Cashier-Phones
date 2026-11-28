@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { RecurringPeriod } from "@cashier/shared";
 import { api } from "../../lib/api";
 import { ar } from "../../lib/ar";
-import { useOwner } from "../../lib/useOwner";
+import { usePermissions } from "../../lib/usePermissions";
 import { useToast } from "../../components/Toast";
 import { Button, Card, Input, Select, Table } from "../../components/ui";
 import { ErrorSummary } from "../../components/forms/ErrorSummary";
@@ -55,7 +55,8 @@ export function RecurringExpensesManager({
   accounts: Account[];
   onChanged: () => void;
 }) {
-  const owner = useOwner();
+  const { can } = usePermissions();
+  const canManage = can("action.recurring.manage");
   const { toast } = useToast();
   const [items, setItems] = useState<RecurringItem[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
@@ -162,14 +163,12 @@ export function RecurringExpensesManager({
     };
     busy.current = true;
     try {
-      await owner.run(() =>
-        api(
-          editing === null ? "/recurring-expenses" : `/recurring-expenses/${editing}`,
-          {
-            method: editing === null ? "POST" : "PATCH",
-            body,
-          },
-        ),
+      await api(
+        editing === null ? "/recurring-expenses" : `/recurring-expenses/${editing}`,
+        {
+          method: editing === null ? "POST" : "PATCH",
+          body,
+        },
       );
       toast({ kind: "success", title: t.recurring.saved, message: form.name.trim() });
       reset();
@@ -184,9 +183,7 @@ export function RecurringExpensesManager({
 
   async function deactivate(id: number, name: string) {
     try {
-      await owner.run(() =>
-        api(`/recurring-expenses/${id}/deactivate`, { method: "POST", body: {} }),
-      );
+      await api(`/recurring-expenses/${id}/deactivate`, { method: "POST", body: {} });
       toast({ kind: "success", title: t.recurring.deactivated, message: name });
       if (editing === id) reset();
       setTick((n) => n + 1);
@@ -247,20 +244,24 @@ export function RecurringExpensesManager({
                     </Badge>
                   </td>
                   <td className="px-4 py-3">
-                    <div className="flex gap-2">
-                      <Button variant="ghost" className="h-8" onClick={() => edit(item)}>
-                        {t.recurring.editAction}
-                      </Button>
-                      {item.is_active && (
-                        <Button
-                          variant="ghost"
-                          className="h-8"
-                          onClick={() => void deactivate(item.id, item.name)}
-                        >
-                          {t.recurring.deactivate}
+                    {canManage ? (
+                      <div className="flex gap-2">
+                        <Button variant="ghost" className="h-8" onClick={() => edit(item)}>
+                          {t.recurring.editAction}
                         </Button>
-                      )}
-                    </div>
+                        {item.is_active && (
+                          <Button
+                            variant="ghost"
+                            className="h-8"
+                            onClick={() => void deactivate(item.id, item.name)}
+                          >
+                            {t.recurring.deactivate}
+                          </Button>
+                        )}
+                      </div>
+                    ) : (
+                      "—"
+                    )}
                   </td>
                 </tr>
               );
@@ -269,16 +270,17 @@ export function RecurringExpensesManager({
         </Table>
       </div>
 
-      <form
-        className="mt-6 space-y-4 border-t border-slate-100 pt-5"
-        onSubmit={(event) => {
-          event.preventDefault();
-          void save();
-        }}
-      >
-        <h3 className="font-bold text-slate-800">
-          {editing === null ? t.recurring.add : t.recurring.edit}
-        </h3>
+      {canManage && (
+        <form
+          className="mt-6 space-y-4 border-t border-slate-100 pt-5"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void save();
+          }}
+        >
+          <h3 className="font-bold text-slate-800">
+            {editing === null ? t.recurring.add : t.recurring.edit}
+          </h3>
         <ErrorSummary form={validation} />
         <div className="grid gap-3 md:grid-cols-3">
           <FormField id="rec-name" label={t.recurring.name} form={validation}>
@@ -376,17 +378,18 @@ export function RecurringExpensesManager({
           />
           {t.recurring.variable}
         </label>
-        <div className="flex gap-2">
-          <Button type="submit">
-            {editing === null ? t.recurring.add : t.recurring.edit}
-          </Button>
-          {editing !== null && (
-            <Button type="button" variant="ghost" onClick={reset}>
-              {t.recurring.cancel}
+          <div className="flex gap-2">
+            <Button type="submit">
+              {editing === null ? t.recurring.add : t.recurring.edit}
             </Button>
-          )}
-        </div>
-      </form>
+            {editing !== null && (
+              <Button type="button" variant="ghost" onClick={reset}>
+                {t.recurring.cancel}
+              </Button>
+            )}
+          </div>
+        </form>
+      )}
     </Card>
   );
 }

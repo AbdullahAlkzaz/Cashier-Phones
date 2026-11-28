@@ -197,6 +197,21 @@ export async function apiMultipart<T>(path: string, file: File): Promise<T> {
   return data;
 }
 
+/** Reads an image from a permission-checked route; plain <img src> cannot send tokens. */
+export async function apiImageBlob(path: string): Promise<Blob> {
+  const res = await fetch(`${cfg.apiBase}/api/v1${path}`, {
+    headers: authHeaders(),
+  });
+  if (res.status === 401 || res.status === 403) setOwnerToken(undefined);
+  if (!res.ok)
+    throw new ApiRequestError(
+      res.status,
+      "IMAGE_LOAD_FAILED",
+      "تعذر تحميل الصورة",
+    );
+  return res.blob();
+}
+
 export async function apiMultipartList<T>(
   path: string,
   files: File[],

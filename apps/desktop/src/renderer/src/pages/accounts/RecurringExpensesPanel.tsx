@@ -6,7 +6,7 @@ import {
 } from "@cashier/shared";
 import { api } from "../../lib/api";
 import { ar } from "../../lib/ar";
-import { useOwner } from "../../lib/useOwner";
+import { usePermissions } from "../../lib/usePermissions";
 import { useToast } from "../../components/Toast";
 import { Button, Input, Select } from "../../components/ui";
 import { ErrorSummary } from "../../components/forms/ErrorSummary";
@@ -69,7 +69,9 @@ export function RecurringExpensesPanel({
   accounts: Account[];
   onChanged: () => void;
 }) {
-  const owner = useOwner();
+  const { can } = usePermissions();
+  const canPay = can("action.recurring.pay");
+  const canSkip = can("action.recurring.skip");
   const { toast } = useToast();
   const [items, setItems] = useState<RecurringItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -147,15 +149,16 @@ export function RecurringExpensesPanel({
     }
     payBusy.current = true;
     try {
-      const res = await owner.run(() =>
-        api<{ warning?: Warning }>(`/recurring-expenses/${payTarget.item.id}/pay`, {
+      const res = await api<{ warning?: Warning }>(
+        `/recurring-expenses/${payTarget.item.id}/pay`,
+        {
           method: "POST",
           body: {
             period_key: payTarget.period.period_key,
             amount: piasters,
             account: payAccount,
           },
-        }),
+        },
       );
       banner(res?.warning);
       toast({ kind: "success", title: t.recurring.paid, message: payTarget.item.name });
@@ -184,12 +187,10 @@ export function RecurringExpensesPanel({
     }
     skipBusy.current = true;
     try {
-      await owner.run(() =>
-        api(`/recurring-expenses/${skipTarget.item.id}/skip`, {
-          method: "POST",
-          body: { period_key: skipTarget.period.period_key, reason: reason.trim() },
-        }),
-      );
+      await api(`/recurring-expenses/${skipTarget.item.id}/skip`, {
+        method: "POST",
+        body: { period_key: skipTarget.period.period_key, reason: reason.trim() },
+      });
       toast({ kind: "success", title: t.recurring.skipped, message: skipTarget.item.name });
       setSkipTarget(null);
       setTick((n) => n + 1);
@@ -232,16 +233,20 @@ export function RecurringExpensesPanel({
                   <Badge tone={recurringStatusTone(period.status)}>
                     {t.recurring.status[period.status]}
                   </Badge>
-                  <Button className="h-8" onClick={() => openPay(target)}>
-                    {t.recurring.pay}
-                  </Button>
-                  <Button variant="ghost" className="h-8" onClick={() => openSkip(target)}>
-                    {t.recurring.skip}
-                  </Button>
+                  {canPay && (
+                    <Button className="h-8" onClick={() => openPay(target)}>
+                      {t.recurring.pay}
+                    </Button>
+                  )}
+                  {canSkip && (
+                    <Button variant="ghost" className="h-8" onClick={() => openSkip(target)}>
+                      {t.recurring.skip}
+                    </Button>
+                  )}
                 </div>
               </div>
 
-              {active && (
+              {canPay && active && (
                 <form
                   className="mt-3 space-y-3 border-t border-slate-100 pt-3"
                   onSubmit={(event) => {
@@ -277,7 +282,7 @@ export function RecurringExpensesPanel({
                 </form>
               )}
 
-              {skipping && (
+              {canSkip && skipping && (
                 <form
                   className="mt-3 space-y-3 border-t border-slate-100 pt-3"
                   onSubmit={(event) => {

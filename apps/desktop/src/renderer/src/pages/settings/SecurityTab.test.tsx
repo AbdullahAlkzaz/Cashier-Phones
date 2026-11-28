@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { ApiRequestError } from "../../lib/api";
 import { SecurityTab } from "./SecurityTab";
 
 const apiMock = vi.hoisted(() => vi.fn());
@@ -57,14 +58,19 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("security tab", () => {
-  it("shows the read-only enforcement line and validates before saving", async () => {
+  it("shows the enforcement state and validates before saving", async () => {
     const user = userEvent.setup();
     const onSaved = vi.fn();
-    render(<SecurityTab minutes="10" onSaved={onSaved} />);
+    render(
+      <SecurityTab
+        minutes="10"
+        enforced={false}
+        onSaved={onSaved}
+        onEnforcementChanged={vi.fn()}
+      />,
+    );
 
-    expect(
-      screen.getByText("منع الصلاحيات: غير مفعّل — يتفعّل بعد إضافة شاشة الدخول"),
-    ).toBeTruthy();
+    expect(screen.getByText("الحالة: غير مفعّل")).toBeTruthy();
     const input = screen.getByLabelText("القفل التلقائي (دقائق)") as HTMLInputElement;
     expect(input.value).toBe("10");
 
@@ -87,7 +93,14 @@ describe("security tab", () => {
 
   it("saves a 6-digit owner PIN only with the current password", async () => {
     const user = userEvent.setup();
-    render(<SecurityTab minutes="10" onSaved={vi.fn()} />);
+    render(
+      <SecurityTab
+        minutes="10"
+        enforced={false}
+        onSaved={vi.fn()}
+        onEnforcementChanged={vi.fn()}
+      />,
+    );
 
     expect(screen.getAllByText("PIN المالك").length).toBeGreaterThan(0);
     const pin = screen.getByLabelText("PIN المالك") as HTMLInputElement;
@@ -110,5 +123,40 @@ describe("security tab", () => {
         body: { pin: "123456", current_password: "supersecret1" },
       }),
     );
+  });
+
+  it("turns enforcement on and shows the Arabic refusal inline", async () => {
+    const user = userEvent.setup();
+    const onEnforcementChanged = vi.fn();
+    render(
+      <SecurityTab
+        minutes="10"
+        enforced={false}
+        onSaved={vi.fn()}
+        onEnforcementChanged={onEnforcementChanged}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "تفعيل منع الصلاحيات" }));
+    await waitFor(() =>
+      expect(apiMock).toHaveBeenCalledWith("/settings/auth-enforced", {
+        method: "PUT",
+        body: { enabled: true },
+      }),
+    );
+    expect(onEnforcementChanged).toHaveBeenCalledWith(true);
+
+    apiMock.mockRejectedValueOnce(
+      new ApiRequestError(
+        409,
+        "AUTH_NOT_READY",
+        "لا يمكن التفعيل: سجّل جهاز الكاشير المحلي",
+      ),
+    );
+    await user.click(screen.getByRole("button", { name: "إيقاف منع الصلاحيات" }));
+    expect(
+      await screen.findByText("لا يمكن التفعيل: سجّل جهاز الكاشير المحلي"),
+    ).toBeTruthy();
+    expect(onEnforcementChanged).toHaveBeenCalledTimes(1);
   });
 });

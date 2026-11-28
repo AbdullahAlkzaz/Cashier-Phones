@@ -1708,3 +1708,150 @@ apps/server test: Done
 لا يوجد commit جديد، ولم تُطبَّق 0025 على قاعدة البيانات الحقيقية، ولم تُلمس `apps/server/data` أو `apps/desktop/data`، و`auth_enforced` ما زال `0`.
 
 شكوك: لا يوجد.
+
+---
+
+# الخطوة 3 من Addendum A/B — إخفاء التكلفة والربح في السيرفر ومفتاح منع الصلاحيات (بلا commit)
+
+بدأت من `466b358`. لا يوجد commit جديد، ولا هجرة جديدة، ولم تُلمس `apps/server/data` أو `apps/desktop/data`. قيمة `auth_enforced` بقيت `0` في قاعدة البيانات الحقيقية؛ التفعيل جرى فقط على قواعد اختبار مؤقتة.
+
+## 1) قرار المسارات قبل التنفيذ
+
+| المسار | القرار | التنفيذ |
+| --- | --- | --- |
+| `GET /products`، `GET /products/:id/profile`، `GET /phones` | إسقاط حقول التكلفة حسب الدور | إسقاط مركزي؛ المالك أو `view.cost` يرى الكل |
+| `GET /inventory/movements`، `GET /inventory/ledger` | إسقاط حقول التكلفة حسب الدور | إسقاط مركزي |
+| `GET /sales`، `GET /sales/:id`، `GET /sale-returns/*` | إسقاط نسخ التكلفة والربح حسب الدور | إسقاط مركزي؛ المبالغ والأسعار تبقى |
+| `GET /repairs/:id` | إسقاط حسب الدور | يُستعمل `redactForStaff` الموجود، والمرشح المركزي احتياط لكل رد |
+| `GET /purchases/*`، `/purchase-returns/*`، `/individual-purchases/*` | تبقى محكومة بصلاحياتها الحالية (لا قالب موظف يمنحها) | إسقاط مركزي لأي حقل تكلفة/ربح إذا مُنحت الصلاحية لمستخدم بلا `view.cost` |
+| `GET /suppliers/*`، `GET /accounts/*` | تبقى محكومة بـ`requireOwner`/الصلاحيات الحالية | لم يَتغير نطاقها في هذه الدفعة؛ لا حقول تكلفة/ربح جديدة أُضيفت |
+| مسارات الطباعة | بلا تغيير في المنطق | المرشح المركزي يُطبَّق على الرد فقط، ولم تُلمس ملفات الطباعة |
+
+## 2) ما تغيّر
+
+1. `apps/server/src/auth/responseRedaction.ts`: مرشّح واحد في `preSerialization` يشمل كل ردود JSON. يُسقط `cost` و`cost_price` و`unit_cost` و`cost_total` و`profit` و`margin` و`parts_cost` و`stock_value` وما شابهها، بأي عمق، وباسم camelCase أو snake_case. لا يغيّر شيئًا عندما `auth_enforced = 0`.
+2. المالك (جلسة `owner-login`) أو جلسة موظف رُفعت بكلمة سر المالك ترى الحقول كاملة؛ أي موظف آخر يحتاج `view.cost` صراحةً. الطلبات العامة بلا جلسة تُعامل كغير مسموح لها بالتكلفة.
+3. `PUT /settings/auth-enforced` يرفض التفعيل إن نقصت كلمة سر المالك، أو كاشير نشط له PIN، أو جهاز `cashier_pc` محلي مسجّل، أو صلاحية واحدة لأي مستخدم. الرسائل عربية وتذكر النواقص، والتفعيل والإيقاف يُسجَّلان في `audit_log`.
+4. `SecurityTab` صار فيه زر مالك فقط لتفعيل/إيقاف «منع الصلاحيات»، مع عرض رسالة الرفض في مكانها وفي إشعار ثابت؛ تبويب الأمان مخفي أصلًا لمن يملك `action.security.manage`.
+5. `POST /owner/reset` يوقف `auth_enforced` في نفس مسار الاسترجاع، ويسجّل ذلك، ثم يعيد الرمز الجديد؛ فيمكن استعادة الدخول ولو نُسيت كلمة سر المالك والجلسة مقفلة.
+6. اختبارات: مسح كل مسارات `GET` الحية بحثًا عن أي حقل تكلفة/ربح، ومصفوفة أدوار بعد التفعيل، ومصفوفة 401/403 لكل المسارات، ورفض التفعيل لكل شرط، والتدقيق عند التفعيل والإيقاف، ومسار الاسترجاع، وثبات السلوك القديم عند `0`.
+
+### `git status --short`
+
+```text
+ M apps/desktop/src/renderer/src/pages/SettingsPage.tsx
+ M apps/desktop/src/renderer/src/pages/settings/SecurityTab.test.tsx
+ M apps/desktop/src/renderer/src/pages/settings/SecurityTab.tsx
+ M apps/server/src/app.ts
+ M apps/server/src/errors.ts
+ M apps/server/src/repositories/authRepository.ts
+ M apps/server/tests/authEnforcement.test.ts
+ M docs/tasks/004-addendum-b-report.md
+?? apps/server/src/auth/responseRedaction.ts
+?? apps/server/src/services/authReadinessService.ts
+?? apps/server/tests/costRedaction.test.ts
+```
+
+### `git diff --stat`
+
+```text
+ .../src/renderer/src/pages/SettingsPage.tsx        |   4 +
+ .../src/pages/settings/SecurityTab.test.tsx        |  60 ++++++++-
+ .../renderer/src/pages/settings/SecurityTab.tsx    |  77 ++++++++++-
+ apps/server/src/app.ts                             |  26 +++-
+ apps/server/src/errors.ts                          |   7 +-
+ apps/server/src/repositories/authRepository.ts    |  29 ++++
+ apps/server/tests/authEnforcement.test.ts         | 148 ++++++++++++++++++++-
+ docs/tasks/004-addendum-b-report.md                | 147 ++++++++++++++++++++
+ 8 files changed, 479 insertions(+), 19 deletions(-)
+```
+
+`git diff --stat` لا يعرض الملفات غير المتتبَّعة؛ ظاهرة في `git status --short` أعلاه.
+
+### `pnpm lint`
+
+```text
+> cashier@0.1.0 lint /Users/abdullahalkzaz/Documents/Cashier
+> pnpm -r lint
+
+Scope: 3 of 4 workspace projects
+packages/shared lint$ tsc -p . --noEmit
+packages/shared lint: Done
+apps/server lint$ tsc -p . --noEmit
+apps/desktop lint$ tsc -p . --noEmit
+apps/server lint: Done
+apps/desktop lint: Done
+```
+
+### `pnpm typecheck`
+
+```text
+> cashier@0.1.0 typecheck /Users/abdullahalkzaz/Documents/Cashier
+> pnpm -r typecheck
+
+Scope: 3 of 4 workspace projects
+packages/shared typecheck$ tsc -p .
+packages/shared typecheck: Done
+apps/desktop typecheck$ tsc -p .
+apps/server typecheck$ tsc -p .
+apps/server typecheck: Done
+apps/desktop typecheck: Done
+```
+
+### `pnpm test` — آخر 20 سطرًا
+
+```text
+apps/desktop test:  RUN  v5.1.0 /Users/abdullahalkzaz/Documents/Cashier/apps/desktop
+apps/desktop test: (node:71907) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///Users/abdullahalkzaz/Documents/Cashier/apps/desktop/postcss.config.js?t=1795842524721 is not specified and it doesn't parse as CommonJS.
+apps/desktop test: Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+apps/desktop test: To eliminate this warning, add "type": "module" to /Users/abdullahalkzaz/Documents/Cashier/apps/desktop/package.json.
+apps/desktop test: (Use `node --trace-warnings ...` to show where the warning was created)
+apps/desktop test:  Test Files  18 passed (18)
+apps/desktop test:       Tests  72 passed (72)
+apps/desktop test:    Start at  07:08:44
+apps/desktop test:    Duration  6.02s (environment 40%, tests 28%, import 25%, transform 6%)
+apps/desktop test:      Import  72 modules were evaluated 300 times · 8.94s total, 25% of tracked time
+apps/desktop test:              ~353ms faster with isolate: false — shared modules are evaluated once per worker instead of once per file
+apps/desktop test:              learn more: https://vitest.dev/guide/improving-performance#test-isolation
+apps/desktop test: Done
+apps/server test:  Test Files  59 passed (59)
+apps/server test:       Tests  409 passed | 1 skipped (410)
+apps/server test:    Start at  07:08:44
+apps/server test:    Duration  8.86s (tests 70%, import 26%, transform 3%)
+apps/server test:     Isolate  59 workers spawned · ~93ms startup each (per file)
+apps/server test:              at least ~689ms faster with isolate: false — reuses workers instead of one per file
+apps/server test: Done
+```
+
+### فحص الحروف غير المألوفة
+
+```text
+node /private/var/folders/vq/yd09f6rd4slgbn6s8pdn9t640000gn/T/opencode/weird-chars.mjs
+```
+
+```text
+TOTAL 0
+```
+
+## 3) حالة بنود هذه الدفعة
+
+| البند | الحالة | الدليل |
+| --- | --- | --- |
+| مرشّح مركزي واحد لإسقاط التكلفة/الربح من كل رد JSON | تم | `apps/server/src/auth/responseRedaction.ts`، `preSerialization` في `app.ts` |
+| إسقاط `unit_cost` / `cost_total` / `cost_price` / `profit` / `margin` وما شابهها | تم | `costRedaction.test.ts` بمسح كل مسارات `GET` الحية |
+| المالك يرى الحقول، والموظف بلا `view.cost` لا يراها | تم | `costRedaction.test.ts` |
+| تفعيل/إيقاف من مفتاح «الأمان» للمالك فقط | تم | `SecurityTab.tsx`، `SettingsPage.tsx`، `SecurityTab.test.tsx` |
+| شروط التفعيل ورسائل عربية واضحة | تم | `authReadinessService.ts`، `Errors.authNotReady`، `authEnforcement.test.ts` |
+| تدقيق التفعيل والإيقاف | تم | `audit_log` في `app.ts` واختبار count/قيم قبل/بعد |
+| ردود 401/403 بعد التفعيل و`PUBLIC` تبقى مفتوحة | تم | مصفوفة المسارات الحية في `authEnforcement.test.ts` |
+| مصفوفة الكاشير/الفني بعد التفعيل | تم | `authEnforcement.test.ts` |
+| استعادة كلمة السر بالكود توقف المنع | تم | `POST /owner/reset` + اختبار audit/unlock |
+| سلوك القديم عند `auth_enforced = 0` لم يتغير | تم | `costRedaction.test.ts` |
+| منطق الطباعة/المبيعات/الصيانة لم يُلمس | تم | لا تعديل على ملفاتها؛ فقط المرشح العام على الرد |
+| `actor_name` في صفوف النشاط للمالك | لم يُنفَّذ | لم يرد في طلب هذه الدفعة؛ أُبقي خارج النطاق |
+
+## 4) شكوك
+
+1. طلب هذه الدفعة حدد شروط التفعيل بـ«كلمة سر المالك، جهاز كاشير محلي مسجّل، وصلاحية لكل مستخدم»؛ لذلك لم أضف شرط «جهاز صيانة مقرون» المذكور في السطر 100 من ملف المهمة. إن أردتَ إضافته أضيفه مع اختباره.
+2. جلسة موظف رُفعت بكلمة سر المالك (`x-owner-token`) تُعامل كالمالك في رؤية التكلفة، لأن كلمة سر المالك ترفع الصلاحيات في النموذج الحالي. إن أردتَ حصر الرؤية بجلسة `owner-login` وحدها أغيّر الشرط.
+3. `actor_name` لصفوف النشاط لم يُضف؛ القديم `user_id = NULL` لا يفرّق بين مالك وصف قديم، ويحتاج علامة Cutover أو قرارًا جديدًا.

@@ -46,6 +46,7 @@ export function SettingsPage() {
   const [logoBusy, setLogoBusy] = useState(false);
   const [logoRev, setLogoRev] = useState(0);
   const [securityMinutes, setSecurityMinutes] = useState("10");
+  const [securityEnforced, setSecurityEnforced] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const [tab, setTab] = useState<TabKey>(() => tabFromUrl());
@@ -126,6 +127,7 @@ export function SettingsPage() {
       setForm(values);
       setLogoPath(s.logo_path ?? "");
       setSecurityMinutes(String(s.auto_lock_minutes ?? "10"));
+      setSecurityEnforced(s.auth_enforced === "1");
     } catch (e) {
       setLoadError(errorText(e, "تعذر تحميل الإعدادات"));
     }
@@ -222,7 +224,9 @@ export function SettingsPage() {
       {tab === "security" && (
         <SecurityTab
           minutes={securityMinutes}
+          enforced={securityEnforced}
           onSaved={(value) => setSecurityMinutes(value)}
+          onEnforcementChanged={setSecurityEnforced}
         />
       )}
     </div>

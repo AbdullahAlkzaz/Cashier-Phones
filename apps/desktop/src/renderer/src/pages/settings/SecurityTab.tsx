@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { KeyRound, LockKeyhole, Shield } from "lucide-react";
 import {
+  authEnforcedUpdateSchema,
   autoLockUpdateSchema,
   ownerPinSetSchema,
   toAsciiDigits,
@@ -33,10 +34,14 @@ const PIN_SPECS: FieldSpec[] = [
 
 export function SecurityTab({
   minutes,
+  enforced,
   onSaved,
+  onEnforcementChanged,
 }: {
   minutes: string;
+  enforced: boolean;
   onSaved: (value: string) => void;
+  onEnforcementChanged: (value: boolean) => void;
 }) {
   const owner = useOwner();
   const toast = useToast();
@@ -47,10 +52,17 @@ export function SecurityTab({
   const [currentPassword, setCurrentPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [pinBusy, setPinBusy] = useState(false);
+  const [enforcementBusy, setEnforcementBusy] = useState(false);
+  const [enforcementValue, setEnforcementValue] = useState(enforced);
+  const [enforcementError, setEnforcementError] = useState("");
 
   useEffect(() => {
     setValue(minutes || "10");
   }, [minutes]);
+
+  useEffect(() => {
+    setEnforcementValue(enforced);
+  }, [enforced]);
 
   async function save() {
     if (busy) return;
@@ -140,6 +152,36 @@ export function SecurityTab({
     }
   }
 
+  async function toggleEnforcement() {
+    if (enforcementBusy || !owner.active) return;
+    const payload = authEnforcedUpdateSchema.parse({ enabled: !enforcementValue });
+    setEnforcementError("");
+    setEnforcementBusy(true);
+    try {
+      await owner.run(() =>
+        api("/settings/auth-enforced", { method: "PUT", body: payload }),
+      );
+      setEnforcementValue(payload.enabled);
+      onEnforcementChanged(payload.enabled);
+      toast.toast({
+        kind: "success",
+        title: payload.enabled ? "تم تفعيل منع الصلاحيات" : "تم إيقاف منع الصلاحيات",
+        message: "",
+      });
+    } catch (e) {
+      const message = e instanceof ApiRequestError ? e.messageAr : "حدث خطأ";
+      setEnforcementError(message);
+      toast.toast({
+        kind: "error",
+        title: "تعذر تغيير منع الصلاحيات",
+        message,
+        persistent: true,
+      });
+    } finally {
+      setEnforcementBusy(false);
+    }
+  }
+
   return (
     <div className="grid gap-4 lg:grid-cols-2">
       <SectionCard
@@ -191,13 +233,36 @@ export function SecurityTab({
         </Button>
       </SectionCard>
 
-      <SectionCard icon={Shield} title="منع الصلاحيات">
-        <p className="text-sm text-slate-600">
-          منع الصلاحيات: غير مفعّل — يتفعّل بعد إضافة شاشة الدخول
+      <SectionCard
+        icon={Shield}
+        title="منع الصلاحيات"
+        helper="يفرض الدخول والصلاحيات على كل الأجهزة. يمكن إيقافه هنا أو عبر كود الاسترجاع إذا نُسيت كلمة سر المالك."
+      >
+        <p className="text-sm text-slate-700">
+          الحالة: {enforcementValue ? "مفعّل" : "غير مفعّل"}
         </p>
-        <p className="text-xs text-slate-500">
-          هذه المعلومة للقراءة فقط؛ لا يوجد زر لتغييرها في هذه المرحلة.
-        </p>
+        {!owner.active && (
+          <p className="mt-2 text-xs text-slate-500">هذا الإعداد للمالك فقط.</p>
+        )}
+        {enforcementError && (
+          <p role="alert" className="mt-2 text-sm text-red-700">
+            {enforcementError}
+          </p>
+        )}
+        {owner.active && (
+          <Button
+            variant={enforcementValue ? "ghost" : "success"}
+            disabled={enforcementBusy}
+            onClick={() => void toggleEnforcement()}
+            className="mt-4"
+          >
+            {enforcementBusy
+              ? "جاري التغيير…"
+              : enforcementValue
+                ? "إيقاف منع الصلاحيات"
+                : "تفعيل منع الصلاحيات"}
+          </Button>
+        )}
       </SectionCard>
     </div>
   );

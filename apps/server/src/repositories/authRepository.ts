@@ -64,6 +64,35 @@ export function hasActiveCashierWithPin(db: Db): boolean {
   );
 }
 
+export function hasOwnerPassword(db: Db): boolean {
+  return Boolean(
+    db
+      .prepare("SELECT 1 FROM owner_auth WHERE id = 1 AND password_hash <> ''")
+      .get(),
+  );
+}
+
+/** The embedded Cashier PC is registered on first local use; no pairing code. */
+export function hasLocalCashierDevice(db: Db): boolean {
+  return Boolean(
+    db
+      .prepare(
+        "SELECT 1 FROM devices WHERE kind = 'cashier_pc' AND revoked_at IS NULL LIMIT 1",
+      )
+      .get(),
+  );
+}
+
+export function usersWithoutPermissions(db: Db): Array<{ id: number; name: string }> {
+  return db
+    .prepare(
+      `SELECT u.id, u.name FROM users u
+       WHERE NOT EXISTS (SELECT 1 FROM user_permissions p WHERE p.user_id = u.id)
+       ORDER BY u.id`,
+    )
+    .all() as Array<{ id: number; name: string }>;
+}
+
 export function listPublicUsers(db: Db): PublicUser[] {
   return db
     .prepare("SELECT id, name, role FROM users WHERE is_active = 1 ORDER BY name, id")

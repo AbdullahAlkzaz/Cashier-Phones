@@ -19,11 +19,14 @@ export const Errors = {
     new AppError(403, "OWNER_REQUIRED", "هذه العملية تتطلب كلمة سر المالك"),
   permissionRequired: () =>
     new AppError(403, "PERMISSION_REQUIRED", "لا تملك صلاحية هذه العملية"),
-  authNotReady: () =>
+  authNotReady: (missing?: string[]) =>
     new AppError(
       409,
       "AUTH_NOT_READY",
-      "فعّل تسجيل الدخول بعد إضافة كاشير نشط له PIN",
+      missing?.length
+        ? `لا يمكن التفعيل: ${missing.join("، ")}`
+        : "فعّل تسجيل الدخول بعد إضافة كاشير نشط له PIN",
+      missing?.length ? { missing } : undefined,
     ),
   badPassword: (remaining?: number) =>
     new AppError(

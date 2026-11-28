@@ -28,11 +28,11 @@ async function make(opts: { localToken?: string } = {}) {
     authClock: clock,
     localSetupToken: opts.localToken,
   });
-  const { lanKey } = await authService.setupOwner(db, PASSWORD);
+  const { lanKey, recoveryCode } = await authService.setupOwner(db, PASSWORD);
   const users = new UsersService(db, clock);
   const devices = new DevicesService(db, clock);
   const staffSessions = new UserSessions(db, clock);
-  return { db, app, sessions, users, devices, staffSessions, lanKey };
+  return { db, app, sessions, users, devices, staffSessions, lanKey, recoveryCode };
 }
 
 async function pairedHeaders(
@@ -323,6 +323,7 @@ describe("task 004 step 2C — enforcement", () => {
     });
     expect(early.statusCode).toBe(409);
     expect(early.json()).toMatchObject({ code: "AUTH_NOT_READY" });
+    expect(String((early.json() as { message_ar: string }).message_ar)).toContain("كاشير");
 
     const user = await f.users.create({ name: "أحمد", role: "cashier", pin: PIN }, {});
     const enabled = await f.app.inject({
@@ -365,6 +366,21 @@ describe("task 004 step 2C — enforcement", () => {
     expect(disabled.statusCode).toBe(200);
     expect(disabled.json()).toEqual({ enabled: false });
 
+    const audits = f.db
+      .prepare(
+        "SELECT before_json, after_json FROM audit_log WHERE action='settings.auth_enforced.changed' ORDER BY id",
+      )
+      .all() as Array<{ before_json: string; after_json: string }>;
+    expect(audits).toHaveLength(2);
+    expect(audits[0]).toEqual({
+      before_json: JSON.stringify({ enabled: false }),
+      after_json: JSON.stringify({ enabled: true }),
+    });
+    expect(audits[1]).toEqual({
+      before_json: JSON.stringify({ enabled: true }),
+      after_json: JSON.stringify({ enabled: false }),
+    });
+
     await f.app.close();
     f.db.close();
   });
@@ -400,6 +416,134 @@ describe("task 004 step 2C — enforcement", () => {
     expect(
       (f.db.prepare("SELECT technician_id FROM repair_tickets WHERE id=1").get() as { technician_id: number | null }).technician_id,
     ).toBe(technician.user.id);
+
+    await f.app.close();
+    f.db.close();
+  });
+
+  it("names every missing prerequisite in Arabic before activation", async () => {
+    const f = await make({ localToken: "main-process-token" });
+    const local = { "x-cashier-local-token": "main-process-token" };
+    f.db.prepare("DELETE FROM owner_auth").run();
+    const device = f.devices.ensureLocal("main-process-token");
+    const headers = ownerHeaders(f, device.id, local);
+    const cashier = await f.users.create({ name: "أحمد", role: "cashier", pin: PIN }, {});
+
+    const noPassword = await f.app.inject({
+      method: "PUT",
+      url: "/api/v1/settings/auth-enforced",
+      headers,
+      payload: { enabled: true },
+    });
+    expect(noPassword.statusCode).toBe(409);
+    expect(String((noPassword.json() as { message_ar: string }).message_ar)).toContain("كلمة سر للمالك");
+
+    const { recoveryCode } = await authService.setupOwner(f.db, PASSWORD);
+    expect(recoveryCode).toBeTruthy();
+    f.db.prepare("DELETE FROM user_permissions WHERE user_id=?").run(cashier.id);
+    const noPermissions = await f.app.inject({
+      method: "PUT",
+      url: "/api/v1/settings/auth-enforced",
+      headers,
+      payload: { enabled: true },
+    });
+    expect(noPermissions.statusCode).toBe(409);
+    expect(String((noPermissions.json() as { message_ar: string }).message_ar)).toContain("صلاحية");
+
+    await f.app.close();
+    f.db.close();
+  });
+
+  it("refuses activation until the local cashier device is registered", async () => {
+    const f = await make({ localToken: "main-process-token" });
+    const paired = await pairedHeaders(f, "cashier");
+    const headers = ownerHeaders(f, paired.deviceId, {
+      ...paired.headers,
+      "x-cashier-local-token": "main-process-token",
+    });
+    const response = await f.app.inject({
+      method: "PUT",
+      url: "/api/v1/settings/auth-enforced",
+      headers,
+      payload: { enabled: true },
+    });
+    expect(response.statusCode).toBe(409);
+    expect(String((response.json() as { message_ar: string }).message_ar)).toContain("جهاز الكاشير المحلي");
+
+    await f.app.close();
+    f.db.close();
+  });
+
+  it("applies the role matrix once enforcement is on", async () => {
+    const f = await make();
+    const cashier = await pairedHeaders(f, "cashier");
+    const technician = await pairedHeaders(f, "technician", undefined, "فني", "5678");
+    enforce(f.db);
+
+    const routes: Array<[string, Record<string, string>, number]> = [
+      ["GET /api/v1/sales", cashier.headers, 200],
+      ["GET /api/v1/purchases", cashier.headers, 403],
+      ["GET /api/v1/repairs", technician.headers, 200],
+      ["GET /api/v1/sales", technician.headers, 403],
+    ];
+    for (const [target, headers, status] of routes) {
+      const response = await f.app.inject({ url: target.replace("GET ", ""), headers });
+      expect(response.statusCode, target).toBe(status);
+      if (status >= 400) expect(response.json()).toMatchObject({ code: "PERMISSION_REQUIRED" });
+    }
+
+    await f.app.close();
+    f.db.close();
+  });
+
+  it("lets the recovery code disable enforcement when the owner password is unavailable", async () => {
+    const f = await make();
+    enforce(f.db);
+    const before = await f.app.inject({ url: "/api/v1/settings/auth-enforced" });
+    expect(before.statusCode).toBe(401);
+
+    const reset = await f.app.inject({
+      method: "POST",
+      url: "/api/v1/owner/reset",
+      payload: {
+        recovery_code: f.recoveryCode.toLowerCase(),
+        new_password: "newpassword1",
+      },
+    });
+    expect(reset.statusCode).toBe(200);
+    expect(reset.json()).toMatchObject({ auth_enforced: false });
+    expect((f.db.prepare("SELECT value FROM settings WHERE key='auth_enforced'").get() as { value: string }).value).toBe("0");
+
+    const audit = f.db
+      .prepare(
+        "SELECT user_id, device_id, before_json, after_json FROM audit_log WHERE action='settings.auth_enforced.changed' ORDER BY id DESC LIMIT 1",
+      )
+      .get() as {
+      user_id: number | null;
+      device_id: number | null;
+      before_json: string;
+      after_json: string;
+    };
+    expect(audit).toEqual({
+      user_id: null,
+      device_id: null,
+      before_json: JSON.stringify({ enabled: true }),
+      after_json: JSON.stringify({ enabled: false }),
+    });
+
+    const unlock = await f.app.inject({
+      method: "POST",
+      url: "/api/v1/owner/unlock",
+      payload: { password: "newpassword1" },
+    });
+    expect(unlock.statusCode).toBe(200);
+    const token = (unlock.json() as { token: string }).token;
+    expect(
+      (await f.app.inject({
+        url: "/api/v1/settings/auth-enforced",
+        headers: { "x-owner-token": token },
+      })).statusCode,
+    ).toBe(200);
 
     await f.app.close();
     f.db.close();

@@ -25,6 +25,8 @@ import {
   requestActor,
 } from "./auth/requestContext.js";
 import { registerRoutePermissions } from "./auth/routePermissions.js";
+import { createCostRedactionHook } from "./auth/responseRedaction.js";
+import { missingAuthPrerequisites } from "./services/authReadinessService.js";
 import * as auth from "./services/authService.js";
 import {
   getPublicSettings,
@@ -33,7 +35,6 @@ import {
 import { audit } from "./services/auditService.js";
 import { enterActor } from "./services/actorContext.js";
 import { DevicesService } from "./services/devicesService.js";
-import { hasActiveCashierWithPin } from "./repositories/authRepository.js";
 import { registerInventoryRoutes } from "./routes/inventoryRoutes.js";
 import { registerPurchasesRoutes } from "./routes/purchasesRoutes.js";
 import { registerSuppliersRoutes } from "./routes/suppliersRoutes.js";
@@ -191,6 +192,7 @@ export async function buildApp({
   app.addHook("preHandler", context.preHandler());
   app.addHook("preHandler", async (req) => enterActor(requestActor(req)));
   app.addHook("preHandler", createRequirePermission(context));
+  app.addHook("preSerialization", createCostRedactionHook(db));
 
   const legacyRequireOwner = async (req: FastifyRequest) => {
     if (!ownerSessions.check(req.headers["x-owner-token"] as string | undefined))
@@ -280,9 +282,24 @@ export async function buildApp({
         recovery_code,
         new_password,
       );
+      // Emergency access: a forgotten or locked owner password must always be
+      // recoverable, and recovery turns enforcement off so the owner can log in.
+      if (isAuthEnforced(db)) {
+        db.transaction(() => {
+          updateSettings(db, { auth_enforced: "0" });
+          audit(db, {
+            action: "settings.auth_enforced.changed",
+            deviceName: deviceName(req),
+            userId: null,
+            deviceId: null,
+            before: { enabled: true },
+            after: { enabled: false },
+          });
+        })();
+      }
       ownerSessions.recordSuccess(req.ip);
       ownerSessions.revokeAll();
-      return { recovery_code: recoveryCode };
+      return { recovery_code: recoveryCode, auth_enforced: false };
     } catch (e) {
       if (e instanceof AppError && e.code === "BAD_RECOVERY_CODE")
         ownerSessions.recordFailure(req.ip);
@@ -334,7 +351,10 @@ export async function buildApp({
 
   app.put("/api/v1/settings/auth-enforced", { preHandler: requireOwner }, async (req) => {
     const { enabled } = authEnforcedUpdateSchema.parse(req.body);
-    if (enabled && !hasActiveCashierWithPin(db)) throw Errors.authNotReady();
+    if (enabled) {
+      const missing = missingAuthPrerequisites(db);
+      if (missing.length) throw Errors.authNotReady(missing);
+    }
     const before = isAuthEnforced(db);
     if (before !== enabled) {
       db.transaction(() => {

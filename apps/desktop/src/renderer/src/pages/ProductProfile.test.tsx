@@ -118,7 +118,7 @@ describe("product profile charts", () => {
     expect(screen.getByText("سعر الشراء في كل فاتورة")).toBeTruthy();
     expect(screen.getByText("سعر البيع المعروض")).toBeTruthy();
     expect(screen.getByText("سعر البيع الفعلي")).toBeTruthy();
-    expect(screen.getByRole("img", { name: "رسم خطي لـ ٣ سلاسل" })).toBeTruthy();
+    expect(screen.getByRole("img", { name: "رسم خطي لـ 3 سلاسل" })).toBeTruthy();
 
     const week = screen.getByRole("button", { name: "أسبوع" });
     fireEvent.click(week);
@@ -135,7 +135,7 @@ describe("product profile charts", () => {
     expect(screen.queryByRole("tab", { name: "المشتريات" })).toBeNull();
     expect(screen.queryByText("تكلفة الوحدة")).toBeNull();
     expect(screen.queryByText("التكلفة")).toBeNull();
-    expect(screen.getByRole("img", { name: "رسم خطي لـ ٢ سلاسل" })).toBeTruthy();
+    expect(screen.getByRole("img", { name: "رسم خطي لـ 2 سلاسل" })).toBeTruthy();
 
     fireEvent.click(screen.getByRole("tab", { name: "المبيعات" }));
     expect(screen.queryByText("التكلفة وقتها")).toBeNull();

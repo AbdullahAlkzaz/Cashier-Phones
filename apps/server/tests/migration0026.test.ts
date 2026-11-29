@@ -29,7 +29,13 @@ function counts(db: Db): Record<string, number> {
       .all() as { name: string }[]
   )
     .map((row) => row.name)
-    .filter((name) => name !== "settings" && name !== "user_permissions");
+    // 0027 adds supplier_payment_schedule to the same backup copy; this test is about 0026 only.
+    .filter(
+      (name) =>
+        name !== "settings" &&
+        name !== "user_permissions" &&
+        name !== "supplier_payment_schedule",
+    );
   return Object.fromEntries(
     tables.map((name) => [
       name,

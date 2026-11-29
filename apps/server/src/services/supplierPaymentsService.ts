@@ -3,6 +3,10 @@ import { AppError, Errors } from "../errors.js";
 import * as allocationsRepo from "../repositories/paymentAllocationsRepository.js";
 import * as repo from "../repositories/suppliersRepository.js";
 import { audit } from "./auditService.js";
+import {
+  assertPaymentSchedule,
+  linkPaymentToSchedule,
+} from "./supplierPaymentScheduleService.js";
 import { postCash, type PaymentSplit, type PaymentWarning } from "./paymentsService.js";
 
 export interface SupplierPaymentInput {
@@ -10,12 +14,14 @@ export interface SupplierPaymentInput {
   payments?: PaymentSplit[] | undefined;
   note?: string | null | undefined;
   dry_run?: boolean;
+  schedule_id?: number | undefined;
 }
 
 export interface SupplierPaymentResult {
   dry_run: boolean;
   allocations: Array<{ doc_id: number; invoice_number: number; amount: number }>;
   transaction_id?: number;
+  schedule_id?: number;
   /** Only present on commit; dry_run never warns. Warning only, never a block. */
   warning?: PaymentWarning;
 }
@@ -71,6 +77,9 @@ export function paySupplier(
     if (!supplier) throw Errors.supplierNotFound();
     if (supplier.is_active !== 1) throw Errors.supplierInactive();
     if (!Number.isSafeInteger(input.amount) || input.amount <= 0) throw E.amountInvalid();
+    // Validated before dry_run too, so the confirmation screen cannot suggest a closed row.
+    if (input.schedule_id !== undefined)
+      assertPaymentSchedule(db, supplierId, input.schedule_id);
     const totalRemaining = allocationsRepo.supplierRemaining(db, supplierId);
     if (input.amount > totalRemaining) throw Errors.supplierDebtExceeded();
 
@@ -107,16 +116,24 @@ export function paySupplier(
         transactionId,
         amount: row.amount,
       });
+    if (input.schedule_id !== undefined)
+      linkPaymentToSchedule(db, input.schedule_id, transactionId, input.amount);
     audit(db, {
       action: "supplier.payment",
       entity: "supplier",
       entityId: supplierId,
-      after: { amount: input.amount, allocations: plan, note: nullable(input.note) },
+      after: {
+        amount: input.amount,
+        allocations: plan,
+        note: nullable(input.note),
+        ...(input.schedule_id === undefined ? {} : { schedule_id: input.schedule_id }),
+      },
     });
     return {
       dry_run: false,
       allocations: plan,
       transaction_id: transactionId,
+      ...(input.schedule_id === undefined ? {} : { schedule_id: input.schedule_id }),
       ...(posted.warning ? { warning: posted.warning } : {}),
     };
   })();

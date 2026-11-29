@@ -24,9 +24,9 @@ describe("money", () => {
   it("formats", () => {
     expect(formatMoney(123456)).toBe("1,234.56");
     expect(formatMoney(5)).toBe("0.05");
-    expect(formatEGP(1290000)).toBe("١٢٩٠٠ ج");
-    expect(formatEGP(12050)).toBe("١٢٠،٥ ج");
-    expect(formatEGP(12000)).toBe("١٢٠ ج");
+    expect(formatEGP(1290000)).toBe("12,900.00 ج.م");
+    expect(formatEGP(12050)).toBe("120.50 ج.م");
+    expect(formatEGP(12000)).toBe("120.00 ج.م");
     expect(() => formatMoney(1.5)).toThrow();
   });
 });

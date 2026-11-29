@@ -77,6 +77,7 @@ export const PERMISSION_CATALOG = [
   "action.recurring.skip",
   "action.supplier.manage",
   "action.supplier.pay",
+  "action.supplier.schedule.manage",
   "action.settings.logo",
   "action.settings.manage",
   "action.user.manage",

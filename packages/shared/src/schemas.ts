@@ -276,12 +276,21 @@ export const phoneUsedCreateSchema = z
     path: ["min_sale_price"],
   });
 
+export const SUPPLIER_CATEGORIES = ["phones", "accessories", "parts"] as const;
+export const supplierCategoriesSchema = z
+  .array(z.enum(SUPPLIER_CATEGORIES))
+  .max(3)
+  .refine((values) => new Set(values).size === values.length, {
+    message: "لا يمكن تكرار التصنيف",
+  });
+
 export const supplierCreateSchema = z.object({
   name: z.string().trim().min(1, "اسم المورد مطلوب").max(160),
   phone: optionalText(40),
   address: optionalText(300),
   business: optionalText(120),
   notes: optionalText(500),
+  categories: supplierCategoriesSchema.optional(),
 });
 export const supplierListSchema = z.object({
   search: z.string().trim().max(120).default(""),
@@ -295,6 +304,7 @@ export const supplierUpdateSchema = z
     address: clearableText(300).optional(),
     business: clearableText(120).optional(),
     notes: clearableText(500).optional(),
+    categories: supplierCategoriesSchema.optional(),
   })
   .strict();
 export const supplierStatusSchema = z
@@ -340,7 +350,54 @@ export const supplierPaymentCreateSchema = z.object({
   payments: paymentsSchema,
   note: optionalText(300),
   dry_run: z.boolean().optional(),
+  /** When set (on commit), the paid schedule row is linked to this real payment. */
+  schedule_id: z.number().int().positive().optional(),
 });
+
+/** Calendar day only. Invalid dates such as 2026-99-99 are rejected at the edge. */
+const scheduleDateSchema = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, "التاريخ غير صحيح")
+  .refine((value) => {
+    const date = new Date(`${value}T00:00:00Z`);
+    return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+  }, "التاريخ غير صحيح");
+
+export const supplierScheduleCreateSchema = z
+  .object({
+    due_date: scheduleDateSchema,
+    amount: z
+      .number()
+      .int("المبلغ غير صحيح")
+      .positive("المبلغ يجب أن يكون أكبر من صفر")
+      .max(Number.MAX_SAFE_INTEGER),
+    note: optionalText(300),
+  })
+  .strict();
+
+export const supplierScheduleUpdateSchema = z
+  .object({
+    due_date: scheduleDateSchema.optional(),
+    amount: z
+      .number()
+      .int("المبلغ غير صحيح")
+      .positive("المبلغ يجب أن يكون أكبر من صفر")
+      .max(Number.MAX_SAFE_INTEGER)
+      .optional(),
+    note: optionalText(300),
+  })
+  .strict();
+
+export const supplierSchedulePostponeSchema = z
+  .object({
+    due_date: scheduleDateSchema,
+    reason: optionalText(300),
+  })
+  .strict();
+
+export const supplierScheduleCancelSchema = z
+  .object({ reason: optionalText(300) })
+  .strict();
 
 export const purchaseProductItemSchema = z.object({
   kind: z.literal("product"),

@@ -7,7 +7,7 @@ import type {
 import { useId, useState } from "react";
 import { X } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import { formatEGP, formatMoney } from "@cashier/shared";
+import { formatEGP } from "@cashier/shared";
 
 export function Button({
   variant = "primary",
@@ -120,18 +120,31 @@ export function IconButton({
 export type Digits = "arabic" | "western";
 const AR_DIGITS = "٠١٢٣٤٥٦٧٨٩";
 
-/** Numbers follow the UI digit setting; chart/axis labels use the same helper. */
-export function formatCount(value: number | string, digits: Digits = "arabic"): string {
+/** Numbers follow the UI digit setting; Western (0-9) is the default. */
+export function formatCount(value: number | string, digits: Digits = "western"): string {
   const text = String(value);
+  return digits === "western"
+    ? text.replace(/[٠-٩]/g, (d) => String(AR_DIGITS.indexOf(d)))
+    : text.replace(/\d/g, (d) => AR_DIGITS[Number(d)]!);
+}
+
+/**
+ * Piasters -> "3,609 ج.م" via the central formatEGP.
+ * Whole amounts lose ".00"; fractional amounts keep it. Digits stay Western by default.
+ */
+export function formatAmount(piasters: number, digits: Digits = "western"): string {
+  const text = formatEGP(piasters).replace(/\.00(?= ج\.م$)/, "");
   return digits === "western"
     ? text
     : text.replace(/\d/g, (d) => AR_DIGITS[Number(d)]!);
 }
 
-/** Piasters -> label. Values themselves never change. */
-export function formatChartMoney(piasters: number, digits: Digits = "arabic"): string {
-  const whole = Math.round(piasters);
-  return digits === "western" ? `${formatMoney(whole)} ج` : formatEGP(whole);
+/** Piasters -> label via the central formatEGP. Values themselves never change. */
+export function formatChartMoney(piasters: number, digits: Digits = "western"): string {
+  const text = formatEGP(Math.round(piasters));
+  return digits === "western"
+    ? text
+    : text.replace(/\d/g, (d) => AR_DIGITS[Number(d)]!);
 }
 
 /** One blue palette for all charts; dashes carry meaning besides colour. */
@@ -147,17 +160,29 @@ export function StatCard({
   label,
   value,
   change,
+  action,
   featured = false,
   icon: Icon,
-  digits = "arabic",
+  digits = "western",
 }: {
   label: string;
-  value: number | string;
+  value: number | string | ReactNode;
   change?: string;
+  action?: ReactNode;
   featured?: boolean;
   icon?: LucideIcon;
   digits?: Digits;
 }) {
+  const numberLike =
+    typeof value === "number" ||
+    (typeof value === "string" &&
+      (/^-?\d[\d.,-]*$/.test(value) || /\d.*ج\.م/.test(value)));
+  const shown =
+    typeof value === "number"
+      ? formatCount(value, digits)
+      : typeof value === "string" && digits !== "western"
+        ? value.replace(/\d/g, (d) => AR_DIGITS[Number(d)]!)
+        : value;
   return (
     <div
       className={`rounded-[20px] border p-5 shadow-sm ${
@@ -177,14 +202,21 @@ export function StatCard({
           />
         )}
       </div>
-      <p className="mt-2 text-3xl font-bold ltr-num">
-        {typeof value === "number" ? formatCount(value, digits) : value}
+      <p
+        className={`mt-2 ${
+          numberLike
+            ? "text-2xl font-bold ltr-num"
+            : `text-sm font-normal ${featured ? "text-white/80" : "text-slate-500"}`
+        }`}
+      >
+        {numberLike ? <bdi dir="ltr">{shown}</bdi> : shown}
       </p>
       {change && (
         <p className={`mt-1 text-xs font-semibold ${featured ? "text-white/85" : "text-slate-500"}`}>
-          {change}
+          <bdi dir="ltr">{change}</bdi>
         </p>
       )}
+      {action && <div className="mt-3">{action}</div>}
     </div>
   );
 }
@@ -303,7 +335,7 @@ const smoothPath = (points: Array<[number, number]>): string => {
 };
 
 const axisDate = (t: number) =>
-  new Intl.DateTimeFormat("ar-EG-u-ca-gregory", {
+  new Intl.DateTimeFormat("ar-EG-u-ca-gregory-nu-latn", {
     day: "numeric",
     month: "short",
     timeZone: "UTC",
@@ -311,7 +343,7 @@ const axisDate = (t: number) =>
 
 export function LineAreaChart({
   series,
-  digits = "arabic",
+  digits = "western",
 }: {
   series: ChartSeries[];
   digits?: Digits;
@@ -479,7 +511,7 @@ export function LineAreaChart({
 
 export function BarChart({
   bars,
-  digits = "arabic",
+  digits = "western",
 }: {
   bars: Array<{ label: string; value: number }>;
   digits?: Digits;
@@ -545,7 +577,7 @@ export function Drawer({
 }: {
   open: boolean;
   title: string;
-  subtitle?: string;
+  subtitle?: ReactNode;
   onClose: () => void;
   children: ReactNode;
   footer?: ReactNode;

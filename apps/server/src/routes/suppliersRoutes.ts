@@ -8,12 +8,17 @@ import {
   supplierReportRangeSchema,
   supplierTopProductsSchema,
   supplierPhonesQuerySchema,
+  supplierScheduleCancelSchema,
+  supplierScheduleCreateSchema,
+  supplierSchedulePostponeSchema,
+  supplierScheduleUpdateSchema,
   supplierUpdateSchema,
 } from "@cashier/shared";
 import type { Db } from "../db/index.js";
 import { Errors } from "../errors.js";
 import * as service from "../services/suppliersService.js";
 import * as supplierPayments from "../services/supplierPaymentsService.js";
+import { SupplierPaymentScheduleService } from "../services/supplierPaymentScheduleService.js";
 import { registerIndividualPurchasesRoutes } from "./individualPurchasesRoutes.js";
 
 type Guard = (request: FastifyRequest) => Promise<void>;
@@ -22,12 +27,21 @@ function id(request: FastifyRequest): number {
   if (!Number.isInteger(value) || value < 1) throw Errors.invalidId();
   return value;
 }
+function scheduleId(request: FastifyRequest): number {
+  const value = Number((request.params as { scheduleId: string }).scheduleId);
+  if (!Number.isInteger(value) || value < 1) throw Errors.invalidId();
+  return value;
+}
 
 export function registerSuppliersRoutes(
   app: FastifyInstance,
-  deps: { db: Db; requireOwner: Guard },
+  deps: { db: Db; requireOwner: Guard; scheduleNow?: () => number },
 ): void {
   const { db, requireOwner } = deps;
+  const schedules = new SupplierPaymentScheduleService(
+    db,
+    deps.scheduleNow ?? Date.now,
+  );
   app.get(
     "/api/v1/suppliers",
     { preHandler: requireOwner },
@@ -124,6 +138,61 @@ export function registerSuppliersRoutes(
     "/api/v1/suppliers/debts",
     { preHandler: requireOwner },
     async () => supplierPayments.getSupplierDebts(db),
+  );
+
+  // Supplier payment schedule: planning rows only; real payments stay in paySupplier().
+  app.get(
+    "/api/v1/suppliers/schedule/overdue-alert",
+    { preHandler: requireOwner },
+    async () => schedules.overdueAlert(),
+  );
+  app.get(
+    "/api/v1/suppliers/:id/schedule",
+    { preHandler: requireOwner },
+    async (request) => schedules.list(id(request)),
+  );
+  app.post(
+    "/api/v1/suppliers/:id/schedule",
+    { preHandler: requireOwner },
+    async (request, reply) =>
+      reply
+        .status(201)
+        .send(
+          schedules.create(
+            id(request),
+            supplierScheduleCreateSchema.parse(request.body),
+          ),
+        ),
+  );
+  app.patch(
+    "/api/v1/suppliers/:id/schedule/:scheduleId",
+    { preHandler: requireOwner },
+    async (request) =>
+      schedules.update(
+        id(request),
+        scheduleId(request),
+        supplierScheduleUpdateSchema.parse(request.body),
+      ),
+  );
+  app.post(
+    "/api/v1/suppliers/:id/schedule/:scheduleId/postpone",
+    { preHandler: requireOwner },
+    async (request) =>
+      schedules.postpone(
+        id(request),
+        scheduleId(request),
+        supplierSchedulePostponeSchema.parse(request.body),
+      ),
+  );
+  app.post(
+    "/api/v1/suppliers/:id/schedule/:scheduleId/cancel",
+    { preHandler: requireOwner },
+    async (request) =>
+      schedules.cancel(
+        id(request),
+        scheduleId(request),
+        supplierScheduleCancelSchema.parse(request.body ?? {}),
+      ),
   );
 
   // Registered here so app.ts does not need to change; can be moved later.

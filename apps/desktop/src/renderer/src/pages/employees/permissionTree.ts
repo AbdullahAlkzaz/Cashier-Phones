@@ -114,7 +114,11 @@ export const PERMISSION_GROUPS: PermissionGroup[] = [
       "tab.suppliers.phones",
       "tab.suppliers.account",
     ],
-    actions: ["action.supplier.manage", "action.supplier.pay"],
+    actions: [
+      "action.supplier.manage",
+      "action.supplier.pay",
+      "action.supplier.schedule.manage",
+    ],
   },
   {
     page: "page.settings",

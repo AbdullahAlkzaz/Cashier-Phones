@@ -36,6 +36,12 @@ const ROUTE_PERMISSIONS: Record<string, RoutePermission> = {
   [`GET /api/v1/suppliers/:id/phones`]: "tab.suppliers.phones",
   [`POST /api/v1/suppliers/:id/payments`]: "action.supplier.pay",
   [`GET /api/v1/suppliers/:id/top-products`]: "tab.suppliers.products",
+  [`GET /api/v1/suppliers/:id/schedule`]: "action.supplier.schedule.manage",
+  [`POST /api/v1/suppliers/:id/schedule`]: "action.supplier.schedule.manage",
+  [`PATCH /api/v1/suppliers/:id/schedule/:scheduleId`]: "action.supplier.schedule.manage",
+  [`POST /api/v1/suppliers/:id/schedule/:scheduleId/cancel`]: "action.supplier.schedule.manage",
+  [`POST /api/v1/suppliers/:id/schedule/:scheduleId/postpone`]: "action.supplier.schedule.manage",
+  [`GET /api/v1/suppliers/schedule/overdue-alert`]: "action.supplier.pay",
 
   [`GET /api/v1/sales`]: "page.sales",
   [`POST /api/v1/sales`]: "action.sale.create",

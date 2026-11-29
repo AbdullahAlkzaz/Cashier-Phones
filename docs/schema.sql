@@ -121,6 +121,8 @@ CREATE TABLE suppliers (
   is_active INTEGER NOT NULL DEFAULT 1
 );
 CREATE INDEX idx_suppliers_name ON suppliers(name);
+-- 0027: CSV of phones/accessories/parts; NULL for existing suppliers (no backfill).
+-- ALTER TABLE suppliers ADD COLUMN categories TEXT;
 
 CREATE TABLE customers (
   id INTEGER PRIMARY KEY, name TEXT NOT NULL, phone TEXT, notes TEXT,
@@ -559,3 +561,21 @@ ALTER TABLE recurring_expense_payments ADD COLUMN paid_by INTEGER;
 
 -- 0026: optional invoice photo on an expense transaction (relative path under data/images/expenses).
 ALTER TABLE transactions ADD COLUMN expense_image_path TEXT;
+
+-- 0027: scheduled supplier payments. A plan only — no transactions row, no balance change.
+CREATE TABLE supplier_payment_schedule (
+  id INTEGER PRIMARY KEY,
+  supplier_id INTEGER NOT NULL REFERENCES suppliers(id),
+  due_date TEXT NOT NULL,                       -- current (possibly postponed) Cairo day (YYYY-MM-DD)
+  original_due_date TEXT NOT NULL,              -- first due day, never changed by postpone
+  postpone_count INTEGER NOT NULL DEFAULT 0,
+  amount INTEGER NOT NULL CHECK (amount > 0),   -- piasters
+  note TEXT,
+  status TEXT NOT NULL DEFAULT 'scheduled' CHECK (status IN ('scheduled','paid','cancelled')),
+  payment_transaction_id INTEGER REFERENCES transactions(id),
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  created_by INTEGER                             -- 0023 actor column, nullable
+);
+CREATE INDEX idx_supplier_schedule_due ON supplier_payment_schedule(due_date, status);
+CREATE INDEX idx_supplier_schedule_supplier ON supplier_payment_schedule(supplier_id, status);
+ALTER TABLE suppliers ADD COLUMN categories TEXT;

@@ -8,13 +8,14 @@ export type SupplierRow = {
   address: string | null;
   business: string | null;
   notes: string | null;
+  categories: string | null;
   is_active: number;
   updated_at: string | null;
 };
 export type SupplierStatusFilter = "active" | "inactive" | "all";
 
 const COLUMNS =
-  "id, name, phone, address, business, notes, is_active, updated_at";
+  "id, name, phone, address, business, notes, categories, is_active, updated_at";
 
 export function listSuppliers(
   db: Db,
@@ -56,14 +57,15 @@ export function insertSupplier(
     address: string | null;
     business: string | null;
     notes: string | null;
+    categories?: string | null;
   },
 ): number {
   return Number(
     db
       .prepare(
-        "INSERT INTO suppliers(name, phone, address, business, notes) VALUES (@name, @phone, @address, @business, @notes)",
+        "INSERT INTO suppliers(name, phone, address, business, notes, categories) VALUES (@name, @phone, @address, @business, @notes, @categories)",
       )
-      .run(input).lastInsertRowid,
+      .run({ ...input, categories: input.categories ?? null }).lastInsertRowid,
   );
 }
 
@@ -76,11 +78,12 @@ export function updateSupplier(
     address: string | null;
     business: string | null;
     notes: string | null;
+    categories?: string | null;
   },
 ): void {
   db.prepare(
-    "UPDATE suppliers SET name = @name, phone = @phone, address = @address, business = @business, notes = @notes, updated_at = datetime('now') WHERE id = @id",
-  ).run({ ...input, id });
+    "UPDATE suppliers SET name = @name, phone = @phone, address = @address, business = @business, notes = @notes, categories = @categories, updated_at = datetime('now') WHERE id = @id",
+  ).run({ ...input, categories: input.categories ?? null, id });
 }
 
 export function setSupplierActive(db: Db, id: number, active: boolean): void {

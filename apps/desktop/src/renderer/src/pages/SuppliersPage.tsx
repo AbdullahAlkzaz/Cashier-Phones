@@ -6,12 +6,14 @@ import {
   type FormEvent,
 } from "react";
 import { Truck } from "lucide-react";
+import { SUPPLIER_CATEGORIES } from "@cashier/shared";
 import { api, ApiRequestError } from "../lib/api";
 import { usePermissions } from "../lib/usePermissions";
 import { PageHeader } from "../components/PageHeader";
 import { SupplierDetails } from "./SupplierDetails";
 import { Button, Card, Field, Input, Select, Table } from "../components/ui";
 
+type SupplierCategory = (typeof SUPPLIER_CATEGORIES)[number];
 type Supplier = {
   id: number;
   name: string;
@@ -19,6 +21,7 @@ type Supplier = {
   address: string | null;
   business: string | null;
   notes: string | null;
+  categories: string | null;
   is_active: number;
   updated_at: string | null;
 };
@@ -29,6 +32,7 @@ type FormState = {
   business: string;
   address: string;
   notes: string;
+  categories: SupplierCategory[];
 };
 const EMPTY: FormState = {
   name: "",
@@ -36,7 +40,21 @@ const EMPTY: FormState = {
   business: "",
   address: "",
   notes: "",
+  categories: [],
 };
+const CATEGORY_LABELS: Record<SupplierCategory, string> = {
+  phones: "هواتف",
+  accessories: "إكسسوارات",
+  parts: "قطع غيار",
+};
+const parseCategories = (value: string | null): SupplierCategory[] =>
+  value
+    ? (value
+        .split(",")
+        .filter((part): part is SupplierCategory =>
+          SUPPLIER_CATEGORIES.includes(part as SupplierCategory),
+        ))
+    : [];
 
 function errorText(error: unknown): string {
   return error instanceof ApiRequestError
@@ -59,6 +77,7 @@ export function SuppliersPage({
   const [items, setItems] = useState<Supplier[]>([]);
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState<Status>("all");
+  const [category, setCategory] = useState<SupplierCategory | "">("");
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState("");
   const [form, setForm] = useState<FormState | null>(null);
@@ -107,6 +126,18 @@ export function SuppliersPage({
         current ? { ...current, [key]: event.target.value } : current,
       );
 
+  function toggleCategory(value: SupplierCategory, checked: boolean) {
+    setForm((current) => {
+      if (!current) return current;
+      return {
+        ...current,
+        categories: checked
+          ? [...new Set([...current.categories, value])]
+          : current.categories.filter((item) => item !== value),
+      };
+    });
+  }
+
   function openAdd() {
     if (!canManage) return;
     setEditingId(null);
@@ -124,6 +155,7 @@ export function SuppliersPage({
       business: supplier.business ?? "",
       address: supplier.address ?? "",
       notes: supplier.notes ?? "",
+      categories: parseCategories(supplier.categories),
     });
     setToggling(null);
     setMessage("");
@@ -149,6 +181,7 @@ export function SuppliersPage({
       address: form.address,
       business: form.business,
       notes: form.notes,
+      categories: form.categories,
     };
     try {
       await (editingId === null
@@ -189,6 +222,12 @@ export function SuppliersPage({
       setSaving(false);
     }
   }
+
+  const visibleItems = category
+    ? items.filter((supplier) =>
+        parseCategories(supplier.categories).includes(category),
+      )
+    : items;
 
   if (!canView)
     return (
@@ -283,6 +322,35 @@ export function SuppliersPage({
                   onChange={setField("notes")}
                 />
               </Field>
+              <div className="md:col-span-3">
+                <div
+                  role="group"
+                  aria-label="التصنيفات"
+                  className="space-y-1.5"
+                >
+                  <span className="block text-[13px] font-semibold text-slate-600">
+                    التصنيفات
+                  </span>
+                  <div className="flex flex-wrap gap-4 rounded-xl border border-line bg-white px-4 py-3">
+                    {SUPPLIER_CATEGORIES.map((value) => (
+                      <label
+                        key={value}
+                        className="flex items-center gap-2 text-sm text-slate-700"
+                      >
+                        <input
+                          type="checkbox"
+                          className="h-4 w-4 rounded border-slate-300 text-brand focus:ring-brand"
+                          checked={form.categories.includes(value)}
+                          onChange={(event) =>
+                            toggleCategory(value, event.target.checked)
+                          }
+                        />
+                        {CATEGORY_LABELS[value]}
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              </div>
             </div>
             <div className="flex gap-2">
               <Button
@@ -369,12 +437,28 @@ export function SuppliersPage({
               <option value="all">الكل</option>
             </Select>
           </Field>
+          <Field label="التصنيف">
+            <Select
+              value={category}
+              onChange={(event) =>
+                setCategory(event.target.value as SupplierCategory | "")
+              }
+            >
+              <option value="">كل التصنيفات</option>
+              {SUPPLIER_CATEGORIES.map((value) => (
+                <option key={value} value={value}>
+                  {CATEGORY_LABELS[value]}
+                </option>
+              ))}
+            </Select>
+          </Field>
         </div>
         <Table>
           <thead>
             <tr>
               <th className="p-3">المورد</th>
               <th className="p-3">النشاط</th>
+              <th className="p-3">التصنيفات</th>
               <th className="p-3">الهاتف</th>
               <th className="p-3">العنوان</th>
               <th className="p-3">الحالة</th>
@@ -382,14 +466,14 @@ export function SuppliersPage({
             </tr>
           </thead>
           <tbody>
-            {items.length === 0 && (
+            {visibleItems.length === 0 && (
               <tr>
-                <td colSpan={6} className="p-6 text-center text-slate-500">
+                <td colSpan={7} className="p-6 text-center text-slate-500">
                   {loading ? "جاري التحميل…" : "لا يوجد موردون مطابقون"}
                 </td>
               </tr>
             )}
-            {items.map((supplier) => (
+            {visibleItems.map((supplier) => (
               <tr key={supplier.id} className="border-t border-slate-100">
                 <td className="p-3">
                   <button
@@ -406,6 +490,22 @@ export function SuppliersPage({
                   )}
                 </td>
                 <td className="p-3">{supplier.business || "—"}</td>
+                <td className="p-3">
+                  {parseCategories(supplier.categories).length ? (
+                    <div className="flex flex-wrap gap-1">
+                      {parseCategories(supplier.categories).map((value) => (
+                        <span
+                          key={value}
+                          className="rounded-full bg-blue-50 px-2 py-1 text-xs font-semibold text-blue-700"
+                        >
+                          {CATEGORY_LABELS[value]}
+                        </span>
+                      ))}
+                    </div>
+                  ) : (
+                    "—"
+                  )}
+                </td>
                 <td className="p-3">
                   {supplier.phone ? <span dir="ltr">{supplier.phone}</span> : "—"}
                 </td>

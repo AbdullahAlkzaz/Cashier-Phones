@@ -56,24 +56,10 @@ export function weightedAverageCost(
   return remainder * 2 >= newQty ? quotient + 1 : quotient;
 }
 
-/** Format integer piasters for the Arabic UI: 12050 -> "١٢٠،٥ ج". */
+/** Format integer piasters for the Arabic UI with Western digits: 12050 -> "120.50 ج.م". */
 export function formatEGP(piasters: number): string {
   if (!Number.isInteger(piasters))
     throw new Error("money must be integer piasters");
-  const digits = "٠١٢٣٤٥٦٧٨٩";
-  const sign = piasters < 0 ? "-" : "";
-  const abs = Math.abs(piasters);
-  const whole = String(Math.floor(abs / 100)).replace(
-    /\d/g,
-    (d) => digits[Number(d)]!,
-  );
-  const fraction = abs % 100;
-  const fractionText =
-    fraction === 0
-      ? ""
-      : String(fraction)
-          .padStart(2, "0")
-          .replace(/0+$/, "")
-          .replace(/\d/g, (d) => digits[Number(d)]!);
-  return `${sign}${whole}${fractionText ? `،${fractionText}` : ""} ج`;
+  // One central formatter: Western 0-9, thousands separator, "ج.م" after the amount.
+  return `${formatMoney(piasters)} ج.م`;
 }

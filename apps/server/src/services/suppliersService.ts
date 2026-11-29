@@ -7,10 +7,19 @@ import type {
 } from "../repositories/suppliersRepository.js";
 import { audit } from "./auditService.js";
 
+type SupplierCategory = "phones" | "accessories" | "parts";
 type Editable = Pick<
   SupplierRow,
-  "name" | "phone" | "address" | "business" | "notes"
+  "name" | "phone" | "address" | "business" | "notes" | "categories"
 >;
+
+/** CSV storage keeps existing rows NULL; the order is stable for clean audits. */
+function categoriesText(values: readonly SupplierCategory[] | undefined): string | null {
+  if (!values) return null;
+  const order: SupplierCategory[] = ["phones", "accessories", "parts"];
+  const kept = order.filter((value) => values.includes(value));
+  return kept.length ? kept.join(",") : null;
+}
 
 function nullable(value: unknown): string | null {
   return typeof value === "string" && value.trim() ? value.trim() : null;
@@ -22,6 +31,7 @@ function editable(row: SupplierRow): Editable {
     address: row.address,
     business: row.business,
     notes: row.notes,
+    categories: row.categories,
   };
 }
 
@@ -40,6 +50,7 @@ export function createSupplier(
     address?: string;
     business?: string;
     notes?: string;
+    categories?: readonly SupplierCategory[];
   },
 ): SupplierRow {
   return db.transaction(() => {
@@ -51,12 +62,16 @@ export function createSupplier(
       address: nullable(input.address),
       business: nullable(input.business),
       notes: nullable(input.notes),
+      categories: categoriesText(input.categories),
     });
     audit(db, {
       action: "supplier.create",
       entity: "supplier",
       entityId: id,
-      after: { name: input.name },
+      after: {
+        name: input.name,
+        categories: categoriesText(input.categories),
+      },
     });
     return repo.findSupplier(db, id)!;
   })();
@@ -71,6 +86,7 @@ export function updateSupplier(
     address?: string;
     business?: string;
     notes?: string;
+    categories?: readonly SupplierCategory[];
   },
 ): SupplierRow {
   return db.transaction(() => {
@@ -87,6 +103,10 @@ export function updateSupplier(
           ? current.business
           : nullable(input.business),
       notes: input.notes === undefined ? current.notes : nullable(input.notes),
+      categories:
+        input.categories === undefined
+          ? current.categories
+          : categoriesText(input.categories),
     };
     if (JSON.stringify(before) === JSON.stringify(after))
       throw Errors.supplierNoChange();

@@ -330,6 +330,7 @@ export async function buildApp({
     "page.suppliers",
     "action.supplier.manage",
     "action.supplier.pay",
+    "action.supplier.schedule.manage",
     "tab.suppliers.account",
     "tab.suppliers.purchases",
     "tab.suppliers.products",
@@ -527,7 +528,11 @@ export async function buildApp({
     imageDir,
   });
   registerPurchasesRoutes(app, { db, requireOwner: legacyFlexibleRequireOwner, isOwner });
-  registerSuppliersRoutes(app, { db, requireOwner: legacyFlexibleRequireOwner });
+  registerSuppliersRoutes(app, {
+    db,
+    requireOwner: legacyFlexibleRequireOwner,
+    scheduleNow: authClock,
+  });
   registerPurchaseAttachmentRoutes(app, { db, requireOwner: legacyFlexibleRequireOwner, imageDir });
   registerSalesRoutes(app, db);
   registerReturnsRoutes(app, {

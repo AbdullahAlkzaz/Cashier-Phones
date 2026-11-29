@@ -103,6 +103,24 @@ export const Errors = {
     new AppError(409, "DUPLICATE_SUPPLIER", "اسم المورد مستخدم من قبل"),
   supplierNoChange: () =>
     new AppError(400, "SUPPLIER_NO_CHANGE", "لا يوجد تغيير في بيانات المورد"),
+  supplierScheduleNotFound: () =>
+    new AppError(404, "SUPPLIER_SCHEDULE_NOT_FOUND", "موعد السداد غير موجود"),
+  supplierSchedulePastDate: () =>
+    new AppError(
+      400,
+      "SUPPLIER_SCHEDULE_PAST_DATE",
+      "موعد التأجيل يجب أن يكون في يوم قادم",
+      undefined,
+      "due_date",
+    ),
+  supplierScheduleClosed: () =>
+    new AppError(
+      409,
+      "SUPPLIER_SCHEDULE_CLOSED",
+      "تم سداد هذا الموعد أو إلغاؤه بالفعل",
+    ),
+  supplierScheduleNoChange: () =>
+    new AppError(400, "SUPPLIER_SCHEDULE_NO_CHANGE", "لا يوجد تغيير في موعد السداد"),
   attachmentMissing: () =>
     new AppError(400, "ATTACHMENT_MISSING", "لم يتم اختيار ملف"),
   attachmentInvalid: () =>

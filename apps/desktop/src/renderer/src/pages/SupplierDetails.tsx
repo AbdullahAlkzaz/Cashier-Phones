@@ -1,10 +1,24 @@
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useCallback, useEffect, useState } from "react";
 import { api, ApiRequestError } from "../lib/api";
 import { ar } from "../lib/ar";
 import { usePermissions, useVisibleTabs } from "../lib/usePermissions";
 import { useToast } from "../components/Toast";
-import { Button, Card, Field, IconButton, Input, Table } from "../components/ui";
-import { egpToPiasters, formatEGP } from "@cashier/shared";
+import {
+  Button,
+  Card,
+  Field,
+  IconButton,
+  Input,
+  StatCard,
+  Table,
+  formatAmount,
+  formatCount,
+} from "../components/ui";
+import { egpToPiasters, formatMoney } from "@cashier/shared";
+import {
+  SupplierSchedule,
+  type SupplierScheduleRow,
+} from "./SupplierSchedule";
 import { ArrowRight, FilePlus2, Pencil } from "lucide-react";
 import { ErrorSummary } from "../components/forms/ErrorSummary";
 import { FormField } from "../components/forms/FormField";
@@ -69,7 +83,7 @@ type PhoneRow = {
   invoice_date: string;
   invoice_status: string;
 };
-type Tab = "invoices" | "products" | "phones" | "statement";
+type Tab = "invoices" | "products" | "phones" | "statement" | "schedule";
 
 type StatementInvoice = {
   id: number;
@@ -88,9 +102,24 @@ type Statement = {
 type SupplierPaymentPlan = {
   allocations: Array<{ doc_id: number; invoice_number: number; amount: number }>;
   warning?: { code?: string; message_ar?: string };
+  schedule_id?: number;
+};
+type OverdueAlert = {
+  count: number;
+  total: number;
+  items: Array<{
+    id: number;
+    supplier_id: number;
+    supplier_name: string;
+    due_date: string;
+    original_due_date: string;
+    postpone_count: number;
+    amount: number;
+  }>;
 };
 
-const money = formatEGP;
+const money = formatAmount;
+const digits = formatCount;
 
 function lowBalanceTitle(code: string | undefined): string {
   return code && code !== "generic" && code in ar.accounts.lowBalance
@@ -99,17 +128,23 @@ function lowBalanceTitle(code: string | undefined): string {
 }
 
 const PAGE_SIZE = 20;
+const SCHEDULE_TAB: { key: Tab; label: string } = {
+  key: "schedule",
+  label: "جدول السداد",
+};
 const TABS: Array<{ key: Tab; label: string }> = [
   { key: "invoices", label: "فواتير الشراء" },
   { key: "products", label: "الأصناف المشتراة" },
   { key: "phones", label: "الهواتف" },
   { key: "statement", label: "الحساب" },
+  SCHEDULE_TAB,
 ];
 const TAB_RULES: Record<Tab, string> = {
   invoices: "tab.suppliers.purchases",
   products: "tab.suppliers.products",
   phones: "tab.suppliers.phones",
   statement: "tab.suppliers.account",
+  schedule: "action.supplier.schedule.manage",
 };
 const INVOICE_STATUS: Record<string, { label: string; cls: string }> = {
   posted: { label: "معتمدة", cls: "bg-emerald-50 text-emerald-700" },
@@ -202,7 +237,14 @@ export function SupplierDetails({
   const canPurchases = can("tab.suppliers.purchases");
   const canProducts = can("tab.suppliers.products");
   const canPhones = can("tab.suppliers.phones");
-  const tabs = useVisibleTabs(TABS, TAB_RULES);
+  const canSchedule = can("action.supplier.schedule.manage");
+  const baseTabs = useVisibleTabs(
+    TABS.filter((item) => item.key !== "schedule"),
+    TAB_RULES,
+  );
+  // The schedule tab is a shared space: managers edit it, payers can act on overdue rows.
+  const tabs =
+    canSchedule || canPay ? [...baseTabs, SCHEDULE_TAB] : baseTabs;
   const canViewTab = (key: Tab) => tabs.some((t) => t.key === key);
   const { toast } = useToast();
   const [tab, setTab] = useState<Tab>(() => tabs[0]?.key ?? "invoices");
@@ -233,11 +275,78 @@ export function SupplierDetails({
   const [payPlan, setPayPlan] = useState<SupplierPaymentPlan["allocations"] | null>(null);
   const [payBusy, setPayBusy] = useState(false);
   const [payError, setPayError] = useState("");
+  const [linkedScheduleId, setLinkedScheduleId] = useState<number | null>(null);
+  // Supplier payment schedule: plans only; real payments still go through payDebt/commitPayment.
+  const [schedules, setSchedules] = useState<SupplierScheduleRow[] | null>(null);
+  const [scheduleLoading, setScheduleLoading] = useState(false);
+  const [scheduleError, setScheduleError] = useState("");
+  const [alert, setAlert] = useState<OverdueAlert | null>(null);
+  const [postponeRequest, setPostponeRequest] =
+    useState<SupplierScheduleRow | null>(null);
 
-  const rangeKey = join(
+  const canSeeCost = can("view.cost");
+
+  // The compact date filter belongs to the invoices tab only; top cards stay overall.
+  const invoiceRangeKey = join(
     from ? `date_from=${from}` : "",
     to ? `date_to=${to}` : "",
   );
+
+  const reloadSchedules = useCallback(async () => {
+    if (!canSchedule) return;
+    setScheduleLoading(true);
+    setScheduleError("");
+    try {
+      const result = await api<SupplierScheduleRow[]>(
+        `/suppliers/${supplier.id}/schedule`,
+      );
+      setSchedules(Array.isArray(result) ? result : []);
+    } catch (error) {
+      setScheduleError(errorText(error));
+    } finally {
+      setScheduleLoading(false);
+    }
+  }, [canSchedule, supplier.id]);
+
+  const reloadAlert = useCallback(async () => {
+    if (!canPay) return;
+    try {
+      const result = await api<OverdueAlert>(
+        `/suppliers/schedule/overdue-alert`,
+      );
+      setAlert(result && Array.isArray(result.items) ? result : null);
+    } catch {
+      // The alert is an aid, never a blocker; a failed refresh stays silent.
+      setAlert(null);
+    }
+  }, [canPay]);
+
+  const clearPostponeRequest = useCallback(() => setPostponeRequest(null), []);
+
+  function openPay(schedule?: { id: number; amount: number } | null) {
+    setLinkedScheduleId(schedule?.id ?? null);
+    setPayAmount(schedule ? formatMoney(schedule.amount) : "");
+    setPayPlan(null);
+    setPayError("");
+    form.setErrors([]);
+    setPanel("pay");
+  }
+
+  useEffect(() => {
+    if (!canSchedule) {
+      setSchedules(null);
+      return;
+    }
+    void reloadSchedules();
+  }, [canSchedule, reloadSchedules]);
+
+  useEffect(() => {
+    if (!canPay) {
+      setAlert(null);
+      return;
+    }
+    void reloadAlert();
+  }, [canPay, reloadAlert]);
 
   useEffect(() => {
     let cancelled = false;
@@ -282,7 +391,12 @@ export function SupplierDetails({
         `/suppliers/${supplier.id}/payments`,
         {
           method: "POST",
-          body: { amount, note: payNote.trim() || undefined, dry_run: true },
+          body: {
+            amount,
+            note: payNote.trim() || undefined,
+            dry_run: true,
+            ...(linkedScheduleId === null ? {} : { schedule_id: linkedScheduleId }),
+          },
         },
       );
       setPayPlan(result.allocations);
@@ -307,7 +421,11 @@ export function SupplierDetails({
         `/suppliers/${supplier.id}/payments`,
         {
           method: "POST",
-          body: { amount, note: payNote.trim() || undefined },
+          body: {
+            amount,
+            note: payNote.trim() || undefined,
+            ...(linkedScheduleId === null ? {} : { schedule_id: linkedScheduleId }),
+          },
         },
       );
       // Warning only: the payment was saved. dry_run never returns one.
@@ -321,7 +439,10 @@ export function SupplierDetails({
       setPayAmount("");
       setPayNote("");
       setPanel(null);
+      setLinkedScheduleId(null);
       await reloadStatement();
+      await reloadSchedules();
+      await reloadAlert();
     } catch (error) {
       setPayError(errorText(error));
     } finally {
@@ -332,7 +453,7 @@ export function SupplierDetails({
   useEffect(() => {
     let cancelled = false;
     if (canAccount)
-      api<{ stats: Stats }>(`/suppliers/${supplier.id}/summary?${rangeKey}`)
+      api<{ stats: Stats }>(`/suppliers/${supplier.id}/summary`)
         .then((result) => {
           if (!cancelled) setStats(result.stats);
         })
@@ -342,13 +463,13 @@ export function SupplierDetails({
     return () => {
       cancelled = true;
     };
-  }, [canAccount, supplier.id, rangeKey]);
+  }, [canAccount, supplier.id]);
 
   useEffect(() => {
     let cancelled = false;
     if (canPurchases && tab === "invoices")
       api<Paged<Invoice>>(
-        `/suppliers/${supplier.id}/purchases?${join(rangeKey, `page=${invoicePage}`, `page_size=${PAGE_SIZE}`)}`,
+        `/suppliers/${supplier.id}/purchases?${join(invoiceRangeKey, `page=${invoicePage}`, `page_size=${PAGE_SIZE}`)}`,
       )
         .then((result) => {
           if (!cancelled) setInvoices(result);
@@ -359,13 +480,13 @@ export function SupplierDetails({
     return () => {
       cancelled = true;
     };
-  }, [canPurchases, tab, supplier.id, rangeKey, invoicePage]);
+  }, [canPurchases, tab, supplier.id, invoiceRangeKey, invoicePage]);
 
   useEffect(() => {
     let cancelled = false;
     if (canProducts && tab === "products")
       api<TopProduct[]>(
-        `/suppliers/${supplier.id}/top-products?${join(rangeKey, "limit=50")}`,
+        `/suppliers/${supplier.id}/top-products?limit=50`,
       )
         .then((result) => {
           if (!cancelled) setProducts(result);
@@ -376,7 +497,7 @@ export function SupplierDetails({
     return () => {
       cancelled = true;
     };
-  }, [canProducts, tab, supplier.id, rangeKey]);
+  }, [canProducts, tab, supplier.id]);
 
   useEffect(() => {
     let cancelled = false;
@@ -431,6 +552,20 @@ export function SupplierDetails({
     item.product_name ??
     ([item.phone_brand, item.phone_model].filter(Boolean).join(" ") || "—");
 
+  const openSchedules = schedules?.filter((row) => row.status === "scheduled") ?? [];
+  const nearestSchedule = openSchedules[0] ?? null;
+  const scheduledTotal = openSchedules.reduce((sum, row) => sum + row.amount, 0);
+  const unpaidInvoiceCount = statement?.invoices.length ?? null;
+  const overdueItems = (alert?.items ?? []).filter(
+    (item) => item.supplier_id === supplier.id,
+  );
+  const overdueTotal = overdueItems.reduce((sum, item) => sum + item.amount, 0);
+  const remainingTotal = statement?.total_remaining ?? 0;
+  const scheduledPercent =
+    remainingTotal > 0
+      ? Math.min(100, Math.round((scheduledTotal / remainingTotal) * 100))
+      : 0;
+
   return (
     <div className="space-y-6">
       <div className="sticky -top-8 z-20 -mx-8 -mt-8 border-b border-slate-200 bg-surface px-8 pb-4 pt-8 flex items-start justify-between gap-4">
@@ -442,7 +577,7 @@ export function SupplierDetails({
             {supplier.business && <span>النشاط: {supplier.business}</span>}
             {supplier.phone && (
               <span>
-                الهاتف: <span dir="ltr">{supplier.phone}</span>
+                الهاتف: <bdi dir="ltr">{digits(supplier.phone)}</bdi>
               </span>
             )}
             {supplier.address && <span>العنوان: {supplier.address}</span>}
@@ -493,151 +628,137 @@ export function SupplierDetails({
 
       {canAccount && (
       <Card>
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
-          <Field label="من تاريخ">
-            <Input
-              type="date"
-              value={from}
-              onChange={(event) => {
-                setFrom(event.target.value);
-                setInvoicePage(1);
-              }}
-            />
-          </Field>
-          <Field label="إلى تاريخ">
-            <Input
-              type="date"
-              value={to}
-              onChange={(event) => {
-                setTo(event.target.value);
-                setInvoicePage(1);
-              }}
-            />
-          </Field>
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-5">
+          <StatCard
+            label="عدد الفواتير غير المسددة"
+            value={unpaidInvoiceCount ?? "—"}
+          />
+          <StatCard
+            label="إجمالي المشتريات"
+            value={stats ? money(stats.total_purchases) : "—"}
+          />
+          <StatCard
+            label="موعد السداد القادم"
+            value={
+              nearestSchedule
+                ? digits(nearestSchedule.due_date)
+                : canSchedule
+                  ? "لا يوجد موعد"
+                  : "—"
+            }
+            change={
+              nearestSchedule?.overdue
+                ? "متأخر"
+                : nearestSchedule
+                  ? `المتبقي ${money(nearestSchedule.amount)}`
+                  : undefined
+            }
+            featured={nearestSchedule?.overdue}
+          />
+          <div className="rounded-[20px] border border-slate-200 bg-white p-5 shadow-sm">
+            <p className="text-[13px] font-semibold text-slate-500">
+              المجدول مقابل المتبقي
+            </p>
+            {canSchedule &&
+            statement &&
+            (scheduledTotal > 0 || remainingTotal > 0) ? (
+              <>
+                <p
+                  data-testid="scheduled-vs-remaining"
+                  className="mt-2 text-base font-medium ltr-num"
+                >
+                  <bdi dir="ltr">
+                    {money(scheduledTotal)} من {money(remainingTotal)}
+                  </bdi>
+                </p>
+                <div
+                  dir="ltr"
+                  className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-slate-100"
+                >
+                  <div
+                    className="h-full rounded-full bg-brand transition-all"
+                    style={{ width: `${scheduledPercent}%` }}
+                  />
+                </div>
+              </>
+            ) : (
+              <p className="mt-2 text-sm font-normal text-slate-500">
+                {canSchedule && statement ? "لا توجد جدولة" : "—"}
+              </p>
+            )}
+          </div>
+          <StatCard
+            label="باقي له"
+            value={statement ? money(remainingTotal) : "—"}
+            featured
+            action={
+              canPay && statement && remainingTotal > 0 ? (
+                <Button
+                  type="button"
+                  variant="success"
+                  className="h-9 px-3 text-sm"
+                  onClick={() =>
+                    panel === "pay" ? setPanel(null) : openPay(nearestSchedule)
+                  }
+                >
+                  سدّد دفعة
+                </Button>
+              ) : undefined
+            }
+          />
         </div>
-        <div className="mt-4 grid grid-cols-2 gap-3 md:grid-cols-4">
-          <div className="rounded-xl bg-slate-50 p-4">
-            <div className="text-xs text-slate-500">عدد الفواتير</div>
-            <div className="mt-1 text-xl font-bold text-slate-900">
-              {stats ? stats.invoice_count : "—"}
-            </div>
-            {stats && stats.void_count > 0 && (
-              <div className="text-xs text-red-600">
-                {stats.void_count} ملغاة
+      </Card>
+      )}
+
+      {canPay && overdueItems.length > 0 && (
+        <Card className="border-amber-200 bg-amber-50">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div className="font-bold text-amber-900">
+                <bdi dir="ltr">
+                  يوجد {digits(overdueItems.length)} موعد سداد متأخر بقيمة {money(overdueTotal)}
+                </bdi>
               </div>
-            )}
-          </div>
-          <div className="rounded-xl bg-slate-50 p-4">
-            <div className="text-xs text-slate-500">إجمالي المشتريات</div>
-            <div className="mt-1 text-xl font-bold text-slate-900">
-              {stats ? money(stats.total_purchases) : "—"}
-            </div>
-          </div>
-          <div className="rounded-xl bg-slate-50 p-4">
-            <div className="text-xs text-slate-500">أول فاتورة</div>
-            <div className="mt-1 text-xl font-bold text-slate-900">
-              {stats?.first_invoice_date ?? "—"}
-            </div>
-          </div>
-          <div className="rounded-xl bg-slate-50 p-4">
-            <div className="text-xs text-slate-500">آخر فاتورة</div>
-            <div className="mt-1 text-xl font-bold text-slate-900">
-              {stats?.last_invoice_date ?? "—"}
-            </div>
-          </div>
-        </div>
-      </Card>
-      )}
-
-      {canAccount && (
-      <Card className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <div className="text-xs text-slate-500">باقي له</div>
-          <div className="mt-1 text-xl font-bold text-slate-900">
-            {statement ? money(statement.total_remaining) : "—"}
-          </div>
-        </div>
-        {canPay && (
-          <Button
-            type="button"
-            variant="success"
-            disabled={statement === null || statement.total_remaining === 0}
-            onClick={() => setPanel(panel === "pay" ? null : "pay")}
-          >
-            سدّد دفعة
-          </Button>
-        )}
-      </Card>
-      )}
-
-      {panel === "pay" && canPay && (
-        <Card className="space-y-3">
-          <ErrorSummary form={form} />
-          <div className="font-semibold">سدّد دفعة</div>
-          <div className="grid gap-3 md:grid-cols-2">
-            <FormField id="payAmount" label="المبلغ (ج.م)" form={form}>
-              <Input
-                inputMode="decimal"
-                dir="ltr"
-                value={payAmount}
-                onChange={(event) => setPayAmount(event.target.value)}
-              />
-            </FormField>
-            <FormField id="payNote" label="ملاحظة (اختياري)" form={form}>
-              <Input
-                maxLength={300}
-                value={payNote}
-                onChange={(event) => setPayNote(event.target.value)}
-              />
-            </FormField>
-          </div>
-          {payError && (
-            <div role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">
-              {payError}
-            </div>
-          )}
-          {payPlan && payPlan.length > 0 && (
-            <div className="rounded-xl bg-white border border-slate-200 p-3 space-y-2">
-              <div className="font-semibold">التحصيل المتوقع:</div>
-              <ul className="space-y-1">
-                {payPlan.map((row) => (
-                  <li key={row.doc_id} className="flex justify-between gap-3">
-                    <span>فاتورة #{row.invoice_number}</span>
-                    <strong className="ltr-num">{money(row.amount)}</strong>
-                  </li>
+              <div className="mt-1 text-sm text-amber-800">
+                {overdueItems.map((item) => (
+                  <div key={item.id}>
+                    <bdi dir="ltr">
+                      {digits(item.due_date)} — {money(item.amount)}
+                      {item.postpone_count > 0 && ` · أُجّل ${digits(item.postpone_count)} مرة`}
+                    </bdi>
+                  </div>
                 ))}
-              </ul>
+              </div>
             </div>
-          )}
-          <div className="flex flex-wrap gap-2">
-            <Button
-              type="button"
-              variant="success"
-              disabled={payBusy}
-              onClick={() => void payDebt()}
-            >
-              {payBusy ? "جاري التحقق…" : "احسب التحصيل"}
-            </Button>
-            {payPlan && payPlan.length > 0 && (
-              <Button
-                type="button"
-                disabled={payBusy}
-                onClick={() => void commitPayment()}
-              >
-                تأكيد الدفع
-              </Button>
-            )}
-            <Button
-              type="button"
-              variant="ghost"
-              onClick={() => {
-                setPanel(null);
-                setPayError("");
-                setPayPlan(null);
-              }}
-            >
-              إلغاء
-            </Button>
+            <div className="flex flex-wrap gap-2">
+              {overdueItems.slice(0, 2).map((item) => (
+                <Fragment key={item.id}>
+                  <Button
+                    type="button"
+                    variant="success"
+                    className="h-9 px-3 text-sm"
+                    onClick={() => openPay(item)}
+                  >
+                    سدّد الآن
+                  </Button>
+                  <Button
+                    type="button"
+                    className="h-9 px-3 text-sm"
+                    onClick={() => {
+                      setTab("schedule");
+                      setPostponeRequest({
+                        ...item,
+                        note: null,
+                        status: "scheduled",
+                        overdue: true,
+                      });
+                    }}
+                  >
+                    أجّل
+                  </Button>
+                </Fragment>
+              ))}
+            </div>
           </div>
         </Card>
       )}
@@ -658,6 +779,42 @@ export function SupplierDetails({
 
       {tab === "invoices" && (
         <Card>
+          <div className="mb-4 flex flex-wrap items-end gap-2">
+            <Field label="من تاريخ">
+              <Input
+                type="date"
+                className="h-9 w-40 px-2 text-xs"
+                value={from}
+                onChange={(event) => {
+                  setFrom(event.target.value);
+                  setInvoicePage(1);
+                }}
+              />
+            </Field>
+            <Field label="إلى تاريخ">
+              <Input
+                type="date"
+                className="h-9 w-40 px-2 text-xs"
+                value={to}
+                onChange={(event) => {
+                  setTo(event.target.value);
+                  setInvoicePage(1);
+                }}
+              />
+            </Field>
+            <Button
+              type="button"
+              variant="ghost"
+              className="h-9 px-3 text-sm"
+              onClick={() => {
+                setFrom("");
+                setTo("");
+                setInvoicePage(1);
+              }}
+            >
+              مسح
+            </Button>
+          </div>
           <Table>
             <thead>
               <tr>
@@ -686,10 +843,12 @@ export function SupplierDetails({
                         className="text-blue-700 hover:underline"
                         onClick={() => void toggleInvoice(invoice.id)}
                       >
-                        #{invoice.number}
+                        #{digits(invoice.number)}
                       </button>
                     </td>
-                    <td className="p-3">{invoice.invoice_date}</td>
+                    <td className="p-3">
+                      <bdi dir="ltr">{digits(invoice.invoice_date)}</bdi>
+                    </td>
                     <td className="p-3">
                       {invoice.kind === "products" ? "منتجات" : "هواتف"}
                     </td>
@@ -734,8 +893,12 @@ export function SupplierDetails({
                                 <th className="p-2 text-start">الصنف</th>
                                 <th className="p-2 text-start">IMEI</th>
                                 <th className="p-2 text-start">الكمية</th>
-                                <th className="p-2 text-start">سعر الوحدة</th>
-                                <th className="p-2 text-start">الإجمالي</th>
+                                {canSeeCost && (
+                                  <th className="p-2 text-start">سعر الوحدة</th>
+                                )}
+                                {canSeeCost && (
+                                  <th className="p-2 text-start">الإجمالي</th>
+                                )}
                               </tr>
                             </thead>
                             <tbody>
@@ -744,18 +907,22 @@ export function SupplierDetails({
                                   <td className="p-2">{itemName(item)}</td>
                                   <td className="p-2">
                                     {item.imei ? (
-                                      <span dir="ltr">{item.imei}</span>
+                                      <bdi dir="ltr">{digits(item.imei)}</bdi>
                                     ) : (
                                       "—"
                                     )}
                                   </td>
-                                  <td className="p-2">{item.qty}</td>
-                                  <td className="p-2">
-                                    {money(item.unit_cost)}
-                                  </td>
-                                  <td className="p-2">
-                                    {money(item.line_total)}
-                                  </td>
+                                  <td className="p-2">{digits(item.qty)}</td>
+                                  {canSeeCost && (
+                                    <td className="p-2">
+                                      {money(item.unit_cost)}
+                                    </td>
+                                  )}
+                                  {canSeeCost && (
+                                    <td className="p-2">
+                                      {money(item.line_total)}
+                                    </td>
+                                  )}
                                 </tr>
                               ))}
                             </tbody>
@@ -785,16 +952,19 @@ export function SupplierDetails({
               <tr>
                 <th className="p-3">المنتج</th>
                 <th className="p-3">إجمالي الكمية</th>
-                <th className="p-3">إجمالي التكلفة</th>
+                {canSeeCost && <th className="p-3">إجمالي التكلفة</th>}
                 <th className="p-3">عدد الفواتير</th>
-                <th className="p-3">آخر سعر تكلفة</th>
+                {canSeeCost && <th className="p-3">آخر سعر تكلفة</th>}
                 <th className="p-3">آخر شراء</th>
               </tr>
             </thead>
             <tbody>
               {(!products || products.length === 0) && (
                 <tr>
-                  <td colSpan={6} className="p-6 text-center text-slate-500">
+                  <td
+                    colSpan={canSeeCost ? 6 : 4}
+                    className="p-6 text-center text-slate-500"
+                  >
                     {products ? "لا توجد أصناف" : "جاري التحميل…"}
                   </td>
                 </tr>
@@ -802,11 +972,15 @@ export function SupplierDetails({
               {products?.map((row) => (
                 <tr key={row.product_id} className="border-t border-slate-100">
                   <td className="p-3 font-semibold">{row.name}</td>
-                  <td className="p-3">{row.total_qty}</td>
-                  <td className="p-3">{money(row.total_cost)}</td>
-                  <td className="p-3">{row.invoice_count}</td>
-                  <td className="p-3">{money(row.last_unit_cost)}</td>
-                  <td className="p-3">{row.last_invoice_date}</td>
+                  <td className="p-3">{digits(row.total_qty)}</td>
+                  {canSeeCost && <td className="p-3">{money(row.total_cost)}</td>}
+                  <td className="p-3">{digits(row.invoice_count)}</td>
+                  {canSeeCost && (
+                    <td className="p-3">{money(row.last_unit_cost)}</td>
+                  )}
+                  <td className="p-3">
+                    <bdi dir="ltr">{digits(row.last_invoice_date)}</bdi>
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -833,7 +1007,7 @@ export function SupplierDetails({
               <tr>
                 <th className="p-3">الهاتف</th>
                 <th className="p-3">IMEI</th>
-                <th className="p-3">التكلفة</th>
+                {canSeeCost && <th className="p-3">التكلفة</th>}
                 <th className="p-3">الفاتورة</th>
                 <th className="p-3">التاريخ</th>
                 <th className="p-3">حالة الهاتف</th>
@@ -842,7 +1016,10 @@ export function SupplierDetails({
             <tbody>
               {(!phones || phones.items.length === 0) && (
                 <tr>
-                  <td colSpan={6} className="p-6 text-center text-slate-500">
+                  <td
+                    colSpan={canSeeCost ? 6 : 5}
+                    className="p-6 text-center text-slate-500"
+                  >
                     {phones ? "لا توجد هواتف" : "جاري التحميل…"}
                   </td>
                 </tr>
@@ -858,16 +1035,18 @@ export function SupplierDetails({
                     </div>
                   </td>
                   <td className="p-3">
-                    <span dir="ltr">{row.imei}</span>
+                    <bdi dir="ltr">{digits(row.imei)}</bdi>
                   </td>
-                  <td className="p-3">{money(row.unit_cost)}</td>
+                  {canSeeCost && <td className="p-3">{money(row.unit_cost)}</td>}
                   <td className="p-3">
-                    #{row.invoice_number}{" "}
+                    #{digits(row.invoice_number)}{" "}
                     {row.invoice_status === "void" && (
                       <span className="text-xs text-red-600">(ملغاة)</span>
                     )}
                   </td>
-                  <td className="p-3">{row.invoice_date}</td>
+                  <td className="p-3">
+                    <bdi dir="ltr">{digits(row.invoice_date)}</bdi>
+                  </td>
                   <td className="p-3">
                     {PHONE_STATUS[row.status] ?? row.status}
                   </td>
@@ -908,9 +1087,11 @@ export function SupplierDetails({
               )}
               {statement?.invoices.map((inv) => (
                 <tr key={inv.id} className="border-t border-slate-100">
-                  <td className="p-3 font-semibold">#{inv.number}</td>
-                  <td className="p-3">{inv.invoice_date}</td>
-                  <td className="p-3">{money(inv.total)}</td>
+                  <td className="p-3 font-semibold">#{digits(inv.number)}</td>
+                  <td className="p-3">
+                    <bdi dir="ltr">{digits(inv.invoice_date)}</bdi>
+                  </td>
+                  <td className="p-3"><bdi dir="ltr">{money(inv.total)}</bdi></td>
                   <td className="p-3">{money(inv.paid)}</td>
                   <td className="p-3">{money(inv.returned)}</td>
                   <td className="p-3">
@@ -920,6 +1101,95 @@ export function SupplierDetails({
               ))}
             </tbody>
           </Table>
+        </Card>
+      )}
+
+      {tab === "schedule" && (canSchedule || canPay) && (
+        <SupplierSchedule
+          supplierId={supplier.id}
+          rows={schedules}
+          loading={scheduleLoading}
+          error={scheduleError}
+          canManage={canSchedule}
+          canPay={canPay}
+          onReload={() => void reloadSchedules()}
+          onPay={(row) => openPay(row)}
+          postponeRequest={postponeRequest}
+          onPostponeHandled={clearPostponeRequest}
+        />
+      )}
+
+      {panel === "pay" && canPay && (
+        <Card className="space-y-3">
+          <ErrorSummary form={form} />
+          <div className="font-semibold">سدّد دفعة</div>
+          <div className="grid gap-3 md:grid-cols-2">
+            <FormField id="payAmount" label="المبلغ (ج.م)" form={form}>
+              <Input
+                inputMode="decimal"
+                dir="ltr"
+                value={payAmount}
+                onChange={(event) => setPayAmount(event.target.value)}
+              />
+            </FormField>
+            <FormField id="payNote" label="ملاحظة (اختياري)" form={form}>
+              <Input
+                maxLength={300}
+                value={payNote}
+                onChange={(event) => setPayNote(event.target.value)}
+              />
+            </FormField>
+          </div>
+          {payError && (
+            <div role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">
+              {payError}
+            </div>
+          )}
+          {payPlan && payPlan.length > 0 && (
+            <div className="rounded-xl bg-white border border-slate-200 p-3 space-y-2">
+              <div className="font-semibold">التحصيل المتوقع:</div>
+              <ul className="space-y-1">
+                {payPlan.map((row) => (
+                  <li key={row.doc_id} className="flex justify-between gap-3">
+                    <span>فاتورة #{digits(row.invoice_number)}</span>
+                    <strong className="ltr-num">
+                      <bdi dir="ltr">{money(row.amount)}</bdi>
+                    </strong>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          <div className="flex flex-wrap gap-2">
+            <Button
+              type="button"
+              variant="success"
+              disabled={payBusy}
+              onClick={() => void payDebt()}
+            >
+              {payBusy ? "جاري التحقق…" : "احسب التحصيل"}
+            </Button>
+            {payPlan && payPlan.length > 0 && (
+              <Button
+                type="button"
+                disabled={payBusy}
+                onClick={() => void commitPayment()}
+              >
+                تأكيد الدفع
+              </Button>
+            )}
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => {
+                setPanel(null);
+                setPayError("");
+                setPayPlan(null);
+              }}
+            >
+              إلغاء
+            </Button>
+          </div>
         </Card>
       )}
     </div>

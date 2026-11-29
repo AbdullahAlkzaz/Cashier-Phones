@@ -126,6 +126,7 @@ describe("employees page", () => {
     const user = userEvent.setup();
     render(<EmployeesPage />);
     await screen.findByText("أحمد");
+    await user.click(screen.getByRole("button", { name: "إضافة موظف" }));
 
     await user.type(screen.getByLabelText("اسم الموظف"), "محمد");
     await user.type(screen.getByLabelText("PIN من 4 إلى 6 أرقام"), "123");
@@ -146,6 +147,7 @@ describe("employees page", () => {
     const user = userEvent.setup();
     render(<EmployeesPage />);
     await screen.findByText("أحمد");
+    await user.click(screen.getByRole("button", { name: "إضافة موظف" }));
 
     fireEvent.change(screen.getByLabelText("اسم الموظف"), {
       target: { value: "محمد" },
@@ -221,6 +223,47 @@ describe("employees page", () => {
 
     expect(await screen.findByText("123456")).toBeTruthy();
     expect(screen.getByRole("timer").textContent).toMatch(/05:00/);
+  });
+
+  it("يفتح نافذة جانبية واحدة للإضافة والتعديل وإعادة PIN مع بقاء الجدول هو المحتوى الأساسي", async () => {
+    const user = userEvent.setup();
+    render(<EmployeesPage />);
+    await screen.findByText("أحمد");
+    expect(screen.getByRole("columnheader", { name: "الاسم" })).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "إضافة موظف" }));
+    expect(screen.getByRole("dialog", { name: "إضافة موظف" })).toBeTruthy();
+    expect(screen.getByLabelText("PIN من 4 إلى 6 أرقام")).toBeTruthy();
+    expect(screen.getByRole("columnheader", { name: "الاسم" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "إغلاق" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "تعديل" }));
+    expect(screen.getByRole("dialog", { name: "تعديل الموظف: أحمد" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "إغلاق" }));
+
+    await user.click(screen.getByRole("button", { name: "إعادة PIN" }));
+    expect(screen.getByRole("dialog", { name: "إعادة تعيين PIN لـ أحمد" })).toBeTruthy();
+    expect(screen.getByLabelText("PIN الجديد")).toBeTruthy();
+  });
+
+  it("يطلب تأكيدًا هادئًا قبل تعطيل الموظف ولا يرسل شيئًا عند الإلغاء", async () => {
+    const user = userEvent.setup();
+    render(<EmployeesPage />);
+    await screen.findByText("أحمد");
+    expect(screen.getByText("كاشير")).toBeTruthy();
+    expect(screen.getByText("مفعّل")).toBeTruthy();
+
+    vi.mocked(window.confirm).mockReturnValue(false);
+    await user.click(screen.getByRole("button", { name: "تعطيل" }));
+    expect(window.confirm).toHaveBeenCalledWith("هل تريد تعطيل هذا الموظف؟");
+    expect(calls("PATCH", "/users/1")).toHaveLength(0);
+
+    vi.mocked(window.confirm).mockReturnValue(true);
+    await user.click(screen.getByRole("button", { name: "تعطيل" }));
+    await waitFor(() =>
+      expect(bodyOf(calls("PATCH", "/users/1")[0]!)).toMatchObject({ is_active: false }),
+    );
   });
 
   it("keeps the employees nav visible without a session and hides it by permission", () => {

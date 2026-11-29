@@ -4,20 +4,25 @@ import type {
   ReactNode,
   SelectHTMLAttributes,
 } from "react";
+import { useId, useState } from "react";
+import { X } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
+import { formatEGP, formatMoney } from "@cashier/shared";
 
 export function Button({
   variant = "primary",
   className = "",
   ...p
 }: ButtonHTMLAttributes<HTMLButtonElement> & {
-  variant?: "primary" | "success" | "ghost";
+  variant?: "primary" | "success" | "ghost" | "warning";
 }) {
   const v = {
     primary:
       "bg-brand text-white shadow-[0_4px_12px_rgba(47,85,212,.28)] hover:bg-brand-dark",
     success: "bg-emerald-600 text-white hover:bg-emerald-700",
     ghost: "bg-transparent text-slate-600 border border-line hover:bg-white",
+    warning:
+      "border border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100",
   }[variant];
   return (
     <button
@@ -95,7 +100,7 @@ export function IconButton({
 }: ButtonHTMLAttributes<HTMLButtonElement> & {
   icon: LucideIcon;
   label: string;
-  variant?: "primary" | "success" | "ghost";
+  variant?: "primary" | "success" | "ghost" | "warning";
 }) {
   return (
     <Button
@@ -107,5 +112,471 @@ export function IconButton({
     >
       <Icon className="h-5 w-5" aria-hidden="true" />
     </Button>
+  );
+}
+
+/* ───────── numbers & shared visual tokens ───────── */
+
+export type Digits = "arabic" | "western";
+const AR_DIGITS = "٠١٢٣٤٥٦٧٨٩";
+
+/** Numbers follow the UI digit setting; chart/axis labels use the same helper. */
+export function formatCount(value: number | string, digits: Digits = "arabic"): string {
+  const text = String(value);
+  return digits === "western"
+    ? text
+    : text.replace(/\d/g, (d) => AR_DIGITS[Number(d)]!);
+}
+
+/** Piasters -> label. Values themselves never change. */
+export function formatChartMoney(piasters: number, digits: Digits = "arabic"): string {
+  const whole = Math.round(piasters);
+  return digits === "western" ? `${formatMoney(whole)} ج` : formatEGP(whole);
+}
+
+/** One blue palette for all charts; dashes carry meaning besides colour. */
+export const CHART_PALETTE = {
+  primary: "#2F55D4",
+  secondary: "#6C8CEB",
+  tertiary: "#9FB6F2",
+  grid: "#E3E7F1",
+  label: "#667089",
+} as const;
+
+export function StatCard({
+  label,
+  value,
+  change,
+  featured = false,
+  icon: Icon,
+  digits = "arabic",
+}: {
+  label: string;
+  value: number | string;
+  change?: string;
+  featured?: boolean;
+  icon?: LucideIcon;
+  digits?: Digits;
+}) {
+  return (
+    <div
+      className={`rounded-[20px] border p-5 shadow-sm ${
+        featured
+          ? "border-brand bg-gradient-to-bl from-brand to-brand-dark text-white shadow-[0_10px_24px_rgba(47,85,212,.22)]"
+          : "border-slate-200 bg-white text-slate-900"
+      }`}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <p className={`text-[13px] font-semibold ${featured ? "text-white/80" : "text-slate-500"}`}>
+          {label}
+        </p>
+        {Icon && (
+          <Icon
+            className={`h-5 w-5 ${featured ? "text-white/80" : "text-brand"}`}
+            aria-hidden="true"
+          />
+        )}
+      </div>
+      <p className="mt-2 text-3xl font-bold ltr-num">
+        {typeof value === "number" ? formatCount(value, digits) : value}
+      </p>
+      {change && (
+        <p className={`mt-1 text-xs font-semibold ${featured ? "text-white/85" : "text-slate-500"}`}>
+          {change}
+        </p>
+      )}
+    </div>
+  );
+}
+
+export type Period = "week" | "month" | "all";
+const PERIODS: Array<{ value: Period; label: string }> = [
+  { value: "week", label: "أسبوع" },
+  { value: "month", label: "شهر" },
+  { value: "all", label: "الكل" },
+];
+
+export function PeriodFilter({
+  value,
+  onChange,
+}: {
+  value: Period;
+  onChange: (period: Period) => void;
+}) {
+  return (
+    <div
+      role="group"
+      aria-label="فلتر الفترة"
+      className="inline-flex gap-1 rounded-xl bg-surface p-1"
+    >
+      {PERIODS.map((option) => (
+        <button
+          key={option.value}
+          type="button"
+          aria-pressed={option.value === value}
+          onClick={() => onChange(option.value)}
+          className={`rounded-lg px-3 py-1.5 text-xs font-bold transition focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 ${
+            option.value === value
+              ? "bg-brand text-white shadow-sm"
+              : "text-slate-600 hover:bg-white"
+          }`}
+        >
+          {option.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export function ChartCard({
+  title,
+  period,
+  onPeriodChange,
+  loading = false,
+  error = "",
+  empty = false,
+  emptyText = "لا توجد بيانات كافية للرسم بعد",
+  onRetry,
+  legend,
+  children,
+}: {
+  title: string;
+  period: Period;
+  onPeriodChange: (period: Period) => void;
+  loading?: boolean;
+  error?: string;
+  empty?: boolean;
+  emptyText?: string;
+  onRetry?: () => void;
+  legend?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <Card className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="text-lg font-bold text-slate-900">{title}</h2>
+        <PeriodFilter value={period} onChange={onPeriodChange} />
+      </div>
+      {legend && <div className="flex flex-wrap gap-x-5 gap-y-2 text-xs text-slate-600">{legend}</div>}
+      {loading ? (
+        <div role="status" className="py-12 text-center text-slate-500">
+          جاري تحميل الرسم…
+        </div>
+      ) : error ? (
+        <div role="alert" className="space-y-3 py-8 text-center text-red-700">
+          <p>{error}</p>
+          {onRetry && <Button variant="ghost" onClick={onRetry}>إعادة المحاولة</Button>}
+        </div>
+      ) : empty ? (
+        <div role="status" data-testid="chart-empty" className="py-12 text-center text-slate-500">
+          {emptyText}
+        </div>
+      ) : (
+        children
+      )}
+    </Card>
+  );
+}
+
+/* ───────── SVG charts ───────── */
+
+export type ChartPoint = { t: number; v: number };
+export type ChartSeries = {
+  id: string;
+  label: string;
+  points: ChartPoint[];
+  color?: string;
+  /** Different stroke patterns keep series distinguishable without relying on colour. */
+  dash?: string;
+};
+
+const smoothPath = (points: Array<[number, number]>): string => {
+  if (!points.length) return "";
+  let path = `M${points[0]![0]} ${points[0]![1]}`;
+  for (let i = 1; i < points.length; i++) {
+    const [x0, y0] = points[i - 1]!;
+    const [x1, y1] = points[i]!;
+    const mid = (x0 + x1) / 2;
+    path += ` C${mid} ${y0} ${mid} ${y1} ${x1} ${y1}`;
+  }
+  return path;
+};
+
+const axisDate = (t: number) =>
+  new Intl.DateTimeFormat("ar-EG-u-ca-gregory", {
+    day: "numeric",
+    month: "short",
+    timeZone: "UTC",
+  }).format(new Date(t));
+
+export function LineAreaChart({
+  series,
+  digits = "arabic",
+}: {
+  series: ChartSeries[];
+  digits?: Digits;
+}) {
+  const uid = useId().replace(/:/g, "");
+  const [hover, setHover] = useState<{ t: number; x: number; y: number } | null>(null);
+  const all = series.flatMap((s) => s.points);
+  if (all.length < 2)
+    return (
+      <div role="status" data-testid="chart-empty" className="py-12 text-center text-slate-500">
+        لا توجد بيانات كافية للرسم بعد
+      </div>
+    );
+
+  const W = 720,
+    H = 260,
+    L = 76,
+    R = 18,
+    T = 18,
+    B = 34;
+  let tMin = Math.min(...all.map((p) => p.t));
+  let tMax = Math.max(...all.map((p) => p.t));
+  if (tMin === tMax) {
+    tMin -= 86400000;
+    tMax += 86400000;
+  }
+  const vLo = Math.min(...all.map((p) => p.v));
+  const vHi = Math.max(...all.map((p) => p.v));
+  const pad = (vHi - vLo || vHi || 100) * 0.1;
+  const lo = Math.max(0, vLo - pad);
+  const hi = vHi + pad || lo + 1;
+  const x = (t: number) => L + ((t - tMin) / (tMax - tMin)) * (W - L - R);
+  const y = (v: number) => T + (1 - (v - lo) / (hi - lo)) * (H - T - B);
+  const base = y(lo);
+  const ticks = [0, 1, 2, 3].map((i) => lo + ((hi - lo) * i) / 3);
+
+  return (
+    <div dir="ltr" className="w-full">
+      <svg
+        viewBox={`0 0 ${W} ${H}`}
+        className="w-full"
+        role="img"
+        aria-label={`رسم خطي لـ ${formatCount(series.length, digits)} سلاسل`}
+      >
+        <defs>
+          {series.map((s, i) => (
+            <linearGradient key={`gradient-${i}`} id={`area-${uid}-${i}`} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor={s.color ?? CHART_PALETTE.primary} stopOpacity="0.22" />
+              <stop offset="100%" stopColor={s.color ?? CHART_PALETTE.primary} stopOpacity="0" />
+            </linearGradient>
+          ))}
+        </defs>
+        {ticks.map((tick, i) => (
+          <g key={i}>
+            <line x1={L} x2={W - R} y1={y(tick)} y2={y(tick)} stroke={CHART_PALETTE.grid} />
+            <text x={L - 8} y={y(tick) + 4} textAnchor="end" fontSize="11" fill={CHART_PALETTE.label}>
+              {formatChartMoney(tick, digits)}
+            </text>
+          </g>
+        ))}
+        <text x={L} y={H - 8} fontSize="11" fill={CHART_PALETTE.label}>
+          {axisDate(tMin)}
+        </text>
+        <text x={W - R} y={H - 8} textAnchor="end" fontSize="11" fill={CHART_PALETTE.label}>
+          {axisDate(tMax)}
+        </text>
+        {series.map((s, i) => {
+          const color = s.color ?? [CHART_PALETTE.primary, CHART_PALETTE.secondary, CHART_PALETTE.tertiary][i % 3]!;
+          const coords = s.points.map((p) => [x(p.t), y(p.v)] as [number, number]);
+          const path = smoothPath(coords);
+          if (!path) return null;
+          const first = coords[0]!;
+          const last = coords[coords.length - 1]!;
+          return (
+            <g key={`series-${i}`}>
+              <path
+                d={`${path} L${last[0]} ${base} L${first[0]} ${base} Z`}
+                fill={`url(#area-${uid}-${i})`}
+              />
+              <path
+                d={path}
+                fill="none"
+                stroke={color}
+                strokeWidth="2.5"
+                strokeDasharray={s.dash}
+                strokeLinecap="round"
+              />
+              {coords.map(([px, py], pointIndex) => {
+                const isEdge = pointIndex === 0 || pointIndex === coords.length - 1;
+                return (
+                  <circle
+                    key={`point-${i}-${pointIndex}`}
+                    cx={px}
+                    cy={py}
+                    r={isEdge ? 5.5 : 3.5}
+                    fill={color}
+                    stroke="#fff"
+                    strokeWidth="1.5"
+                  />
+                );
+              })}
+              {s.points.map((p, pointIndex) => (
+                <circle
+                  key={`hit-${i}-${pointIndex}`}
+                  cx={x(p.t)}
+                  cy={y(p.v)}
+                  r="12"
+                  fill="transparent"
+                  data-testid="chart-hit"
+                  onMouseEnter={() => setHover({ t: p.t, x: x(p.t), y: y(p.v) })}
+                  onMouseLeave={() => setHover(null)}
+                />
+              ))}
+            </g>
+          );
+        })}
+        {hover &&
+          (() => {
+            // كل السلاسل التي لها نقطة عند هذا التاريخ تظهر معًا، حتى لو تساوت القيم.
+            const rows = series.flatMap((s, seriesIndex) =>
+              s.points.flatMap((p, pointIndex) =>
+                p.t === hover.t
+                  ? [
+                      {
+                        id: `${seriesIndex}-${pointIndex}`,
+                        label: s.label,
+                        time: axisDate(p.t),
+                        value: formatChartMoney(p.v, digits),
+                      },
+                    ]
+                  : [],
+              ),
+            );
+            const height = 26 + rows.length * 18;
+            const boxX = Math.min(Math.max(hover.x - 80, L), W - R - 160);
+            const boxY = Math.max(hover.y - height - 8, T);
+            return (
+              <g data-testid="chart-tooltip" pointerEvents="none">
+                <rect
+                  x={boxX}
+                  y={boxY}
+                  width="160"
+                  height={height}
+                  rx="8"
+                  fill="#0f1d35"
+                  opacity="0.96"
+                />
+                {rows.map((row, i) => (
+                  <g key={row.id}>
+                    <text x={boxX + 8} y={boxY + 16 + i * 18} fontSize="11" fontWeight="700" fill="#fff">
+                      {row.label}
+                    </text>
+                    <text x={boxX + 8} y={boxY + 30 + i * 18} fontSize="11" fill="#fff">
+                      {row.time} · {row.value}
+                    </text>
+                  </g>
+                ))}
+              </g>
+            );
+          })()}
+      </svg>
+    </div>
+  );
+}
+
+export function BarChart({
+  bars,
+  digits = "arabic",
+}: {
+  bars: Array<{ label: string; value: number }>;
+  digits?: Digits;
+}) {
+  const uid = useId().replace(/:/g, "");
+  if (!bars.length)
+    return (
+      <div role="status" data-testid="chart-empty" className="py-12 text-center text-slate-500">
+        لا توجد بيانات كافية للرسم بعد
+      </div>
+    );
+  const W = 720,
+    H = 220,
+    L = 52,
+    R = 16,
+    T = 20,
+    B = 36;
+  const hi = Math.max(...bars.map((b) => b.value)) || 1;
+  const slot = (W - L - R) / bars.length;
+  const width = Math.min(64, slot * 0.6);
+  return (
+    <div dir="ltr" className="w-full">
+      <svg viewBox={`0 0 ${W} ${H}`} className="w-full" role="img" aria-label="رسم أعمدة">
+        <defs>
+          <linearGradient id={`bar-${uid}`} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={CHART_PALETTE.primary} />
+            <stop offset="100%" stopColor={CHART_PALETTE.tertiary} />
+          </linearGradient>
+        </defs>
+        {[0, 1, 2].map((i) => {
+          const yy = T + ((H - T - B) * i) / 2;
+          return <line key={i} x1={L} x2={W - R} y1={yy} y2={yy} stroke={CHART_PALETTE.grid} />;
+        })}
+        {bars.map((bar, i) => {
+          const height = ((H - T - B) * bar.value) / hi;
+          const bx = L + slot * i + (slot - width) / 2;
+          const by = H - B - height;
+          return (
+            <g key={`${bar.label}-${i}`}>
+              <rect x={bx} y={by} width={width} height={height} rx="6" fill={`url(#bar-${uid})`} />
+              <text x={bx + width / 2} y={by - 6} textAnchor="middle" fontSize="11" fill={CHART_PALETTE.label}>
+                {formatCount(bar.value, digits)}
+              </text>
+              <text x={bx + width / 2} y={H - 12} textAnchor="middle" fontSize="11" fill={CHART_PALETTE.label}>
+                {bar.label}
+              </text>
+            </g>
+          );
+        })}
+      </svg>
+    </div>
+  );
+}
+
+/** One side panel for add/edit/reset; stays out of the table's way. */
+export function Drawer({
+  open,
+  title,
+  subtitle,
+  onClose,
+  children,
+  footer,
+}: {
+  open: boolean;
+  title: string;
+  subtitle?: string;
+  onClose: () => void;
+  children: ReactNode;
+  footer?: ReactNode;
+}) {
+  if (!open) return null;
+  return (
+    <div className="fixed inset-0 z-50 flex" dir="rtl">
+      <div className="absolute inset-0 bg-navy/30" onClick={onClose} aria-hidden="true" />
+      <aside
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        className="relative h-full w-full max-w-md overflow-y-auto border-s border-line bg-white p-6 shadow-2xl"
+      >
+        <div className="mb-6 flex items-start justify-between gap-4">
+          <div>
+            <h2 className="text-xl font-bold text-slate-900">{title}</h2>
+            {subtitle && <p className="mt-1 text-xs text-slate-500">{subtitle}</p>}
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="إغلاق"
+            className="grid h-9 w-9 place-items-center rounded-lg text-slate-500 hover:bg-surface focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/40"
+          >
+            <X className="h-5 w-5" aria-hidden="true" />
+          </button>
+        </div>
+        {children}
+        {footer && <div className="mt-6 flex flex-wrap gap-3">{footer}</div>}
+      </aside>
+    </div>
   );
 }

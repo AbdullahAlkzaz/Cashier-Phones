@@ -3,7 +3,18 @@ import { ProductHeader } from "./ProductHeader";
 import type { Product } from "./InventoryPage";
 import { formatEGP } from "@cashier/shared";
 import { api, ApiRequestError } from "../lib/api";
-import { Button, Card, Table } from "../components/ui";
+import {
+  Button,
+  Card,
+  ChartCard,
+  CHART_PALETTE,
+  LineAreaChart,
+  StatCard,
+  Table,
+  type ChartSeries,
+  type Period,
+} from "../components/ui";
+import { usePermissions } from "../lib/usePermissions";
 import { Tabs, type TabItem } from "../components/Tabs";
 import {
   ArrowLeftRight,
@@ -94,99 +105,6 @@ const fromTo = (b: unknown, a: unknown) => {
   return `${money(before)} ← ${money(after)}`;
 };
 
-function PriceChart({
-  cost,
-  listed,
-  actual,
-}: {
-  cost: Pt[];
-  listed: Pt[];
-  actual: Pt[];
-}) {
-  const all = [...cost, ...listed, ...actual];
-  if (all.length < 2)
-    return (
-      <div className="py-10 text-center text-slate-500">
-        لا توجد بيانات كافية للرسم بعد
-      </div>
-    );
-  const W = 720,
-    H = 240,
-    L = 72,
-    R = 16,
-    T = 16,
-    B = 30;
-  let tMin = Math.min(...all.map((p) => p.t));
-  let tMax = Math.max(...all.map((p) => p.t));
-  if (tMax === tMin) {
-    tMin -= 86400000;
-    tMax += 86400000;
-  }
-  const vLo = Math.min(...all.map((p) => p.v));
-  const vHi = Math.max(...all.map((p) => p.v));
-  const pad = (vHi - vLo || vHi || 100) * 0.1;
-  const lo = Math.max(0, vLo - pad);
-  const hi = vHi + pad;
-  const x = (t: number) => L + ((t - tMin) / (tMax - tMin)) * (W - L - R);
-  const y = (v: number) => T + (1 - (v - lo) / (hi - lo)) * (H - T - B);
-  const line = (pts: Pt[]) =>
-    pts.map((p, i) => `${i ? "L" : "M"}${x(p.t)} ${y(p.v)}`).join(" ");
-  const step = (pts: Pt[]) => {
-    if (!pts.length) return "";
-    let d = `M${x(pts[0]!.t)} ${y(pts[0]!.v)}`;
-    for (let i = 1; i < pts.length; i++)
-      d += ` L${x(pts[i]!.t)} ${y(pts[i - 1]!.v)} L${x(pts[i]!.t)} ${y(pts[i]!.v)}`;
-    return d + ` L${x(tMax)} ${y(pts[pts.length - 1]!.v)}`;
-  };
-  const ticks = [0, 1, 2, 3].map((i) => lo + ((hi - lo) * i) / 3);
-  return (
-    <div dir="ltr">
-      <svg viewBox={`0 0 ${W} ${H}`} className="w-full">
-        {ticks.map((tk, i) => (
-          <g key={i}>
-            <line x1={L} x2={W - R} y1={y(tk)} y2={y(tk)} stroke="#E3E7F1" />
-            <text
-              x={L - 8}
-              y={y(tk) + 4}
-              textAnchor="end"
-              fontSize="11"
-              fill="#667089"
-            >
-              {formatEGP(Math.round(tk))}
-            </text>
-          </g>
-        ))}
-        <text x={L} y={H - 8} fontSize="11" fill="#667089">
-          {new Date(tMin).toISOString().slice(0, 10)}
-        </text>
-        <text x={W - R} y={H - 8} textAnchor="end" fontSize="11" fill="#667089">
-          {new Date(tMax).toISOString().slice(0, 10)}
-        </text>
-        <path d={step(listed)} fill="none" stroke="#2F55D4" strokeWidth="2.5" />
-        <path d={line(cost)} fill="none" stroke="#D97706" strokeWidth="2.5" />
-        {listed.map((p, i) => (
-          <circle key={`l${i}`} cx={x(p.t)} cy={y(p.v)} r="4" fill="#2F55D4" />
-        ))}
-        {cost.map((p, i) => (
-          <circle key={`c${i}`} cx={x(p.t)} cy={y(p.v)} r="4" fill="#D97706" />
-        ))}
-        {actual.map((p, i) => (
-          <circle key={`a${i}`} cx={x(p.t)} cy={y(p.v)} r="3" fill="#059669" />
-        ))}
-      </svg>
-    </div>
-  );
-}
-
-function Stat({ label, value }: { label: string; value: string }) {
-  return (
-    <Card className="!p-5">
-      <p className="text-[13px] font-semibold text-slate-500">{label}</p>
-      <p className="mt-1 text-2xl font-bold text-slate-900">{value}</p>
-    </Card>
-  );
-}
-
 const None = ({ text }: { text: string }) => (
   <div className="py-8 text-center text-slate-500">{text}</div>
 );
@@ -202,6 +120,9 @@ export function ProductProfile({
   const [error, setError] = useState("");
   const [tab, setTab] = useState("movements");
   const [rev, setRev] = useState(0);
+  const [period, setPeriod] = useState<Period>("all");
+  const { can } = usePermissions();
+  const canViewCost = can("view.cost");
   useEffect(() => {
     let active = true;
     setData(null);
@@ -250,12 +171,12 @@ export function ProductProfile({
     );
 
   const { product } = data;
-  const livePurchases = data.purchases.filter((p) => p.status !== "void");
   const liveSales = data.sales.filter((s) => s.status !== "void");
-  const cost: Pt[] = livePurchases.map((p) => ({
-    t: toTime(p.invoice_date),
-    v: p.unit_cost,
-  }));
+  const cost: Pt[] = canViewCost
+    ? data.purchases
+        .filter((p) => p.status !== "void")
+        .map((p) => ({ t: toTime(p.invoice_date), v: p.unit_cost }))
+    : [];
   const listed = data.price_changes
     .map((c) => ({ t: toTime(c.at), v: asNum(c.after?.sale_price) }))
     .filter((p): p is Pt => p.v !== null);
@@ -264,6 +185,53 @@ export function ProductProfile({
     v: s.unit_price,
   }));
   const soldQty = liveSales.reduce((sum, s) => sum + s.qty, 0);
+
+  // الفترة تُقاس من آخر نقطة موجودة، لا من تاريخ الجهاز، حتى تبقى النتيجة ثابتة.
+  const allPrices = [...cost, ...listed, ...actual];
+  const lastTime = allPrices.length ? Math.max(...allPrices.map((p) => p.t)) : 0;
+  const from =
+    period === "week"
+      ? lastTime - 7 * 86400000
+      : period === "month"
+        ? lastTime - 30 * 86400000
+        : -Infinity;
+  const inPeriod = (p: Pt) => p.t >= from;
+  const series: ChartSeries[] = [
+    ...(canViewCost
+      ? [
+          {
+            id: "cost",
+            label: "سعر الشراء في كل فاتورة",
+            points: cost.filter(inPeriod),
+            color: CHART_PALETTE.tertiary,
+            dash: "2 4",
+          },
+        ]
+      : []),
+    {
+      id: "listed",
+      label: "سعر البيع المعروض",
+      points: listed.filter(inPeriod),
+      color: CHART_PALETTE.primary,
+    },
+    {
+      id: "actual",
+      label: "سعر البيع الفعلي",
+      points: actual.filter(inPeriod),
+      color: CHART_PALETTE.secondary,
+      dash: "7 5",
+    },
+  ];
+  const visiblePrices = series.flatMap((s) => s.points);
+  const highest = visiblePrices.length
+    ? Math.max(...visiblePrices.map((p) => p.v))
+    : null;
+  const lowest = visiblePrices.length
+    ? Math.min(...visiblePrices.map((p) => p.v))
+    : null;
+  const latest = visiblePrices.length
+    ? visiblePrices.reduce((a, b) => (b.t > a.t ? b : a)).v
+    : null;
 
   let prev: number | null = null;
   const purchaseRows = data.purchases
@@ -280,7 +248,9 @@ export function ProductProfile({
   const tabs: TabItem[] = [
     { key: "movements", label: "حركات المنتج", icon: ArrowLeftRight },
     { key: "prices", label: "تغيّرات السعر", icon: Tag },
-    { key: "purchases", label: "المشتريات", icon: ShoppingCart },
+    ...(canViewCost
+      ? [{ key: "purchases", label: "المشتريات", icon: ShoppingCart }]
+      : []),
     { key: "sales", label: "المبيعات", icon: CreditCard },
   ];
 
@@ -292,31 +262,45 @@ export function ProductProfile({
         back={back}
       />
 
-      <div className="grid gap-4 md:grid-cols-4">
-        <Stat label="الرصيد الحالي" value={String(data.balance)} />
-        <Stat label="التكلفة الحالية" value={money(product.cost_price)} />
-        <Stat label="سعر البيع الحالي" value={money(product.sale_price)} />
-        <Stat label="إجمالي المباع" value={String(soldQty)} />
+      <div className={`grid gap-4 ${canViewCost ? "md:grid-cols-4" : "md:grid-cols-3"}`}>
+        <StatCard label="الرصيد الحالي" value={data.balance} />
+        {canViewCost && (
+          <StatCard label="التكلفة الحالية" value={money(product.cost_price)} />
+        )}
+        <StatCard label="سعر البيع الحالي" value={money(product.sale_price)} featured />
+        <StatCard label="إجمالي المباع" value={soldQty} />
       </div>
 
-      <Card>
-        <div className="mb-3 flex flex-wrap items-center gap-5 text-sm text-slate-600">
-          <span className="font-bold text-slate-900">رحلة الأسعار</span>
-          <span className="inline-flex items-center gap-2">
-            <i className="h-2.5 w-2.5 rounded-full bg-[#D97706]" />
-            سعر الشراء في كل فاتورة
+      <ChartCard
+        title="رحلة الأسعار"
+        period={period}
+        onPeriodChange={setPeriod}
+        empty={visiblePrices.length < 2}
+        emptyText="لا توجد نقاط كافية لرحلة الأسعار في هذه الفترة بعد"
+        legend={series.map((s, i) => (
+          <span key={`legend-${s.id}-${i}`} className="inline-flex items-center gap-2">
+            <svg width="24" height="8" aria-hidden="true">
+              <line
+                x1="0"
+                y1="4"
+                x2="24"
+                y2="4"
+                stroke={s.color ?? CHART_PALETTE.primary}
+                strokeWidth="2.5"
+                strokeDasharray={s.dash}
+              />
+            </svg>
+            {s.label}
           </span>
-          <span className="inline-flex items-center gap-2">
-            <i className="h-2.5 w-2.5 rounded-full bg-brand" />
-            سعر البيع المعروض
-          </span>
-          <span className="inline-flex items-center gap-2">
-            <i className="h-2.5 w-2.5 rounded-full bg-[#059669]" />
-            سعر البيع الفعلي
-          </span>
+        ))}
+      >
+        <div className="mb-4 flex flex-wrap gap-x-6 gap-y-2 rounded-xl bg-surface p-3 text-sm text-slate-600">
+          <span>أعلى سعر <strong className="text-slate-900">{money(highest)}</strong></span>
+          <span>أقل سعر <strong className="text-slate-900">{money(lowest)}</strong></span>
+          <span>آخر سعر <strong className="text-slate-900">{money(latest)}</strong></span>
         </div>
-        <PriceChart cost={cost} listed={listed} actual={actual} />
-      </Card>
+        <LineAreaChart series={series.filter((s) => s.points.length > 0)} />
+      </ChartCard>
 
       <Tabs tabs={tabs} active={tab} onChange={setTab} />
 
@@ -332,13 +316,13 @@ export function ProductProfile({
                   <th className="p-3">الحركة</th>
                   <th className="p-3">الكمية</th>
                   <th className="p-3">الرصيد بعدها</th>
-                  <th className="p-3">تكلفة الوحدة</th>
+                  {canViewCost && <th className="p-3">تكلفة الوحدة</th>}
                   <th className="p-3">الفاتورة</th>
                 </tr>
               </thead>
               <tbody>
-                {data.movements.map((m) => (
-                  <tr key={m.id} className="border-t">
+                {data.movements.map((m, i) => (
+                  <tr key={`movement-${m.id}-${i}`} className="border-t">
                     <td className="p-3 text-xs ltr-num">{m.at}</td>
                     <td className="p-3">{REASONS[m.reason] ?? m.reason}</td>
                     <td
@@ -347,9 +331,11 @@ export function ProductProfile({
                       {m.qty_change > 0 ? `+${m.qty_change}` : m.qty_change}
                     </td>
                     <td className="p-3 ltr-num">{m.balance_after}</td>
-                    <td className="p-3">
-                      {m.unit_cost ? formatEGP(m.unit_cost) : "—"}
-                    </td>
+                    {canViewCost && (
+                      <td className="p-3">
+                        {m.unit_cost ? formatEGP(m.unit_cost) : "—"}
+                      </td>
+                    )}
                     <td className="p-3 ltr-num">
                       {m.invoice_number ? `#${m.invoice_number}` : "—"}
                     </td>
@@ -372,12 +358,12 @@ export function ProductProfile({
                   <th className="p-3">التاريخ</th>
                   <th className="p-3">النوع</th>
                   <th className="p-3">سعر البيع</th>
-                  <th className="p-3">التكلفة</th>
+                  {canViewCost && <th className="p-3">التكلفة</th>}
                 </tr>
               </thead>
               <tbody>
-                {changes.map((c) => (
-                  <tr key={c.id} className="border-t">
+                {changes.map((c, i) => (
+                  <tr key={`change-${c.id}-${i}`} className="border-t">
                     <td className="p-3 text-xs ltr-num">{c.at}</td>
                     <td className="p-3">
                       {c.action === "product.price_set"
@@ -387,9 +373,11 @@ export function ProductProfile({
                     <td className="p-3">
                       {fromTo(c.before?.sale_price, c.after?.sale_price)}
                     </td>
-                    <td className="p-3">
-                      {fromTo(c.before?.cost_price, c.after?.cost_price)}
-                    </td>
+                    {canViewCost && (
+                      <td className="p-3">
+                        {fromTo(c.before?.cost_price, c.after?.cost_price)}
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>
@@ -398,7 +386,7 @@ export function ProductProfile({
         </Card>
       )}
 
-      {tab === "purchases" && (
+      {tab === "purchases" && canViewCost && (
         <Card>
           {!purchaseRows.length ? (
             <None text="لا توجد مشتريات لهذا المنتج" />
@@ -415,9 +403,9 @@ export function ProductProfile({
                 </tr>
               </thead>
               <tbody>
-                {purchaseRows.map((p) => (
+                {purchaseRows.map((p, i) => (
                   <tr
-                    key={p.id}
+                    key={`purchase-${p.id}-${i}`}
                     className={`border-t ${p.status === "void" ? "text-slate-400 line-through" : ""}`}
                   >
                     <td className="p-3 ltr-num">{dateOf(p.invoice_date)}</td>
@@ -456,26 +444,28 @@ export function ProductProfile({
                   <th className="p-3">الفاتورة</th>
                   <th className="p-3">الكمية</th>
                   <th className="p-3">سعر البيع</th>
-                  <th className="p-3">التكلفة وقتها</th>
-                  <th className="p-3">ربح الوحدة</th>
+                  {canViewCost && <th className="p-3">التكلفة وقتها</th>}
+                  {canViewCost && <th className="p-3">ربح الوحدة</th>}
                 </tr>
               </thead>
               <tbody>
-                {sales.map((s) => (
+                {sales.map((s, i) => (
                   <tr
-                    key={s.id}
+                    key={`sale-${s.id}-${i}`}
                     className={`border-t ${s.status === "void" ? "text-slate-400 line-through" : ""}`}
                   >
                     <td className="p-3 ltr-num">{dateOf(s.invoice_date)}</td>
                     <td className="p-3 ltr-num">#{s.number}</td>
                     <td className="p-3 ltr-num">{s.qty}</td>
                     <td className="p-3">{formatEGP(s.unit_price)}</td>
-                    <td className="p-3">{formatEGP(s.unit_cost)}</td>
-                    <td
-                      className={`p-3 font-semibold ${s.unit_price - s.unit_cost >= 0 ? "text-emerald-700" : "text-red-600"}`}
-                    >
-                      {formatEGP(s.unit_price - s.unit_cost)}
-                    </td>
+                    {canViewCost && <td className="p-3">{formatEGP(s.unit_cost)}</td>}
+                    {canViewCost && (
+                      <td
+                        className={`p-3 font-semibold ${s.unit_price - s.unit_cost >= 0 ? "text-emerald-700" : "text-red-600"}`}
+                      >
+                        {formatEGP(s.unit_price - s.unit_cost)}
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>

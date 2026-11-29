@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import {
   KeyRound,
   MonitorSmartphone,
+  Pencil,
+  Power,
   Shield,
   UserPlus,
   Users,
@@ -18,7 +20,15 @@ import { useOwner } from "../../lib/useOwner";
 import { useToast } from "../../components/Toast";
 import { PageHeader } from "../../components/PageHeader";
 import { Tabs, type TabItem } from "../../components/Tabs";
-import { Button, Card, Input, Select, Table } from "../../components/ui";
+import {
+  Button,
+  Card,
+  Drawer,
+  IconButton,
+  Input,
+  Select,
+  Table,
+} from "../../components/ui";
 import { ErrorSummary } from "../../components/forms/ErrorSummary";
 import { FormField } from "../../components/forms/FormField";
 import { serverErrorsToFormErrors } from "../../components/forms/serverErrors";
@@ -92,6 +102,7 @@ export function EmployeesPage() {
   const [resetting, setResetting] = useState<ManagedUser | null>(null);
   const [reset, setReset] = useState(EMPTY_RESET);
   const [permissionsUser, setPermissionsUser] = useState<ManagedUser | null>(null);
+  const [drawer, setDrawer] = useState<"add" | "edit" | "reset" | null>(null);
   const [busy, setBusy] = useState(false);
 
   async function load() {
@@ -129,6 +140,7 @@ export function EmployeesPage() {
       await owner.run(() => api("/users", { method: "POST", body: payload }));
       setAdd(EMPTY_ADD);
       addForm.setErrors([]);
+      setDrawer(null);
       await load();
       toast.toast({ kind: "success", title: "تمت إضافة الموظف", message: "" });
     } catch (e) {
@@ -155,6 +167,7 @@ export function EmployeesPage() {
     setEditing(user);
     setEdit({ name: user.name, role: user.role });
     editForm.setErrors([]);
+    setDrawer("edit");
   }
 
   async function saveEdit() {
@@ -172,6 +185,7 @@ export function EmployeesPage() {
         api(`/users/${editing.id}`, { method: "PATCH", body: payload }),
       );
       setEditing(null);
+      setDrawer(null);
       await load();
       toast.toast({ kind: "success", title: "تم تعديل الموظف", message: "" });
     } catch (e) {
@@ -196,6 +210,10 @@ export function EmployeesPage() {
 
   async function toggleActive(user: ManagedUser) {
     if (busy) return;
+    const question = user.is_active
+      ? "هل تريد تعطيل هذا الموظف؟"
+      : "هل تريد تفعيل هذا الموظف؟";
+    if (!window.confirm(question)) return;
     setBusy(true);
     try {
       await owner.run(() =>
@@ -243,6 +261,7 @@ export function EmployeesPage() {
       setResetting(null);
       setReset(EMPTY_RESET);
       resetForm.setErrors([]);
+      setDrawer(null);
       toast.toast({ kind: "success", title: "تم تغيير PIN", message: "" });
     } catch (e) {
       const fields = e instanceof ApiRequestError
@@ -295,6 +314,14 @@ export function EmployeesPage() {
         icon={Users}
         title="الموظفين"
         subtitle="إضافة المستخدمين وضبط صلاحياتهم والأجهزة المرتبطة"
+        action={
+          tab === "employees" ? (
+            <Button onClick={() => setDrawer("add")} disabled={busy}>
+              <UserPlus className="me-2 h-5 w-5" aria-hidden="true" />
+              إضافة موظف
+            </Button>
+          ) : undefined
+        }
       />
       <Tabs tabs={TABS} active={tab} onChange={setTab} />
 
@@ -302,13 +329,167 @@ export function EmployeesPage() {
         <DevicesTab />
       ) : (
         <>
-          <Card className="space-y-3">
-            <div className="flex items-center gap-2 font-bold text-slate-800">
-              <UserPlus className="h-5 w-5 text-brand" aria-hidden="true" />
-              إضافة موظف
-            </div>
+          <Card>
+            {loadError ? (
+              <div className="space-y-3" role="alert">
+                <div className="text-red-700">{loadError}</div>
+                <Button onClick={() => void load()}>إعادة المحاولة</Button>
+              </div>
+            ) : loading ? (
+              <div className="py-8 text-center text-slate-500">جاري التحميل…</div>
+            ) : (
+              <Table>
+                <thead>
+                  <tr>
+                    <th>الاسم</th>
+                    <th>الدور</th>
+                    <th>الحالة</th>
+                    <th>إجراءات</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {users.length === 0 ? (
+                    <tr>
+                      <td colSpan={4} className="text-center text-slate-500">
+                        لا يوجد موظفون
+                      </td>
+                    </tr>
+                  ) : (
+                    users.map((user) => (
+                      <tr key={user.id}>
+                        <td className="font-semibold">{user.name}</td>
+                        <td>
+                          <span className="inline-flex items-center gap-1.5 rounded-full bg-brand-soft px-2.5 py-1 text-xs font-bold text-brand">
+                            <Shield className="h-3.5 w-3.5" aria-hidden="true" />
+                            {roleLabel(user.role)}
+                          </span>
+                        </td>
+                        <td>
+                          <span
+                            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-bold ${
+                              user.is_active
+                                ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                                : "border-slate-200 bg-slate-50 text-slate-600"
+                            }`}
+                          >
+                            <Power className="h-3.5 w-3.5" aria-hidden="true" />
+                            {user.is_active ? "مفعّل" : "معطّل"}
+                          </span>
+                        </td>
+                        <td>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <Button
+                              className="h-9 px-3 text-xs"
+                              disabled={busy}
+                              onClick={() => setPermissionsUser(user)}
+                            >
+                              <Shield className="me-1 inline h-4 w-4" aria-hidden="true" />
+                              الصلاحيات
+                            </Button>
+                            <IconButton
+                              icon={Pencil}
+                              label="تعديل"
+                              className="h-9"
+                              disabled={busy}
+                              onClick={() => openEdit(user)}
+                            />
+                            <IconButton
+                              icon={KeyRound}
+                              label="إعادة PIN"
+                              className="h-9"
+                              disabled={busy}
+                              onClick={() => {
+                                setResetting(user);
+                                setReset(EMPTY_RESET);
+                                resetForm.setErrors([]);
+                                setDrawer("reset");
+                              }}
+                            />
+                            <Button
+                              variant="warning"
+                              className="h-9 px-3 text-xs"
+                              disabled={busy}
+                              onClick={() => void toggleActive(user)}
+                            >
+                              {user.is_active ? "تعطيل" : "تفعيل"}
+                            </Button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </Table>
+            )}
+          </Card>
+        </>
+      )}
+
+      <Drawer
+        open={drawer !== null && tab === "employees"}
+        title={
+          drawer === "edit"
+            ? `تعديل الموظف: ${editing?.name ?? ""}`
+            : drawer === "reset"
+              ? `إعادة تعيين PIN لـ ${resetting?.name ?? ""}`
+              : "إضافة موظف"
+        }
+        subtitle={
+          drawer === "edit"
+            ? "تغيير الدور لا يغيّر الصلاحيات؛ استخدم «تطبيق القالب» إن أردت ذلك."
+            : undefined
+        }
+        onClose={() => setDrawer(null)}
+        footer={
+          drawer === "add" ? (
+            <>
+              <Button variant="success" disabled={busy} onClick={() => void addEmployee()}>
+                {busy ? "جاري الحفظ…" : "حفظ الموظف"}
+              </Button>
+              <Button variant="ghost" onClick={() => setDrawer(null)}>
+                إلغاء
+              </Button>
+            </>
+          ) : drawer === "edit" ? (
+            <>
+              <Button variant="success" disabled={busy} onClick={() => void saveEdit()}>
+                حفظ التعديل
+              </Button>
+              <Button
+                variant="ghost"
+                onClick={() => {
+                  setDrawer(null);
+                  setEditing(null);
+                  editForm.setErrors([]);
+                }}
+              >
+                إلغاء
+              </Button>
+            </>
+          ) : (
+            <>
+              <Button variant="success" disabled={busy} onClick={() => void saveResetPin()}>
+                حفظ PIN
+              </Button>
+              <Button
+                variant="ghost"
+                onClick={() => {
+                  setDrawer(null);
+                  setResetting(null);
+                  setReset(EMPTY_RESET);
+                  resetForm.setErrors([]);
+                }}
+              >
+                إلغاء
+              </Button>
+            </>
+          )
+        }
+      >
+        {drawer === "add" && (
+          <div className="space-y-4">
             <ErrorSummary form={addForm} />
-            <div className="grid gap-3 md:grid-cols-2">
+            <div className="grid gap-3">
               <FormField id="emp-name" label="اسم الموظف" form={addForm}>
                 <Input
                   value={add.name}
@@ -345,200 +526,58 @@ export function EmployeesPage() {
                 />
               </FormField>
             </div>
-            <Button
-              variant="success"
-              disabled={busy}
-              onClick={() => void addEmployee()}
-            >
-              {busy ? "جاري الحفظ…" : "حفظ الموظف"}
-            </Button>
-          </Card>
-
-          {editing && (
-            <Card className="space-y-3">
-              <div className="font-bold text-slate-800">
-                تعديل الموظف: {editing.name}
-              </div>
-              <p className="text-xs text-slate-500">
-                تغيير الدور لا يغيّر الصلاحيات؛ استخدم «تطبيق القالب» إن أردت ذلك.
-              </p>
-              <ErrorSummary form={editForm} />
-              <div className="grid gap-3 md:grid-cols-2">
-                <FormField id="edit-name" label="اسم الموظف" form={editForm}>
-                  <Input
-                    value={edit.name}
-                    onChange={(event) => setEdit({ ...edit, name: event.target.value })}
-                  />
-                </FormField>
-                <FormField id="edit-role" label="الدور" form={editForm}>
-                  <Select
-                    value={edit.role}
-                    onChange={(event) =>
-                      setEdit({ ...edit, role: event.target.value as StaffRole })
-                    }
-                  >
-                    <option value="cashier">كاشير</option>
-                    <option value="technician">فني</option>
-                  </Select>
-                </FormField>
-              </div>
-              <div className="flex gap-3">
-                <Button
-                  variant="success"
-                  disabled={busy}
-                  onClick={() => void saveEdit()}
+          </div>
+        )}
+        {drawer === "edit" && (
+          <div className="space-y-4">
+            <ErrorSummary form={editForm} />
+            <div className="grid gap-3">
+              <FormField id="edit-name" label="اسم الموظف" form={editForm}>
+                <Input
+                  value={edit.name}
+                  onChange={(event) => setEdit({ ...edit, name: event.target.value })}
+                />
+              </FormField>
+              <FormField id="edit-role" label="الدور" form={editForm}>
+                <Select
+                  value={edit.role}
+                  onChange={(event) =>
+                    setEdit({ ...edit, role: event.target.value as StaffRole })
+                  }
                 >
-                  حفظ التعديل
-                </Button>
-                <Button
-                  variant="ghost"
-                  onClick={() => {
-                    setEditing(null);
-                    editForm.setErrors([]);
-                  }}
-                >
-                  إلغاء
-                </Button>
-              </div>
-            </Card>
-          )}
-
-          {resetting && (
-            <Card className="space-y-3">
-              <div className="flex items-center gap-2 font-bold text-slate-800">
-                <KeyRound className="h-5 w-5 text-brand" aria-hidden="true" />
-                إعادة تعيين PIN لـ {resetting.name}
-              </div>
-              <ErrorSummary form={resetForm} />
-              <div className="grid gap-3 md:grid-cols-2">
-                <FormField id="reset-pin" label="PIN الجديد" form={resetForm}>
-                  <Input
-                    type="password"
-                    inputMode="numeric"
-                    value={reset.pin}
-                    onChange={(event) => setReset({ ...reset, pin: event.target.value })}
-                  />
-                </FormField>
-                <FormField id="reset-pin-confirm" label="تأكيد PIN" form={resetForm}>
-                  <Input
-                    type="password"
-                    inputMode="numeric"
-                    value={reset.confirm}
-                    onChange={(event) =>
-                      setReset({ ...reset, confirm: event.target.value })
-                    }
-                  />
-                </FormField>
-              </div>
-              <div className="flex gap-3">
-                <Button
-                  variant="success"
-                  disabled={busy}
-                  onClick={() => void saveResetPin()}
-                >
-                  حفظ PIN
-                </Button>
-                <Button
-                  variant="ghost"
-                  onClick={() => {
-                    setResetting(null);
-                    setReset(EMPTY_RESET);
-                    resetForm.setErrors([]);
-                  }}
-                >
-                  إلغاء
-                </Button>
-              </div>
-            </Card>
-          )}
-
-          <Card>
-            {loadError ? (
-              <div className="space-y-3" role="alert">
-                <div className="text-red-700">{loadError}</div>
-                <Button onClick={() => void load()}>إعادة المحاولة</Button>
-              </div>
-            ) : loading ? (
-              <div className="py-8 text-center text-slate-500">جاري التحميل…</div>
-            ) : (
-              <Table>
-                <thead>
-                  <tr>
-                    <th>الاسم</th>
-                    <th>الدور</th>
-                    <th>الحالة</th>
-                    <th>إجراءات</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {users.length === 0 ? (
-                    <tr>
-                      <td colSpan={4} className="text-center text-slate-500">
-                        لا يوجد موظفون
-                      </td>
-                    </tr>
-                  ) : (
-                    users.map((user) => (
-                      <tr key={user.id}>
-                        <td className="font-semibold">{user.name}</td>
-                        <td>{roleLabel(user.role)}</td>
-                        <td>
-                          <span
-                            className={`rounded-full px-2 py-1 text-xs font-semibold ${
-                              user.is_active
-                                ? "bg-emerald-50 text-emerald-700"
-                                : "bg-red-50 text-red-700"
-                            }`}
-                          >
-                            {user.is_active ? "مفعّل" : "معطّل"}
-                          </span>
-                        </td>
-                        <td>
-                          <div className="flex flex-wrap gap-2">
-                            <Button
-                              className="h-9 px-3 text-xs"
-                              disabled={busy}
-                              onClick={() => openEdit(user)}
-                            >
-                              تعديل
-                            </Button>
-                            <Button
-                              className="h-9 px-3 text-xs"
-                              disabled={busy}
-                              onClick={() => setPermissionsUser(user)}
-                            >
-                              <Shield className="ml-1 inline h-4 w-4" aria-hidden="true" />
-                              الصلاحيات
-                            </Button>
-                            <Button
-                              className="h-9 px-3 text-xs"
-                              disabled={busy}
-                              onClick={() => {
-                                setResetting(user);
-                                setReset(EMPTY_RESET);
-                                resetForm.setErrors([]);
-                              }}
-                            >
-                              إعادة PIN
-                            </Button>
-                            <Button
-                              className="h-9 px-3 text-xs"
-                              disabled={busy}
-                              onClick={() => void toggleActive(user)}
-                            >
-                              {user.is_active ? "تعطيل" : "تفعيل"}
-                            </Button>
-                          </div>
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </Table>
-            )}
-          </Card>
-        </>
-      )}
+                  <option value="cashier">كاشير</option>
+                  <option value="technician">فني</option>
+                </Select>
+              </FormField>
+            </div>
+          </div>
+        )}
+        {drawer === "reset" && (
+          <div className="space-y-4">
+            <ErrorSummary form={resetForm} />
+            <div className="grid gap-3">
+              <FormField id="reset-pin" label="PIN الجديد" form={resetForm}>
+                <Input
+                  type="password"
+                  inputMode="numeric"
+                  value={reset.pin}
+                  onChange={(event) => setReset({ ...reset, pin: event.target.value })}
+                />
+              </FormField>
+              <FormField id="reset-pin-confirm" label="تأكيد PIN" form={resetForm}>
+                <Input
+                  type="password"
+                  inputMode="numeric"
+                  value={reset.confirm}
+                  onChange={(event) =>
+                    setReset({ ...reset, confirm: event.target.value })
+                  }
+                />
+              </FormField>
+            </div>
+          </div>
+        )}
+      </Drawer>
     </div>
   );
 }

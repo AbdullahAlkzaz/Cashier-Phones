@@ -6,6 +6,7 @@ import { api, apiBlob, apiMultipart, ApiRequestError } from "../lib/api";
 import { ar } from "../lib/ar";
 import { usePermissions } from "../lib/usePermissions";
 import {
+  ActionMenu,
   Button,
   Card,
   Field,
@@ -24,7 +25,6 @@ import { useToast } from "../components/Toast";
 import {
   ArrowLeftRight,
   ImagePlus,
-  MoreHorizontal,
   Package,
   Pencil,
   Plus,
@@ -732,7 +732,6 @@ function ProductTable({
   canOpenProfile: boolean;
 }) {
   const toast = useToast();
-  const [menuFor, setMenuFor] = useState<number | null>(null);
   const stockBadge = (product: Product) => {
     const status =
       product.stock_status ??
@@ -878,50 +877,24 @@ function ProductTable({
                         </td>
                         {canEdit && (
                           <td className="p-3" onClick={(event) => event.stopPropagation()}>
-                            <div className="relative flex justify-end">
-                              <button
-                                type="button"
-                                aria-label={`خيارات ${product.name}`}
-                                aria-expanded={menuFor === product.id}
-                                className="rounded-lg p-2 text-slate-600 hover:bg-slate-100"
-                                onClick={() =>
-                                  setMenuFor(menuFor === product.id ? null : product.id)
-                                }
-                              >
-                                <MoreHorizontal className="h-5 w-5" aria-hidden="true" />
-                              </button>
-                              {menuFor === product.id && (
-                                <div
-                                  role="menu"
-                                  className="absolute z-10 mt-8 w-36 rounded-xl border border-slate-200 bg-white p-1 shadow-lg"
-                                >
-                                  <button
-                                    role="menuitem"
-                                    type="button"
-                                    className="block w-full rounded-lg px-3 py-2 text-start text-sm hover:bg-slate-50"
-                                    onClick={() => {
-                                      setMenuFor(null);
-                                      onEdit(product);
-                                    }}
-                                  >
-                                    <Pencil className="ms-1 inline-block h-4 w-4" aria-hidden="true" />
-                                    {ar.inventory.edit}
-                                  </button>
-                                  <button
-                                    role="menuitem"
-                                    type="button"
-                                    className="block w-full rounded-lg px-3 py-2 text-start text-sm text-red-700 hover:bg-red-50"
-                                    onClick={() => {
-                                      setMenuFor(null);
+                            <div className="flex justify-end">
+                              <ActionMenu
+                                label={`خيارات ${product.name}`}
+                                items={[
+                                  {
+                                    label: ar.inventory.edit,
+                                    icon: Pencil,
+                                    onSelect: () => onEdit(product),
+                                  },
+                                  {
+                                    label: product.is_active === 1 ? ar.inventory.deactivate : "تفعيل",
+                                    danger: product.is_active === 1,
+                                    onSelect: () => {
                                       void setActive(product, product.is_active !== 1);
-                                    }}
-                                  >
-                                    {product.is_active === 1
-                                      ? ar.inventory.deactivate
-                                      : "تفعيل"}
-                                  </button>
-                                </div>
-                              )}
+                                    },
+                                  },
+                                ]}
+                              />
                             </div>
                           </td>
                         )}

@@ -314,7 +314,7 @@ export function buildReceiptSvg(
     c.line("الدفع:", S.small, "right");
     for (const p of data.payments) c.pair(p.label, money(p.amount), S.small);
   } else {
-    c.line("الدفع: نقدًا", S.small, "right");
+    c.line("الدفع: نقدي", S.small, "right");
   }
 
   if (data.warrantyDays > 0 || shop.warrantyText) {

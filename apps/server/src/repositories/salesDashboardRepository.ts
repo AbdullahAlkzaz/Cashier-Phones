@@ -12,6 +12,8 @@ export interface SalesListInput extends DashboardScope {
   dateFrom?: string;
   dateTo?: string;
   kind?: "products" | "phones" | "mixed";
+  categoryId?: number;
+  hasPhone?: boolean;
   paymentMethod?: string;
   sellerId?: number;
   returnFilter?: "all" | "none" | "has_return";
@@ -89,9 +91,27 @@ function listFilter(input: SalesListInput): { where: string; params: Array<strin
     clauses.push(`${KINDS} = ?`);
     params.push(input.kind);
   }
+  if (input.categoryId !== undefined) {
+    clauses.push(`EXISTS (SELECT 1 FROM sales_items ci JOIN products cp ON cp.id = ci.product_id
+      WHERE ci.invoice_id = si.id AND cp.category_id = ?)`);
+    params.push(input.categoryId);
+  }
+  if (input.hasPhone) {
+    clauses.push("EXISTS (SELECT 1 FROM sales_items pi WHERE pi.invoice_id = si.id AND pi.phone_id IS NOT NULL)");
+  }
   if (input.paymentMethod !== undefined) {
-    clauses.push("EXISTS (SELECT 1 FROM transactions mt JOIN accounts ma ON ma.id = mt.account_id WHERE mt.ref_type = 'sales_invoice' AND mt.ref_id = si.id AND ma.code = ?)");
-    params.push(input.paymentMethod);
+    // Same two sources as the payment column: at-invoice transactions and later
+    // payment_allocations. Mixed payments match every method used; dedup is irrelevant here.
+    clauses.push(`(EXISTS (SELECT 1 FROM transactions mt JOIN accounts ma ON ma.id = mt.account_id
+        WHERE mt.ref_type = 'sales_invoice' AND mt.ref_id = si.id
+          AND mt.kind = 'sale' AND mt.direction = 'in' AND mt.reverses_id IS NULL
+          AND ma.code = ?)
+      OR EXISTS (SELECT 1 FROM payment_allocations al
+        JOIN transactions mt ON mt.id = al.transaction_id
+        JOIN accounts ma ON ma.id = mt.account_id
+        WHERE al.doc_type = 'sales_invoice' AND al.doc_id = si.id
+          AND mt.reverses_id IS NULL AND ma.code = ?))`);
+    params.push(input.paymentMethod, input.paymentMethod);
   }
   if (input.sellerId !== undefined) {
     clauses.push("si.created_by = ?");

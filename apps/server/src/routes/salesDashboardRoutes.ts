@@ -47,6 +47,11 @@ export function registerSalesDashboardRoutes(
     async () => service.getSellers(db),
   );
   app.get(
+    "/api/v1/sales/dashboard/filters",
+    { preHandler: deps.requireOwner },
+    async () => service.getDashboardFilters(db),
+  );
+  app.get(
     "/api/v1/sales/dashboard",
     { preHandler: deps.requireOwner },
     async (request) =>

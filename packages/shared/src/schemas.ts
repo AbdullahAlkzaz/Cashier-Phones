@@ -355,6 +355,8 @@ export const supplierStatementLineSchema = z.object({
   /** Read-only origin of a payment transaction; "purchase_invoice" means it happened at creation. */
   origin: z.string().nullable().optional(),
   method: z.string().nullable(),
+  /** Stable account code for display labels; never compared by Arabic name. */
+  method_code: z.string().nullable().optional(),
   status: z.enum(["paid", "unpaid", "scheduled"]),
   recorder: z.string().nullable(),
   note: z.string().nullable(),
@@ -642,6 +644,11 @@ export const saleListSchema = paginationSchema.extend({
 /** Read-only sales list: every filter is applied server-side, in one query. */
 export const salesDashboardListSchema = saleListSchema.extend({
   kind: z.enum(["products", "phones", "mixed"]).optional(),
+  category_id: z.coerce.number().int().positive().optional(),
+  has_phone: z
+    .union([z.boolean(), z.enum(["0", "1"])])
+    .transform((value) => value === true || value === "1")
+    .optional(),
   payment_method: z.string().trim().max(40).optional(),
   seller_id: z.coerce.number().int().positive().optional(),
 });

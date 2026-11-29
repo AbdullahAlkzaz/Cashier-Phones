@@ -85,6 +85,7 @@ function line(value: Partial<SupplierStatementLine>): SupplierStatementLine {
     amount: 200000,
     balance_after: 200000,
     method: null,
+    method_code: value.method === "خزنة المحل" ? "shop" : value.method_code ?? null,
     status: "unpaid",
     recorder: null,
     note: null,
@@ -222,7 +223,7 @@ describe("supplier statement presentation", () => {
     expect(statementRows().some((row) => row.textContent?.includes("دفعة مجدولة"))).toBe(false);
     expect(rows[0]?.querySelector("td:nth-child(6)")?.textContent).toContain("1,500");
     expect(rows[1]?.querySelector("td:nth-child(3)")?.textContent).toBe("600 ج.م");
-    expect(rows[1]?.querySelector("td:nth-child(4)")?.textContent).toBe("استرداد نقدي · خزنة المحل");
+    expect(rows[1]?.querySelector("td:nth-child(4)")?.textContent).toBe("استرداد نقدي");
     expect(rows[2]?.textContent).toContain("18 نوفمبر · 3:45 م");
     expect(rows[2]?.querySelector("td:nth-child(4)")?.textContent).toBe("آجل");
     expect(rows[2]?.querySelector("td:nth-child(5)")?.textContent).toBe("غير مسددة");
@@ -273,7 +274,7 @@ describe("supplier statement presentation", () => {
     expect(statementRows()).toHaveLength(1);
     const row = statementRows()[0]!;
     expect(row.querySelector("td:nth-child(2)")?.textContent).toBe("فاتورة شراء #13");
-    expect(row.querySelector("td:nth-child(4)")?.textContent).toBe("نقدي · خزنة المحل");
+    expect(row.querySelector("td:nth-child(4)")?.textContent).toBe("نقدي");
     expect(row.querySelector("td:nth-child(5)")?.textContent).toBe("مسددة");
     expect(row.querySelector("td:nth-child(3)")?.textContent).toBe("1,200 ج.م");
   });

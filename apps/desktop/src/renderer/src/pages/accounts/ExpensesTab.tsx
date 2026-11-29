@@ -5,7 +5,7 @@ import { api, apiImageBlob, apiMultipart } from "../../lib/api";
 import { ar } from "../../lib/ar";
 import { usePermissions } from "../../lib/usePermissions";
 import { useToast } from "../../components/Toast";
-import { Button, Card, Input, Select, Table } from "../../components/ui";
+import { Button, Card, Input, Modal, Select, Table } from "../../components/ui";
 import { ErrorSummary } from "../../components/forms/ErrorSummary";
 import { FormField } from "../../components/forms/FormField";
 import { useFormValidation, type FieldSpec, type FormError } from "../../components/forms/useFormValidation";
@@ -583,25 +583,21 @@ export function ExpensesTab({
               </tbody>
             </Table>
           </div>
-          {fullReceipt && (
-            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-6">
-              <div className="relative max-h-full max-w-full">
-                <img
-                  src={fullReceipt.url}
-                  alt={t.expenses.receiptOpen}
-                  className="max-h-[85vh] max-w-full rounded-lg bg-white"
-                />
-                <Button
-                  type="button"
-                  variant="success"
-                  className="absolute left-2 top-2"
-                  onClick={closeReceipt}
-                >
-                  {ar.common.close}
-                </Button>
-              </div>
-            </div>
-          )}
+          <Modal
+            open={fullReceipt !== null}
+            title={t.expenses.receiptOpen}
+            size="xl"
+            mode="view"
+            onClose={closeReceipt}
+          >
+            {fullReceipt && (
+              <img
+                src={fullReceipt.url}
+                alt={t.expenses.receiptOpen}
+                className="mx-auto max-h-[75vh] max-w-full rounded-lg bg-white"
+              />
+            )}
+          </Modal>
         </Card>
       ) : (
         <Card>

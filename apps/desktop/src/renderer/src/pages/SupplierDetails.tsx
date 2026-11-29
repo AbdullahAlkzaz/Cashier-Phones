@@ -2,6 +2,7 @@ import { Fragment, useCallback, useEffect, useState, type ReactNode } from "reac
 import { api, apiParsed, ApiRequestError } from "../lib/api";
 import {
   egpToPiasters,
+  paymentAccountLabel,
   supplierStatementSchema,
   supplierSummarySchema,
   supplierScheduleListSchema,
@@ -19,6 +20,7 @@ import {
   Field,
   IconButton,
   Input,
+  Modal,
   Money,
   Select,
   StatCard,
@@ -131,6 +133,7 @@ type StatementLine = {
   amount: number;
   balance_after: number;
   method: string | null;
+  method_code?: string | null;
   status: "paid" | "unpaid" | "scheduled";
   recorder: string | null;
   note: string | null;
@@ -243,32 +246,44 @@ function normalizeArabic(value: string): string {
     .trim();
 }
 
-/** Cash drawers/safe are "نقدي"; wallets keep their own name as the method. */
-function paymentMethodLabel(account: string | null): string {
-  if (!account) return "—";
-  return /خزنة|درج|main|shop|repair/i.test(account) ? `نقدي · ${account}` : account;
+/** Display labels use the stable account code/type, never an Arabic name comparison. */
+function paymentRef(line: StatementLine) {
+  if (!line.method && !line.method_code) return null;
+  const code = line.method_code ?? undefined;
+  const type = code?.startsWith("instapay")
+    ? "instapay"
+    : code?.startsWith("wallet")
+      ? "wallet"
+      : undefined;
+  return { code, name: line.method ?? undefined, type };
+}
+
+function paymentMethodLabel(line: StatementLine): string {
+  const ref = paymentRef(line);
+  return ref ? paymentAccountLabel(ref) : "—";
 }
 
 /** A return either refunded cash into a drawer/wallet or simply reduced what we owe. */
 function statementMethodLabel(line: StatementLine): string {
   if (line.type === "return") {
+    const ref = paymentRef(line);
     if ((line.refund_amount ?? 0) > 0)
-      return line.method ? `استرداد نقدي · ${line.method}` : "استرداد نقدي";
+      return ref ? paymentAccountLabel(ref, { prefix: "استرداد نقدي" }) : "استرداد نقدي";
     if ((line.debt_reduction ?? -line.amount) > 0) return "خصم من الحساب";
     return "—";
   }
-  if (line.type === "payment") return paymentMethodLabel(line.method);
+  if (line.type === "payment") return paymentMethodLabel(line);
   return line.method ?? "—";
 }
 
 /** Compact "نقدي 1,200 · فودافون 1,000" used inside a partially paid invoice row. */
-function shortMethodLabel(account: string | null): string {
-  if (!account) return "—";
-  return /خزنة|درج|main|shop|repair/i.test(account)
-    ? "نقدي"
-    : account.replace(/^محفظة\s*/, "").trim();
+function shortMethodLabel(line: StatementLine): string {
+  const ref = paymentRef(line);
+  if (!ref) return "—";
+  const label = paymentAccountLabel(ref);
+  if (label === "نقدي") return label;
+  return label.replace(/^محفظة\s*/, "").trim();
 }
-
 function timestamp(value: string | null | undefined): number | null {
   if (!value) return null;
   const raw = value.length === 10 ? `${value}T00:00:00Z` : value.replace(" ", "T");
@@ -323,7 +338,7 @@ function statementViewLines(
           statusText: "مسددة",
           typeLabel: statementTypeLabel(line),
           displayAmount: line.amount,
-          displayMethod: paidNow.map((payment) => paymentMethodLabel(payment.method)).join(" + "),
+          displayMethod: paidNow.map((payment) => paymentMethodLabel(payment)).join(" + "),
           balance_after: last?.balance_after ?? line.balance_after,
           foldedPayments: [],
         });
@@ -340,7 +355,7 @@ function statementViewLines(
           displayMethod: paidNow
             .map(
               (payment) =>
-                `${shortMethodLabel(payment.method)} ${formatAmount(-payment.amount)}`,
+                `${shortMethodLabel(payment)} ${formatAmount(-payment.amount)}`,
             )
             .join(" · "),
           balance_after: last?.balance_after ?? line.balance_after,
@@ -1688,7 +1703,7 @@ export function SupplierDetails({
                                 className="flex flex-wrap items-center gap-x-4 gap-y-1 py-1"
                               >
                                 <span>{arabicDateTime(payment.at, payment.date)}</span>
-                                <span>{paymentMethodLabel(payment.method)}</span>
+                                <span>{paymentMethodLabel(payment)}</span>
                                 <Money value={-payment.amount} tone="inherit" />
                                 {payment.recorder && <span>سجّلها {payment.recorder}</span>}
                               </div>
@@ -1726,10 +1741,51 @@ export function SupplierDetails({
         />
       )}
 
-      {panel === "pay" && canPay && (
-        <Card className="space-y-3">
+      <Modal
+        open={panel === "pay" && canPay}
+        title="سدّد دفعة"
+        size="md"
+        mode="form"
+        onClose={() => {
+          setPanel(null);
+          setPayError("");
+          setPayPlan(null);
+        }}
+        footer={
+          <div className="flex flex-wrap gap-2">
+            <Button
+              type="button"
+              variant="success"
+              disabled={payBusy}
+              onClick={() => void payDebt()}
+            >
+              {payBusy ? "جاري التحقق…" : "احسب التحصيل"}
+            </Button>
+            {payPlan && payPlan.length > 0 && (
+              <Button
+                type="button"
+                disabled={payBusy}
+                onClick={() => void commitPayment()}
+              >
+                تأكيد الدفع
+              </Button>
+            )}
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => {
+                setPanel(null);
+                setPayError("");
+                setPayPlan(null);
+              }}
+            >
+              إلغاء
+            </Button>
+          </div>
+        }
+      >
+        <div className="space-y-3">
           <ErrorSummary form={form} />
-          <div className="font-semibold">سدّد دفعة</div>
           <div className="grid gap-3 md:grid-cols-2">
             <FormField id="payAmount" label="المبلغ (ج.م)" form={form}>
               <Input
@@ -1767,38 +1823,8 @@ export function SupplierDetails({
               </ul>
             </div>
           )}
-          <div className="flex flex-wrap gap-2">
-            <Button
-              type="button"
-              variant="success"
-              disabled={payBusy}
-              onClick={() => void payDebt()}
-            >
-              {payBusy ? "جاري التحقق…" : "احسب التحصيل"}
-            </Button>
-            {payPlan && payPlan.length > 0 && (
-              <Button
-                type="button"
-                disabled={payBusy}
-                onClick={() => void commitPayment()}
-              >
-                تأكيد الدفع
-              </Button>
-            )}
-            <Button
-              type="button"
-              variant="ghost"
-              onClick={() => {
-                setPanel(null);
-                setPayError("");
-                setPayPlan(null);
-              }}
-            >
-              إلغاء
-            </Button>
-          </div>
-        </Card>
-      )}
+        </div>
+      </Modal>
     </div>
   );
 }

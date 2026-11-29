@@ -184,6 +184,7 @@ export function getSupplierStatement(
         amount: event.amount,
         balance_after: balance,
         method: event.account_name,
+        method_code: event.account_code,
         status:
           event.type === "schedule"
             ? "scheduled"

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CheckCircle2, FilePlus2, Printer } from "lucide-react";
+import { paymentAccountLabel } from "@cashier/shared";
 
 import { api, ApiRequestError } from "../lib/api";
 import { Button, Card, Money } from "./ui";
@@ -26,7 +27,7 @@ export type ReceiptSale = {
   payments?: Array<{ account: string; name: string; type: string; amount: number }>;
 };
 
-const payLabel = (p: { name: string; type: string }) => (p.type === "cash" ? "نقدًا" : p.name);
+const payLabel = (p: { name: string; type: string }) => paymentAccountLabel(p);
 
 /** Shown right after an invoice is saved: the thank-you page = the receipt, with printing. F9 print, F2 new invoice. */
 export function SaleReceipt({ sale, onNew }: { sale: ReceiptSale; onNew: () => void }) {
@@ -131,7 +132,7 @@ export function SaleReceipt({ sale, onNew }: { sale: ReceiptSale; onNew: () => v
               </div>
             ))
           ) : (
-            <div>نقدًا</div>
+            <div>نقدي</div>
           )}
         </div>
         {shop.warranty_text && <div className="text-xs text-slate-500">{shop.warranty_text}</div>}

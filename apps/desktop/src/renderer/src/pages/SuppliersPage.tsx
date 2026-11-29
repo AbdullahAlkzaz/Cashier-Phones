@@ -5,13 +5,14 @@ import {
   type ChangeEvent,
   type FormEvent,
 } from "react";
-import { MoreHorizontal, Truck } from "lucide-react";
+import { Truck } from "lucide-react";
 import { SUPPLIER_CATEGORIES } from "@cashier/shared";
 import { api, ApiRequestError } from "../lib/api";
 import { usePermissions } from "../lib/usePermissions";
 import { PageHeader } from "../components/PageHeader";
 import { SupplierDetails } from "./SupplierDetails";
 import {
+  ActionMenu,
   Button,
   Card,
   Field,
@@ -103,7 +104,6 @@ export function SuppliersPage({
   const [category, setCategory] = useState<SupplierCategory | "">("");
   const [payableOnly, setPayableOnly] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [menuFor, setMenuFor] = useState<number | null>(null);
   const [message, setMessage] = useState("");
   const [form, setForm] = useState<FormState | null>(null);
   const [editingId, setEditingId] = useState<number | null>(null);
@@ -625,51 +625,24 @@ export function SuppliersPage({
                     )}
                   </td>
                   <td className="p-3">{digits(supplier.unpaid_invoices_count ?? 0)}</td>
-                  <td className="p-3">
-                    <div
-                      className="relative flex justify-end"
-                      onClick={(event) => event.stopPropagation()}
-                    >
-                      <button
-                        type="button"
-                        aria-label={`خيارات ${supplier.name}`}
-                        aria-expanded={menuFor === supplier.id}
-                        className="rounded-lg p-2 text-slate-600 hover:bg-slate-100"
-                        onClick={() =>
-                          setMenuFor(menuFor === supplier.id ? null : supplier.id)
-                        }
-                      >
-                        <MoreHorizontal className="h-5 w-5" aria-hidden="true" />
-                      </button>
-                      {menuFor === supplier.id && canManage && (
-                        <div
-                          role="menu"
-                          className="absolute z-10 mt-8 w-36 rounded-xl border border-slate-200 bg-white p-1 shadow-lg"
-                        >
-                          <button
-                            role="menuitem"
-                            type="button"
-                            className="block w-full rounded-lg px-3 py-2 text-start text-sm hover:bg-slate-50"
-                            onClick={() => {
-                              setMenuFor(null);
-                              openEdit(supplier);
-                            }}
-                          >
-                            تعديل
-                          </button>
-                          <button
-                            role="menuitem"
-                            type="button"
-                            className="block w-full rounded-lg px-3 py-2 text-start text-sm text-red-700 hover:bg-red-50"
-                            onClick={() => {
-                              setMenuFor(null);
-                              openToggle(supplier);
-                            }}
-                          >
-                            {supplier.is_active === 1 ? "تعطيل" : "تفعيل"}
-                          </button>
-                        </div>
-                      )}
+                  <td className="p-3" onClick={(event) => event.stopPropagation()}>
+                    <div className="flex justify-end">
+                      {canManage ? (
+                        <ActionMenu
+                          label={`خيارات ${supplier.name}`}
+                          items={[
+                            {
+                              label: "تعديل",
+                              onSelect: () => openEdit(supplier),
+                            },
+                            {
+                              label: supplier.is_active === 1 ? "تعطيل" : "تفعيل",
+                              danger: supplier.is_active === 1,
+                              onSelect: () => openToggle(supplier),
+                            },
+                          ]}
+                        />
+                      ) : null}
                     </div>
                   </td>
                 </tr>

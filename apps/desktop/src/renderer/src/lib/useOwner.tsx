@@ -13,6 +13,7 @@ import {
   onOwnerTokenChange,
   setOwnerToken,
 } from "./api";
+import { Modal } from "../components/ui";
 
 type OwnerContextValue = {
   active: boolean;
@@ -97,7 +98,6 @@ function OwnerVerificationModal({
       setRemaining(null);
     }
   }, [open]);
-  if (!open) return null;
   async function submit() {
     if (!password || busy) return;
     setBusy(true);
@@ -120,52 +120,15 @@ function OwnerVerificationModal({
     }
   }
   return (
-    <div
-      className="fixed inset-0 z-[70] grid place-items-center bg-slate-950/45 p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="owner-dialog-title"
-    >
-      <div
-        className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl"
-        dir="rtl"
-      >
-        <h2
-          id="owner-dialog-title"
-          className="text-xl font-bold text-slate-900"
-        >
-          تحقق من صلاحية المالك
-        </h2>
-        <p className="mt-2 text-sm text-slate-500">
-          هذا الإجراء يحتاج إلى كلمة سر المالك.
-        </p>
-        <label className="mt-5 block text-sm font-semibold text-slate-700">
-          كلمة سر المالك
-          <input
-            autoFocus
-            type="password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") void submit();
-            }}
-            className="mt-2 h-11 w-full rounded-xl border border-slate-300 px-3 outline-none focus:border-brand focus:ring-2 focus:ring-brand/20"
-          />
-        </label>
-        {error && (
-          <div
-            role="alert"
-            className="mt-3 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700"
-          >
-            {error}
-            {remaining !== null && (
-              <span className="mt-1 block font-semibold">
-                المحاولات المتبقية: {remaining}
-              </span>
-            )}
-          </div>
-        )}
-        <div className="mt-6 flex justify-start gap-2">
+    <Modal
+      open={open}
+      title="تحقق من صلاحية المالك"
+      subtitle="هذا الإجراء يحتاج إلى كلمة سر المالك."
+      size="sm"
+      mode="form"
+      onClose={() => onDone(false)}
+      footer={
+        <>
           <button
             type="button"
             onClick={() => onDone(false)}
@@ -181,8 +144,35 @@ function OwnerVerificationModal({
           >
             {busy ? "جارٍ التحقق…" : "تأكيد"}
           </button>
+        </>
+      }
+    >
+      <label className="block text-sm font-semibold text-slate-700">
+        كلمة سر المالك
+        <input
+          autoFocus
+          type="password"
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") void submit();
+          }}
+          className="mt-2 h-11 w-full rounded-xl border border-slate-300 px-3 outline-none focus:border-brand focus:ring-2 focus:ring-brand/20"
+        />
+      </label>
+      {error && (
+        <div
+          role="alert"
+          className="mt-3 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700"
+        >
+          {error}
+          {remaining !== null && (
+            <span className="mt-1 block font-semibold">
+              المحاولات المتبقية: {remaining}
+            </span>
+          )}
         </div>
-      </div>
-    </div>
+      )}
+    </Modal>
   );
 }

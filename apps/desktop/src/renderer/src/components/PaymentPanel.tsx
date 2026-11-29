@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
-import { egpToPiasters } from "@cashier/shared";
+import { egpToPiasters, paymentAccountLabel, type PaymentAccountContext } from "@cashier/shared";
 import { api, ApiRequestError } from "../lib/api";
 import { Button, Field, Input, Select, Money, formatAmountNumber } from "./ui";
 import { WalletIcon } from "../components/WalletIcon";
@@ -28,8 +28,10 @@ export const plain = (piasters: number) => formatAmountNumber(piasters);
 
 export const newPayRow = (account: string, text = ""): PayRow => ({ id: uid(), account, text });
 
-export const methodLabel = (m: PaymentMethod) =>
-  m.type === "cash" ? m.name : `${m.name}${m.identifier ? ` — ${m.identifier}` : ""}`;
+export const methodLabel = (m: PaymentMethod, context: PaymentAccountContext = "general") => {
+  const label = paymentAccountLabel(m, { context });
+  return label === "نقدي" || !m.identifier ? label : `${label} — ${m.identifier}`;
+};
 
 /** Where a payment of this activity may go. Staff get no balances. */
 export function usePaymentMethods(unit: "shop" | "repair") {
@@ -154,6 +156,7 @@ export function PaymentPanel({
   onMethodUsed,
   methodsLoading = false,
   methodsError = "",
+  context = "general",
 }: {
   total: number;
   methods: PaymentMethod[];
@@ -166,6 +169,7 @@ export function PaymentPanel({
   onMethodUsed?: (code: string) => void;
   methodsLoading?: boolean;
   methodsError?: string;
+  context?: PaymentAccountContext;
 }) {
   const ev = evaluatePayments(rows, total);
   const multi = rows.length > 1;
@@ -217,7 +221,7 @@ export function PaymentPanel({
       {m.brand ? (
         <WalletIcon brand={m.brand} size={14} className="mr-2 inline-block align-[-3px]" />
       ) : null}
-      {methodLabel(m)}
+      {methodLabel(m, context)}
       {m.holder_name ? <span className="block text-xs text-slate-400">{m.holder_name}</span> : null}
     </option>
   );
@@ -239,7 +243,7 @@ export function PaymentPanel({
                       {m.brand ? (
                         <WalletIcon brand={m.brand} size={14} className="mr-2 inline-block align-[-3px]" />
                       ) : null}
-                      {methodLabel(m)}
+                      {methodLabel(m, context)}
                       {m.holder_name ? (
                         <span className="block text-xs text-slate-400">{m.holder_name}</span>
                       ) : null}

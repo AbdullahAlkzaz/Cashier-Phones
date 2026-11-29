@@ -148,11 +148,59 @@ describe("sales dashboard — read-only list", () => {
     const byKind = await app.inject({ url: "/api/v1/sales/dashboard?kind=phones", headers: ownerHeaders });
     expect(json(byKind).items.map((r: any) => r.number)).toEqual([2]);
     const byMethod = await app.inject({ url: "/api/v1/sales/dashboard?payment_method=shop", headers: ownerHeaders });
-    expect(json(byMethod).items.map((r: any) => r.number)).toEqual([2, 1]);
+    expect(json(byMethod).items.map((r: any) => r.number)).toEqual([1]);
     const byReturn = await app.inject({ url: "/api/v1/sales/dashboard?return_filter=has_return", headers: ownerHeaders });
     expect(json(byReturn).total).toBe(0);
     const paged = await app.inject({ url: "/api/v1/sales/dashboard?page=1&page_size=1", headers: ownerHeaders });
     expect(json(paged).items.map((r: any) => r.number)).toEqual([2]);
+  });
+
+  it("فلتر الدفع يستخدم الحساب الفعلي ويشمل الدفع اللاحق والدفع المختلط", async () => {
+    const mixed = invoice({ number: 1, date: DAY, total: 30000, cost: 12000 });
+    paymentTxOnly(mixed, 10000, "shop");
+    laterPayment(mixed, 20000, "instapay_test");
+    const cashOnly = invoice({ number: 2, date: "2026-11-28", total: 5000, cost: 2000 });
+    paymentTxOnly(cashOnly, 5000, "shop");
+
+    const cash = await app.inject({ url: "/api/v1/sales/dashboard?payment_method=shop", headers: ownerHeaders });
+    const wallet = await app.inject({ url: "/api/v1/sales/dashboard?payment_method=instapay_test", headers: ownerHeaders });
+    expect(json(cash).items.map((r: any) => r.number)).toEqual([1, 2]);
+    expect(json(wallet).items.map((r: any) => r.number)).toEqual([1]);
+  });
+
+  it("فلتر التصنيف والهواتف يعمل مع الفواتير متعددة الأصناف", async () => {
+    const cat1 = Number(db.prepare("INSERT INTO categories(name) VALUES ('هاتف')").run().lastInsertRowid);
+    const cat2 = Number(db.prepare("INSERT INTO categories(name) VALUES ('إكسسوارات')").run().lastInsertRowid);
+    const onlyFirst = invoice({ number: 1, date: DAY, total: 10000, cost: 4000 });
+    db.prepare("UPDATE products SET category_id = ? WHERE name = ?").run(cat1, "صنف 1");
+    const onlySecond = invoice({ number: 2, date: "2026-11-28", total: 20000, cost: 8000 });
+    db.prepare("UPDATE products SET category_id = ? WHERE name = ?").run(cat2, "صنف 2");
+    const both = invoice({ number: 3, date: "2026-11-27", total: 30000, cost: 12000 });
+    db.prepare("UPDATE products SET category_id = ? WHERE name = ?").run(cat1, "صنف 3");
+    const extra = Number(db.prepare("INSERT INTO products(name, type, category_id, cost_price, sale_price, qty) VALUES ('إضافة', 'accessory', ?, 2000, 5000, 0)").run(cat2).lastInsertRowid);
+    db.prepare("INSERT INTO sales_items(invoice_id, product_id, qty, unit_price, unit_cost, cost_total, line_total) VALUES (?, ?, 1, 5000, 2000, 2000, 5000)").run(both, extra);
+
+    const first = await app.inject({ url: `/api/v1/sales/dashboard?category_id=${cat1}`, headers: ownerHeaders });
+    const second = await app.inject({ url: `/api/v1/sales/dashboard?category_id=${cat2}`, headers: ownerHeaders });
+    expect(json(first).items.map((r: any) => r.number)).toEqual([1, 3]);
+    expect(json(second).items.map((r: any) => r.number)).toEqual([2, 3]);
+
+    const phoneId = Number(db.prepare("INSERT INTO phones(brand, model, imei, condition, cost_price, sale_price, status) VALUES ('Apple','15','490154203237518','new',6000,9000,'sold')").run().lastInsertRowid);
+    db.prepare("INSERT INTO sales_items(invoice_id, product_id, phone_id, qty, unit_price, unit_cost, cost_total, line_total) VALUES (?, NULL, ?, 1, 9000, 6000, 6000, 9000)").run(onlyFirst, phoneId);
+    const phones = await app.inject({ url: "/api/v1/sales/dashboard?has_phone=1", headers: ownerHeaders });
+    expect(json(phones).items.map((r: any) => r.number)).toEqual([1]);
+  });
+
+  it("قائمة الخيارات تأتي من الحسابات والتصنيفات الفعلية", async () => {
+    db.prepare("INSERT INTO categories(name) VALUES ('إكسسوارات')").run();
+    const res = await app.inject({ url: "/api/v1/sales/dashboard/filters", headers: ownerHeaders });
+    expect(res.statusCode).toBe(200);
+    expect(json(res).payment_methods).toEqual(
+      expect.arrayContaining([expect.objectContaining({ code: "shop", name: "خزنة المحل" })]),
+    );
+    expect(json(res).categories).toEqual(
+      expect.arrayContaining([expect.objectContaining({ name: "إكسسوارات" })]),
+    );
   });
 
   it("does not expose profit when auth is enforced and view.cost is absent", async () => {

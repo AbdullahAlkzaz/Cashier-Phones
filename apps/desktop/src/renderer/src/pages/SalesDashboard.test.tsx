@@ -65,6 +65,13 @@ beforeEach(() => {
     if (u.startsWith("/sales/dashboard/summary")) return summary;
     if (u.startsWith("/sales/dashboard/returns")) return { items: [ret], page: 1, page_size: 10, total: 1 };
     if (u.startsWith("/sales/dashboard/sellers")) return [{ id: 3, name: "كاشير 1" }, { id: 4, name: "كاشير 2" }];
+    if (u.startsWith("/sales/dashboard/filters")) return {
+      payment_methods: [
+        { code: "shop", name: "خزنة المحل", type: "cash" },
+        { code: "instapay_7", name: "إنستاباي", type: "instapay" },
+      ],
+      categories: [{ id: 3, name: "إكسسوارات", is_active: 1 }],
+    };
     if (u.startsWith("/sales/dashboard")) return { items: [sale, returnedSale], page: 1, page_size: 10, total: 2 };
     if (u === "/sales/1") return detail;
     if (u === "/sales/2") return paidDetail;
@@ -182,6 +189,30 @@ describe("صفحة فواتير المبيعات الجديدة", () => {
     expect(screen.getByTestId("sales-dashboard")).toBeTruthy();
     expect(screen.getByRole("tab", { name: "الفواتير" })).toBeTruthy();
     expect((screen.getByPlaceholderText("رقم الفاتورة / اسم أو تليفون العميل / IMEI") as HTMLInputElement).value).toBe("490154203237518");
+  });
+
+  it("خيارات الفلاتر تأتي من API وتُرسل معاملات الخادم", async () => {
+    renderPage();
+    await screen.findByText("#42");
+    const methodSelect = screen.getByLabelText("طريقة الدفع") as HTMLSelectElement;
+    const kindSelect = screen.getByLabelText("النوع") as HTMLSelectElement;
+    await waitFor(() => expect(methodSelect.options.length).toBe(3));
+    expect(Array.from(methodSelect.options).map((o) => o.textContent)).toEqual(["الكل", "نقدي", "إنستاباي"]);
+    expect(Array.from(kindSelect.options).map((o) => o.textContent)).toEqual(["الكل", "هواتف", "إكسسوارات"]);
+
+    fireEvent.change(methodSelect, { target: { value: "instapay_7" } });
+    await waitFor(() => expect(apiMock.mock.calls.some(([url]) => String(url).includes("payment_method=instapay_7"))).toBe(true));
+    fireEvent.change(kindSelect, { target: { value: "category:3" } });
+    await waitFor(() => expect(apiMock.mock.calls.some(([url]) => String(url).includes("category_id=3"))).toBe(true));
+    fireEvent.change(kindSelect, { target: { value: "phones" } });
+    await waitFor(() => expect(apiMock.mock.calls.some(([url]) => String(url).includes("has_phone=1"))).toBe(true));
+  });
+
+  it("الفاتورة ذات الدفع المختلط تُعرض بكل وسيلة دفع", async () => {
+    renderPage();
+    const row = (await screen.findByText("#42")).closest("tr")!;
+    expect(row.textContent).toContain("نقدي 100");
+    expect(row.textContent).toContain("إنستاباي 50");
   });
 
   it("إنشاء فاتورة جديدة يبقى داخل اللوحة والرجوع لا يغيّر التبويب", async () => {

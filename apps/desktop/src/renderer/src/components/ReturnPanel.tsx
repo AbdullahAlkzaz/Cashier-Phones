@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api, ApiRequestError } from "../lib/api";
 import { usePermissions } from "../lib/usePermissions";
 import {
+  ActionMenu,
   Button,
   Card,
   Field,
@@ -12,7 +13,6 @@ import {
   arabicDate,
   formatAmount,
 } from "./ui";
-import { MoreHorizontal } from "lucide-react";
 import { useToast } from "./Toast";
 import { ErrorSummary } from "./forms/ErrorSummary";
 import { FormField } from "./forms/FormField";
@@ -176,7 +176,7 @@ export function ReturnPanel({
       toast.toast({
         kind: "success",
         title: "تم تسجيل المرتجع",
-        message: `مرتجع رقم ${created.number} بمبلغ ${formatAmount(created.total_refund)} ${kind === "sale" ? "(خرج من خزينة المحل)" : "(دخل خزينة المحل)"}`,
+        message: `مرتجع رقم ${created.number} بمبلغ ${formatAmount(created.total_refund)} ${kind === "sale" ? "(خرج نقدي)" : "(دخل نقدي)"}`,
       });
       onDone();
     } catch (error) {
@@ -209,8 +209,8 @@ export function ReturnPanel({
         </h3>
         <p className="mt-1 text-sm text-slate-600">
           {kind === "sale"
-            ? "المبلغ يُردّ للعميل من خزينة المحل بنفس سعر البيع."
-            : "المتاح للإرجاع هو المتبقي فعلاً في المخزون من هذه الفاتورة. المبلغ يدخل خزينة المحل بسعر الشراء."}
+            ? "المبلغ يُردّ للعميل نقديًا بنفس سعر البيع."
+            : "المتاح للإرجاع هو المتبقي فعلاً في المخزون من هذه الفاتورة. المبلغ يدخل نقديًا بسعر الشراء."}
         </p>
       </div>
       {loadError && <div className="text-sm text-red-700">{loadError}</div>}
@@ -368,7 +368,6 @@ export function ReturnsList({ kind }: { kind: Kind }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [open, setOpen] = useState<number | null>(null);
-  const [menu, setMenu] = useState<number | null>(null);
   const [details, setDetails] = useState<Record<number, ReturnDetail>>({});
   const base = kind === "sale" ? "/sale-returns" : "/purchase-returns";
 
@@ -509,34 +508,20 @@ export function ReturnsList({ kind }: { kind: Kind }) {
                         </td>
                       )}
                       <td className="p-3">{row.reason || "—"}</td>
-                      <td className="relative p-3" onClick={(event) => event.stopPropagation()}>
-                        <button
-                          type="button"
-                          aria-label={`خيارات المرتجع ${row.number}`}
-                          aria-expanded={menu === row.id}
-                          className="rounded-lg p-2 text-slate-500 hover:bg-slate-100"
-                          onClick={() => setMenu(menu === row.id ? null : row.id)}
-                        >
-                          <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
-                        </button>
-                        {menu === row.id && (
-                          <div
-                            role="menu"
-                            className="absolute left-2 top-10 z-10 min-w-[150px] rounded-xl border border-slate-200 bg-white p-1 shadow-lg"
-                          >
-                            <button
-                              type="button"
-                              role="menuitem"
-                              className="block w-full rounded-lg px-3 py-2 text-right text-sm hover:bg-slate-50"
-                              onClick={() => {
-                                setMenu(null);
-                                void toggle(row.id);
-                              }}
-                            >
-                              {open === row.id ? "إخفاء التفاصيل" : "التفاصيل"}
-                            </button>
-                          </div>
-                        )}
+                      <td className="p-3" onClick={(event) => event.stopPropagation()}>
+                        <div className="flex justify-end">
+                          <ActionMenu
+                            label={`خيارات المرتجع ${row.number}`}
+                            items={[
+                              {
+                                label: open === row.id ? "إخفاء التفاصيل" : "التفاصيل",
+                                onSelect: () => {
+                                  void toggle(row.id);
+                                },
+                              },
+                            ]}
+                          />
+                        </div>
                       </td>
                     </tr>
                     {open === row.id && (

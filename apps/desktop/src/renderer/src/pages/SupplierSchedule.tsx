@@ -10,8 +10,8 @@ import { useToast } from "../components/Toast";
 import {
   Button,
   Card,
-  Drawer,
   Input,
+  Modal,
   Money,
   Table,
   formatCount,
@@ -92,6 +92,7 @@ export function SupplierSchedule({
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [saveError, setSaveError] = useState("");
+  const [initial, setInitial] = useState({ dueDate: "", amountText: "", note: "", reason: "" });
 
   // The edited row is not part of "already scheduled"; its own amount stays editable.
   const amountLimit = available + (mode === "edit" ? (current?.amount ?? 0) : 0);
@@ -100,32 +101,48 @@ export function SupplierSchedule({
   const overLimit = enteredAmount !== null && enteredAmount > amountLimit;
   const scheduledForLimit = scheduled - (mode === "edit" ? (current?.amount ?? 0) : 0);
   const limitMessage = `المتاح للجدولة ${formatAmountNumber(amountLimit)} ج.م فقط (الباقي ${formatAmountNumber(remaining)}، المجدول ${formatAmountNumber(scheduledForLimit)})`;
+  const dirty =
+    mode !== null &&
+    (dueDate !== initial.dueDate ||
+      amountText !== initial.amountText ||
+      note !== initial.note ||
+      reason !== initial.reason);
 
-  // The overdue alert can request a postponement without reaching into this drawer's internals.
+  // The overdue alert can request a postponement without reaching into this modal's internals.
   useEffect(() => {
     if (!postponeRequest) return;
+    const values = {
+      dueDate: postponeRequest.due_date,
+      amountText: formatAmountNumber(postponeRequest.amount),
+      note: postponeRequest.note ?? "",
+      reason: "",
+    };
     setMode("postpone");
     setCurrent(postponeRequest);
-    setDueDate(postponeRequest.due_date);
-    setReason("");
+    setDueDate(values.dueDate);
+    setAmountText(values.amountText);
+    setNote(values.note);
+    setReason(values.reason);
+    setInitial(values);
     setSaveError("");
     form.setErrors([]);
     onPostponeHandled?.();
   }, [postponeRequest, form.setErrors, onPostponeHandled]);
 
   function open(mode: Mode, row?: SupplierScheduleRow) {
+    const values = {
+      dueDate: mode === "add" ? "" : (row?.due_date ?? ""),
+      amountText: row ? formatAmountNumber(row.amount) : formatAmountNumber(available),
+      note: mode === "add" ? "" : (row?.note ?? ""),
+      reason: "",
+    };
     setMode(mode);
     setCurrent(row ?? null);
-    setDueDate(
-      mode === "add" ? "" : (row?.due_date ?? ""),
-    );
-    setAmountText(
-      row ? formatAmountNumber(row.amount) : formatAmountNumber(available),
-    );
-    setNote(
-      mode === "add" ? "" : (row?.note ?? ""),
-    );
-    setReason("");
+    setDueDate(values.dueDate);
+    setAmountText(values.amountText);
+    setNote(values.note);
+    setReason(values.reason);
+    setInitial(values);
     setSaveError("");
     form.setErrors([]);
   }
@@ -389,8 +406,11 @@ export function SupplierSchedule({
         </Table>
       )}
 
-      <Drawer
+      <Modal
         open={mode !== null}
+        mode="form"
+        dirty={dirty}
+        size="md"
         title={title}
         subtitle={
           current ? (
@@ -479,7 +499,7 @@ export function SupplierSchedule({
             </div>
           )}
         </div>
-      </Drawer>
+      </Modal>
     </Card>
   );
 }

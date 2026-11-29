@@ -21,6 +21,7 @@ import {
   Card,
   Field,
   Input,
+  Modal,
   Select,
   Table,
   Money,
@@ -520,42 +521,33 @@ export function RepairsPage() {
           )}
         </Card>
       )}
-      {depositTicketId !== null && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-label="العربون"
-        >
-          <Card className="w-full max-w-xl space-y-4">
-            <div className="flex items-center justify-between">
-              <h2 className="text-xl font-bold">العربون</h2>
-              <Button
-                variant="ghost"
-                onClick={() => setDepositTicketId(null)}
-                aria-label="إغلاق نافذة العربون"
-              >
-                <X className="h-4 w-4" aria-hidden="true" />
-              </Button>
-            </div>
-            <DepositForm
-              ticketId={depositTicketId}
-              busy={false}
-              onDone={() => {
-                setDepositTicketId(null);
-                refreshDetail(depositTicketId);
-                setListVersion((v) => v + 1);
-              }}
-            />
-            <Button
-              variant="ghost"
-              onClick={() => setDepositTicketId(null)}
-            >
-              بدون عربون
-            </Button>
-          </Card>
-        </div>
-      )}
+      <Modal
+        open={depositTicketId !== null}
+        title="العربون"
+        size="md"
+        mode="form"
+        onClose={() => setDepositTicketId(null)}
+        footer={
+          <Button
+            variant="ghost"
+            onClick={() => setDepositTicketId(null)}
+          >
+            بدون عربون
+          </Button>
+        }
+      >
+        {depositTicketId !== null && (
+          <DepositForm
+            ticketId={depositTicketId}
+            busy={false}
+            onDone={() => {
+              setDepositTicketId(null);
+              refreshDetail(depositTicketId);
+              setListVersion((v) => v + 1);
+            }}
+          />
+        )}
+      </Modal>
     </div>
   );
 }
@@ -893,7 +885,7 @@ function TicketView({
     ) : payError || !payMethods.length ? (
       <div className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{payError || "لا توجد وسيلة دفع متاحة"}</div>
     ) : (
-      <PaymentPanel total={total} methods={payMethods} rows={payRows} setRows={setPayRows} />
+      <PaymentPanel total={total} methods={payMethods} rows={payRows} setRows={setPayRows} context="repairs" />
     );
   function cancelTicket() {
     const refund = refundText.trim() ? parseEGP(refundText) : 0;
@@ -1363,7 +1355,7 @@ export function DepositForm({
       ) : error || !methods.length ? (
         <div className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{error || "لا توجد وسيلة دفع متاحة"}</div>
       ) : (
-        <PaymentPanel total={egpToPiasters(text) ?? 0} methods={methods} rows={payRows} setRows={setPayRows} />
+        <PaymentPanel total={egpToPiasters(text) ?? 0} methods={methods} rows={payRows} setRows={setPayRows} context="repairs" />
       )}
       <Button variant="success" disabled={busy || saving} onClick={submit}>
         {saving ? "جاري التسجيل…" : "تسجيل العربون"}
@@ -1440,7 +1432,7 @@ export function DeliverForm({
   ) : error || !methods.length ? (
     <div className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{error || "لا توجد وسيلة دفع متاحة"}</div>
   ) : (
-    <PaymentPanel total={due ?? 0} methods={methods} rows={payRows} setRows={setPayRows} />
+    <PaymentPanel total={due ?? 0} methods={methods} rows={payRows} setRows={setPayRows} context="repairs" />
   );
   return (
     <div className="mt-4 space-y-3 rounded-xl border border-emerald-200 bg-emerald-50/60 p-4">

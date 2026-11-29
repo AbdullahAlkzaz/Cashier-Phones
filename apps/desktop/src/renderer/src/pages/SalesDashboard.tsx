@@ -1,21 +1,18 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
-import {
-  CreditCard,
-  FilePlus2,
-  MoreHorizontal,
-  Printer,
-  RotateCcw,
-} from "lucide-react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { CreditCard, FilePlus2, Printer, RotateCcw } from "lucide-react";
+import { paymentAccountLabel } from "@cashier/shared";
 import { api, ApiRequestError } from "../lib/api";
 import { ReturnPanel } from "../components/ReturnPanel";
 import { SaleCreatePage } from "./SaleCreatePage";
 import { SaleDetailDialog } from "../components/SaleDetailDialog";
 import { usePermissions } from "../lib/usePermissions";
 import {
+  ActionMenu,
   Button,
   Card as BaseCard,
   Field,
   Input,
+  Modal,
   Money,
   Select,
   StatCard,
@@ -69,13 +66,11 @@ type Return = {
   customer_name: string | null;
 };
 
-const METHOD_LABEL: Record<string, string> = {
-  shop: "نقدي",
-  repair: "نقدي",
-  main: "نقدي",
-  instapay: "إنستاباي",
-  wallet: "محفظة",
-};
+type PaymentOption = { code: string; name: string; type: string; identifier?: string | null };
+type CategoryOption = { id: number; name: string; is_active: number };
+type FilterOptions = { payment_methods: PaymentOption[]; categories: CategoryOption[] };
+
+const EMPTY_FILTERS: FilterOptions = { payment_methods: [], categories: [] };
 
 function parseMethods(raw: string | null): Array<{ code: string; amount: number }> {
   if (!raw) return [];
@@ -88,20 +83,22 @@ function parseMethods(raw: string | null): Array<{ code: string; amount: number 
     .filter((item) => item.code && Number.isFinite(item.amount));
 }
 
-function methodLabel(code: string): string {
-  if (code.startsWith("instapay")) return "إنستاباي";
-  if (code.startsWith("wallet")) return "محفظة";
-  return METHOD_LABEL[code] ?? code;
+/** Labels come from the account record (code/type), never from comparing Arabic names. */
+function methodLabel(code: string, accounts: PaymentOption[]): string {
+  const account = accounts.find((a) => a.code === code);
+  if (account) return paymentAccountLabel(account);
+  const type = code.startsWith("instapay")
+    ? "instapay"
+    : code.startsWith("wallet")
+      ? "wallet"
+      : "cash";
+  return paymentAccountLabel({ code, type });
 }
 
-function paymentCell(raw: string | null): ReactNode {
+function paymentCell(raw: string | null, accounts: PaymentOption[]): ReactNode {
   const methods = parseMethods(raw);
   if (!methods.length) return "آجل";
-  if (methods.length === 1) {
-    const m = methods[0]!;
-    return `${methodLabel(m.code)} ${formatAmount(m.amount)}`;
-  }
-  return methods.map((m) => `${methodLabel(m.code)} ${formatAmount(m.amount)}`).join(" · ");
+  return methods.map((m) => `${methodLabel(m.code, accounts)} ${formatAmount(m.amount)}`).join(" · ");
 }
 
 function Card(props: { children: ReactNode; className?: string }) {
@@ -128,8 +125,9 @@ export function SalesDashboard() {
   const [error, setError] = useState("");
   const [detailId, setDetailId] = useState<number | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
+  const [createDirty, setCreateDirty] = useState(false);
   const [returnInvoice, setReturnInvoice] = useState<{ id: number; number: number } | null>(null);
-  const [menu, setMenu] = useState<number | null>(null);
+  const [filterOptions, setFilterOptions] = useState<FilterOptions>(EMPTY_FILTERS);
   const [search, setSearch] = useState("");
   const [kind, setKind] = useState("");
   const [method, setMethod] = useState("");
@@ -139,6 +137,11 @@ export function SalesDashboard() {
   const [to, setTo] = useState("");
   const [page, setPage] = useState(1);
   const [returnsPage, setReturnsPage] = useState(1);
+
+  const closeCreate = useCallback(() => {
+    setCreateOpen(false);
+    setCreateDirty(false);
+  }, []);
 
   const tabs: TabItem[] = useMemo(
     () => [
@@ -153,6 +156,9 @@ export function SalesDashboard() {
     api<Summary>("/sales/dashboard/summary")
       .then(setSummary)
       .catch(() => setSummary(null));
+    api<FilterOptions>("/sales/dashboard/filters")
+      .then(setFilterOptions)
+      .catch(() => setFilterOptions(EMPTY_FILTERS));
     if (isOwner) api<Array<{ id: number; name: string }>>("/sales/dashboard/sellers").then(setSellers).catch(() => setSellers([]));
   }, [isOwner]);
 
@@ -161,7 +167,8 @@ export function SalesDashboard() {
     setLoading(true);
     setError("");
     const q = new URLSearchParams({ page: String(page), page_size: "10", search, return_filter: returnFilter });
-    if (kind) q.set("kind", kind);
+    if (kind === "phones") q.set("has_phone", "1");
+    else if (kind.startsWith("category:")) q.set("category_id", kind.slice("category:".length));
     if (method) q.set("payment_method", method);
     if (isOwner && seller) q.set("seller_id", seller);
     if (isOwner && from) q.set("date_from", from);
@@ -185,12 +192,10 @@ export function SalesDashboard() {
   }, [active, returnsPage, search, from, to, isOwner]);
 
   function open(row: Sale) {
-    setMenu(null);
     setDetailId(row.id);
   }
 
   async function printReceipt(row: Sale) {
-    setMenu(null);
     try {
       await api(`/print/sales/${row.id}`, { method: "POST" });
       toast.toast({ kind: "success", title: "تم إعادة طباعة الإيصال", message: "" });
@@ -240,7 +245,7 @@ export function SalesDashboard() {
           <StatCard label="مستحق على العملاء" value={<Money value={summary!.customer_due} tone="inherit" />} note="باقي على العملاء" className="border-amber-300 bg-amber-50 text-amber-900" />
         )}
       </div>
-      <Tabs tabs={tabs} active={active} onChange={(key) => { setActive(key); setDetailId(null); setReturnInvoice(null); setMenu(null); }} />
+      <Tabs tabs={tabs} active={active} onChange={(key) => { setActive(key); setDetailId(null); setReturnInvoice(null); }} />
 
       {active === "invoices" ? (
         <Card>
@@ -251,17 +256,18 @@ export function SalesDashboard() {
             <Field label="النوع">
               <Select value={kind} onChange={(e) => { setKind(e.target.value); setPage(1); }}>
                 <option value="">الكل</option>
-                <option value="products">منتجات</option>
                 <option value="phones">هواتف</option>
-                <option value="mixed">مختلط</option>
+                {filterOptions.categories
+                  .filter((c) => c.name !== "هواتف")
+                  .map((c) => <option key={c.id} value={`category:${c.id}`}>{c.name}</option>)}
               </Select>
             </Field>
             <Field label="طريقة الدفع">
               <Select value={method} onChange={(e) => { setMethod(e.target.value); setPage(1); }}>
                 <option value="">الكل</option>
-                <option value="shop">نقدي</option>
-                <option value="instapay">إنستاباي</option>
-                <option value="wallet">محفظة</option>
+                {filterOptions.payment_methods.map((m) => (
+                  <option key={m.code} value={m.code}>{paymentAccountLabel(m)}</option>
+                ))}
               </Select>
             </Field>
             {isOwner && (
@@ -329,29 +335,32 @@ export function SalesDashboard() {
                         {row.returned_total > 0 && <span className="mt-1 block text-xs text-slate-500">مرتجع −<Money value={row.returned_total} tone="inherit" /></span>}
                         {row.remaining > 0 && <span className="mt-1 block text-xs text-amber-700">باقي {formatAmount(row.remaining)}</span>}
                       </td>
-                      <td className="p-3">{paymentCell(row.payment_methods)}</td>
+                      <td className="p-3">{paymentCell(row.payment_methods, filterOptions.payment_methods)}</td>
                       {isOwner && <td className="p-3">{row.seller_name || "—"}</td>}
                       {can("view.cost") && <td className="p-3"><Money value={row.profit} tone="inherit" /></td>}
                       {showStatus && <td className="p-3">{row.status === "posted" ? "معتمدة" : row.status === "void" ? "ملغية" : row.status}</td>}
-                      <td className="relative p-3" onClick={(e) => e.stopPropagation()}>
-                        <button type="button" aria-label={`خيارات الفاتورة ${row.number}`} aria-expanded={menu === row.id} className="rounded-lg p-2 text-slate-500 hover:bg-slate-100" onClick={() => setMenu(menu === row.id ? null : row.id)}>
-                          <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
-                        </button>
-                        {menu === row.id && (
-                          <div role="menu" className="absolute left-2 top-10 z-10 min-w-[160px] rounded-xl border border-slate-200 bg-white p-1 shadow-lg">
-                            <button role="menuitem" type="button" className="block w-full rounded-lg px-3 py-2 text-right text-sm hover:bg-slate-50" onClick={() => { setMenu(null); void open(row); }}>التفاصيل</button>
-                            {can("action.print.sale") && (
-                              <button role="menuitem" type="button" className="block w-full rounded-lg px-3 py-2 text-right text-sm hover:bg-slate-50" onClick={() => void printReceipt(row)}>
-                                <Printer className="ml-2 inline h-4 w-4" aria-hidden="true" />إعادة طباعة الإيصال
-                              </button>
-                            )}
-                            {can("action.sale.return") && (
-                              <button role="menuitem" type="button" data-testid="sale-row-return" className="block w-full rounded-lg px-3 py-2 text-right text-sm hover:bg-slate-50" onClick={() => { setMenu(null); setDetailId(null); setReturnInvoice({ id: row.id, number: row.number }); }}>
-                                <RotateCcw className="ml-2 inline h-4 w-4" aria-hidden="true" />مرتجع
-                              </button>
-                            )}
-                          </div>
-                        )}
+                      <td className="p-3" onClick={(e) => e.stopPropagation()}>
+                        <ActionMenu
+                          label={`خيارات الفاتورة ${row.number}`}
+                          testId={`sale-menu-${row.id}`}
+                          items={[
+                            { label: "التفاصيل", onSelect: () => void open(row) },
+                            ...(can("action.print.sale")
+                              ? [{ label: "إعادة طباعة الإيصال", icon: Printer, onSelect: () => void printReceipt(row) }]
+                              : []),
+                            ...(can("action.sale.return")
+                              ? [{
+                                  label: "مرتجع",
+                                  icon: RotateCcw,
+                                  testId: "sale-row-return",
+                                  onSelect: () => {
+                                    setDetailId(null);
+                                    setReturnInvoice({ id: row.id, number: row.number });
+                                  },
+                                }]
+                              : []),
+                          ]}
+                        />
                       </td>
                     </tr>
                   ))}
@@ -402,7 +411,7 @@ export function SalesDashboard() {
                       <td className="p-3">{arabicDateTime(null, row.return_date)}</td>
                       <td className="p-3">{row.customer_name || "عميل نقدي"}</td>
                       <td className="p-3"><Money value={row.total_refund} /></td>
-                      <td className="p-3">{paymentCell(row.refund_methods)}</td>
+                      <td className="p-3">{paymentCell(row.refund_methods, filterOptions.payment_methods)}</td>
                       <td className="p-3">{row.recorded_by || "—"}</td>
                       <td className="p-3">{row.reason || "—"}</td>
                     </tr>
@@ -430,28 +439,38 @@ export function SalesDashboard() {
           setReturnInvoice({ id: invoice.id, number: invoice.number });
         }}
       />
-      {createOpen && (
-        <div className="fixed inset-0 z-40 overflow-auto bg-white p-4" data-testid="sale-create-overlay">
-          <SaleCreatePage onBack={() => setCreateOpen(false)} />
-        </div>
-      )}
-      {returnInvoice && (
-        <div className="fixed inset-0 z-40 flex items-start justify-center overflow-auto bg-black/40 p-4" data-testid="sale-return-overlay">
-          <Card className="w-full max-w-3xl">
-            <div className="mb-2 flex items-center justify-between gap-3">
-              <h2 className="text-xl font-bold">تسجيل مرتجع للفاتورة #{returnInvoice.number}</h2>
-              <Button type="button" variant="ghost" onClick={() => setReturnInvoice(null)}>رجوع للوحة المبيعات</Button>
-            </div>
-            <ReturnPanel
-              kind="sale"
-              invoiceId={returnInvoice.id}
-              invoiceNumber={returnInvoice.number}
-              onClose={() => setReturnInvoice(null)}
-              onDone={() => setReturnInvoice(null)}
-            />
-          </Card>
-        </div>
-      )}
+      <Modal
+        open={createOpen}
+        mode="form"
+        dirty={createDirty}
+        size="xl"
+        title="فاتورة بيع جديدة"
+        testId="sale-create"
+        onClose={closeCreate}
+      >
+        <SaleCreatePage onBack={closeCreate} onDirtyChange={setCreateDirty} />
+      </Modal>
+      <Modal
+        open={returnInvoice !== null}
+        mode="form"
+        size="lg"
+        title={`تسجيل مرتجع للفاتورة #${returnInvoice?.number ?? ""}`}
+        testId="sale-return"
+        actions={
+          <Button type="button" variant="ghost" onClick={() => setReturnInvoice(null)}>
+            رجوع للوحة المبيعات
+          </Button>
+        }
+        onClose={() => setReturnInvoice(null)}
+      >
+        <ReturnPanel
+          kind="sale"
+          invoiceId={returnInvoice?.id ?? 0}
+          invoiceNumber={returnInvoice?.number ?? 0}
+          onClose={() => setReturnInvoice(null)}
+          onDone={() => setReturnInvoice(null)}
+        />
+      </Modal>
     </div>
   );
 }

@@ -8,10 +8,10 @@ import { useToast } from "../components/Toast";
 import {
   Button,
   Card,
-  Drawer,
   Field,
   formatCount,
   Input,
+  Modal,
   Money,
   Select,
   StatCard,
@@ -240,6 +240,11 @@ export function PhonesPanel() {
       .catch(() => undefined)
       .then(() => setDetails((d) => d));
   };
+  // السعر يُعدّل داخل تفاصيل الهاتف: النافذة عرض، وتتحول إلى فورم عند أول تعديل.
+  const priceDirty =
+    details !== null &&
+    (priceEdit.sale !== (details.sale_price ? String(details.sale_price / 100) : "") ||
+      priceEdit.min !== (details.min_sale_price ? String(details.min_sale_price / 100) : ""));
 
   if (editor)
     return (
@@ -433,8 +438,12 @@ export function PhonesPanel() {
           </Table>
         </Card>
       )}
-      <Drawer
+      <Modal
         open={details !== null}
+        mode={priceDirty ? "form" : "view"}
+        dirty={priceDirty}
+        size="lg"
+        testId="phone-details"
         title={details ? `${details.brand} ${details.model}` : ""}
         subtitle={
           details ? (
@@ -459,8 +468,14 @@ export function PhonesPanel() {
                 </p>
               </div>
               <div>
-                <p className="text-slate-500">{ar.inventory.status}</p>
-                <p className="font-semibold">{states[details.status] ?? details.status}</p>
+                <p className="text-slate-500">التوفر</p>
+                <p className="font-semibold">
+                  {details.status === "in_stock"
+                    ? ar.phones.statusInStock
+                    : details.status === "sold"
+                      ? ar.phones.statusSold
+                      : (states[details.status] ?? details.status)}
+                </p>
               </div>
               <div>
                 <p className="text-slate-500">{ar.phones.supplier}</p>
@@ -519,7 +534,7 @@ export function PhonesPanel() {
             />
           </div>
         )}
-      </Drawer>
+      </Modal>
     </div>
   );
 }

@@ -11,7 +11,7 @@ import { useOwner } from "../../lib/useOwner";
 import { usePermissions } from "../../lib/usePermissions";
 import { useToast } from "../../components/Toast";
 import { SectionCard } from "../../components/SectionCard";
-import { Button, Input } from "../../components/ui";
+import { Button, Input, Modal } from "../../components/ui";
 import { ErrorSummary } from "../../components/forms/ErrorSummary";
 import { FormField } from "../../components/forms/FormField";
 import { serverErrorsToFormErrors } from "../../components/forms/serverErrors";
@@ -419,34 +419,34 @@ export function SecurityTab({
             </div>
           </div>
 
-          {restoreTarget && (
-            <div
-              role="dialog"
-              aria-modal="true"
-              aria-label="تأكيد الاسترجاع"
-              className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
-            >
-              <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl">
-                <h3 className="text-lg font-bold text-slate-900">تأكيد الاسترجاع</h3>
-                <p className="mt-3 text-sm leading-7 text-slate-700">
-                  سيستبدل الاسترجاع البيانات الحالية بالنسخة المؤرخة {backupDate(restoreTarget.at)}.
-                  ستُؤخذ نسخة أمان كاملة تلقائيًا قبل الاسترجاع. لا يمكن التراجع إلا بتلك النسخة.
-                </p>
-                <div className="mt-5 flex flex-wrap justify-end gap-2">
-                  <Button
-                    variant="ghost"
-                    disabled={restoreBusy}
-                    onClick={() => setRestoreTarget(null)}
-                  >
-                    إلغاء
-                  </Button>
-                  <Button variant="success" disabled={restoreBusy} onClick={() => void confirmRestore()}>
-                    {restoreBusy ? "جاري الاسترجاع…" : "تأكيد الاسترجاع"}
-                  </Button>
-                </div>
-              </div>
-            </div>
-          )}
+          <Modal
+            open={restoreTarget !== null}
+            title="تأكيد الاسترجاع"
+            size="sm"
+            mode="form"
+            onClose={() => setRestoreTarget(null)}
+            footer={
+              <>
+                <Button
+                  variant="ghost"
+                  disabled={restoreBusy}
+                  onClick={() => setRestoreTarget(null)}
+                >
+                  إلغاء
+                </Button>
+                <Button variant="success" disabled={restoreBusy} onClick={() => void confirmRestore()}>
+                  {restoreBusy ? "جاري الاسترجاع…" : "تأكيد الاسترجاع"}
+                </Button>
+              </>
+            }
+          >
+            {restoreTarget && (
+              <p className="text-sm leading-7 text-slate-700">
+                سيستبدل الاسترجاع البيانات الحالية بالنسخة المؤرخة {backupDate(restoreTarget.at)}.
+                ستُؤخذ نسخة أمان كاملة تلقائيًا قبل الاسترجاع. لا يمكن التراجع إلا بتلك النسخة.
+              </p>
+            )}
+          </Modal>
         </SectionCard>
       )}
     </div>

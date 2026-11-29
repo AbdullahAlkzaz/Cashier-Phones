@@ -1,12 +1,16 @@
 import type { Db } from "../db/index.js";
 import { cairoDate } from "./cairoTime.js";
 import * as repo from "../repositories/salesDashboardRepository.js";
+import { getPaymentMethods } from "./accountsService.js";
+import { getCategories } from "./inventoryService.js";
 
 export interface DashboardInput {
   search: string;
   date_from?: string;
   date_to?: string;
   kind?: "products" | "phones" | "mixed";
+  category_id?: number;
+  has_phone?: boolean;
   payment_method?: string;
   seller_id?: number;
   return_filter?: "all" | "none" | "has_return";
@@ -23,6 +27,14 @@ export function scopeFor(db: Db, ctx: { isOwner: boolean; userId?: number | null
   const today = cairoDate(new Date(ctx.now ?? Date.now()));
   if (ctx.isOwner) return { staffUserId: undefined as number | null | undefined, today };
   return { staffUserId: ctx.userId ?? null, today };
+}
+
+/** Read-only option sources: the same account/category services used by Accounts and Inventory. */
+export function getDashboardFilters(db: Db) {
+  return {
+    payment_methods: getPaymentMethods(db, "shop"),
+    categories: getCategories(db, ""),
+  };
 }
 
 function monthRange(today: string): { from: string; to: string } {
@@ -43,6 +55,10 @@ export function getSalesDashboard(
     dateFrom: input.date_from,
     dateTo: input.date_to,
     returnFilter: input.return_filter,
+    paymentMethod: input.payment_method,
+    sellerId: input.seller_id,
+    categoryId: input.category_id,
+    hasPhone: input.has_phone,
     pageSize: input.page_size,
   });
   return {

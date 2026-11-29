@@ -5,8 +5,18 @@ import type {
   ReactNode,
   SelectHTMLAttributes,
 } from "react";
-import { isValidElement, useId, useState } from "react";
-import { X } from "lucide-react";
+import {
+  isValidElement,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import { createPortal } from "react-dom";
+import { MoreHorizontal, X } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { formatMoney } from "@cashier/shared";
 
@@ -840,49 +850,318 @@ export function BarChart({
   );
 }
 
-/** One side panel for add/edit/reset; stays out of the table's way. */
-export function Drawer({
+/* ───────── shared overlays: one centred modal + one action menu ───────── */
+
+export type ModalSize = "sm" | "md" | "lg" | "xl";
+export type ModalMode = "view" | "form";
+
+const MODAL_WIDTH: Record<ModalSize, string> = {
+  sm: "max-w-sm",
+  md: "max-w-xl",
+  lg: "max-w-3xl",
+  xl: "max-w-5xl",
+};
+
+let openModalCount = 0;
+
+/**
+ * The only overlay used for details, forms, edits and additions.
+ * View dialogs close on backdrop; form dialogs never do, and dirty forms ask first.
+ */
+export function Modal({
   open,
   title,
   subtitle,
+  badge,
+  actions,
+  size = "md",
+  mode = "view",
+  dirty = false,
   onClose,
   children,
   footer,
+  testId,
 }: {
   open: boolean;
   title: string;
   subtitle?: ReactNode;
+  badge?: ReactNode;
+  actions?: ReactNode;
+  size?: ModalSize;
+  mode?: ModalMode;
+  dirty?: boolean;
   onClose: () => void;
   children: ReactNode;
   footer?: ReactNode;
+  testId?: string;
 }) {
+  const titleId = useId();
+  const panelRef = useRef<HTMLDivElement>(null);
+  const [confirmClose, setConfirmClose] = useState(false);
+
+  useEffect(() => {
+    setConfirmClose(false);
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const previous = document.activeElement as HTMLElement | null;
+    const previousOverflow = document.body.style.overflow;
+    openModalCount += 1;
+    document.body.style.overflow = "hidden";
+    panelRef.current?.focus();
+    return () => {
+      openModalCount = Math.max(0, openModalCount - 1);
+      if (openModalCount === 0) document.body.style.overflow = previousOverflow;
+      previous?.focus?.();
+    };
+  }, [open]);
+
+  const requestClose = useCallback(() => {
+    if (mode === "form" && dirty) {
+      setConfirmClose(true);
+      return;
+    }
+    onClose();
+  }, [dirty, mode, onClose]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.stopPropagation();
+      requestClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, requestClose]);
+
   if (!open) return null;
-  return (
-    <div className="fixed inset-0 z-50 flex" dir="rtl">
-      <div className="absolute inset-0 bg-navy/30" onClick={onClose} aria-hidden="true" />
-      <aside
+
+  return createPortal(
+    <div
+      className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/55 p-4 backdrop-blur-[2px]"
+      dir="rtl"
+      data-testid={testId ? `${testId}-overlay` : "modal-overlay"}
+    >
+      <div
+        className="absolute inset-0"
+        data-testid="modal-backdrop"
+        aria-hidden="true"
+        onClick={mode === "view" ? onClose : undefined}
+      />
+      <div
+        ref={panelRef}
         role="dialog"
         aria-modal="true"
-        aria-label={title}
-        className="relative h-full w-full max-w-md overflow-y-auto border-s border-line bg-white p-6 shadow-2xl"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        data-testid={testId ?? "modal"}
+        className={`relative flex max-h-[90vh] w-full flex-col overflow-hidden rounded-[20px] border border-slate-200 bg-white shadow-2xl outline-none ${MODAL_WIDTH[size]}`}
       >
-        <div className="mb-6 flex items-start justify-between gap-4">
-          <div>
-            <h2 className="text-xl font-bold text-slate-900">{title}</h2>
+        <header className="flex shrink-0 items-start justify-between gap-3 border-b border-slate-200 bg-white px-5 py-4">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 id={titleId} className="text-lg font-bold text-slate-900">
+                {title}
+              </h2>
+              {badge}
+            </div>
             {subtitle && <p className="mt-1 text-xs text-slate-500">{subtitle}</p>}
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="إغلاق"
-            className="grid h-9 w-9 place-items-center rounded-lg text-slate-500 hover:bg-surface focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/40"
-          >
-            <X className="h-5 w-5" aria-hidden="true" />
-          </button>
+          <div className="flex shrink-0 items-center gap-2">
+            {actions}
+            <button
+              type="button"
+              onClick={requestClose}
+              aria-label="إغلاق"
+              className="grid h-9 w-9 place-items-center rounded-lg text-slate-500 hover:bg-surface focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/40"
+            >
+              <X className="h-5 w-5" aria-hidden="true" />
+            </button>
+          </div>
+        </header>
+        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+          {children}
+          {confirmClose && (
+            <div
+              role="alertdialog"
+              aria-label="تأكيد الإغلاق"
+              className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900"
+              data-testid="modal-unsaved-confirm"
+            >
+              <p>لديك تعديلات غير محفوظة. هل تريد الإغلاق؟</p>
+              <div className="mt-2 flex gap-2">
+                <Button type="button" variant="warning" className="h-8 px-3 text-xs" onClick={onClose}>
+                  إغلاق دون حفظ
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className="h-8 px-3 text-xs"
+                  onClick={() => setConfirmClose(false)}
+                >
+                  متابعة التحرير
+                </Button>
+              </div>
+            </div>
+          )}
         </div>
-        {children}
-        {footer && <div className="mt-6 flex flex-wrap gap-3">{footer}</div>}
-      </aside>
-    </div>
+        {footer && (
+          <footer className="flex shrink-0 flex-wrap items-center gap-3 border-t border-slate-200 bg-white px-5 py-3">
+            {footer}
+          </footer>
+        )}
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+export type ActionMenuItem = {
+  label: string;
+  onSelect: () => void;
+  icon?: LucideIcon;
+  disabled?: boolean;
+  danger?: boolean;
+  testId?: string;
+};
+
+let activeActionMenu: string | null = null;
+const actionMenuListeners = new Set<() => void>();
+
+function emitActionMenus() {
+  for (const listener of actionMenuListeners) listener();
+}
+
+function setActiveActionMenu(id: string | null) {
+  if (activeActionMenu === id) return;
+  activeActionMenu = id;
+  emitActionMenus();
+}
+
+function subscribeActionMenus(listener: () => void) {
+  actionMenuListeners.add(listener);
+  return () => actionMenuListeners.delete(listener);
+}
+
+/** The only dropdown/action menu; one menu at most is open anywhere. */
+export function ActionMenu({
+  label,
+  items,
+  trigger,
+  className = "",
+  testId,
+}: {
+  label: string;
+  items: ActionMenuItem[];
+  trigger?: ReactNode;
+  className?: string;
+  testId?: string;
+}) {
+  const id = useId();
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const [position, setPosition] = useState<{ top: number; left: number } | null>(null);
+  const getSnapshot = useCallback(() => activeActionMenu === id, [id]);
+  const open = useSyncExternalStore(subscribeActionMenus, getSnapshot, () => false);
+
+  useLayoutEffect(() => {
+    if (!open || !triggerRef.current) {
+      setPosition(null);
+      return;
+    }
+    const rect = triggerRef.current.getBoundingClientRect();
+    const width = menuRef.current?.offsetWidth || 192;
+    const height = menuRef.current?.offsetHeight || Math.max(80, items.length * 42 + 8);
+    const below = rect.bottom + 4;
+    const above = rect.top - height - 4;
+    const preferred = below + height > window.innerHeight && above >= 0 ? above : below;
+    const top = Math.max(8, Math.min(preferred, window.innerHeight - height - 8));
+    const left = Math.max(
+      8,
+      Math.min(rect.right - width, window.innerWidth - width - 8),
+    );
+    setPosition({ top, left });
+  }, [open, items.length]);
+
+  useEffect(() => {
+    if (!open) return;
+    const close = () => setActiveActionMenu(null);
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Node;
+      if (triggerRef.current?.contains(target) || menuRef.current?.contains(target)) return;
+      close();
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.stopPropagation();
+        close();
+      }
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("scroll", close, true);
+    window.addEventListener("resize", close);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("scroll", close, true);
+      window.removeEventListener("resize", close);
+    };
+  }, [open]);
+
+  return (
+    <>
+      <button
+        ref={triggerRef}
+        type="button"
+        aria-label={label}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        data-testid={testId ? `${testId}-trigger` : undefined}
+        className={`grid h-9 w-9 place-items-center rounded-lg text-slate-500 hover:bg-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 ${className}`}
+        onClick={() => setActiveActionMenu(open ? null : id)}
+      >
+        {trigger ?? <MoreHorizontal className="h-5 w-5" aria-hidden="true" />}
+      </button>
+      {open &&
+        createPortal(
+          <div
+            ref={menuRef}
+            role="menu"
+            dir="rtl"
+            aria-label={label}
+            data-testid={testId ?? "action-menu"}
+            className="fixed z-[110] min-w-[192px] rounded-xl border border-slate-200 bg-white p-1 text-right shadow-xl"
+            style={{
+              top: position?.top ?? 0,
+              left: position?.left ?? 0,
+              visibility: position ? "visible" : "hidden",
+            }}
+          >
+            {items.map((item, index) => (
+              <button
+                key={`${item.label}-${index}`}
+                role="menuitem"
+                type="button"
+                disabled={item.disabled}
+                data-testid={item.testId}
+                className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50 ${
+                  item.danger ? "text-red-600" : "text-slate-700"
+                }`}
+                onClick={() => {
+                  setActiveActionMenu(null);
+                  item.onSelect();
+                }}
+              >
+                {item.icon && <item.icon className="h-4 w-4" aria-hidden="true" />}
+                {item.label}
+              </button>
+            ))}
+          </div>,
+          document.body,
+        )}
+    </>
   );
 }

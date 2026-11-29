@@ -81,7 +81,13 @@ const SALES_SPECS: FieldSpec[] = [
   { id: "date", label: "تاريخ الفاتورة", path: "date" },
 ];
 
-export function SaleCreatePage({ onBack }: { onBack: () => void }) {
+export function SaleCreatePage({
+  onBack,
+  onDirtyChange,
+}: {
+  onBack: () => void;
+  onDirtyChange?: (dirty: boolean) => void;
+}) {
   const [receipt, setReceipt] = useState<Detail | null>(null);
   return (
     <div className="space-y-5" data-testid="sale-create-view">
@@ -97,13 +103,19 @@ export function SaleCreatePage({ onBack }: { onBack: () => void }) {
       {receipt ? (
         <SaleReceipt sale={receipt} onNew={() => setReceipt(null)} />
       ) : (
-        <SaleForm onSaved={setReceipt} />
+        <SaleForm onSaved={setReceipt} onDirtyChange={onDirtyChange} />
       )}
     </div>
   );
 }
 
-function SaleForm({ onSaved }: { onSaved: (sale: Detail) => void }) {
+function SaleForm({
+  onSaved,
+  onDirtyChange,
+}: {
+  onSaved: (sale: Detail) => void;
+  onDirtyChange?: (dirty: boolean) => void;
+}) {
   const toast = useToast();
   const [kind, setKind] = useState<Kind>("products"),
     [date, setDate] = useState(today());
@@ -161,6 +173,16 @@ function SaleForm({ onSaved }: { onSaved: (sale: Detail) => void }) {
     total = subtotal + tax;
   const pay = evaluatePayments(payRows, total);
   const form = useFormValidation();
+  const dirty =
+    kind !== "products" ||
+    date !== today() ||
+    productLines.length > 0 ||
+    phoneLines.length > 0 ||
+    payRows.length > 0 ||
+    step === "pay";
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+  }, [dirty, onDirtyChange]);
   function selectKind(value: Kind) {
     setKind(value);
     setProductLines([]);

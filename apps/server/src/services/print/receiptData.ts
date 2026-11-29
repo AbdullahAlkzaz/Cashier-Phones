@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import sharp from "sharp";
+import { paymentAccountLabel } from "@cashier/shared";
 import { CURRENCY, formatCairoDateTime, formatPiasters } from "./money.js";
 import type { ReceiptData, ReceiptItem } from "./receiptTypes.js";
 
@@ -46,7 +47,11 @@ export function toReceiptData(settings: Settings, sale: Row): ReceiptData {
   const rawPayments = Array.isArray(sale.payments) ? (sale.payments as Row[]) : [];
   const payments = rawPayments
     .map((p) => ({
-      label: str(p.type) === "cash" ? "نقدًا" : str(p.name) || "محفظة",
+      label: paymentAccountLabel({
+        code: str(p.account) || undefined,
+        name: str(p.name) || undefined,
+        type: str(p.type) || undefined,
+      }),
       amount: int(p.amount),
     }))
     .filter((p) => p.amount > 0);

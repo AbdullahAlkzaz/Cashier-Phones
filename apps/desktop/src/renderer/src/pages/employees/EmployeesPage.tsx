@@ -23,9 +23,9 @@ import { Tabs, type TabItem } from "../../components/Tabs";
 import {
   Button,
   Card,
-  Drawer,
   IconButton,
   Input,
+  Modal,
   Select,
   Table,
 } from "../../components/ui";
@@ -102,7 +102,7 @@ export function EmployeesPage() {
   const [resetting, setResetting] = useState<ManagedUser | null>(null);
   const [reset, setReset] = useState(EMPTY_RESET);
   const [permissionsUser, setPermissionsUser] = useState<ManagedUser | null>(null);
-  const [drawer, setDrawer] = useState<"add" | "edit" | "reset" | null>(null);
+  const [form, setForm] = useState<"add" | "edit" | "reset" | null>(null);
   const [busy, setBusy] = useState(false);
 
   async function load() {
@@ -142,7 +142,7 @@ export function EmployeesPage() {
       await owner.run(() => api("/users", { method: "POST", body: payload }));
       setAdd(EMPTY_ADD);
       addForm.setErrors([]);
-      setDrawer(null);
+      setForm(null);
       await load();
       toast.toast({ kind: "success", title: "تمت إضافة الموظف", message: "" });
     } catch (e) {
@@ -169,7 +169,7 @@ export function EmployeesPage() {
     setEditing(user);
     setEdit({ name: user.name, role: user.role });
     editForm.setErrors([]);
-    setDrawer("edit");
+    setForm("edit");
   }
 
   async function saveEdit() {
@@ -187,7 +187,7 @@ export function EmployeesPage() {
         api(`/users/${editing.id}`, { method: "PATCH", body: payload }),
       );
       setEditing(null);
-      setDrawer(null);
+      setForm(null);
       await load();
       toast.toast({ kind: "success", title: "تم تعديل الموظف", message: "" });
     } catch (e) {
@@ -263,7 +263,7 @@ export function EmployeesPage() {
       setResetting(null);
       setReset(EMPTY_RESET);
       resetForm.setErrors([]);
-      setDrawer(null);
+      setForm(null);
       toast.toast({ kind: "success", title: "تم تغيير PIN", message: "" });
     } catch (e) {
       const fields = e instanceof ApiRequestError
@@ -284,6 +284,15 @@ export function EmployeesPage() {
       setBusy(false);
     }
   }
+
+  const dirty =
+    form === "add"
+      ? add.name !== "" || add.role !== "cashier" || add.pin !== "" || add.confirm !== ""
+      : form === "edit"
+        ? edit.name !== (editing?.name ?? "") || edit.role !== (editing?.role ?? "cashier")
+        : form === "reset"
+          ? reset.pin !== "" || reset.confirm !== ""
+          : false;
 
   if (!owner.active)
     return (
@@ -318,7 +327,7 @@ export function EmployeesPage() {
         subtitle="إضافة المستخدمين وضبط صلاحياتهم والأجهزة المرتبطة"
         action={
           tab === "employees" ? (
-            <Button onClick={() => setDrawer("add")} disabled={busy}>
+            <Button onClick={() => setForm("add")} disabled={busy}>
               <UserPlus className="me-2 h-5 w-5" aria-hidden="true" />
               إضافة موظف
             </Button>
@@ -404,7 +413,7 @@ export function EmployeesPage() {
                                 setResetting(user);
                                 setReset(EMPTY_RESET);
                                 resetForm.setErrors([]);
-                                setDrawer("reset");
+                                setForm("reset");
                               }}
                             />
                             <Button
@@ -427,32 +436,35 @@ export function EmployeesPage() {
         </>
       )}
 
-      <Drawer
-        open={drawer !== null && tab === "employees"}
+      <Modal
+        open={form !== null && tab === "employees"}
+        mode="form"
+        dirty={dirty}
+        size="md"
         title={
-          drawer === "edit"
+          form === "edit"
             ? `تعديل الموظف: ${editing?.name ?? ""}`
-            : drawer === "reset"
+            : form === "reset"
               ? `إعادة تعيين PIN لـ ${resetting?.name ?? ""}`
               : "إضافة موظف"
         }
         subtitle={
-          drawer === "edit"
+          form === "edit"
             ? "تغيير الدور لا يغيّر الصلاحيات؛ استخدم «تطبيق القالب» إن أردت ذلك."
             : undefined
         }
-        onClose={() => setDrawer(null)}
+        onClose={() => setForm(null)}
         footer={
-          drawer === "add" ? (
+          form === "add" ? (
             <>
               <Button variant="success" disabled={busy} onClick={() => void addEmployee()}>
                 {busy ? "جاري الحفظ…" : "حفظ الموظف"}
               </Button>
-              <Button variant="ghost" onClick={() => setDrawer(null)}>
+              <Button variant="ghost" onClick={() => setForm(null)}>
                 إلغاء
               </Button>
             </>
-          ) : drawer === "edit" ? (
+          ) : form === "edit" ? (
             <>
               <Button variant="success" disabled={busy} onClick={() => void saveEdit()}>
                 حفظ التعديل
@@ -460,7 +472,7 @@ export function EmployeesPage() {
               <Button
                 variant="ghost"
                 onClick={() => {
-                  setDrawer(null);
+                  setForm(null);
                   setEditing(null);
                   editForm.setErrors([]);
                 }}
@@ -476,7 +488,7 @@ export function EmployeesPage() {
               <Button
                 variant="ghost"
                 onClick={() => {
-                  setDrawer(null);
+                  setForm(null);
                   setResetting(null);
                   setReset(EMPTY_RESET);
                   resetForm.setErrors([]);
@@ -488,7 +500,7 @@ export function EmployeesPage() {
           )
         }
       >
-        {drawer === "add" && (
+        {form === "add" && (
           <div className="space-y-4">
             <ErrorSummary form={addForm} />
             <div className="grid gap-3">
@@ -530,7 +542,7 @@ export function EmployeesPage() {
             </div>
           </div>
         )}
-        {drawer === "edit" && (
+        {form === "edit" && (
           <div className="space-y-4">
             <ErrorSummary form={editForm} />
             <div className="grid gap-3">
@@ -554,7 +566,7 @@ export function EmployeesPage() {
             </div>
           </div>
         )}
-        {drawer === "reset" && (
+        {form === "reset" && (
           <div className="space-y-4">
             <ErrorSummary form={resetForm} />
             <div className="grid gap-3">
@@ -579,7 +591,7 @@ export function EmployeesPage() {
             </div>
           </div>
         )}
-      </Drawer>
+      </Modal>
     </div>
   );
 }

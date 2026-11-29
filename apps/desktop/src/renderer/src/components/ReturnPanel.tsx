@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { formatEGP } from "@cashier/shared";
 import { api, ApiRequestError } from "../lib/api";
-import { useOwner } from "../lib/useOwner";
+import { usePermissions } from "../lib/usePermissions";
 import { Button, Card, Field, Input, Table } from "./ui";
 import { useToast } from "./Toast";
 import { ErrorSummary } from "./forms/ErrorSummary";
@@ -67,7 +67,10 @@ export function ReturnPanel({
   onClose: () => void;
   onDone: () => void;
 }) {
-  const owner = useOwner();
+  const { can } = usePermissions();
+  const canReturn = can(
+    kind === "sale" ? "action.sale.return" : "action.purchase.return",
+  );
   const toast = useToast();
   const requestId = useRef(
     globalThis.crypto?.randomUUID?.() ??
@@ -87,8 +90,7 @@ export function ReturnPanel({
       kind === "sale"
         ? `/sales/${invoiceId}/returnable`
         : `/purchases/${invoiceId}/returnable`;
-    const action = () => api<Returnable>(path);
-    (kind === "purchase" ? owner.run(action) : action())
+    api<Returnable>(path)
       .then((result) => {
         if (!cancelled) setData(result);
       })
@@ -117,7 +119,7 @@ export function ReturnPanel({
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (saving || !data) return;
+    if (!canReturn || saving || !data) return;
     const chosen = lines.filter((l) => qtyOf(l) > 0);
     const local: FormError[] = [];
     if (!chosen.length)
@@ -150,19 +152,17 @@ export function ReturnPanel({
                 })),
               },
             })
-          : await owner.run(() =>
-              api<Created>("/purchase-returns", {
-                method: "POST",
-                body: {
-                  ...common,
-                  purchase_invoice_id: invoiceId,
-                  items: chosen.map((l) => ({
-                    purchase_item_id: l.id,
-                    qty: qtyOf(l),
-                  })),
-                },
-              }),
-            );
+          : await api<Created>("/purchase-returns", {
+              method: "POST",
+              body: {
+                ...common,
+                purchase_invoice_id: invoiceId,
+                items: chosen.map((l) => ({
+                  purchase_item_id: l.id,
+                  qty: qtyOf(l),
+                })),
+              },
+            });
       toast.toast({
         kind: "success",
         title: "تم تسجيل المرتجع",
@@ -309,14 +309,17 @@ export function ReturnPanel({
           {message}
         </div>
       )}
+      {!canReturn && (
+        <div role="note" className="text-sm text-slate-600">
+          لا تملك صلاحية تسجيل المرتجع
+        </div>
+      )}
       <div className="flex gap-2">
-        <Button
-          type="submit"
-          variant="success"
-          disabled={saving}
-        >
-          {saving ? "جاري الحفظ…" : "اعتماد المرتجع"}
-        </Button>
+        {canReturn && (
+          <Button type="submit" variant="success" disabled={saving}>
+            {saving ? "جاري الحفظ…" : "اعتماد المرتجع"}
+          </Button>
+        )}
         <Button type="button" variant="ghost" onClick={onClose}>
           إلغاء
         </Button>
@@ -344,7 +347,8 @@ type ReturnItem = Names & {
 type ReturnDetail = ListRow & { items: ReturnItem[] };
 
 export function ReturnsList({ kind }: { kind: Kind }) {
-  const owner = useOwner();
+  const { can } = usePermissions();
+  const canList = can(kind === "sale" ? "page.sales" : "page.purchases");
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState("");
   const [data, setData] = useState<Paged<ListRow> | null>(null);
@@ -355,11 +359,15 @@ export function ReturnsList({ kind }: { kind: Kind }) {
   const base = kind === "sale" ? "/sale-returns" : "/purchase-returns";
 
   async function fetchJson<T>(path: string): Promise<T> {
-    const action = () => api<T>(path);
-    return kind === "purchase" ? owner.run(action) : action();
+    return api<T>(path);
   }
 
   useEffect(() => {
+    if (!canList) {
+      setData(null);
+      setLoading(false);
+      return;
+    }
     let cancelled = false;
     const timer = window.setTimeout(() => {
       setLoading(true);
@@ -384,7 +392,7 @@ export function ReturnsList({ kind }: { kind: Kind }) {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [kind, page, search]);
+  }, [canList, kind, page, search]);
 
   async function toggle(id: number) {
     if (open === id) {
@@ -424,7 +432,11 @@ export function ReturnsList({ kind }: { kind: Kind }) {
           {error}
         </div>
       )}
-      {loading && !data ? (
+      {!canList ? (
+        <div role="note" className="py-8 text-center text-slate-500">
+          لا تملك صلاحية عرض المرتجعات
+        </div>
+      ) : loading && !data ? (
         <div className="py-8 text-center text-slate-500">جاري التحميل…</div>
       ) : !data?.items.length ? (
         <div className="py-8 text-center text-slate-500">

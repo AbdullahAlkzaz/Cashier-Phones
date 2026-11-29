@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Package, Pencil, Power, X } from "lucide-react";
 import { api, apiBlob, ApiRequestError } from "../lib/api";
-import { useOwner } from "../lib/useOwner";
+import { usePermissions } from "../lib/usePermissions";
 import { Button } from "../components/ui";
 import { ProductForm, type Category, type Product } from "./InventoryPage";
 
@@ -52,7 +52,8 @@ export function ProductHeader({
   onChanged: () => void;
   back: ReactNode;
 }) {
-  const owner = useOwner();
+  const { can } = usePermissions();
+  const canManage = can("action.product.manage");
   const [editing, setEditing] = useState(false);
   const [categories, setCategories] = useState<Category[]>([]);
   const [msg, setMsg] = useState("");
@@ -66,17 +67,12 @@ export function ProductHeader({
     onChanged();
   };
   function startEdit() {
-    void owner.request().then((ok) => {
-      if (ok) setEditing(true);
-    });
+    setEditing(true);
   }
   async function activate() {
     setMsg("");
     try {
-      if (!(await owner.request())) return;
-      await owner.run(() =>
-        api(`/products/${product.id}/activate`, { method: "POST" }),
-      );
+      await api(`/products/${product.id}/activate`, { method: "POST" });
       changed();
     } catch (e) {
       setMsg(e instanceof ApiRequestError ? e.messageAr : "تعذر تفعيل المنتج");
@@ -86,10 +82,7 @@ export function ProductHeader({
     if (!window.confirm("هل تريد تعطيل هذا المنتج؟")) return;
     setMsg("");
     try {
-      if (!(await owner.request())) return;
-      await owner.run(() =>
-        api(`/products/${product.id}/deactivate`, { method: "POST" }),
-      );
+      await api(`/products/${product.id}/deactivate`, { method: "POST" });
       changed();
     } catch (e) {
       setMsg(e instanceof ApiRequestError ? e.messageAr : "تعذر تعطيل المنتج");
@@ -111,28 +104,29 @@ export function ProductHeader({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {editing ? (
-            <Button
-              type="button"
-              variant="ghost"
-              onClick={() => setEditing(false)}
-            >
-              <X className="me-2 h-4 w-4" aria-hidden="true" />
-              إغلاق التعديل
-            </Button>
-          ) : (
-            <Button type="button" onClick={startEdit}>
-              <Pencil className="me-2 h-4 w-4" aria-hidden="true" />
-              تعديل المنتج
-            </Button>
-          )}
-          {product.is_active !== 1 && (
+          {canManage &&
+            (editing ? (
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={() => setEditing(false)}
+              >
+                <X className="me-2 h-4 w-4" aria-hidden="true" />
+                إغلاق التعديل
+              </Button>
+            ) : (
+              <Button type="button" onClick={startEdit}>
+                <Pencil className="me-2 h-4 w-4" aria-hidden="true" />
+                تعديل المنتج
+              </Button>
+            ))}
+          {canManage && product.is_active !== 1 && (
             <Button type="button" onClick={() => void activate()}>
               <Power className="me-2 h-4 w-4" aria-hidden="true" />
               تفعيل
             </Button>
           )}
-          {product.is_active === 1 && (
+          {canManage && product.is_active === 1 && (
             <Button
               type="button"
               variant="ghost"

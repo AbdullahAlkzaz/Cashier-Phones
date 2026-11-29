@@ -312,10 +312,7 @@ describe("backup includes images", () => {
   });
 
   it("a one-hour-old backup at the first check does not create a new one", async () => {
-    const info = await createBackup({ db, dataDir, imageDir, at: AT });
-    const dir = path.join(backupRoot(dataDir), info.id);
-    const old = new Date(Date.now() - HOUR);
-    fs.utimesSync(dir, old, old);
+    await createBackup({ db, dataDir, imageDir, at: new Date(AT.getTime() - HOUR) });
 
     const stop = startBackupScheduler({
       db,
@@ -323,6 +320,7 @@ describe("backup includes images", () => {
       imageDir,
       firstCheckMs: 10,
       intervalMs: 60_000,
+      now: () => AT.getTime(),
     });
     await wait(150);
     stop();

@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { egpToPiasters, formatEGP } from "@cashier/shared";
 import { api, apiBlob, apiMultipartList, ApiRequestError } from "../lib/api";
 import { ar } from "../lib/ar";
-import { useOwner } from "../lib/useOwner";
+import { usePermissions } from "../lib/usePermissions";
 import { useToast } from "../components/Toast";
 import { Button, Card, Field, Input, Select, Table } from "../components/ui";
 import { Plus, Smartphone, Trash2, Upload, X } from "lucide-react";
@@ -81,7 +81,7 @@ function PhoneImgsList({
   onDelete,
 }: {
   phoneId: number;
-  onDelete: (phoneId: number, imageId: number) => void;
+  onDelete?: (phoneId: number, imageId: number) => void;
 }) {
   const [images, setImages] = useState<
     Array<{ id: number; path: string; thumb_path: string }>
@@ -119,13 +119,15 @@ function PhoneImgsList({
             alt=""
             className="h-20 w-24 rounded-lg object-cover border border-slate-200 bg-white"
           />
-          <button
-            type="button"
-            className="absolute -top-1 -right-1 hidden h-5 w-5 place-items-center rounded-full bg-red-500 text-xs text-white hover:bg-red-600 group-hover:grid"
-            onClick={() => onDelete(phoneId, img.id)}
-          >
-            <Trash2 className="h-3 w-3" aria-hidden />
-          </button>
+          {onDelete && (
+            <button
+              type="button"
+              className="absolute -top-1 -right-1 hidden h-5 w-5 place-items-center rounded-full bg-red-500 text-xs text-white hover:bg-red-600 group-hover:grid"
+              onClick={() => onDelete(phoneId, img.id)}
+            >
+              <Trash2 className="h-3 w-3" aria-hidden />
+            </button>
+          )}
         </div>
       ))}
     </div>
@@ -133,7 +135,9 @@ function PhoneImgsList({
 }
 
 export function PhonesPanel() {
-  const owner = useOwner();
+  const { can } = usePermissions();
+  const canManagePhones = can("action.phone.manage");
+  const canViewCost = can("view.cost");
   const [models, setModels] = useState<Model[]>([]);
   const [phones, setPhones] = useState<Phone[]>([]);
   const [search, setSearch] = useState("");
@@ -164,12 +168,10 @@ export function PhonesPanel() {
     if (isUsed && (min === null || min <= 0 || min > sale))
       return setPriceMsg("الحد الأدنى يجب أن يكون أقل من أو يساوي سعر البيع");
     try {
-      await owner.run(() =>
-        api(`/phones/${details.id}`, {
-          method: "PATCH",
-          body: isUsed ? { sale_price: sale, min_sale_price: min } : { sale_price: sale },
-        }),
-      );
+      await api(`/phones/${details.id}`, {
+        method: "PATCH",
+        body: isUsed ? { sale_price: sale, min_sale_price: min } : { sale_price: sale },
+      });
       await loadPhones();
       setDetails((d) => (d ? { ...d, sale_price: sale, min_sale_price: min ?? d.min_sale_price } : d));
       setPriceMsg("تم تحديث السعر");
@@ -204,10 +206,7 @@ export function PhonesPanel() {
     void loadPhones();
   }, [search, status, condition]);
   const deletePhoto = (phoneId: number, imageId: number) => {
-    void owner
-      .run(() =>
-        api(`/phones/${phoneId}/images/${imageId}`, { method: "DELETE" }),
-      )
+    void api(`/phones/${phoneId}/images/${imageId}`, { method: "DELETE" })
       .catch(() => undefined)
       .then(() => setDetails((d) => d));
   };
@@ -266,12 +265,8 @@ export function PhonesPanel() {
             </Select>
           </Field>
         </div>
-        {slot && createPortal(<Button
-          onClick={() =>
-            void owner.request().then((ok) => {
-              if (ok) setEditor({ mode: "new", modelName: "" });
-            })
-          }
+        {slot && canManagePhones && createPortal(<Button
+          onClick={() => setEditor({ mode: "new", modelName: "" })}
         >
           <Plus className="me-2 inline-block h-4 w-4" aria-hidden />
           إضافة هاتف (رصيد افتتاحي)
@@ -304,7 +299,7 @@ export function PhonesPanel() {
                 <th className="p-3">IMEI1</th>
                 <th className="p-3">IMEI2</th>
                 <th className="p-3">{ar.phones.serial}</th>
-                <th className="p-3">سعر الشراء</th>
+                {canViewCost && <th className="p-3">سعر الشراء</th>}
                 <th className="p-3">سعر البيع</th>
                 <th className="p-3">{ar.phones.details}</th>
               </tr>
@@ -328,16 +323,20 @@ export function PhonesPanel() {
                   <td className="p-3 ltr-num">{phone.imei}</td>
                   <td className="p-3 ltr-num">{phone.imei2 || "—"}</td>
                   <td className="p-3">{phone.serial || "—"}</td>
-                  <td className="p-3 ltr-num">
-                    {phone.cost_price ? formatEGP(phone.cost_price) : "—"}
-                  </td>
+                  {canViewCost && (
+                    <td className="p-3 ltr-num">
+                      {phone.cost_price ? formatEGP(phone.cost_price) : "—"}
+                    </td>
+                  )}
                   <td className="p-3 ltr-num">
                     {phone.sale_price ? formatEGP(phone.sale_price) : "—"}
-                    {phone.condition === "used" && phone.min_sale_price ? (
-                      <span className="block text-xs text-slate-400">
-                        الحد الأدنى {formatEGP(phone.min_sale_price)}
-                      </span>
-                    ) : null}
+                    {canViewCost &&
+                      phone.condition === "used" &&
+                      phone.min_sale_price ? (
+                        <span className="block text-xs text-slate-400">
+                          الحد الأدنى {formatEGP(phone.min_sale_price)}
+                        </span>
+                      ) : null}
                   </td>
                   <td className="p-3">
                     <Button
@@ -374,23 +373,28 @@ export function PhonesPanel() {
               </p>
             )}
           </div>
-          <div className="flex flex-wrap items-end gap-3.5">
-            <div className="w-44">
-              <Field label="سعر البيع">
-                <Input type="number" min="0" step="0.01" inputMode="decimal" value={priceEdit.sale} onChange={(e) => setPriceEdit((p) => ({ ...p, sale: e.target.value }))} />
-              </Field>
-            </div>
-            {details.condition === "used" && (
-              <div className="w-56">
-                <Field label="الحد الأدنى للبيع">
-                  <Input type="number" min="0" step="0.01" inputMode="decimal" value={priceEdit.min} onChange={(e) => setPriceEdit((p) => ({ ...p, min: e.target.value }))} />
+          {canManagePhones && (
+            <div className="flex flex-wrap items-end gap-3.5">
+              <div className="w-44">
+                <Field label="سعر البيع">
+                  <Input type="number" min="0" step="0.01" inputMode="decimal" value={priceEdit.sale} onChange={(e) => setPriceEdit((p) => ({ ...p, sale: e.target.value }))} />
                 </Field>
               </div>
-            )}
-            <Button type="button" onClick={() => void savePrice()}>تحديث السعر</Button>
-            {priceMsg && <span className="text-sm text-slate-600">{priceMsg}</span>}
-          </div>
-          <PhoneImgsList phoneId={details.id} onDelete={deletePhoto} />
+              {details.condition === "used" && (
+                <div className="w-56">
+                  <Field label="الحد الأدنى للبيع">
+                    <Input type="number" min="0" step="0.01" inputMode="decimal" value={priceEdit.min} onChange={(e) => setPriceEdit((p) => ({ ...p, min: e.target.value }))} />
+                  </Field>
+                </div>
+              )}
+              <Button type="button" onClick={() => void savePrice()}>تحديث السعر</Button>
+              {priceMsg && <span className="text-sm text-slate-600">{priceMsg}</span>}
+            </div>
+          )}
+          <PhoneImgsList
+            phoneId={details.id}
+            onDelete={canManagePhones ? deletePhoto : undefined}
+          />
         </Card>
       )}
     </div>
@@ -477,7 +481,6 @@ function PhonesEditor({
   onClose: () => void;
   onDone: () => void;
 }) {
-  const owner = useOwner();
   const toast = useToast();
   const [modelName, setModelName] = useState(modelNameProp);
   const [modeToggle, setModeToggle] = useState<"new" | "used">(mode);
@@ -533,60 +536,58 @@ function PhonesEditor({
     setError("");
     const failedPhotos: string[] = [];
     try {
-      await owner.run(async () => {
-        if (modeToggle === "new") {
-          const created = await api<Array<{ id: number }>>("/phones/new", {
-            method: "POST",
-            body: {
-              model_name: modelName.trim(),
-              items: rows.map((r, i) => ({
-                storage: r.storage || undefined,
-                color: r.color || undefined,
-                serial: r.serial || undefined,
-                imei: r.imei,
-                imei2: r.imei2 || undefined,
-                cost_price: costs[i]!,
-                sale_price: sales[i]!,
-              })),
-            },
-          });
-          for (const [i, phone] of created.entries()) {
-            if (!rows[i]!.files.length) continue;
-            try {
-              await apiMultipartList(
-                `/phones/${phone.id}/images`,
-                rows[i]!.files,
-              );
-            } catch {
-              failedPhotos.push(rows[i]!.imei);
-            }
-          }
-        } else {
-          const created = await api<{ id: number }>("/phones/used", {
-            method: "POST",
-            body: {
-              model_name: modelName.trim(),
-              imei: rows[0]!.imei,
-              imei2: rows[0]!.imei2 || undefined,
-              serial: rows[0]!.serial || undefined,
-              cost_price: costs[0]!,
-              sale_price: sales[0]!,
-              min_sale_price: mins[0]!,
-              condition_notes: notes || undefined,
-            },
-          });
-          if (rows[0]!.files.length) {
-            try {
-              await apiMultipartList(
-                `/phones/${created.id}/images`,
-                rows[0]!.files,
-              );
-            } catch {
-              failedPhotos.push(rows[0]!.imei);
-            }
+      if (modeToggle === "new") {
+        const created = await api<Array<{ id: number }>>("/phones/new", {
+          method: "POST",
+          body: {
+            model_name: modelName.trim(),
+            items: rows.map((r, i) => ({
+              storage: r.storage || undefined,
+              color: r.color || undefined,
+              serial: r.serial || undefined,
+              imei: r.imei,
+              imei2: r.imei2 || undefined,
+              cost_price: costs[i]!,
+              sale_price: sales[i]!,
+            })),
+          },
+        });
+        for (const [i, phone] of created.entries()) {
+          if (!rows[i]!.files.length) continue;
+          try {
+            await apiMultipartList(
+              `/phones/${phone.id}/images`,
+              rows[i]!.files,
+            );
+          } catch {
+            failedPhotos.push(rows[i]!.imei);
           }
         }
-      });
+      } else {
+        const created = await api<{ id: number }>("/phones/used", {
+          method: "POST",
+          body: {
+            model_name: modelName.trim(),
+            imei: rows[0]!.imei,
+            imei2: rows[0]!.imei2 || undefined,
+            serial: rows[0]!.serial || undefined,
+            cost_price: costs[0]!,
+            sale_price: sales[0]!,
+            min_sale_price: mins[0]!,
+            condition_notes: notes || undefined,
+          },
+        });
+        if (rows[0]!.files.length) {
+          try {
+            await apiMultipartList(
+              `/phones/${created.id}/images`,
+              rows[0]!.files,
+            );
+          } catch {
+            failedPhotos.push(rows[0]!.imei);
+          }
+        }
+      }
       if (failedPhotos.length)
         toast.toast({
           kind: "warning",

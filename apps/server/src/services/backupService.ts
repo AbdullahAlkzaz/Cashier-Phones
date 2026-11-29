@@ -57,6 +57,24 @@ function dailyId(at: Date): string {
   return `${stamp}-${String(at.getUTCMilliseconds()).padStart(3, "0")}`;
 }
 
+/** Backup IDs carry the exact UTC creation time; directory mtime can change after a copy/restore. */
+function atFromId(id: string): string {
+  const match = id.match(/^(?:pre-restore-)?(\d{14})-(\d{3})(?:-\d+)?$/);
+  const stamp = match?.[1];
+  if (!stamp) return "";
+  return new Date(
+    Date.UTC(
+      Number(stamp.slice(0, 4)),
+      Number(stamp.slice(4, 6)) - 1,
+      Number(stamp.slice(6, 8)),
+      Number(stamp.slice(8, 10)),
+      Number(stamp.slice(10, 12)),
+      Number(stamp.slice(12, 14)),
+      Number(match?.[2] ?? 0),
+    ),
+  ).toISOString();
+}
+
 async function exists(target: string, directory = false): Promise<boolean> {
   try {
     const stat = await fs.stat(target);
@@ -321,8 +339,7 @@ export async function listBackups(dataDir: string): Promise<BackupInfo[]> {
     if (!entry.isDirectory() || !ANY_ID.test(entry.name)) continue;
     const p = pathsFor(root, entry.name);
     if (!(await exists(p.dbFile))) continue;
-    const stat = await fs.stat(p.dir);
-    items.push(await describe(root, entry.name, stat.mtime.toISOString()));
+    items.push(await describe(root, entry.name, atFromId(entry.name)));
   }
   return items.sort((a, b) => b.at.localeCompare(a.at) || b.id.localeCompare(a.id));
 }
@@ -452,7 +469,7 @@ export async function restoreBackup(options: RestoreBackupOptions): Promise<Rest
   });
   return {
     id: options.id,
-    at: (await describe(root, options.id, new Date().toISOString())).at,
+    at: atFromId(options.id),
     restored_database: true,
     restored_images: hasImages,
     warnings,

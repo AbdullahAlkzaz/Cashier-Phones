@@ -10,12 +10,10 @@ import { ProductProfile } from "./ProductProfile";
 import { egpToPiasters, formatEGP } from "@cashier/shared";
 import { api, apiBlob, apiMultipart, ApiRequestError } from "../lib/api";
 import { ar } from "../lib/ar";
-import { useOwner } from "../lib/useOwner";
-import { useVisibleTabs } from "../lib/usePermissions";
+import { usePermissions } from "../lib/usePermissions";
 import { Button, Card, Field, Input, Select, Table } from "../components/ui";
 import { PageHeader } from "../components/PageHeader";
 import { Tabs, type TabItem } from "../components/Tabs";
-import { OwnerUnlock } from "../components/OwnerUnlock";
 import { PhonesPanel } from "./PhonesPanel";
 import { MovementsPanel } from "./MovementsPanel";
 import { useToast } from "../components/Toast";
@@ -61,7 +59,19 @@ type Page<T> = { items: T[]; page: number; page_size: number; total: number };
 const productTypes = { accessory: "إكسسوار", spare_part: "قطعة غيار" } as const;
 
 function InventoryPageInner() {
-  const owner = useOwner();
+  const { can } = usePermissions();
+  const canManageProducts = can("action.product.manage");
+  const canManageCategories = can("action.category.manage");
+  const canViewCost = can("view.cost");
+  const canOpenProfile = can("tab.inventory.products") || canViewCost;
+  const listProducts =
+    can("tab.inventory.products") ||
+    (can("page.inventory") &&
+      (can("action.sale.create") || can("action.repair.addPart")));
+  const listPhones =
+    can("tab.inventory.phones") ||
+    (can("page.inventory") &&
+      (can("action.sale.create") || can("action.repair.addPart")));
   const [tab, setTab] = useState<Tab>(() => {
     const saved = localStorage.getItem("inventory.tab");
     return saved === "products" ||
@@ -74,6 +84,21 @@ function InventoryPageInner() {
   useEffect(() => {
     localStorage.setItem("inventory.tab", tab);
   }, [tab]);
+  const tabs: TabItem[] = [
+    ...(listProducts
+      ? [{ key: "products", label: ar.inventory.products, icon: Package }]
+      : []),
+    ...(listPhones ? [{ key: "phones", label: "الهواتف", icon: Smartphone }] : []),
+    ...(can("tab.inventory.categories")
+      ? [{ key: "categories", label: ar.inventory.categories, icon: Tag }]
+      : []),
+    ...(can("tab.inventory.movements")
+      ? [{ key: "movements", label: "حركات المخزون", icon: ArrowLeftRight }]
+      : []),
+  ];
+  const activeTab: Tab | null = tabs.some((item) => item.key === tab)
+    ? tab
+    : ((tabs[0]?.key as Tab | undefined) ?? null);
   const [categories, setCategories] = useState<Category[]>([]);
   const [products, setProducts] = useState<Page<Product> | null>(null);
   const [search, setSearch] = useState("");
@@ -109,14 +134,14 @@ function InventoryPageInner() {
     void loadCategories().catch(() => undefined);
   }, []);
   useEffect(() => {
-    if (tab === "products") void loadProducts();
-    else
+    if (activeTab === "products") void loadProducts();
+    else if (activeTab === "categories")
       void loadCategories().catch((e) =>
         setError(
           e instanceof ApiRequestError ? e.messageAr : "تعذر تحميل التصنيفات",
         ),
       );
-  }, [tab, page, search, categoryFilter]);
+  }, [activeTab, page, search, categoryFilter]);
   useEffect(() => {
     const refresh = () => {
       void loadProducts();
@@ -134,22 +159,8 @@ function InventoryPageInner() {
         : (products?.items ?? []),
     [lowStock, products],
   );
-  const tabs = useVisibleTabs<TabItem>(
-    [
-      { key: "products", label: ar.inventory.products, icon: Package },
-      { key: "phones", label: "الهواتف", icon: Smartphone },
-      { key: "categories", label: ar.inventory.categories, icon: Tag },
-      { key: "movements", label: "حركات المخزون", icon: ArrowLeftRight },
-    ],
-    {
-      products: "tab.inventory.products",
-      phones: "tab.inventory.phones",
-      categories: "tab.inventory.categories",
-      movements: "tab.inventory.movements",
-    },
-  );
   const action =
-    tab === "products" ? (
+    activeTab === "products" && canManageProducts ? (
       <Button
         type="button"
         onClick={() => {
@@ -157,12 +168,8 @@ function InventoryPageInner() {
             closeForm();
             return;
           }
-          void owner.request().then((ok) => {
-            if (ok) {
-              setEditing(null);
-              setFormOpen(true);
-            }
-          });
+          setEditing(null);
+          setFormOpen(true);
         }}
       >
         {formOpen ? (
@@ -177,7 +184,7 @@ function InventoryPageInner() {
           </>
         )}
       </Button>
-    ) : (
+    ) : activeTab === "categories" && canManageCategories ? (
       <Button type="button" onClick={() => setFormOpen((open) => !open)}>
         {formOpen ? (
           <>
@@ -191,14 +198,10 @@ function InventoryPageInner() {
           </>
         )}
       </Button>
-    );
+    ) : undefined;
   function editProduct(product: Product) {
-    void owner.request().then((ok) => {
-      if (ok) {
-        setEditing(product);
-        setFormOpen(true);
-      }
-    });
+    setEditing(product);
+    setFormOpen(true);
   }
   function closeForm() {
     setEditing(null);
@@ -211,16 +214,16 @@ function InventoryPageInner() {
         title={ar.inventory.title}
         subtitle={ar.inventory.subtitle}
         action={
-          tab === "phones" ? (
+          activeTab === "phones" ? (
             <div id="phones-action-slot" />
-          ) : tab === "products" || tab === "categories" ? (
+          ) : activeTab === "products" || activeTab === "categories" ? (
             action
           ) : undefined
         }
       />
       <Tabs
         tabs={tabs}
-        active={tab}
+        active={activeTab ?? "products"}
         onChange={(key) => {
           setTab(key as Tab);
           setPage(1);
@@ -236,7 +239,7 @@ function InventoryPageInner() {
           {error}
         </div>
       )}
-      {tab === "products" && (
+      {activeTab === "products" && listProducts && (
         <>
           <div className="flex flex-wrap items-end gap-3.5">
             <div className="min-w-[260px] flex-[2]">
@@ -279,7 +282,7 @@ function InventoryPageInner() {
               {ar.inventory.lowStock}
             </label>
           </div>
-          {formOpen && (
+          {formOpen && canManageProducts && (
             <ProductForm
               editing={editing}
               categories={categories}
@@ -298,20 +301,26 @@ function InventoryPageInner() {
             setPage={setPage}
             onEdit={editProduct}
             onReload={loadProducts}
+            canEdit={canManageProducts}
+            canViewCost={canViewCost}
+            canOpenProfile={canOpenProfile}
           />
         </>
       )}
-      {tab === "categories" && (
+      {activeTab === "categories" && can("tab.inventory.categories") && (
         <CategoriesPanel
           data={categories}
           loading={loading}
-          formOpen={formOpen}
+          formOpen={formOpen && canManageCategories}
+          canManage={canManageCategories}
           onCloseForm={() => setFormOpen(false)}
           onReload={loadCategories}
         />
       )}
-      {tab === "phones" && <PhonesPanel />}
-      {tab === "movements" && <MovementsPanel />}
+      {activeTab === "phones" && listPhones && <PhonesPanel />}
+      {activeTab === "movements" && can("tab.inventory.movements") && (
+        <MovementsPanel />
+      )}
     </div>
   );
 }
@@ -325,7 +334,6 @@ export function ProductForm({
   categories: Category[];
   onDone: () => Promise<void>;
 }) {
-  const owner = useOwner();
   const toast = useToast();
   const [form, setForm] = useState({
     name: editing?.name ?? "",
@@ -388,27 +396,25 @@ export function ProductForm({
       return;
     }
     try {
-      await owner.run(async () => {
-        const body = {
-          name: form.name,
-          sku: form.sku || undefined,
-          barcode: form.barcode || undefined,
-          type: form.type,
-          category_id: form.category_id ? Number(form.category_id) : null,
-          cost_price: cost,
-          sale_price: sale,
-          min_qty: Number(form.min_qty),
-        };
-        const saved = editing
-          ? await api<Product>(`/products/${editing.id}`, {
-              method: "PATCH",
-              body,
-            })
-          : await api<Product>("/products", { method: "POST", body });
-        const id = saved.id ?? editing?.id;
-        if (imageFile && id)
-          await apiMultipart(`/products/${id}/image`, imageFile);
-      });
+      const body = {
+        name: form.name,
+        sku: form.sku || undefined,
+        barcode: form.barcode || undefined,
+        type: form.type,
+        category_id: form.category_id ? Number(form.category_id) : null,
+        cost_price: cost,
+        sale_price: sale,
+        min_qty: Number(form.min_qty),
+      };
+      const saved = editing
+        ? await api<Product>(`/products/${editing.id}`, {
+            method: "PATCH",
+            body,
+          })
+        : await api<Product>("/products", { method: "POST", body });
+      const id = saved.id ?? editing?.id;
+      if (imageFile && id)
+        await apiMultipart(`/products/${id}/image`, imageFile);
       await onDone();
       toast.toast({
         kind: "success",
@@ -432,9 +438,7 @@ export function ProductForm({
   async function deleteImage() {
     if (!editing || !window.confirm("هل تريد حذف صورة المنتج؟")) return;
     try {
-      await owner.run(() =>
-        api(`/products/${editing.id}/image`, { method: "DELETE" }),
-      );
+      await api(`/products/${editing.id}/image`, { method: "DELETE" });
       setPreview("");
       setImageFile(null);
       setMessage("تم حذف الصورة");
@@ -635,6 +639,9 @@ function ProductTable({
   setPage,
   onEdit,
   onReload,
+  canEdit,
+  canViewCost,
+  canOpenProfile,
 }: {
   data: Product[];
   loading: boolean;
@@ -644,8 +651,10 @@ function ProductTable({
   setPage: (page: number) => void;
   onEdit: (product: Product) => void;
   onReload: () => Promise<void>;
+  canEdit: boolean;
+  canViewCost: boolean;
+  canOpenProfile: boolean;
 }) {
-  const owner = useOwner();
   const toast = useToast();
   // Row tint: inactive = grey, out of stock = red, at or below min_qty = amber.
   const rowTone = (product: Product) =>
@@ -659,11 +668,9 @@ function ProductTable({
   async function setActive(product: Product, active: boolean) {
     if (!active && !window.confirm("هل تريد تعطيل هذا المنتج؟")) return;
     try {
-      if (!(await owner.request())) return;
-      await owner.run(() =>
-        api(`/products/${product.id}/${active ? "activate" : "deactivate"}`, {
-          method: "POST",
-        }),
+      await api(
+        `/products/${product.id}/${active ? "activate" : "deactivate"}`,
+        { method: "POST" },
       );
       await onReload();
     } catch (e) {
@@ -695,11 +702,11 @@ function ProductTable({
                 <th className="p-3">{ar.inventory.product}</th>
                 <th className="p-3">{ar.inventory.sku}</th>
                 <th className="p-3">{ar.inventory.barcode}</th>
-                <th className="p-3">{ar.inventory.cost}</th>
+                {canViewCost && <th className="p-3">{ar.inventory.cost}</th>}
                 <th className="p-3">{ar.inventory.salePrice}</th>
                 <th className="p-3">{ar.inventory.balance}</th>
                 <th className="p-3">{ar.inventory.status}</th>
-                <th className="p-3">{ar.inventory.actions}</th>
+                {canEdit && <th className="p-3">{ar.inventory.actions}</th>}
               </tr>
             </thead>
             <tbody>
@@ -709,17 +716,21 @@ function ProductTable({
                     <div className="flex items-center gap-3">
                       <ProductThumbnail product={product} />
                       <span>
-                        <ProfileCtx.Consumer>
-                          {(openProfile) => (
-                            <button
-                              type="button"
-                              onClick={() => openProfile(product.id)}
-                              className="text-start font-semibold text-brand hover:underline"
-                            >
-                              {product.name}
-                            </button>
-                          )}
-                        </ProfileCtx.Consumer>
+                        {canOpenProfile ? (
+                          <ProfileCtx.Consumer>
+                            {(openProfile) => (
+                              <button
+                                type="button"
+                                onClick={() => openProfile(product.id)}
+                                className="text-start font-semibold text-brand hover:underline"
+                              >
+                                {product.name}
+                              </button>
+                            )}
+                          </ProfileCtx.Consumer>
+                        ) : (
+                          <span className="font-semibold">{product.name}</span>
+                        )}
                         <span className="block text-xs font-normal text-slate-400">
                           {productTypes[product.type]} ·{" "}
                           {product.category_name || "بدون تصنيف"}
@@ -729,7 +740,9 @@ function ProductTable({
                   </td>
                   <td className="p-3 ltr-num">{product.sku || "—"}</td>
                   <td className="p-3 ltr-num">{product.barcode || "—"}</td>
-                  <td className="p-3">{formatEGP(product.cost_price)}</td>
+                  {canViewCost && (
+                    <td className="p-3">{formatEGP(product.cost_price)}</td>
+                  )}
                   <td className="p-3">{formatEGP(product.sale_price)}</td>
                   <td
                     className={`p-3 font-bold ${product.current_qty <= 0 ? "text-red-600" : product.current_qty <= product.min_qty ? "text-amber-600" : "text-emerald-700"}`}
@@ -741,36 +754,38 @@ function ProductTable({
                       ? ar.inventory.active
                       : ar.inventory.inactive}
                   </td>
-                  <td className="flex gap-2 p-3">
-                    <Button
-                      className="h-9 px-3"
-                      variant="ghost"
-                      onClick={() => onEdit(product)}
-                    >
-                      <Pencil
-                        className="ml-1 inline-block h-4 w-4"
-                        aria-hidden="true"
-                      />
-                      {ar.inventory.edit}
-                    </Button>
-                    {product.is_active === 1 ? (
+                  {canEdit && (
+                    <td className="flex gap-2 p-3">
                       <Button
                         className="h-9 px-3"
                         variant="ghost"
-                        onClick={() => void deactivate(product)}
+                        onClick={() => onEdit(product)}
                       >
-                        {ar.inventory.deactivate}
+                        <Pencil
+                          className="ml-1 inline-block h-4 w-4"
+                          aria-hidden="true"
+                        />
+                        {ar.inventory.edit}
                       </Button>
-                    ) : (
-                      <Button
-                        className="h-9 px-3"
-                        variant="ghost"
-                        onClick={() => void setActive(product, true)}
-                      >
-                        تفعيل
-                      </Button>
-                    )}
-                  </td>
+                      {product.is_active === 1 ? (
+                        <Button
+                          className="h-9 px-3"
+                          variant="ghost"
+                          onClick={() => void deactivate(product)}
+                        >
+                          {ar.inventory.deactivate}
+                        </Button>
+                      ) : (
+                        <Button
+                          className="h-9 px-3"
+                          variant="ghost"
+                          onClick={() => void setActive(product, true)}
+                        >
+                          تفعيل
+                        </Button>
+                      )}
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>
@@ -841,12 +856,14 @@ function CategoriesPanel({
   data,
   loading,
   formOpen,
+  canManage,
   onCloseForm,
   onReload,
 }: {
   data: Category[];
   loading: boolean;
   formOpen: boolean;
+  canManage: boolean;
   onCloseForm: () => void;
   onReload: () => Promise<void>;
 }) {
@@ -854,15 +871,10 @@ function CategoriesPanel({
   const [message, setMessage] = useState("");
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editingName, setEditingName] = useState("");
-  const [ownerPrompt, setOwnerPrompt] = useState(false);
-  const owner = useOwner();
   async function add(event: FormEvent) {
     event.preventDefault();
     try {
-      if (!(await owner.request())) return;
-      await owner.run(() =>
-        api("/categories", { method: "POST", body: { name } }),
-      );
+      await api("/categories", { method: "POST", body: { name } });
       setName("");
       setMessage(ar.inventory.categoryAdded);
       onCloseForm();
@@ -875,13 +887,10 @@ function CategoriesPanel({
   }
   async function rename(category: Category) {
     try {
-      if (!(await owner.request())) return;
-      await owner.run(() =>
-        api(`/categories/${category.id}`, {
-          method: "PATCH",
-          body: { name: editingName },
-        }),
-      );
+      await api(`/categories/${category.id}`, {
+        method: "PATCH",
+        body: { name: editingName },
+      });
       setEditingId(null);
       setMessage(ar.inventory.categorySaved);
       await onReload();
@@ -892,22 +901,19 @@ function CategoriesPanel({
     }
   }
   async function remove(category: Category) {
+    if (
+      !window.confirm(
+        category.product_count
+          ? ar.inventory.categoryLinked
+          : ar.inventory.confirmDeleteCategory,
+      )
+    )
+      return;
     try {
-      await owner.run(async () => {
-        if (
-          !window.confirm(
-            category.product_count
-              ? ar.inventory.categoryLinked
-              : ar.inventory.confirmDeleteCategory,
-          )
-        )
-          return;
-        await api(
-          `/categories/${category.id}${category.product_count ? "/deactivate" : ""}`,
-          { method: category.product_count ? "POST" : "DELETE" },
-        );
-      });
-      setOwnerPrompt(false);
+      await api(
+        `/categories/${category.id}${category.product_count ? "/deactivate" : ""}`,
+        { method: category.product_count ? "POST" : "DELETE" },
+      );
       setMessage(
         category.product_count
           ? ar.inventory.categoryDisabled
@@ -915,17 +921,14 @@ function CategoriesPanel({
       );
       await onReload();
     } catch (e) {
-      if (e instanceof ApiRequestError && e.code === "OWNER_REQUIRED")
-        setOwnerPrompt(true);
-      else
-        setMessage(
-          e instanceof ApiRequestError ? e.messageAr : "تعذر تنفيذ العملية",
-        );
+      setMessage(
+        e instanceof ApiRequestError ? e.messageAr : "تعذر تنفيذ العملية",
+      );
     }
   }
   return (
     <div className="space-y-4">
-      {formOpen && (
+      {formOpen && canManage && (
         <Card>
           <form onSubmit={add} className="flex flex-wrap items-end gap-3">
             <Field label={ar.inventory.categoryName}>
@@ -945,7 +948,6 @@ function CategoriesPanel({
           </form>
         </Card>
       )}
-      {ownerPrompt && <OwnerUnlock compact />}
       {message && (
         <div role="status" className="text-sm text-slate-600">
           {message}
@@ -967,7 +969,7 @@ function CategoriesPanel({
                 <th className="p-3">{ar.inventory.categoryName}</th>
                 <th className="p-3">{ar.inventory.productCount}</th>
                 <th className="p-3">{ar.inventory.status}</th>
-                <th className="p-3">{ar.inventory.actions}</th>
+                {canManage && <th className="p-3">{ar.inventory.actions}</th>}
               </tr>
             </thead>
             <tbody>
@@ -990,57 +992,59 @@ function CategoriesPanel({
                       ? ar.inventory.active
                       : ar.inventory.inactive}
                   </td>
-                  <td className="flex gap-2 p-3">
-                    {editingId === category.id ? (
-                      <>
-                        <Button
-                          className="h-9 px-3"
-                          onClick={() => void rename(category)}
-                        >
-                          {ar.inventory.saveCategory}
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          className="h-9 px-3"
-                          onClick={() => setEditingId(null)}
-                        >
-                          {ar.common.cancel}
-                        </Button>
-                      </>
-                    ) : (
-                      <>
-                        <Button
-                          variant="ghost"
-                          className="h-9 px-3"
-                          onClick={() => {
-                            setEditingId(category.id);
-                            setEditingName(category.name);
-                          }}
-                        >
-                          <Pencil
-                            className="ml-1 inline-block h-4 w-4"
-                            aria-hidden="true"
-                          />
-                          {ar.inventory.rename}
-                        </Button>
-                        {category.is_active === 1 && (
+                  {canManage && (
+                    <td className="flex gap-2 p-3">
+                      {editingId === category.id ? (
+                        <>
+                          <Button
+                            className="h-9 px-3"
+                            onClick={() => void rename(category)}
+                          >
+                            {ar.inventory.saveCategory}
+                          </Button>
                           <Button
                             variant="ghost"
-                            className="h-9 px-3 text-red-700"
-                            onClick={() => void remove(category)}
+                            className="h-9 px-3"
+                            onClick={() => setEditingId(null)}
                           >
-                            <Trash2
+                            {ar.common.cancel}
+                          </Button>
+                        </>
+                      ) : (
+                        <>
+                          <Button
+                            variant="ghost"
+                            className="h-9 px-3"
+                            onClick={() => {
+                              setEditingId(category.id);
+                              setEditingName(category.name);
+                            }}
+                          >
+                            <Pencil
                               className="ml-1 inline-block h-4 w-4"
                               aria-hidden="true"
                             />
-                            {category.product_count
-                              ? ar.inventory.deactivate
-                              : ar.inventory.delete}
+                            {ar.inventory.rename}
                           </Button>
-                        )}
-                      </>
-                    )}
-                  </td>
+                          {category.is_active === 1 && (
+                            <Button
+                              variant="ghost"
+                              className="h-9 px-3 text-red-700"
+                              onClick={() => void remove(category)}
+                            >
+                              <Trash2
+                                className="ml-1 inline-block h-4 w-4"
+                                aria-hidden="true"
+                              />
+                              {category.product_count
+                                ? ar.inventory.deactivate
+                                : ar.inventory.delete}
+                            </Button>
+                          )}
+                        </>
+                      )}
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>

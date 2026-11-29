@@ -290,6 +290,33 @@ export async function buildApp({
     if (ctx.isOwnerSession || ctx.elevated) return;
     if (!canWithContext(ctx, permission)) throw Errors.permissionRequired();
   };
+  /**
+   * Narrow bridge for screens that now use flexible permissions while
+   * auth_enforced is still 0. Only these inventory/return routes accept a staff
+   * session; every other legacy owner route keeps the old owner-token rule.
+   */
+  const LEGACY_INVENTORY_PERMISSIONS = new Set<string>([
+    "action.category.manage",
+    "action.product.manage",
+    "action.phone.manage",
+    "action.purchase.return",
+    "page.purchases",
+  ]);
+  const legacyInventoryRequireOwner = async (req: FastifyRequest) => {
+    if (isAuthEnforced(db)) return requireOwner(req);
+    const permission = routePermission(req);
+    if (!permission || !LEGACY_INVENTORY_PERMISSIONS.has(permission))
+      return legacyRequireOwner(req);
+    let ctx: ReturnType<typeof requestAuth>;
+    try {
+      ctx = requestAuth(req) ?? context.resolve(req);
+    } catch {
+      return legacyRequireOwner(req);
+    }
+    if (!ctx) return legacyRequireOwner(req);
+    if (ctx.isOwnerSession || ctx.elevated) return;
+    if (!canWithContext(ctx, permission)) throw Errors.permissionRequired();
+  };
   const requireOwnerIfPriceChange = async (req: FastifyRequest) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
     if ("cost_price" in body || "sale_price" in body) await requireOwner(req);
@@ -450,14 +477,18 @@ export async function buildApp({
   registerInventoryRoutes(app, {
     db,
     requireOwnerIfPriceChange,
-    requireOwner,
+    requireOwner: legacyInventoryRequireOwner,
     imageDir,
   });
   registerPurchasesRoutes(app, { db, requireOwner, isOwner });
   registerSuppliersRoutes(app, { db, requireOwner });
   registerPurchaseAttachmentRoutes(app, { db, requireOwner, imageDir });
   registerSalesRoutes(app, db);
-  registerReturnsRoutes(app, { db, requireOwner, isOwner });
+  registerReturnsRoutes(app, {
+    db,
+    requireOwner: legacyInventoryRequireOwner,
+    isOwner,
+  });
   registerRepairsRoutes(app, { db, requireOwner, scope: repairScope });
   registerAccountsRoutes(app, {
     db,

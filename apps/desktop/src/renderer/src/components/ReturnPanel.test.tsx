@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { PermissionsProvider } from "../lib/usePermissions";
 import { ReturnPanel } from "./ReturnPanel";
 
 const apiMock = vi.hoisted(() => vi.fn());
@@ -21,20 +22,11 @@ vi.mock("../lib/api", () => ({
   },
 }));
 
-vi.mock("../lib/useOwner", () => ({
-  useOwner: () => ({
-    active: true,
-    run: async <T,>(action: () => Promise<T>) => action(),
-    request: async () => true,
-    close: vi.fn(),
-  }),
-}));
-
 vi.mock("./Toast", () => ({
   useToast: () => ({ toast: vi.fn() }),
 }));
 
-const returnable = {
+const saleReturnable = {
   invoice: { id: 10, number: 42 },
   items: [
     {
@@ -51,25 +43,54 @@ const returnable = {
     },
   ],
 };
+const purchaseReturnable = {
+  invoice: { id: 11, number: 43 },
+  items: [
+    {
+      id: 2,
+      phone_id: null,
+      qty: 2,
+      returned_qty: 0,
+      returnable_qty: 2,
+      unit_cost: 3000,
+      product_name: "شاحن",
+      phone_brand: null,
+      phone_model: null,
+      imei: null,
+    },
+  ],
+};
 
-describe("ReturnPanel", () => {
+function renderPanel(
+  kind: "sale" | "purchase",
+  permissions: string[],
+  onDone = vi.fn(),
+) {
+  render(
+    <PermissionsProvider permissions={permissions} isOwner={false}>
+      <ReturnPanel
+        kind={kind}
+        invoiceId={kind === "sale" ? 10 : 11}
+        invoiceNumber={kind === "sale" ? 42 : 43}
+        onClose={vi.fn()}
+        onDone={onDone}
+      />
+    </PermissionsProvider>,
+  );
+  return { onDone };
+}
+
+describe("ReturnPanel permissions", () => {
   beforeEach(() => {
     apiMock.mockReset();
   });
 
+  afterEach(cleanup);
+
   it("مع بيانات ناقصة: لا يرسل طلبًا، ويظهر ملخص الأخطاء، والزر غير معطّل", async () => {
-    apiMock.mockResolvedValueOnce(returnable);
-    const onDone = vi.fn();
+    apiMock.mockResolvedValueOnce(saleReturnable);
+    const { onDone } = renderPanel("sale", ["page.sales", "action.sale.return"]);
     const user = userEvent.setup();
-    render(
-      <ReturnPanel
-        kind="sale"
-        invoiceId={10}
-        invoiceNumber={42}
-        onClose={vi.fn()}
-        onDone={onDone}
-      />,
-    );
     const confirm = await screen.findByRole("button", { name: "اعتماد المرتجع" });
     await waitFor(() => expect(apiMock).toHaveBeenCalledTimes(1));
     await user.click(confirm);
@@ -78,5 +99,43 @@ describe("ReturnPanel", () => {
     expect(apiMock).toHaveBeenCalledTimes(1);
     expect(onDone).not.toHaveBeenCalled();
     expect((confirm as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("الكاشير بصلاحية مرتجع البيع يرى زر الاعتماد بلا نافذة كلمة سر", async () => {
+    apiMock.mockResolvedValueOnce(saleReturnable);
+    renderPanel("sale", ["page.sales", "action.sale.return"]);
+    expect(await screen.findByRole("button", { name: "اعتماد المرتجع" })).toBeTruthy();
+    expect(screen.queryByText("كلمة سر المالك")).toBeNull();
+    expect(screen.queryByText("تحقق من صلاحية المالك")).toBeNull();
+  });
+
+  it("بدون صلاحية مرتجع الشراء لا يظهر زر الاعتماد", async () => {
+    apiMock.mockResolvedValueOnce(purchaseReturnable);
+    renderPanel("purchase", ["page.purchases"]);
+    expect(await screen.findByText("شاحن")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "اعتماد المرتجع" })).toBeNull();
+    expect(screen.getByText("لا تملك صلاحية تسجيل المرتجع")).toBeTruthy();
+    expect(screen.queryByText("كلمة سر المالك")).toBeNull();
+  });
+
+  it("بصلاحية مرتجع الشراء يرسل الطلب مباشرة", async () => {
+    apiMock
+      .mockResolvedValueOnce(purchaseReturnable)
+      .mockResolvedValueOnce({ number: 5, total_refund: 3000 });
+    const { onDone } = renderPanel("purchase", [
+      "page.purchases",
+      "action.purchase.return",
+    ]);
+    const user = userEvent.setup();
+    await user.type(await screen.findByRole("spinbutton"), "1");
+    await user.click(screen.getByRole("button", { name: "اعتماد المرتجع" }));
+    await waitFor(() =>
+      expect(apiMock).toHaveBeenCalledWith(
+        "/purchase-returns",
+        expect.objectContaining({ method: "POST" }),
+      ),
+    );
+    expect(onDone).toHaveBeenCalled();
+    expect(screen.queryByText("كلمة سر المالك")).toBeNull();
   });
 });

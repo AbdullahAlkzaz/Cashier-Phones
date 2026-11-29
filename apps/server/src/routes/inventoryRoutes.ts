@@ -152,6 +152,9 @@ export function registerInventoryRoutes(
   app.get("/api/v1/products/:id/profile", async (request) =>
     service.getProductProfile(db, id(request)),
   );
+  app.get("/api/v1/inventory/summary", async () =>
+    service.getInventorySummary(db),
+  );
   app.get("/api/v1/phones", async (request) =>
     service.getPhones(db, phoneListSchema.parse(request.query)),
   );

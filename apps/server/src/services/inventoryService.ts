@@ -62,18 +62,42 @@ export function getProducts(
     category_id?: number;
     type?: string;
     active?: string;
+    stock?: string;
     page: number;
     page_size: number;
   },
 ) {
-  return repo.listProducts(db, {
+  const page = repo.listProducts(db, {
     search: input.search,
     categoryId: input.category_id,
     type: input.type,
     active: input.active,
+    stock: input.stock,
     page: input.page,
     pageSize: input.page_size,
   });
+  return {
+    ...page,
+    items: page.items.map((item) => {
+      const cost = Number(item.cost_price ?? 0);
+      const sale = Number(item.sale_price ?? 0);
+      return {
+        ...item,
+        margin_percent: cost > 0 ? Math.round(((sale - cost) * 100) / cost) : null,
+      };
+    }),
+  };
+}
+
+const cairoYearMonth = (now: Date) =>
+  new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Africa/Cairo",
+    year: "numeric",
+    month: "2-digit",
+  }).format(now);
+
+export function getInventorySummary(db: Db, now = new Date()) {
+  return repo.inventorySummary(db, cairoYearMonth(now));
 }
 
 export function createProduct(db: Db, input: Record<string, unknown>) {

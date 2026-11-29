@@ -82,6 +82,18 @@ describe("InventoryPage permissions", () => {
       if (url.startsWith("/products?"))
         return Promise.resolve({ items: [product], page: 1, page_size: 12, total: 1 });
       if (url === "/categories") return Promise.resolve([]);
+      if (url === "/inventory/summary")
+        return Promise.resolve({
+          active_products: 1,
+          low_stock_products: 0,
+          out_of_stock_products: 0,
+          stock_value: 10000,
+          phones_total: 1,
+          phones_available: 1,
+          phones_available_cost: 10000,
+          phones_sold_this_month: 0,
+          month: "2026-11",
+        });
       if (url.startsWith("/phones?"))
         return Promise.resolve({ items: [phone], page: 1, page_size: 40, total: 1 });
       if (url.endsWith("/images")) return Promise.resolve([]);
@@ -113,7 +125,8 @@ describe("InventoryPage permissions", () => {
     noOwnerPrompt();
   });
 
-  it("مستخدم بصلاحية التعديل يرى أزرار التعديل وعمود التكلفة", async () => {
+  it("مستخدم بصلاحية التعديل يرى قائمة التعديل وعمود التكلفة", async () => {
+    const user = userEvent.setup();
     renderPage(
       [
         "page.inventory",
@@ -128,8 +141,9 @@ describe("InventoryPage permissions", () => {
     expect(
       await screen.findByRole("button", { name: "إضافة منتج" }),
     ).toBeTruthy();
-    expect(screen.getByText("التكلفة")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "تعديل" })).toBeTruthy();
+    expect(screen.getByRole("columnheader", { name: "التكلفة" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "خيارات منتج للبيع" }));
+    expect(screen.getByRole("menuitem", { name: /تعديل/ })).toBeTruthy();
     noOwnerPrompt();
   });
 
@@ -161,7 +175,8 @@ describe("InventoryPage permissions", () => {
     expect(
       screen.queryByRole("button", { name: /إضافة هاتف/ }),
     ).toBeNull();
-    await user.click(screen.getByRole("button", { name: "تفاصيل الهاتف" }));
+    await user.click(screen.getByRole("row", { name: /ايفون 15/ }));
+    expect(screen.getByRole("dialog", { name: /ايفون 15/ })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "تحديث السعر" })).toBeNull();
     noOwnerPrompt();
   });
@@ -181,7 +196,8 @@ describe("InventoryPage permissions", () => {
     expect(
       await screen.findByRole("button", { name: /إضافة هاتف/ }),
     ).toBeTruthy();
-    expect(screen.getByText("سعر الشراء")).toBeTruthy();
+    expect(screen.getByRole("columnheader", { name: "التكلفة" })).toBeTruthy();
+    expect(screen.getByText("قيمة الشراء للمتاح")).toBeTruthy();
     noOwnerPrompt();
   });
 });

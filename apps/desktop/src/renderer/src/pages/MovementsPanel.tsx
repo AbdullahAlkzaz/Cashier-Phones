@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
-import { formatEGP } from "@cashier/shared";
 import { api, ApiRequestError } from "../lib/api";
 import { ar } from "../lib/ar";
-import { Button, Card, Field, Input, Select, Table } from "../components/ui";
+import { usePermissions } from "../lib/usePermissions";
+import { Button, Card, Field, Input, Money, Select, Table } from "../components/ui";
 import { X } from "lucide-react";
 
 type LedgerRow = {
@@ -25,6 +25,8 @@ type LedgerRow = {
 };
 
 export function MovementsPanel() {
+  const { can } = usePermissions();
+  const canViewCost = can("view.cost");
   const [filters, setFilters] = useState<Record<string, string>>({});
   const [items, setItems] = useState<LedgerRow[]>([]);
   const [loading, setLoading] = useState(false);
@@ -149,7 +151,7 @@ export function MovementsPanel() {
                 <th className="p-3">{ar.movementLog.item}</th>
                 <th className="p-3">{ar.movementLog.movement}</th>
                 <th className="p-3">{ar.movementLog.qty}</th>
-                <th className="p-3">{ar.movementLog.cost}</th>
+                {canViewCost && <th className="p-3">{ar.movementLog.cost}</th>}
                 <th className="p-3">{ar.movementLog.date}</th>
                 <th className="p-3">{ar.movementLog.ref}</th>
                 <th className="p-3">IMEI</th>
@@ -162,9 +164,11 @@ export function MovementsPanel() {
                   <td className="p-3">{row.name}</td>
                   <td className="p-3">{row.reason}</td>
                   <td className="p-3 ltr-num font-bold">{row.qty}</td>
-                  <td className="p-3 ltr-num">
-                    {row.unit_cost ? formatEGP(row.unit_cost) : ""}
-                  </td>
+                  {canViewCost && (
+                    <td className="p-3">
+                      {row.unit_cost ? <Money value={row.unit_cost} /> : ""}
+                    </td>
+                  )}
                   <td className="p-3 text-xs">{row.at}</td>
                   <td className="p-3">
                     {row.ref_type && row.ref_id

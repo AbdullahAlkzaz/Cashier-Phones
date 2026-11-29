@@ -1,17 +1,21 @@
-import {
-  useEffect,
-  useMemo,
-  useState,
-  type ChangeEvent,
-  type FormEvent,
-} from "react";
+import { useEffect, useState, type ChangeEvent, type FormEvent } from "react";
 import { createContext } from "react";
 import { ProductProfile } from "./ProductProfile";
-import { egpToPiasters, formatEGP } from "@cashier/shared";
+import { egpToPiasters } from "@cashier/shared";
 import { api, apiBlob, apiMultipart, ApiRequestError } from "../lib/api";
 import { ar } from "../lib/ar";
 import { usePermissions } from "../lib/usePermissions";
-import { Button, Card, Field, Input, Select, Table } from "../components/ui";
+import {
+  Button,
+  Card,
+  Field,
+  formatCount,
+  Input,
+  Money,
+  Select,
+  StatCard,
+  Table,
+} from "../components/ui";
 import { PageHeader } from "../components/PageHeader";
 import { Tabs, type TabItem } from "../components/Tabs";
 import { PhonesPanel } from "./PhonesPanel";
@@ -20,6 +24,7 @@ import { useToast } from "../components/Toast";
 import {
   ArrowLeftRight,
   ImagePlus,
+  MoreHorizontal,
   Package,
   Pencil,
   Plus,
@@ -38,6 +43,17 @@ export type Category = {
   is_active: number;
   product_count: number;
 };
+export type InventorySummary = {
+  active_products: number;
+  low_stock_products: number;
+  out_of_stock_products: number;
+  stock_value: number;
+  phones_total: number;
+  phones_available: number;
+  phones_available_cost: number;
+  phones_sold_this_month: number;
+  month: string;
+};
 export type Product = {
   id: number;
   name: string;
@@ -50,13 +66,13 @@ export type Product = {
   sale_price: number;
   min_qty: number;
   current_qty: number;
+  stock_status?: "in" | "low" | "out";
+  margin_percent?: number | null;
   is_active: number;
   image_path?: string | null;
   thumb_path?: string | null;
 };
 type Page<T> = { items: T[]; page: number; page_size: number; total: number };
-
-const productTypes = { accessory: "إكسسوار", spare_part: "قطعة غيار" } as const;
 
 function InventoryPageInner() {
   const { can } = usePermissions();
@@ -101,9 +117,11 @@ function InventoryPageInner() {
     : ((tabs[0]?.key as Tab | undefined) ?? null);
   const [categories, setCategories] = useState<Category[]>([]);
   const [products, setProducts] = useState<Page<Product> | null>(null);
+  const [summary, setSummary] = useState<InventorySummary | null>(null);
   const [search, setSearch] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("");
-  const [lowStock, setLowStock] = useState(false);
+  const [stockFilter, setStockFilter] = useState<"all" | "low" | "out">("all");
+  const [activeFilter, setActiveFilter] = useState("");
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -112,16 +130,26 @@ function InventoryPageInner() {
   async function loadCategories() {
     setCategories(await api<Category[]>("/categories"));
   }
+  async function loadSummary() {
+    try {
+      setSummary(await api<InventorySummary>("/inventory/summary"));
+    } catch {
+      setSummary(null);
+    }
+  }
   async function loadProducts() {
     setLoading(true);
     setError("");
     try {
-      const suffix = categoryFilter ? `&category_id=${categoryFilter}` : "";
-      setProducts(
-        await api<Page<Product>>(
-          `/products?page=${page}&page_size=12&search=${encodeURIComponent(search)}${suffix}`,
-        ),
-      );
+      const query = new URLSearchParams({
+        page: String(page),
+        page_size: "12",
+        search,
+        stock: stockFilter,
+      });
+      if (categoryFilter) query.set("category_id", categoryFilter);
+      if (activeFilter) query.set("active", activeFilter);
+      setProducts(await api<Page<Product>>(`/products?${query}`));
     } catch (e) {
       setError(
         e instanceof ApiRequestError ? e.messageAr : "تعذر تحميل المنتجات",
@@ -132,6 +160,7 @@ function InventoryPageInner() {
   }
   useEffect(() => {
     void loadCategories().catch(() => undefined);
+    void loadSummary();
   }, []);
   useEffect(() => {
     if (activeTab === "products") void loadProducts();
@@ -141,24 +170,16 @@ function InventoryPageInner() {
           e instanceof ApiRequestError ? e.messageAr : "تعذر تحميل التصنيفات",
         ),
       );
-  }, [activeTab, page, search, categoryFilter]);
+  }, [activeTab, page, search, categoryFilter, stockFilter, activeFilter]);
   useEffect(() => {
     const refresh = () => {
       void loadProducts();
       void loadCategories().catch(() => undefined);
+      void loadSummary();
     };
     window.addEventListener("inventory-changed", refresh);
     return () => window.removeEventListener("inventory-changed", refresh);
   });
-  const visibleProducts = useMemo(
-    () =>
-      lowStock
-        ? (products?.items ?? []).filter(
-            (product) => product.current_qty <= product.min_qty,
-          )
-        : (products?.items ?? []),
-    [lowStock, products],
-  );
   const action =
     activeTab === "products" && canManageProducts ? (
       <Button
@@ -241,8 +262,23 @@ function InventoryPageInner() {
       )}
       {activeTab === "products" && listProducts && (
         <>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            <StatCard
+              label={ar.inventory.activeProducts}
+              value={formatCount(summary?.active_products ?? 0)}
+              icon={Package}
+            />
+            <StatCard label={ar.inventory.lowStock} value={formatCount(summary?.low_stock_products ?? 0)} />
+            <StatCard label={ar.inventory.stockOutBadge} value={formatCount(summary?.out_of_stock_products ?? 0)} />
+            {canViewCost && (
+              <StatCard
+                label={ar.inventory.stockValue}
+                value={<Money value={summary?.stock_value ?? 0} tone="inherit" />}
+              />
+            )}
+          </div>
           <div className="flex flex-wrap items-end gap-3.5">
-            <div className="min-w-[260px] flex-[2]">
+            <div className="min-w-[240px] flex-[2]">
               <Field label={ar.inventory.search}>
                 <Input
                   value={search}
@@ -254,7 +290,7 @@ function InventoryPageInner() {
                 />
               </Field>
             </div>
-            <div className="min-w-[180px] flex-1">
+            <div className="min-w-[160px] flex-1">
               <Field label={ar.inventory.categoryFilter}>
                 <Select
                   value={categoryFilter}
@@ -272,15 +308,47 @@ function InventoryPageInner() {
                 </Select>
               </Field>
             </div>
-            <label className="flex h-[46px] cursor-pointer items-center gap-2.5 rounded-xl border border-line bg-white px-4 text-sm font-semibold text-slate-700">
-              <input
-                type="checkbox"
-                checked={lowStock}
-                onChange={(event) => setLowStock(event.target.checked)}
-                className="h-4 w-4 rounded border-slate-300 text-brand focus:ring-brand"
-              />
-              {ar.inventory.lowStock}
-            </label>
+            <div className="flex items-end gap-1.5">
+              {(
+                [
+                  ["all", ar.inventory.stockAll],
+                  ["low", ar.inventory.stockLow],
+                  ["out", ar.inventory.stockOut],
+                ] as const
+              ).map(([value, label]) => (
+                <button
+                  key={value}
+                  type="button"
+                  aria-pressed={stockFilter === value}
+                  onClick={() => {
+                    setStockFilter(value);
+                    setPage(1);
+                  }}
+                  className={`h-[46px] rounded-xl px-4 text-sm font-semibold transition ${
+                    stockFilter === value
+                      ? "bg-brand text-white"
+                      : "border border-line bg-white text-slate-600 hover:bg-slate-50"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <div className="min-w-[150px] flex-1">
+              <Field label={ar.inventory.status}>
+                <Select
+                  value={activeFilter}
+                  onChange={(event) => {
+                    setActiveFilter(event.target.value);
+                    setPage(1);
+                  }}
+                >
+                  <option value="">{ar.inventory.statusAll}</option>
+                  <option value="1">{ar.inventory.active}</option>
+                  <option value="0">{ar.inventory.inactive}</option>
+                </Select>
+              </Field>
+            </div>
           </div>
           {formOpen && canManageProducts && (
             <ProductForm
@@ -289,18 +357,22 @@ function InventoryPageInner() {
               onDone={async () => {
                 closeForm();
                 await loadProducts();
+                void loadSummary();
               }}
             />
           )}
           <ProductTable
-            data={visibleProducts}
+            data={products?.items ?? []}
             loading={loading}
-            total={lowStock ? visibleProducts.length : (products?.total ?? 0)}
+            total={products?.total ?? 0}
             page={page}
             pageSize={products?.page_size ?? 12}
             setPage={setPage}
             onEdit={editProduct}
-            onReload={loadProducts}
+            onReload={async () => {
+              await loadProducts();
+              await loadSummary();
+            }}
             canEdit={canManageProducts}
             canViewCost={canViewCost}
             canOpenProfile={canOpenProfile}
@@ -314,7 +386,11 @@ function InventoryPageInner() {
           formOpen={formOpen && canManageCategories}
           canManage={canManageCategories}
           onCloseForm={() => setFormOpen(false)}
-          onReload={loadCategories}
+          onReload={async () => {
+            await loadCategories();
+            await loadSummary();
+          }}
+          summary={summary}
         />
       )}
       {activeTab === "phones" && listPhones && <PhonesPanel />}
@@ -656,15 +732,29 @@ function ProductTable({
   canOpenProfile: boolean;
 }) {
   const toast = useToast();
-  // Row tint: inactive = grey, out of stock = red, at or below min_qty = amber.
-  const rowTone = (product: Product) =>
-    product.is_active !== 1
-      ? "bg-slate-100 text-slate-400"
-      : product.current_qty <= 0
-        ? "bg-red-50"
-        : product.current_qty <= product.min_qty
-          ? "bg-amber-50"
-          : "";
+  const [menuFor, setMenuFor] = useState<number | null>(null);
+  const stockBadge = (product: Product) => {
+    const status =
+      product.stock_status ??
+      (product.current_qty <= 0 ? "out" : product.current_qty <= product.min_qty ? "low" : "in");
+    const tone =
+      status === "out"
+        ? "bg-red-50 text-red-700 ring-red-200"
+        : status === "low"
+          ? "bg-amber-50 text-amber-700 ring-amber-200"
+          : "bg-emerald-50 text-emerald-700 ring-emerald-200";
+    const label =
+      status === "out"
+        ? ar.inventory.stockOutBadge
+        : status === "low"
+          ? ar.inventory.stockLowBadge
+          : ar.inventory.stockIn;
+    return (
+      <span className={`rounded-full px-2.5 py-1 text-xs font-bold ring-1 ${tone}`}>
+        {label}
+      </span>
+    );
+  };
   async function setActive(product: Product, active: boolean) {
     if (!active && !window.confirm("هل تريد تعطيل هذا المنتج؟")) return;
     try {
@@ -682,7 +772,6 @@ function ProductTable({
       });
     }
   }
-  const deactivate = (product: Product) => setActive(product, false);
   const pages = Math.max(1, Math.ceil(total / pageSize));
   return (
     <Card>
@@ -700,9 +789,12 @@ function ProductTable({
             <thead>
               <tr>
                 <th className="p-3">{ar.inventory.product}</th>
-                <th className="p-3">{ar.inventory.sku}</th>
-                <th className="p-3">{ar.inventory.barcode}</th>
-                {canViewCost && <th className="p-3">{ar.inventory.cost}</th>}
+                {canViewCost && (
+                  <>
+                    <th className="p-3">{ar.inventory.cost}</th>
+                    <th className="p-3">{ar.inventory.margin} %</th>
+                  </>
+                )}
                 <th className="p-3">{ar.inventory.salePrice}</th>
                 <th className="p-3">{ar.inventory.balance}</th>
                 <th className="p-3">{ar.inventory.status}</th>
@@ -710,88 +802,135 @@ function ProductTable({
               </tr>
             </thead>
             <tbody>
-              {data.map((product) => (
-                <tr key={product.id} className={`border-t ${rowTone(product)}`}>
-                  <td className="p-3 font-semibold">
-                    <div className="flex items-center gap-3">
-                      <ProductThumbnail product={product} />
-                      <span>
-                        {canOpenProfile ? (
-                          <ProfileCtx.Consumer>
-                            {(openProfile) => (
+              {data.map((product) => {
+                const margin =
+                  product.margin_percent ??
+                  (product.cost_price > 0
+                    ? Math.round(
+                        ((product.sale_price - product.cost_price) * 100) /
+                          product.cost_price,
+                      )
+                    : null);
+                return (
+                  <ProfileCtx.Consumer key={product.id}>
+                    {(openProfile) => (
+                      <tr
+                        className={`border-t ${canOpenProfile ? "cursor-pointer hover:bg-slate-50" : ""}`}
+                        onClick={() => {
+                          if (canOpenProfile) openProfile(product.id);
+                        }}
+                      >
+                        <td className="p-3 font-semibold">
+                          <div className="flex items-center gap-3">
+                            <ProductThumbnail product={product} />
+                            <span>
+                              <span className="font-semibold text-brand">{product.name}</span>
+                              <span className="block text-xs font-normal text-slate-400">
+                                {product.category_name || "بدون تصنيف"} ·{" "}
+                                <bdi dir="ltr">{product.sku || "—"}</bdi>
+                              </span>
+                            </span>
+                          </div>
+                        </td>
+                        {canViewCost && (
+                          <td className="p-3">
+                            <Money value={product.cost_price} />
+                          </td>
+                        )}
+                        {canViewCost && (
+                          <td className="p-3">
+                            {margin === null ? (
+                              <span className="text-slate-400">—</span>
+                            ) : margin < 0 ? (
+                              <span className="font-bold text-red-700">
+                                <bdi dir="ltr">{formatCount(margin)}%</bdi>
+                                <span className="block text-xs font-normal">
+                                  {ar.inventory.belowCost}
+                                </span>
+                              </span>
+                            ) : (
+                              <bdi dir="ltr" className="tabular-nums">
+                                {formatCount(margin)}%
+                              </bdi>
+                            )}
+                          </td>
+                        )}
+                        <td className="p-3">
+                          <Money value={product.sale_price} />
+                        </td>
+                        <td className="p-3">
+                          <bdi dir="ltr" className="tabular-nums font-bold">
+                            {formatCount(product.current_qty)}
+                          </bdi>
+                        </td>
+                        <td className="p-3">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {stockBadge(product)}
+                            {product.is_active !== 1 && (
+                              <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-500 ring-1 ring-slate-200">
+                                {ar.inventory.inactive}
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                        {canEdit && (
+                          <td className="p-3" onClick={(event) => event.stopPropagation()}>
+                            <div className="relative flex justify-end">
                               <button
                                 type="button"
-                                onClick={() => openProfile(product.id)}
-                                className="text-start font-semibold text-brand hover:underline"
+                                aria-label={`خيارات ${product.name}`}
+                                aria-expanded={menuFor === product.id}
+                                className="rounded-lg p-2 text-slate-600 hover:bg-slate-100"
+                                onClick={() =>
+                                  setMenuFor(menuFor === product.id ? null : product.id)
+                                }
                               >
-                                {product.name}
+                                <MoreHorizontal className="h-5 w-5" aria-hidden="true" />
                               </button>
-                            )}
-                          </ProfileCtx.Consumer>
-                        ) : (
-                          <span className="font-semibold">{product.name}</span>
+                              {menuFor === product.id && (
+                                <div
+                                  role="menu"
+                                  className="absolute z-10 mt-8 w-36 rounded-xl border border-slate-200 bg-white p-1 shadow-lg"
+                                >
+                                  <button
+                                    role="menuitem"
+                                    type="button"
+                                    className="block w-full rounded-lg px-3 py-2 text-start text-sm hover:bg-slate-50"
+                                    onClick={() => {
+                                      setMenuFor(null);
+                                      onEdit(product);
+                                    }}
+                                  >
+                                    <Pencil className="ms-1 inline-block h-4 w-4" aria-hidden="true" />
+                                    {ar.inventory.edit}
+                                  </button>
+                                  <button
+                                    role="menuitem"
+                                    type="button"
+                                    className="block w-full rounded-lg px-3 py-2 text-start text-sm text-red-700 hover:bg-red-50"
+                                    onClick={() => {
+                                      setMenuFor(null);
+                                      void setActive(product, product.is_active !== 1);
+                                    }}
+                                  >
+                                    {product.is_active === 1
+                                      ? ar.inventory.deactivate
+                                      : "تفعيل"}
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          </td>
                         )}
-                        <span className="block text-xs font-normal text-slate-400">
-                          {productTypes[product.type]} ·{" "}
-                          {product.category_name || "بدون تصنيف"}
-                        </span>
-                      </span>
-                    </div>
-                  </td>
-                  <td className="p-3 ltr-num">{product.sku || "—"}</td>
-                  <td className="p-3 ltr-num">{product.barcode || "—"}</td>
-                  {canViewCost && (
-                    <td className="p-3">{formatEGP(product.cost_price)}</td>
-                  )}
-                  <td className="p-3">{formatEGP(product.sale_price)}</td>
-                  <td
-                    className={`p-3 font-bold ${product.current_qty <= 0 ? "text-red-600" : product.current_qty <= product.min_qty ? "text-amber-600" : "text-emerald-700"}`}
-                  >
-                    {product.current_qty}
-                  </td>
-                  <td className="p-3">
-                    {product.is_active
-                      ? ar.inventory.active
-                      : ar.inventory.inactive}
-                  </td>
-                  {canEdit && (
-                    <td className="flex gap-2 p-3">
-                      <Button
-                        className="h-9 px-3"
-                        variant="ghost"
-                        onClick={() => onEdit(product)}
-                      >
-                        <Pencil
-                          className="ml-1 inline-block h-4 w-4"
-                          aria-hidden="true"
-                        />
-                        {ar.inventory.edit}
-                      </Button>
-                      {product.is_active === 1 ? (
-                        <Button
-                          className="h-9 px-3"
-                          variant="ghost"
-                          onClick={() => void deactivate(product)}
-                        >
-                          {ar.inventory.deactivate}
-                        </Button>
-                      ) : (
-                        <Button
-                          className="h-9 px-3"
-                          variant="ghost"
-                          onClick={() => void setActive(product, true)}
-                        >
-                          تفعيل
-                        </Button>
-                      )}
-                    </td>
-                  )}
-                </tr>
-              ))}
+                      </tr>
+                    )}
+                  </ProfileCtx.Consumer>
+                );
+              })}
             </tbody>
           </Table>
           <div className="mt-4 flex items-center justify-between text-sm">
-            <span>إجمالي النتائج: {total}</span>
+            <span>إجمالي النتائج: {formatCount(total)}</span>
             <div className="flex gap-2">
               <Button
                 variant="ghost"
@@ -801,8 +940,8 @@ function ProductTable({
               >
                 السابق
               </Button>
-              <span className="py-2">
-                صفحة {page} من {pages}
+              <span className="py-2" dir="ltr">
+                صفحة {formatCount(page)} من {formatCount(pages)}
               </span>
               <Button
                 variant="ghost"
@@ -857,6 +996,7 @@ function CategoriesPanel({
   loading,
   formOpen,
   canManage,
+  summary,
   onCloseForm,
   onReload,
 }: {
@@ -864,6 +1004,7 @@ function CategoriesPanel({
   loading: boolean;
   formOpen: boolean;
   canManage: boolean;
+  summary: InventorySummary | null;
   onCloseForm: () => void;
   onReload: () => Promise<void>;
 }) {
@@ -958,16 +1099,13 @@ function CategoriesPanel({
           <div className="py-8 text-center text-slate-500">
             {ar.common.loading}
           </div>
-        ) : !data.length ? (
-          <div className="py-8 text-center text-slate-500">
-            {ar.inventory.noCategories}
-          </div>
         ) : (
           <Table>
             <thead>
               <tr>
                 <th className="p-3">{ar.inventory.categoryName}</th>
                 <th className="p-3">{ar.inventory.productCount}</th>
+                <th className="p-3">{ar.phones.availableForSale}</th>
                 <th className="p-3">{ar.inventory.status}</th>
                 {canManage && <th className="p-3">{ar.inventory.actions}</th>}
               </tr>
@@ -986,67 +1124,85 @@ function CategoriesPanel({
                       <span className="font-semibold">{category.name}</span>
                     )}
                   </td>
-                  <td className="p-3">{category.product_count}</td>
+                  <td className="p-3">
+                    <bdi dir="ltr">{formatCount(category.product_count)}</bdi>
+                  </td>
+                  <td className="p-3 text-slate-400">—</td>
                   <td className="p-3">
                     {category.is_active
                       ? ar.inventory.active
                       : ar.inventory.inactive}
                   </td>
                   {canManage && (
-                    <td className="flex gap-2 p-3">
-                      {editingId === category.id ? (
-                        <>
-                          <Button
-                            className="h-9 px-3"
-                            onClick={() => void rename(category)}
-                          >
-                            {ar.inventory.saveCategory}
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            className="h-9 px-3"
-                            onClick={() => setEditingId(null)}
-                          >
-                            {ar.common.cancel}
-                          </Button>
-                        </>
-                      ) : (
-                        <>
-                          <Button
-                            variant="ghost"
-                            className="h-9 px-3"
-                            onClick={() => {
-                              setEditingId(category.id);
-                              setEditingName(category.name);
-                            }}
-                          >
-                            <Pencil
-                              className="ml-1 inline-block h-4 w-4"
-                              aria-hidden="true"
-                            />
-                            {ar.inventory.rename}
-                          </Button>
-                          {category.is_active === 1 && (
+                    <td className="p-3">
+                      <div className="flex gap-2">
+                        {editingId === category.id ? (
+                          <>
+                            <Button
+                              className="h-9 px-3"
+                              onClick={() => void rename(category)}
+                            >
+                              {ar.inventory.saveCategory}
+                            </Button>
                             <Button
                               variant="ghost"
-                              className="h-9 px-3 text-red-700"
-                              onClick={() => void remove(category)}
+                              className="h-9 px-3"
+                              onClick={() => setEditingId(null)}
                             >
-                              <Trash2
+                              {ar.common.cancel}
+                            </Button>
+                          </>
+                        ) : (
+                          <>
+                            <Button
+                              variant="ghost"
+                              className="h-9 px-3"
+                              onClick={() => {
+                                setEditingId(category.id);
+                                setEditingName(category.name);
+                              }}
+                            >
+                              <Pencil
                                 className="ml-1 inline-block h-4 w-4"
                                 aria-hidden="true"
                               />
-                              {category.product_count
-                                ? ar.inventory.deactivate
-                                : ar.inventory.delete}
+                              {ar.inventory.rename}
                             </Button>
-                          )}
-                        </>
-                      )}
+                            {category.is_active === 1 && (
+                              <Button
+                                variant="ghost"
+                                className="h-9 px-3 text-red-700"
+                                onClick={() => void remove(category)}
+                              >
+                                <Trash2
+                                  className="ml-1 inline-block h-4 w-4"
+                                  aria-hidden="true"
+                                />
+                                {category.product_count
+                                  ? ar.inventory.deactivate
+                                  : ar.inventory.delete}
+                              </Button>
+                            )}
+                          </>
+                        )}
+                      </div>
                     </td>
                   )}
                 </tr>
               ))}
+              <tr className="border-t bg-slate-50">
+                <td className="p-3 font-semibold">{ar.inventory.phoneCountsRow}</td>
+                <td className="p-3 text-slate-400">—</td>
+                <td className="p-3">
+                  <span className="font-semibold text-emerald-700">
+                    <bdi dir="ltr">
+                      {formatCount(summary?.phones_available ?? 0)} / {formatCount(summary?.phones_total ?? 0)}
+                    </bdi>
+                  </span>
+                </td>
+                <td className="p-3">—</td>
+                {canManage && <td className="p-3">—</td>}
+              </tr>
             </tbody>
           </Table>
         )}

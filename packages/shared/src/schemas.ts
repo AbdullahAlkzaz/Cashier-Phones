@@ -218,6 +218,7 @@ export const productListSchema = paginationSchema.extend({
   category_id: z.coerce.number().int().positive().optional(),
   type: z.enum(["accessory", "spare_part"]).optional(),
   active: z.enum(["0", "1"]).optional(),
+  stock: z.enum(["all", "low", "out"]).optional(),
 });
 export const phoneListSchema = paginationSchema.extend({
   search: z.string().trim().max(120).default(""),

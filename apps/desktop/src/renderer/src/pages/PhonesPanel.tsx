@@ -1,14 +1,26 @@
 import { useEffect, useState, type ChangeEvent, type FormEvent } from "react";
 import { createPortal } from "react-dom";
-import { egpToPiasters, formatEGP } from "@cashier/shared";
+import { egpToPiasters } from "@cashier/shared";
 import { api, apiBlob, apiMultipartList, ApiRequestError } from "../lib/api";
 import { ar } from "../lib/ar";
 import { usePermissions } from "../lib/usePermissions";
 import { useToast } from "../components/Toast";
-import { Button, Card, Field, Input, Select, Table } from "../components/ui";
+import {
+  Button,
+  Card,
+  Drawer,
+  Field,
+  formatCount,
+  Input,
+  Money,
+  Select,
+  StatCard,
+  Table,
+} from "../components/ui";
 import { Plus, Smartphone, Trash2, Upload, X } from "lucide-react";
 import { ErrorSummary } from "../components/forms/ErrorSummary";
 import { useFormValidation, type FieldSpec, type FormError } from "../components/forms/useFormValidation";
+import type { InventorySummary } from "./InventoryPage";
 
 type Phone = {
   id: number;
@@ -25,6 +37,9 @@ type Phone = {
   condition: string;
   condition_notes: string | null;
   status: string;
+  image_count?: number;
+  supplier_name?: string | null;
+  days_in_stock?: number;
 };
 type Model = { id: number; name: string };
 type Row = {
@@ -39,39 +54,50 @@ type Row = {
   files: File[];
 };
 
-const phoneStates = ["", "in_stock", "sold", "damaged"] as const;
+const phoneStates = [
+  "",
+  "in_stock",
+  "sold",
+  "reserved",
+  "returned_to_supplier",
+  "damaged",
+] as const;
 const imeiOk = (value: string) => /^\d{14,15}$/.test(value);
 
-function PhoneImgs({ phoneId }: { phoneId: number }) {
-  const [srcs, setSrcs] = useState<string[]>([]);
+function PhoneThumb({ phone }: { phone: Phone }) {
+  const [src, setSrc] = useState("");
   useEffect(() => {
     let active = true;
-    api<Array<{ id: number }>>(`/phones/${phoneId}/images`)
+    let objectUrl = "";
+    api<Array<{ id: number }>>(`/phones/${phone.id}/images`)
       .then(async (rows) => {
-        const urls = await Promise.all(
-          rows.map((row) =>
-            apiBlob(`/phones/${phoneId}/images/${row.id}`)
-              .then((b) => URL.createObjectURL(b))
-              .catch(() => ""),
-          ),
-        );
-        if (active) setSrcs(urls.filter((u): u is string => Boolean(u)));
+        if (!rows.length) return;
+        objectUrl = await apiBlob(`/phones/${phone.id}/images/${rows[0]!.id}`)
+          .then((blob) => URL.createObjectURL(blob))
+          .catch(() => "");
+        if (active) setSrc(objectUrl);
       })
       .catch(() => undefined);
     return () => {
       active = false;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [phoneId]);
+  }, [phone.id]);
+  const extra = Math.max(0, (phone.image_count ?? 0) - 1);
   return (
-    <span className="inline-flex items-center gap-1">
-      {srcs.slice(0, 3).map((src, i) => (
-        <img
-          key={i}
-          src={src}
-          alt=""
-          className="h-9 w-9 rounded-sm object-cover border border-slate-200 bg-white"
-        />
-      ))}
+    <span className="inline-flex shrink-0 items-center gap-1">
+      <span className="grid h-10 w-10 place-items-center overflow-hidden rounded-lg border border-slate-200 bg-slate-50">
+        {src ? (
+          <img src={src} alt="" className="h-full w-full object-cover" />
+        ) : (
+          <Smartphone className="h-5 w-5 text-slate-300" aria-hidden="true" />
+        )}
+      </span>
+      {extra > 0 && (
+        <span className="rounded-full bg-slate-100 px-1.5 py-0.5 text-xs font-bold text-slate-600" dir="ltr">
+          +{formatCount(extra)}
+        </span>
+      )}
     </span>
   );
 }
@@ -140,8 +166,9 @@ export function PhonesPanel() {
   const canViewCost = can("view.cost");
   const [models, setModels] = useState<Model[]>([]);
   const [phones, setPhones] = useState<Phone[]>([]);
+  const [summary, setSummary] = useState<InventorySummary | null>(null);
   const [search, setSearch] = useState("");
-  const [status, setStatus] = useState("");
+  const [status, setStatus] = useState("in_stock");
   const [condition, setCondition] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -201,6 +228,9 @@ export function PhonesPanel() {
     void api<{ items: Model[] }>("/products?page=1&page_size=50&search=")
       .then((page) => setModels(page.items))
       .catch(() => undefined);
+    void api<InventorySummary>("/inventory/summary")
+      .then(setSummary)
+      .catch(() => undefined);
   }, []);
   useEffect(() => {
     void loadPhones();
@@ -227,11 +257,37 @@ export function PhonesPanel() {
   const states: Record<string, string> = {
     in_stock: ar.phones.statusInStock,
     sold: ar.phones.statusSold,
+    reserved: ar.phones.statusReserved,
+    returned_to_supplier: ar.phones.statusReturned,
     damaged: ar.phones.statusDamaged,
   };
+  const availabilityTone = (status: string) =>
+    status === "in_stock"
+      ? "bg-emerald-50 text-emerald-700 ring-emerald-200"
+      : status === "reserved"
+        ? "bg-amber-50 text-amber-700 ring-amber-200"
+        : "bg-slate-100 text-slate-600 ring-slate-200";
+  const hasSupplier = phones.some((phone) => Boolean(phone.supplier_name));
   const allConditions = ar.phones.allConditions;
   return (
     <div className="space-y-4">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+        <StatCard
+          label={ar.phones.availableForSale}
+          value={formatCount(summary?.phones_available ?? 0)}
+          icon={Smartphone}
+        />
+        {canViewCost && (
+          <StatCard
+            label={ar.phones.availableCost}
+            value={<Money value={summary?.phones_available_cost ?? 0} tone="inherit" />}
+          />
+        )}
+        <StatCard
+          label={ar.phones.soldThisMonth}
+          value={formatCount(summary?.phones_sold_this_month ?? 0)}
+        />
+      </div>
       <div className="flex flex-wrap items-end gap-3.5">
         <div className="min-w-[260px] flex-[2]">
           <Field label={ar.phones.searchPhones}>
@@ -295,60 +351,77 @@ export function PhonesPanel() {
             <thead>
               <tr>
                 <th className="p-3">{ar.phones.model}</th>
+                <th className="p-3">{ar.phones.imei1}</th>
                 <th className="p-3">{ar.phones.condition}</th>
-                <th className="p-3">IMEI1</th>
-                <th className="p-3">IMEI2</th>
-                <th className="p-3">{ar.phones.serial}</th>
-                {canViewCost && <th className="p-3">سعر الشراء</th>}
-                <th className="p-3">سعر البيع</th>
-                <th className="p-3">{ar.phones.details}</th>
+                {canViewCost && <th className="p-3">{ar.phones.cost}</th>}
+                <th className="p-3">{ar.inventory.salePrice}</th>
+                {hasSupplier && <th className="p-3">{ar.phones.supplier}</th>}
+                <th className="p-3">{ar.phones.daysInStock}</th>
               </tr>
             </thead>
             <tbody>
               {phones.map((phone) => (
-                <tr key={phone.id} className="border-t">
+                <tr
+                  key={phone.id}
+                  className="cursor-pointer border-t hover:bg-slate-50"
+                  onClick={() => setDetails(phone)}
+                >
                   <td className="p-3">
                     <div className="flex items-center gap-2">
-                      <PhoneImgs phoneId={phone.id} />
-                      <span>
+                      <PhoneThumb phone={phone} />
+                      <span className="max-w-[180px] truncate font-semibold">
                         {phone.brand} {phone.model}
                       </span>
                     </div>
                   </td>
                   <td className="p-3">
-                    {phone.condition === "new"
-                      ? ar.phones.conditionNew
-                      : ar.phones.conditionUsed}
-                  </td>
-                  <td className="p-3 ltr-num">{phone.imei}</td>
-                  <td className="p-3 ltr-num">{phone.imei2 || "—"}</td>
-                  <td className="p-3">{phone.serial || "—"}</td>
-                  {canViewCost && (
-                    <td className="p-3 ltr-num">
-                      {phone.cost_price ? formatEGP(phone.cost_price) : "—"}
-                    </td>
-                  )}
-                  <td className="p-3 ltr-num">
-                    {phone.sale_price ? formatEGP(phone.sale_price) : "—"}
-                    {canViewCost &&
-                      phone.condition === "used" &&
-                      phone.min_sale_price ? (
-                        <span className="block text-xs text-slate-400">
-                          الحد الأدنى {formatEGP(phone.min_sale_price)}
-                        </span>
-                      ) : null}
+                    <bdi dir="ltr" className="tabular-nums">{phone.imei}</bdi>
+                    {(phone.imei2 || phone.serial) && (
+                      <span className="block text-xs text-slate-400" dir="ltr">
+                        {[phone.imei2, phone.serial].filter(Boolean).join(" · ")}
+                      </span>
+                    )}
                   </td>
                   <td className="p-3">
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      onClick={() =>
-                        setDetails((d) => (d?.id === phone.id ? null : phone))
-                      }
-                    >
-                      <X className="me-2 inline-block h-4 w-4" aria-hidden />
-                      {ar.phones.details}
-                    </Button>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span>
+                        {phone.condition === "new"
+                          ? ar.phones.conditionNew
+                          : ar.phones.conditionUsed}
+                      </span>
+                      <span className={`rounded-full px-2.5 py-1 text-xs font-bold ring-1 ${availabilityTone(phone.status)}`}>
+                        {states[phone.status] ?? phone.status}
+                      </span>
+                    </div>
+                  </td>
+                  {canViewCost && (
+                    <td className="p-3">
+                      {phone.cost_price ? (
+                        <Money value={phone.cost_price} />
+                      ) : (
+                        "—"
+                      )}
+                    </td>
+                  )}
+                  <td className="p-3">
+                    {phone.sale_price ? (
+                      <Money value={phone.sale_price} />
+                    ) : (
+                      "—"
+                    )}
+                    {canViewCost && phone.condition === "used" && phone.min_sale_price ? (
+                      <span className="block text-xs text-slate-400">
+                        {ar.phones.minSale} <Money value={phone.min_sale_price} />
+                      </span>
+                    ) : null}
+                  </td>
+                  {hasSupplier && (
+                    <td className="p-3">{phone.supplier_name || "—"}</td>
+                  )}
+                  <td className="p-3">
+                    <bdi dir="ltr" className="tabular-nums">
+                      {formatCount(phone.days_in_stock ?? 0)}
+                    </bdi>
                   </td>
                 </tr>
               ))}
@@ -356,47 +429,93 @@ export function PhonesPanel() {
           </Table>
         </Card>
       )}
-      {details && (
-        <Card className="space-y-3">
-          <div>
-            <p className="font-bold">
-              {details.brand} {details.model}
-            </p>
-            <p className="text-sm text-slate-500">
+      <Drawer
+        open={details !== null}
+        title={details ? `${details.brand} ${details.model}` : ""}
+        subtitle={
+          details ? (
+            <bdi dir="ltr">
               {details.imei}
-              {details.imei2 ? ` / ${details.imei2}` : ""}
+              {details.imei2 ? ` · ${details.imei2}` : ""}
               {details.serial ? ` · ${details.serial}` : ""}
-            </p>
+            </bdi>
+          ) : undefined
+        }
+        onClose={() => setDetails(null)}
+      >
+        {details && (
+          <div className="space-y-4">
+            <div className="grid grid-cols-2 gap-3 text-sm">
+              <div>
+                <p className="text-slate-500">{ar.phones.condition}</p>
+                <p className="font-semibold">
+                  {details.condition === "new"
+                    ? ar.phones.conditionNew
+                    : ar.phones.conditionUsed}
+                </p>
+              </div>
+              <div>
+                <p className="text-slate-500">{ar.inventory.status}</p>
+                <p className="font-semibold">{states[details.status] ?? details.status}</p>
+              </div>
+              <div>
+                <p className="text-slate-500">{ar.phones.supplier}</p>
+                <p className="font-semibold">{details.supplier_name || "—"}</p>
+              </div>
+              <div>
+                <p className="text-slate-500">{ar.phones.daysInStock}</p>
+                <p className="font-semibold" dir="ltr">
+                  {formatCount(details.days_in_stock ?? 0)}
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-4 text-sm">
+              <span>
+                {ar.inventory.salePrice}: <Money value={details.sale_price} />
+              </span>
+              {canViewCost && (
+                <span>
+                  {ar.phones.cost}: <Money value={details.cost_price} />
+                </span>
+              )}
+              {canViewCost && details.condition === "used" && details.min_sale_price > 0 && (
+                <span>
+                  {ar.phones.minSale}: <Money value={details.min_sale_price} />
+                </span>
+              )}
+            </div>
             {details.condition_notes && (
-              <p className="text-sm text-slate-500">
+              <p className="rounded-xl bg-slate-50 p-3 text-sm text-slate-600">
                 {details.condition_notes}
               </p>
             )}
-          </div>
-          {canManagePhones && (
-            <div className="flex flex-wrap items-end gap-3.5">
-              <div className="w-44">
-                <Field label="سعر البيع">
-                  <Input type="number" min="0" step="0.01" inputMode="decimal" value={priceEdit.sale} onChange={(e) => setPriceEdit((p) => ({ ...p, sale: e.target.value }))} />
-                </Field>
-              </div>
-              {details.condition === "used" && (
-                <div className="w-56">
-                  <Field label="الحد الأدنى للبيع">
-                    <Input type="number" min="0" step="0.01" inputMode="decimal" value={priceEdit.min} onChange={(e) => setPriceEdit((p) => ({ ...p, min: e.target.value }))} />
+            {canManagePhones && (
+              <div className="flex flex-wrap items-end gap-3.5 border-t pt-4">
+                <div className="w-44">
+                  <Field label={ar.inventory.salePrice}>
+                    <Input type="number" min="0" step="0.01" inputMode="decimal" value={priceEdit.sale} onChange={(e) => setPriceEdit((p) => ({ ...p, sale: e.target.value }))} />
                   </Field>
                 </div>
-              )}
-              <Button type="button" onClick={() => void savePrice()}>تحديث السعر</Button>
-              {priceMsg && <span className="text-sm text-slate-600">{priceMsg}</span>}
-            </div>
-          )}
-          <PhoneImgsList
-            phoneId={details.id}
-            onDelete={canManagePhones ? deletePhoto : undefined}
-          />
-        </Card>
-      )}
+                {details.condition === "used" && (
+                  <div className="w-56">
+                    <Field label={ar.phones.minSale}>
+                      <Input type="number" min="0" step="0.01" inputMode="decimal" value={priceEdit.min} onChange={(e) => setPriceEdit((p) => ({ ...p, min: e.target.value }))} />
+                    </Field>
+                  </div>
+                )}
+                <Button type="button" onClick={() => void savePrice()}>
+                  تحديث السعر
+                </Button>
+                {priceMsg && <span className="text-sm text-slate-600">{priceMsg}</span>}
+              </div>
+            )}
+            <PhoneImgsList
+              phoneId={details.id}
+              onDelete={canManagePhones ? deletePhoto : undefined}
+            />
+          </div>
+        )}
+      </Drawer>
     </div>
   );
 }

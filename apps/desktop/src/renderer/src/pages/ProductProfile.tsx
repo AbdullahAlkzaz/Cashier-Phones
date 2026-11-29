@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { ProductHeader } from "./ProductHeader";
 import type { Product } from "./InventoryPage";
-import { formatEGP } from "@cashier/shared";
 import { api, ApiRequestError } from "../lib/api";
 import {
   Button,
@@ -9,6 +8,7 @@ import {
   ChartCard,
   CHART_PALETTE,
   LineAreaChart,
+  Money,
   StatCard,
   Table,
   type ChartSeries,
@@ -97,12 +97,16 @@ const toTime = (s: string) =>
   ).getTime();
 const dateOf = (s: string) => s.slice(0, 10);
 const asNum = (v: unknown) => (typeof v === "number" ? v : null);
-const money = (v: number | null) => (v === null ? "—" : formatEGP(v));
+const money = (v: number | null) => (v === null ? "—" : <Money value={v} />);
 const fromTo = (b: unknown, a: unknown) => {
   const before = asNum(b);
   const after = asNum(a);
   if (before === null || before === after) return money(after);
-  return `${money(before)} ← ${money(after)}`;
+  return (
+    <span className="inline-flex flex-wrap items-center gap-1">
+      {money(before)} ← {money(after)}
+    </span>
+  );
 };
 
 const None = ({ text }: { text: string }) => (
@@ -333,7 +337,7 @@ export function ProductProfile({
                     <td className="p-3 ltr-num">{m.balance_after}</td>
                     {canViewCost && (
                       <td className="p-3">
-                        {m.unit_cost ? formatEGP(m.unit_cost) : "—"}
+                        {m.unit_cost ? <Money value={m.unit_cost} /> : "—"}
                       </td>
                     )}
                     <td className="p-3 ltr-num">
@@ -412,7 +416,7 @@ export function ProductProfile({
                     <td className="p-3 ltr-num">#{p.number}</td>
                     <td className="p-3">{p.supplier_name || "—"}</td>
                     <td className="p-3 ltr-num">{p.qty}</td>
-                    <td className="p-3">{formatEGP(p.unit_cost)}</td>
+                    <td className="p-3"><Money value={p.unit_cost} /></td>
                     <td
                       className={`p-3 font-semibold ${p.diff === null || p.diff === 0 ? "text-slate-500" : p.diff > 0 ? "text-red-600" : "text-emerald-700"}`}
                     >
@@ -421,8 +425,16 @@ export function ProductProfile({
                         : p.diff === 0
                           ? "بدون تغيير"
                           : p.diff > 0
-                            ? `▲ أغلى بـ ${formatEGP(p.diff)}`
-                            : `▼ أرخص بـ ${formatEGP(-p.diff)}`}
+                            ? (
+                              <span>
+                                ▲ أغلى بـ <Money value={p.diff} tone="inherit" />
+                              </span>
+                            )
+                            : (
+                              <span>
+                                ▼ أرخص بـ <Money value={-p.diff} tone="inherit" />
+                              </span>
+                            )}
                     </td>
                   </tr>
                 ))}
@@ -457,13 +469,13 @@ export function ProductProfile({
                     <td className="p-3 ltr-num">{dateOf(s.invoice_date)}</td>
                     <td className="p-3 ltr-num">#{s.number}</td>
                     <td className="p-3 ltr-num">{s.qty}</td>
-                    <td className="p-3">{formatEGP(s.unit_price)}</td>
-                    {canViewCost && <td className="p-3">{formatEGP(s.unit_cost)}</td>}
+                    <td className="p-3"><Money value={s.unit_price} /></td>
+                    {canViewCost && <td className="p-3"><Money value={s.unit_cost} /></td>}
                     {canViewCost && (
                       <td
                         className={`p-3 font-semibold ${s.unit_price - s.unit_cost >= 0 ? "text-emerald-700" : "text-red-600"}`}
                       >
-                        {formatEGP(s.unit_price - s.unit_cost)}
+                        <Money value={s.unit_price - s.unit_cost} tone="inherit" />
                       </td>
                     )}
                   </tr>

@@ -76,10 +76,12 @@ export function listProducts(
     categoryId?: number;
     type?: string;
     active?: string;
+    stock?: string;
     page: number;
     pageSize: number;
   },
 ): Page<Record<string, unknown>> {
+  const qty = `COALESCE((SELECT SUM(sm.qty_change) FROM stock_movements sm WHERE sm.product_id = p.id), 0)`;
   const where = [
     "(p.name LIKE ? COLLATE NOCASE OR COALESCE(p.sku, '') LIKE ? COLLATE NOCASE OR COALESCE(p.barcode, '') LIKE ? COLLATE NOCASE)",
   ];
@@ -100,6 +102,11 @@ export function listProducts(
     where.push("p.is_active = ?");
     params.push(Number(input.active));
   }
+  if (input.stock === "low") {
+    where.push(`(${qty}) > 0 AND (${qty}) <= p.min_qty`);
+  } else if (input.stock === "out") {
+    where.push(`(${qty}) <= 0`);
+  }
   const filter = where.join(" AND ");
   const total = (
     db
@@ -112,7 +119,8 @@ export function listProducts(
       `
     SELECT p.id, p.name, p.sku, p.barcode, p.type, p.category_id, c.name AS category_name,
       p.cost_price, p.sale_price, p.min_qty, p.image_path, p.thumb_path, p.is_active,
-      COALESCE((SELECT SUM(sm.qty_change) FROM stock_movements sm WHERE sm.product_id = p.id), 0) AS current_qty,
+      ${qty} AS current_qty,
+      CASE WHEN ${qty} <= 0 THEN 'out' WHEN ${qty} <= p.min_qty THEN 'low' ELSE 'in' END AS stock_status,
       p.created_at
     FROM products p LEFT JOIN categories c ON c.id = p.category_id
     WHERE ${filter}
@@ -264,14 +272,77 @@ export function listPhones(
   const items = db
     .prepare(
       `
-    SELECT id, brand, model, storage, color, imei, imei2, condition, condition_notes,
-      cost_price, sale_price, min_sale_price, status, image_path, thumb_path, created_at
-    FROM phones WHERE ${filter}
-    ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?
+    SELECT p.id, p.brand, p.model, p.storage, p.color, p.serial, p.imei, p.imei2,
+      p.condition, p.condition_notes, p.cost_price, p.sale_price, p.min_sale_price,
+      p.status, p.image_path, p.thumb_path, p.created_at,
+      (SELECT COUNT(*) FROM phone_images img WHERE img.phone_id = p.id) AS image_count,
+      (SELECT s.name FROM purchase_items item
+         JOIN purchase_invoices inv ON inv.id = item.invoice_id
+         LEFT JOIN suppliers s ON s.id = inv.supplier_id
+        WHERE item.id = p.purchase_item_id) AS supplier_name,
+      CAST(julianday('now') - julianday(p.created_at) AS INTEGER) AS days_in_stock
+    FROM phones p WHERE ${filter}
+    ORDER BY p.created_at DESC, p.id DESC LIMIT ? OFFSET ?
   `,
     )
     .all(...params, input.pageSize, offset) as Array<Record<string, unknown>>;
   return { items, page: input.page, page_size: input.pageSize, total };
+}
+
+/** Read-only dashboard figures. Product balances come from movements, never products.qty. */
+export function inventorySummary(db: Db, month: string) {
+  const qty = `COALESCE((SELECT SUM(sm.qty_change) FROM stock_movements sm WHERE sm.product_id = p.id), 0)`;
+  const products = db
+    .prepare(
+      `
+    WITH balances AS (
+      SELECT p.cost_price, p.min_qty, ${qty} AS qty
+      FROM products p WHERE p.is_active = 1
+    )
+    SELECT COUNT(*) AS active_products,
+      COALESCE(SUM(CASE WHEN qty > 0 AND qty <= min_qty THEN 1 ELSE 0 END), 0) AS low_stock_products,
+      COALESCE(SUM(CASE WHEN qty <= 0 THEN 1 ELSE 0 END), 0) AS out_of_stock_products,
+      COALESCE(SUM(qty * cost_price), 0) AS stock_value
+    FROM balances
+  `,
+    )
+    .get() as {
+    active_products: number;
+    low_stock_products: number;
+    out_of_stock_products: number;
+    stock_value: number;
+  };
+  const phones = db
+    .prepare(
+      `
+    SELECT COUNT(*) AS phones_total,
+      COALESCE(SUM(CASE WHEN status = 'in_stock' THEN 1 ELSE 0 END), 0) AS phones_available,
+      COALESCE(SUM(CASE WHEN status = 'in_stock' THEN cost_price ELSE 0 END), 0) AS phones_available_cost
+    FROM phones
+  `,
+    )
+    .get() as {
+    phones_total: number;
+    phones_available: number;
+    phones_available_cost: number;
+  };
+  const sold = db
+    .prepare(
+      `
+    SELECT COUNT(DISTINCT item.phone_id) AS sold_this_month
+    FROM sales_items item
+    JOIN sales_invoices inv ON inv.id = item.invoice_id
+    WHERE item.phone_id IS NOT NULL AND inv.status = 'posted'
+      AND substr(inv.invoice_date, 1, 7) = ?
+  `,
+    )
+    .get(month) as { sold_this_month: number };
+  return {
+    ...products,
+    ...phones,
+    phones_sold_this_month: sold.sold_this_month,
+    month,
+  };
 }
 
 export function findPhone(

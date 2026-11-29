@@ -15,7 +15,6 @@ import {
 } from "lucide-react";
 import { egpToPiasters, formatEGP } from "@cashier/shared";
 import { api, ApiRequestError } from "../lib/api";
-import { useOwner } from "../lib/useOwner";
 import { usePermissions, useVisibleTabs } from "../lib/usePermissions";
 import { Button, Card, Field, Input, Select, Table } from "../components/ui";
 import { PageHeader } from "../components/PageHeader";
@@ -189,9 +188,15 @@ const areaClass =
 // ───────────────────────── page ─────────────────────────
 export function RepairsPage() {
   const toast = useToast();
-  const owner = useOwner();
-  const { can } = usePermissions();
+  const { can, isOwner } = usePermissions();
+  const canView = can("page.repairs");
   const canDeliver = can("action.repair.deliver");
+  const canSeeMoney =
+    isOwner ||
+    can("action.repair.collectPayment") ||
+    canDeliver ||
+    can("action.repair.decidePrice") ||
+    can("action.repair.cancel");
   const tabs = useVisibleTabs(TABS, TAB_RULES);
   const [mode, setMode] = useState<"list" | "create">("list");
   const [status, setStatus] = useState(() =>
@@ -256,7 +261,6 @@ export function RepairsPage() {
     };
   }, [mode, openId, page, search, status, listVersion]);
 
-  // Reloads when the owner unlocks or locks, so cost and profit appear or disappear.
   useEffect(() => {
     if (openId === null) {
       setDetail(null);
@@ -273,7 +277,7 @@ export function RepairsPage() {
     return () => {
       cancelled = true;
     };
-  }, [openId, owner.active]);
+  }, [openId]);
 
   // Single-print UI busy-guard (mirrors SaleReceipt): ignore re-entry while a print is in flight.
   const stickerBusy = useRef(false);
@@ -320,6 +324,13 @@ export function RepairsPage() {
     1,
     Math.ceil((data?.total ?? 0) / (data?.page_size ?? 10)),
   );
+
+  if (!canView)
+    return (
+      <Card className="p-6 text-center text-slate-600">
+        لا تملك صلاحية عرض الصيانة.
+      </Card>
+    );
 
   return (
     <div className="space-y-6">
@@ -429,7 +440,7 @@ export function RepairsPage() {
                     <th className="p-3">العميل</th>
                     <th className="p-3">الجهاز</th>
                     <th className="p-3">الحالة</th>
-                    <th className="p-3">العربون</th>
+                    {canSeeMoney && <th className="p-3">العربون</th>}
                     <th className="p-3">التاريخ</th>
                     <th />
                   </tr>
@@ -451,9 +462,11 @@ export function RepairsPage() {
                       <td className="p-3">
                         <StatusBadge status={r.status} />
                       </td>
-                      <td className="p-3">
-                        {r.deposits_paid > 0 ? formatEGP(r.deposits_paid) : "—"}
-                      </td>
+                      {canSeeMoney && (
+                        <td className="p-3">
+                          {r.deposits_paid > 0 ? formatEGP(r.deposits_paid) : "—"}
+                        </td>
+                      )}
                       <td className="p-3 ltr-num">
                         {r.received_at.slice(0, 10)}
                       </td>
@@ -553,6 +566,7 @@ type FormValues = {
 
 export function TicketForm({
   initial,
+  withEstimate,
   withFinal,
   busy,
   submitLabel,
@@ -561,6 +575,7 @@ export function TicketForm({
   onCancel,
 }: {
   initial?: Detail;
+  withEstimate?: boolean;
   withFinal?: boolean;
   busy: boolean;
   submitLabel: string;
@@ -601,11 +616,11 @@ export function TicketForm({
       if (!model) local.push({ fieldId: "device_model", label: "موديل الجهاز", message: "مطلوب" });
       if (!fault) local.push({ fieldId: "fault", label: "العطل", message: "مطلوب" });
       const estimated = f.estimated.trim() ? egpToPiasters(f.estimated) : null;
-      if (f.estimated.trim() && estimated === null) {
+      if (withEstimate !== false && f.estimated.trim() && estimated === null) {
         local.push({ fieldId: "estimated_price", label: "السعر التقديري (ج)", message: "السعر غير صحيح" });
       }
       const final = f.final.trim() ? egpToPiasters(f.final) : null;
-      if (f.final.trim() && (final === null || final <= 0)) {
+      if (withFinal && f.final.trim() && (final === null || final <= 0)) {
         local.push({ fieldId: "final_price", label: "السعر النهائي (ج)", message: "السعر النهائي غير صحيح" });
       }
       const errs = form.validate(TICKET_SPECS, null, {}, local);
@@ -621,8 +636,8 @@ export function TicketForm({
         accessories: f.accessories.trim(),
         lock_code: f.lock_code.trim(),
         notes: f.notes.trim(),
-        estimated,
-        final,
+        estimated: withEstimate === false ? null : estimated,
+        final: withFinal ? final : null,
       };
       if (onCreated) void createTicket(values);
       else onSubmit?.(values);
@@ -644,7 +659,8 @@ export function TicketForm({
       if (values.accessories) body.accessories = values.accessories;
       if (values.lock_code) body.lock_code = values.lock_code;
       if (values.notes) body.notes = values.notes;
-      if (values.estimated !== null) body.estimated_price = values.estimated;
+      if (withEstimate !== false && values.estimated !== null)
+        body.estimated_price = values.estimated;
       const created = await api<Detail>("/repairs", { method: "POST", body });
       onCreated?.(created);
     } catch (e) {
@@ -673,9 +689,11 @@ export function TicketForm({
         <FormField id="lock_code" label="كود القفل (اختياري)" form={form}>
           <Input maxLength={64} value={f.lock_code} onChange={set("lock_code")} />
         </FormField>
-        <FormField id="estimated_price" label="السعر التقديري (ج)" form={form}>
-          <Input inputMode="decimal" value={f.estimated} onChange={set("estimated")} />
-        </FormField>
+        {withEstimate !== false && (
+          <FormField id="estimated_price" label="السعر التقديري (ج)" form={form}>
+            <Input inputMode="decimal" value={f.estimated} onChange={set("estimated")} />
+          </FormField>
+        )}
         {withFinal && (
           <FormField id="final_price" label="السعر النهائي (ج)" form={form}>
             <Input inputMode="decimal" value={f.final} onChange={set("final")} />
@@ -717,9 +735,8 @@ function TicketView({
   onChange: (next: Detail) => void;
   onClose: () => void;
 }) {
-  const owner = useOwner();
   const toast = useToast();
-  const { can } = usePermissions();
+  const { can, isOwner } = usePermissions();
   const [panel, setPanel] = useState<Panel>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
@@ -749,6 +766,8 @@ function TicketView({
   const mayCancel = can("action.repair.cancel");
   const mayAddPart = can("action.repair.addPart");
   const mayVoidPart = can("action.repair.voidPart");
+  const canSeeMoney =
+    isOwner || mayCollect || mayDeliver || mayDecidePrice || can("action.repair.cancel");
   const isOpen =
     ticket.status === "received" ||
     ticket.status === "in_progress" ||
@@ -849,8 +868,9 @@ function TicketView({
           accessories: values.accessories || null,
           lock_code: values.lock_code || null,
           notes: values.notes || null,
-          estimated_price: values.estimated,
-          final_price: values.final,
+          ...(canSeeMoney
+            ? { estimated_price: values.estimated, final_price: values.final }
+            : {}),
         }),
       "تم حفظ التعديلات",
     );
@@ -1001,10 +1021,13 @@ function TicketView({
         {pending && (
           <div className="mt-4 space-y-3 rounded-xl border border-amber-300 bg-amber-50 p-4">
             <div className="font-bold text-amber-900">بانتظار موافقة العميل على تعديل السعر</div>
-            <div className="text-sm">
-              من <strong>{pending.old_price !== null ? formatEGP(pending.old_price) : "غير محدد"}</strong> إلى{" "}
-              <strong>{formatEGP(pending.new_price)}</strong> — السبب: {pending.reason}
-            </div>
+            {canSeeMoney && (
+              <div className="text-sm">
+                من <strong>{pending.old_price !== null ? formatEGP(pending.old_price) : "غير محدد"}</strong> إلى{" "}
+                <strong>{formatEGP(pending.new_price)}</strong>
+              </div>
+            )}
+            <div className="text-sm">السبب: {pending.reason}</div>
             <div className="flex flex-wrap items-end gap-3">
               <Field label="طريقة الموافقة">
                 <Select value={decideChannel} onChange={(e) => setDecideChannel(e.target.value)}>
@@ -1044,7 +1067,15 @@ function TicketView({
         )}
         {panel === "edit" && mayEdit && (
           <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-4">
-            <TicketForm initial={ticket} withFinal busy={busy} submitLabel="حفظ التعديلات" onSubmit={saveEdit} onCancel={() => setPanel(null)} />
+            <TicketForm
+              initial={ticket}
+              withEstimate={canSeeMoney}
+              withFinal={canSeeMoney}
+              busy={busy}
+              submitLabel="حفظ التعديلات"
+              onSubmit={saveEdit}
+              onCancel={() => setPanel(null)}
+            />
           </div>
         )}
         {panel === "deposit" && mayCollect && (
@@ -1105,8 +1136,8 @@ function TicketView({
               </label>
               {customRefund && refundAmount !== null && refundAmount > 0 && payPanel(refundAmount)}
             </div>
-            <div className="rounded-xl border border-slate-200 bg-white p-3 text-sm">
-              {fullView ? (
+            {fullView && canSeeMoney && (
+              <div className="rounded-xl border border-slate-200 bg-white p-3 text-sm">
                 <div className="flex flex-wrap items-center gap-3">
                   <span>
                     المبلغ المقترح للإرجاع: <strong>{formatEGP(suggestedRefund)}</strong> (العربون {formatEGP(held)} ناقص تكلفة القطع اللي هتفضل: {formatEGP(keptCost)})
@@ -1115,12 +1146,8 @@ function TicketView({
                     استخدم المبلغ المقترح
                   </Button>
                 </div>
-              ) : (
-                <Button variant="ghost" className="h-9 px-3" onClick={() => void owner.request()}>
-                  عرض المبلغ المقترح (صلاحية المالك)
-                </Button>
-              )}
-            </div>
+              </div>
+            )}
             <Button variant="ghost" className="text-red-700" disabled={busy} onClick={cancelTicket}>
               تأكيد الإلغاء
             </Button>
@@ -1139,8 +1166,8 @@ function TicketView({
               <tr>
                 <th className="p-3">القطعة</th>
                 <th className="p-3">الكمية</th>
-                <th className="p-3">سعر الوحدة</th>
-                <th className="p-3">الإجمالي</th>
+                {canSeeMoney && <th className="p-3">سعر الوحدة</th>}
+                {canSeeMoney && <th className="p-3">الإجمالي</th>}
                 {fullView && <th className="p-3">التكلفة</th>}
                 <th />
               </tr>
@@ -1158,8 +1185,8 @@ function TicketView({
                     )}
                   </td>
                   <td className="p-3">{p.qty}</td>
-                  <td className="p-3">{formatEGP(p.unit_price)}</td>
-                  <td className="p-3">{formatEGP(p.unit_price * p.qty)}</td>
+                  {canSeeMoney && <td className="p-3">{formatEGP(p.unit_price)}</td>}
+                  {canSeeMoney && <td className="p-3">{formatEGP(p.unit_price * p.qty)}</td>}
                   {fullView && <td className="p-3">{formatEGP(p.cost_total ?? 0)}</td>}
                   <td className="p-3">
                     {partsEditable && mayVoidPart && !p.voided_at && !(p.non_returnable === 1 && p.product_id !== null) && (
@@ -1183,10 +1210,11 @@ function TicketView({
             </tbody>
           </Table>
         )}
-        {partsEditable && mayAddPart && <AddPart ticketId={ticket.id} fullView={owner.active} onAdded={onChange} />}
+        {partsEditable && mayAddPart && <AddPart ticketId={ticket.id} fullView={fullView} onAdded={onChange} />}
       </Card>
       )}
 
+      {canSeeMoney && (
       <Card>
         <h3 className="mb-3 text-lg font-bold">الحساب</h3>
         <div className="grid grid-cols-2 gap-3 text-sm md:grid-cols-4">
@@ -1210,8 +1238,8 @@ function TicketView({
             <Table>
               <thead>
                 <tr>
-                  <th className="p-3">من</th>
-                  <th className="p-3">إلى</th>
+                  {canSeeMoney && <th className="p-3">من</th>}
+                  {canSeeMoney && <th className="p-3">إلى</th>}
                   <th className="p-3">السبب</th>
                   <th className="p-3">الحالة</th>
                   <th className="p-3">الطريقة</th>
@@ -1221,8 +1249,8 @@ function TicketView({
               <tbody>
                 {ticket.price_requests.map((r) => (
                   <tr className="border-t" key={r.id}>
-                    <td className="p-3">{r.old_price !== null ? formatEGP(r.old_price) : "—"}</td>
-                    <td className="p-3">{formatEGP(r.new_price)}</td>
+                    {canSeeMoney && <td className="p-3">{r.old_price !== null ? formatEGP(r.old_price) : "—"}</td>}
+                    {canSeeMoney && <td className="p-3">{formatEGP(r.new_price)}</td>}
                     <td className="p-3">{r.reason}</td>
                     <td className="p-3">{r.status === "approved" ? "وافق" : r.status === "rejected" ? "رفض" : "بانتظار الرد"}</td>
                     <td className="p-3">{r.decision_channel === "phone" ? "اتصال" : r.decision_channel === "in_person" ? "حضوري" : r.decision_channel === "message" ? "رسالة" : "—"}</td>
@@ -1256,6 +1284,7 @@ function TicketView({
           </div>
         )}
       </Card>
+      )}
 
     </div>
   );

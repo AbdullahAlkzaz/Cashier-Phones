@@ -7,8 +7,6 @@ import {
   apiDeleteWithBody,
   apiDownload,
   apiMultipartList, apiUploadFile,
-  hasOwnerToken,
-  onOwnerTokenChange,
   ApiRequestError,
 } from "../lib/api";
 import { Button, Card, Field, Input, Select, Table } from "../components/ui";
@@ -19,7 +17,6 @@ import {
   usePaymentMethods,
   type PayRow,
 } from "../components/PaymentPanel";
-import { useOwner } from "../lib/useOwner";
 import { useToast } from "../components/Toast";
 import { FilePlus2, ShoppingCart, X } from "lucide-react";
 import { IndividualPurchases } from "./IndividualPurchases";
@@ -139,7 +136,6 @@ export function PurchasesPage({
   prefillSupplierId?: number | null;
   onPrefillUsed?: () => void;
 } = {}) {
-  const owner = useOwner();
   const { can } = usePermissions();
   const [mode, setMode] = useState<"list" | "create" | "individuals" | "returns">("list");
   const [list, setList] = useState<Page<Purchase> | null>(null);
@@ -155,19 +151,11 @@ export function PurchasesPage({
   // Coming from a supplier page: open the create form with that supplier selected.
   useEffect(() => {
     if (prefillSupplierId == null) return;
-    let cancelled = false;
-    void owner.request().then((ok) => {
-      if (cancelled) return;
-      onPrefillUsed?.();
-      if (ok) {
-        setFormSupplierId(prefillSupplierId);
-        setMode("create");
-        setDetail(null);
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
+    onPrefillUsed?.();
+    if (!can("action.purchase.create")) return;
+    setFormSupplierId(prefillSupplierId);
+    setMode("create");
+    setDetail(null);
   }, [prefillSupplierId]);
   useEffect(() => {
     if (mode !== "create") setFormSupplierId(null);
@@ -217,6 +205,13 @@ export function PurchasesPage({
     }
   }
 
+  if (!can("page.purchases"))
+    return (
+      <Card className="p-6 text-center text-slate-600">
+        لا تملك صلاحية عرض المشتريات.
+      </Card>
+    );
+
   return (
     <div className="space-y-6">
       <div className="sticky -top-8 z-20 -mx-8 -mt-8 border-b border-slate-200 bg-surface px-8 pb-4 pt-8 flex flex-wrap items-end justify-between gap-3">
@@ -239,12 +234,8 @@ export function PurchasesPage({
                   setDetail(null);
                   return;
                 }
-                void owner.request().then((ok) => {
-                  if (ok) {
-                    setMode("create");
-                    setDetail(null);
-                  }
-                });
+                setMode("create");
+                setDetail(null);
               }}
             >
               {mode === "create" ? (
@@ -271,12 +262,8 @@ export function PurchasesPage({
                   setMode("list");
                   return;
                 }
-                void owner.request().then((ok) => {
-                  if (ok) {
-                    setMode("individuals");
-                    setDetail(null);
-                  }
-                });
+                setMode("individuals");
+                setDetail(null);
               }}
             >
               {mode === "individuals" ? "قائمة الفواتير" : "مشتريات الأفراد"}
@@ -290,12 +277,8 @@ export function PurchasesPage({
                   setMode("list");
                   return;
                 }
-                void owner.request().then((ok) => {
-                  if (ok) {
-                    setMode("returns");
-                    setDetail(null);
-                  }
-                });
+                setMode("returns");
+                setDetail(null);
               }}
             >
               {mode === "returns" ? "قائمة الفواتير" : "مرتجعات الشراء"}
@@ -392,7 +375,8 @@ function PurchaseForm({
   onSaved: (purchase: PurchaseDetail) => void;
   initialSupplierId?: number | null;
 }) {
-  const owner = useOwner();
+  const { can, isOwner } = usePermissions();
+  const canCreate = can("action.purchase.create");
   const toast = useToast();
   const [kind, setKind] = useState<Kind>("products");
   const [date, setDate] = useState(today());
@@ -448,11 +432,11 @@ function PurchaseForm({
       .catch(() => undefined);
   }, []);
   useEffect(() => {
-    if (!owner.active) return;
+    if (!isOwner) return;
     void api<Account[]>("/accounts")
       .then(setAccounts)
       .catch(() => undefined);
-  }, [owner.active]);
+  }, [isOwner]);
   useEffect(() => {
     if (kind !== "products") return;
     const timer = window.setTimeout(() => {
@@ -516,9 +500,9 @@ function PurchaseForm({
   const paidNowPiasters = resolvePaidNow({ isIndividual, total, paidNowStr });
   const debtPiasters = Math.max(0, total - paidNowPiasters);
   const mainAccount = accounts.find((a) => a.code === "main");
-  // The main safe joins the purchase payment methods only when the owner is unlocked (A3).
+  // The main safe stays owner-only; a staff session never sees it here.
   const paymentMethods =
-    owner.active && mainAccount && !methods.some((m) => m.code === "main")
+    isOwner && mainAccount && !methods.some((m) => m.code === "main")
       ? [
           ...methods,
           { code: "main", name: mainAccount.name, type: "cash" as const, identifier: null, brand: null, holder_name: null },
@@ -572,7 +556,7 @@ function PurchaseForm({
   }
   async function submit(e: FormEvent) {
     e.preventDefault();
-    if (saving) return;
+    if (!canCreate || saving) return;
     // Unified form validation: local rules + shared Zod rules; on errors, focus the first field and do not send.
     const local: FormError[] = [];
     if (source === "individual") {
@@ -635,43 +619,41 @@ function PurchaseForm({
             },
           }));
     try {
-      const saved = await owner.run(() =>
-        api<PurchaseDetail>("/purchases", {
-          method: "POST",
-          body: {
-            request_id: newId(),
-            kind,
-            invoice_date: date,
-            supplier_id:
-              source === "individual" || newSupplier || !supplierId
-                ? null
-                : Number(supplierId),
-            new_supplier:
-              source !== "individual" && newSupplier
-                ? { name: supplierName, phone: supplierPhone }
-                : undefined,
-            seller:
-              source === "individual"
-                ? {
-                    name: sellerName.trim(),
-                    phone: normalizeEgPhone(sellerPhone),
-                    national_id: sellerNid.trim(),
-                  }
-                : undefined,
-            notes,
-            items,
-            paid_now: paidNowPiasters,
-            payments: paidNowPiasters > 0 && paymentPlan.splits.length ? paymentPlan.splits : undefined,
-          },
-        }),
-      );
+      const saved = await api<PurchaseDetail>("/purchases", {
+        method: "POST",
+        body: {
+          request_id: newId(),
+          kind,
+          invoice_date: date,
+          supplier_id:
+            source === "individual" || newSupplier || !supplierId
+              ? null
+              : Number(supplierId),
+          new_supplier:
+            source !== "individual" && newSupplier
+              ? { name: supplierName, phone: supplierPhone }
+              : undefined,
+          seller:
+            source === "individual"
+              ? {
+                  name: sellerName.trim(),
+                  phone: normalizeEgPhone(sellerPhone),
+                  national_id: sellerNid.trim(),
+                }
+              : undefined,
+          notes,
+          items,
+          paid_now: paidNowPiasters,
+          payments: paidNowPiasters > 0 && paymentPlan.splits.length ? paymentPlan.splits : undefined,
+        },
+      });
       const warning = (
         saved as PurchaseDetail & {
           warning?: { code?: string; message_ar?: string } | null;
         }
       ).warning;
       // A4: the drawer is short — non-blocking toast; the owner unlocked → no toast.
-      if (warning?.code === "DRAWER_LOW" && !owner.active)
+      if (warning?.code === "DRAWER_LOW" && !isOwner)
         toast.toast({
           kind: "warning",
           title: "رصيد الدرج أقل من المبلغ",
@@ -682,9 +664,7 @@ function PurchaseForm({
       const failedFiles: string[] = [];
       for (const file of files) {
         try {
-          await owner.run(() =>
-            apiUploadFile(`/purchases/${saved.id}/attachments`, file),
-          );
+          await apiUploadFile(`/purchases/${saved.id}/attachments`, file);
         } catch {
           failedFiles.push(file.name);
         }
@@ -705,9 +685,7 @@ function PurchaseForm({
           )?.phone_id;
           try {
             if (!phoneId) throw new Error("phone not found in saved invoice");
-            await owner.run(() =>
-              apiMultipartList(`/phones/${phoneId}/images`, line.files),
-            );
+            await apiMultipartList(`/phones/${phoneId}/images`, line.files);
           } catch {
             failedPhotos.push(`${line.brand} ${line.model}`.trim() || line.imei);
           }
@@ -1016,13 +994,15 @@ function PurchaseForm({
             <div className="mt-2 text-sm text-slate-700">{message}</div>
           )}
         </div>
-        <Button
-          type="submit"
-          variant="success"
-          disabled={saving}
-        >
-          {saving ? "جاري الاعتماد…" : "اعتماد فاتورة الشراء"}
-        </Button>
+        {canCreate && (
+          <Button
+            type="submit"
+            variant="success"
+            disabled={saving}
+          >
+            {saving ? "جاري الاعتماد…" : "اعتماد فاتورة الشراء"}
+          </Button>
+        )}
       </form>
     </Card>
   );
@@ -1908,7 +1888,7 @@ function PurchaseDetails({
   close: () => void;
   onUpdated: (purchase: PurchaseDetail) => void;
 }) {
-  const owner = useOwner();
+  const { can } = usePermissions();
   const toast = useToast();
   const [editing, setEditing] = useState(false);
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
@@ -1922,17 +1902,14 @@ function PurchaseDetails({
   const phoneEdit = useFormValidation();
 
   function startEdit() {
-    void owner.request().then((ok) => {
-      if (!ok) return;
-      setSupplierId(purchase.supplier_id ? String(purchase.supplier_id) : "");
-      setNotes(purchase.notes ?? "");
-      setReason("");
-      setMessage("");
-      void api<Supplier[]>("/suppliers")
-        .then(setSuppliers)
-        .catch(() => undefined);
-      setEditing(true);
-    });
+    setSupplierId(purchase.supplier_id ? String(purchase.supplier_id) : "");
+    setNotes(purchase.notes ?? "");
+    setReason("");
+    setMessage("");
+    void api<Supplier[]>("/suppliers")
+      .then(setSuppliers)
+      .catch(() => undefined);
+    setEditing(true);
   }
   async function saveEdit(e: FormEvent) {
     e.preventDefault();
@@ -1949,18 +1926,16 @@ function PurchaseDetails({
     setSaving(true);
     setMessage("");
     try {
-      const updated = await owner.run(() =>
-        api<PurchaseDetail>(`/purchases/${purchase.id}`, {
-          method: "PATCH",
-          body: {
-            ...(purchase.is_individual
-              ? {}
-              : { supplier_id: Number(supplierId) }),
-            notes,
-            reason,
-          },
-        }),
-      );
+      const updated = await api<PurchaseDetail>(`/purchases/${purchase.id}`, {
+        method: "PATCH",
+        body: {
+          ...(purchase.is_individual
+            ? {}
+            : { supplier_id: Number(supplierId) }),
+          notes,
+          reason,
+        },
+      });
       onUpdated(updated);
       setEditing(false);
       toast.toast({
@@ -1989,16 +1964,21 @@ function PurchaseDetails({
           تفاصيل فاتورة الشراء #{purchase.number}
         </h2>
         <div className="flex gap-2">
-          {purchase.status === "posted" && !editing && !returning && (
-            <Button variant="ghost" onClick={() => setReturning(true)}>
-              مرتجع للمورد
-            </Button>
-          )}
-          {purchase.status === "posted" && !editing && (
-            <Button variant="ghost" onClick={startEdit}>
-              تعديل
-            </Button>
-          )}
+          {purchase.status === "posted" &&
+            !editing &&
+            !returning &&
+            can("action.purchase.return") && (
+              <Button variant="ghost" onClick={() => setReturning(true)}>
+                مرتجع للمورد
+              </Button>
+            )}
+          {purchase.status === "posted" &&
+            !editing &&
+            can("action.purchase.edit") && (
+              <Button variant="ghost" onClick={startEdit}>
+                تعديل
+              </Button>
+            )}
           <Button variant="ghost" onClick={close}>
             إغلاق
           </Button>
@@ -2133,20 +2113,14 @@ type Attachment = {
 const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
 
 function PurchaseAttachments({ purchaseId }: { purchaseId: number }) {
-  const owner = useOwner();
+  const { can } = usePermissions();
+  const canAttach = can("action.purchase.attachment");
   const toast = useToast();
   const [items, setItems] = useState<Attachment[]>([]);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [deletingId, setDeletingId] = useState<number | null>(null);
   const [reason, setReason] = useState("");
-  const [unlocked, setUnlocked] = useState(hasOwnerToken());
-  useEffect(() => {
-    const off = onOwnerTokenChange(setUnlocked);
-    return () => {
-      off();
-    };
-  }, []);
 
   async function load() {
     try {
@@ -2156,14 +2130,14 @@ function PurchaseAttachments({ purchaseId }: { purchaseId: number }) {
     }
   }
   useEffect(() => {
-    if (!unlocked) {
+    if (!canAttach) {
       setItems([]);
       return;
     }
     void load();
     setDeletingId(null);
     setMessage("");
-  }, [purchaseId, unlocked]);
+  }, [purchaseId, canAttach]);
 
   function errorText(err: unknown, fallback: string) {
     return err instanceof ApiRequestError ? err.messageAr : fallback;
@@ -2178,9 +2152,7 @@ function PurchaseAttachments({ purchaseId }: { purchaseId: number }) {
     }
     setBusy(true);
     try {
-      await owner.run(() =>
-        apiUploadFile(`/purchases/${purchaseId}/attachments`, file),
-      );
+      await apiUploadFile(`/purchases/${purchaseId}/attachments`, file);
       await load();
       toast.toast({
         kind: "success",
@@ -2211,11 +2183,9 @@ function PurchaseAttachments({ purchaseId }: { purchaseId: number }) {
     setBusy(true);
     setMessage("");
     try {
-      await owner.run(() =>
-        apiDeleteWithBody(`/purchases/${purchaseId}/attachments/${item.id}`, {
-          reason,
-        }),
-      );
+      await apiDeleteWithBody(`/purchases/${purchaseId}/attachments/${item.id}`, {
+        reason,
+      });
       setDeletingId(null);
       setReason("");
       await load();
@@ -2231,26 +2201,7 @@ function PurchaseAttachments({ purchaseId }: { purchaseId: number }) {
     }
   }
 
-  if (!unlocked)
-    return (
-      <div className="mt-6 space-y-3 border-t pt-4">
-        <h3 className="text-lg font-bold">المرفقات</h3>
-        <p className="text-sm text-slate-500">
-          المرفقات سرّية ومتاحة للمالك فقط.
-        </p>
-        <Button
-          type="button"
-          variant="ghost"
-          onClick={() =>
-            void owner.request().then((ok) => {
-              if (ok) setUnlocked(hasOwnerToken());
-            })
-          }
-        >
-          عرض المرفقات (يتطلب كلمة سر المالك)
-        </Button>
-      </div>
-    );
+  if (!canAttach) return null;
 
   return (
     <div className="mt-6 space-y-3 border-t pt-4">

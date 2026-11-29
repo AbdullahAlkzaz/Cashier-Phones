@@ -317,6 +317,52 @@ export async function buildApp({
     if (ctx.isOwnerSession || ctx.elevated) return;
     if (!canWithContext(ctx, permission)) throw Errors.permissionRequired();
   };
+  /**
+   * Narrow bridge for the six pages that now use flexible permissions. While
+   * auth_enforced is 0 these routes accept a staff session holding the route
+   * permission; owner-only paths (users, devices, backup, security) are absent.
+   */
+  const LEGACY_FLEXIBLE_PERMISSIONS = new Set<string>([
+    "page.purchases",
+    "action.purchase.create",
+    "action.purchase.edit",
+    "action.purchase.attachment",
+    "page.suppliers",
+    "action.supplier.manage",
+    "action.supplier.pay",
+    "tab.suppliers.account",
+    "tab.suppliers.purchases",
+    "tab.suppliers.products",
+    "tab.suppliers.phones",
+    "action.settings.manage",
+    "action.settings.logo",
+    "page.repairs",
+    "action.repair.intake",
+    "action.repair.work",
+    "action.repair.status",
+    "action.repair.addPart",
+    "action.repair.voidPart",
+    "action.repair.requestPrice",
+    "action.repair.decidePrice",
+    "action.repair.collectPayment",
+    "action.repair.deliver",
+    "action.repair.cancel",
+  ]);
+  const legacyFlexibleRequireOwner = async (req: FastifyRequest) => {
+    if (isAuthEnforced(db)) return requireOwner(req);
+    const permission = routePermission(req);
+    if (!permission || !LEGACY_FLEXIBLE_PERMISSIONS.has(permission))
+      return legacyRequireOwner(req);
+    let ctx: ReturnType<typeof requestAuth>;
+    try {
+      ctx = requestAuth(req) ?? context.resolve(req);
+    } catch {
+      return legacyRequireOwner(req);
+    }
+    if (!ctx) return legacyRequireOwner(req);
+    if (ctx.isOwnerSession || ctx.elevated) return;
+    if (!canWithContext(ctx, permission)) throw Errors.permissionRequired();
+  };
   const requireOwnerIfPriceChange = async (req: FastifyRequest) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
     if ("cost_price" in body || "sale_price" in body) await requireOwner(req);
@@ -412,7 +458,7 @@ export async function buildApp({
 
   app.get("/api/v1/settings", async () => getPublicSettings(db));
 
-  app.put("/api/v1/settings", { preHandler: requireOwner }, async (req) => {
+  app.put("/api/v1/settings", { preHandler: legacyFlexibleRequireOwner }, async (req) => {
     const changes = updateSettingsSchema.parse(req.body);
     const diff = updateSettings(db, changes);
     if (Object.keys(diff).length)
@@ -480,16 +526,16 @@ export async function buildApp({
     requireOwner: legacyInventoryRequireOwner,
     imageDir,
   });
-  registerPurchasesRoutes(app, { db, requireOwner, isOwner });
-  registerSuppliersRoutes(app, { db, requireOwner });
-  registerPurchaseAttachmentRoutes(app, { db, requireOwner, imageDir });
+  registerPurchasesRoutes(app, { db, requireOwner: legacyFlexibleRequireOwner, isOwner });
+  registerSuppliersRoutes(app, { db, requireOwner: legacyFlexibleRequireOwner });
+  registerPurchaseAttachmentRoutes(app, { db, requireOwner: legacyFlexibleRequireOwner, imageDir });
   registerSalesRoutes(app, db);
   registerReturnsRoutes(app, {
     db,
     requireOwner: legacyInventoryRequireOwner,
     isOwner,
   });
-  registerRepairsRoutes(app, { db, requireOwner, scope: repairScope });
+  registerRepairsRoutes(app, { db, requireOwner: legacyFlexibleRequireOwner, scope: repairScope });
   registerAccountsRoutes(app, {
     db,
     requireOwner: legacyRoleRequireOwner,
@@ -515,7 +561,7 @@ export async function buildApp({
     restoreGate,
   });
   registerPrintRoutes(app, { db, imageDir, requireOwner });
-  registerLogoRoutes(app, { db, requireOwner, imageDir });
+  registerLogoRoutes(app, { db, requireOwner: legacyFlexibleRequireOwner, imageDir });
 
   registerAuthRoutes(app, {
     db,

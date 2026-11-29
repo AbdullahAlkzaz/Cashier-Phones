@@ -22,15 +22,6 @@ vi.mock("../lib/api", () => ({
   },
 }));
 
-vi.mock("../lib/useOwner", () => ({
-  useOwner: () => ({
-    active: true,
-    run: async <T,>(action: () => Promise<T>) => action(),
-    request: async () => true,
-    close: vi.fn(),
-  }),
-}));
-
 vi.mock("../components/Toast", () => ({
   useToast: () => ({ toast: toastMock }),
 }));

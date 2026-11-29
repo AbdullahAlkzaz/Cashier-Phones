@@ -33,15 +33,6 @@ vi.mock("../lib/api", () => ({
   },
 }));
 
-vi.mock("../lib/useOwner", () => ({
-  useOwner: () => ({
-    active: true,
-    request: async () => true,
-    run: async <T,>(action: () => Promise<T>) => action(),
-    close: vi.fn(),
-  }),
-}));
-
 vi.mock("../components/Toast", () => ({
   useToast: () => ({ toast: vi.fn() }),
 }));
@@ -69,12 +60,12 @@ describe("SettingsPage hook order", () => {
   it("keeps hook order stable when permissions change after loading", async () => {
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
     try {
-      const view = render(withPermissions([]));
+      const view = render(withPermissions(["page.settings"]));
       await waitFor(() => expect(screen.queryByText("جاري التحميل…")).toBeNull());
       expect(screen.queryAllByRole("tab")).toHaveLength(0);
 
       view.rerender(
-        withPermissions(["tab.settings.shop", "tab.settings.printing", "action.security.manage"]),
+        withPermissions(["page.settings", "tab.settings.shop", "tab.settings.printing", "action.security.manage"]),
       );
       expect(await screen.findByRole("tab", { name: "بيانات المحل" })).toBeTruthy();
 

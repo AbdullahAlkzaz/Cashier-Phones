@@ -27,15 +27,6 @@ vi.mock("../components/Toast", () => ({
   useToast: () => ({ toast: vi.fn() }),
 }));
 
-vi.mock("../lib/useOwner", () => ({
-  useOwner: () => ({
-    active: false,
-    request: vi.fn(async () => true),
-    run: <T,>(action: () => Promise<T>) => action(),
-    close: vi.fn(),
-  }),
-}));
-
 const CASHIER = [
   "page.repairs",
   "action.repair.intake",

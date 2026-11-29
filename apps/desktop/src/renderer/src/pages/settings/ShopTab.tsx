@@ -7,10 +7,12 @@ import type { Values } from "./shared";
 export function ShopTab({
   values,
   set,
+  canLogo,
   logo,
 }: {
   values: Values;
   set: (key: string, value: string) => void;
+  canLogo: boolean;
   logo: {
     url: string | null;
     path: string;
@@ -29,41 +31,43 @@ export function ShopTab({
     <div className="max-w-3xl space-y-4">
       <div className="space-y-4">
         {/* شعار المحل */}
-        <SectionCard icon={ImageIcon} title="شعار المحل" helper="يظهر أعلى الإيصال فوق اسم المحل. الطابعة أبيض وأسود، فالأفضل شعار بألوان غامقة وخلفية بيضاء. PNG أو JPG أو WebP.">
+        {canLogo && (
+          <SectionCard icon={ImageIcon} title="شعار المحل" helper="يظهر أعلى الإيصال فوق اسم المحل. الطابعة أبيض وأسود، فالأفضل شعار بألوان غامقة وخلفية بيضاء. PNG أو JPG أو WebP.">
 
-          <div className="flex flex-wrap items-center gap-4">
-            <div className="grid h-32 w-56 shrink-0 place-items-center overflow-hidden rounded-xl border border-dashed border-slate-300 bg-white p-2">
-              {logo.url ? (
-                <img src={logo.url} alt="شعار المحل" className="h-full w-full object-contain" style={{ filter: "grayscale(1) contrast(100)" }} />
-              ) : (
-                <span className="text-sm text-slate-400">لا يوجد شعار</span>
-              )}
-            </div>
-            <div className="flex flex-wrap gap-3">
-              <input
-                ref={logo.fileInput}
-                type="file"
-                accept="image/png,image/jpeg,image/webp"
-                className="hidden"
-                onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  if (f) logo.onFile(f);
-                }}
-              />
-              <Button variant="ghost" disabled={logo.busy} onClick={logo.onPick}>
-                <ImagePlus className="ml-2 inline-block h-4 w-4" aria-hidden="true" />
-                {logo.busy ? "جاري الرفع…" : logo.path ? "تغيير الشعار" : "اختيار شعار"}
-              </Button>
-              {logo.path && (
-                <Button variant="ghost" disabled={logo.busy} onClick={logo.onRemove}>
-                  <Trash2 className="ml-2 inline-block h-4 w-4" aria-hidden="true" />
-                  حذف الشعار
+            <div className="flex flex-wrap items-center gap-4">
+              <div className="grid h-32 w-56 shrink-0 place-items-center overflow-hidden rounded-xl border border-dashed border-slate-300 bg-white p-2">
+                {logo.url ? (
+                  <img src={logo.url} alt="شعار المحل" className="h-full w-full object-contain" style={{ filter: "grayscale(1) contrast(100)" }} />
+                ) : (
+                  <span className="text-sm text-slate-400">لا يوجد شعار</span>
+                )}
+              </div>
+              <div className="flex flex-wrap gap-3">
+                <input
+                  ref={logo.fileInput}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) logo.onFile(f);
+                  }}
+                />
+                <Button variant="ghost" disabled={logo.busy} onClick={logo.onPick}>
+                  <ImagePlus className="ml-2 inline-block h-4 w-4" aria-hidden="true" />
+                  {logo.busy ? "جاري الرفع…" : logo.path ? "تغيير الشعار" : "اختيار شعار"}
                 </Button>
-              )}
+                {logo.path && (
+                  <Button variant="ghost" disabled={logo.busy} onClick={logo.onRemove}>
+                    <Trash2 className="ml-2 inline-block h-4 w-4" aria-hidden="true" />
+                    حذف الشعار
+                  </Button>
+                )}
+              </div>
             </div>
-          </div>
-          <p className="mt-3 text-xs text-slate-500">رفع الشعار أو حذفه ينفذ فورًا ويحتاج كلمة سر المالك، ولا يحتاج "حفظ التغييرات".</p>
-        </SectionCard>
+            <p className="mt-3 text-xs text-slate-500">رفع الشعار أو حذفه ينفذ فورًا، ولا يحتاج "حفظ التغييرات".</p>
+          </SectionCard>
+        )}
 
         {/* بيانات المحل */}
         <SectionCard icon={Store} title="بيانات المحل" helper="العنوان والتليفونات تظهر آخر الإيصال.">

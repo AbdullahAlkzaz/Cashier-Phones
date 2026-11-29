@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useState } from "react";
 import { api, ApiRequestError } from "../lib/api";
 import { ar } from "../lib/ar";
-import { useOwner } from "../lib/useOwner";
+import { usePermissions, useVisibleTabs } from "../lib/usePermissions";
 import { useToast } from "../components/Toast";
 import { Button, Card, Field, IconButton, Input, Table } from "../components/ui";
 import { egpToPiasters, formatEGP } from "@cashier/shared";
@@ -105,6 +105,12 @@ const TABS: Array<{ key: Tab; label: string }> = [
   { key: "phones", label: "الهواتف" },
   { key: "statement", label: "الحساب" },
 ];
+const TAB_RULES: Record<Tab, string> = {
+  invoices: "tab.suppliers.purchases",
+  products: "tab.suppliers.products",
+  phones: "tab.suppliers.phones",
+  statement: "tab.suppliers.account",
+};
 const INVOICE_STATUS: Record<string, { label: string; cls: string }> = {
   posted: { label: "معتمدة", cls: "bg-emerald-50 text-emerald-700" },
   void: { label: "ملغاة", cls: "bg-red-50 text-red-700" },
@@ -189,9 +195,17 @@ export function SupplierDetails({
   onEdit: () => void;
   onNewPurchase?: () => void;
 }) {
-  const owner = useOwner();
+  const { can } = usePermissions();
+  const canManage = can("action.supplier.manage");
+  const canPay = can("action.supplier.pay");
+  const canAccount = can("tab.suppliers.account");
+  const canPurchases = can("tab.suppliers.purchases");
+  const canProducts = can("tab.suppliers.products");
+  const canPhones = can("tab.suppliers.phones");
+  const tabs = useVisibleTabs(TABS, TAB_RULES);
+  const canViewTab = (key: Tab) => tabs.some((t) => t.key === key);
   const { toast } = useToast();
-  const [tab, setTab] = useState<Tab>("invoices");
+  const [tab, setTab] = useState<Tab>(() => tabs[0]?.key ?? "invoices");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [stats, setStats] = useState<Stats | null>(null);
@@ -228,7 +242,7 @@ export function SupplierDetails({
   useEffect(() => {
     let cancelled = false;
     setStatement(null);
-    if (owner.active) {
+    if (canAccount) {
       void api<Statement>(`/suppliers/${supplier.id}/statement`)
         .then((result) => {
           if (!cancelled) setStatement(result);
@@ -240,7 +254,7 @@ export function SupplierDetails({
     return () => {
       cancelled = true;
     };
-  }, [owner.active, supplier.id]);
+  }, [canAccount, supplier.id]);
 
   async function reloadStatement() {
     try {
@@ -252,6 +266,7 @@ export function SupplierDetails({
 
   // Part B: dry-run the allocation first, then commit with the same amount.
   async function payDebt() {
+    if (!canPay) return;
     const amount = egpToPiasters(payAmount);
     if (!amount || amount <= 0) {
       form.setErrors([{ fieldId: "payAmount", label: "المبلغ (ج.م)", message: "أدخل المبلغ الذي تريد سداده" }]);
@@ -263,11 +278,12 @@ export function SupplierDetails({
     setPayError("");
     setPayPlan(null);
     try {
-      const result = await owner.run(() =>
-        api<SupplierPaymentPlan>(`/suppliers/${supplier.id}/payments`, {
+      const result = await api<SupplierPaymentPlan>(
+        `/suppliers/${supplier.id}/payments`,
+        {
           method: "POST",
           body: { amount, note: payNote.trim() || undefined, dry_run: true },
-        }),
+        },
       );
       setPayPlan(result.allocations);
     } catch (error) {
@@ -278,7 +294,7 @@ export function SupplierDetails({
   }
 
   async function commitPayment() {
-    if (!payPlan) {
+    if (!canPay || !payPlan) {
       form.setErrors([{ fieldId: "payAmount", label: "المبلغ (ج.م)", message: "احسب التحصيل أولاً" }]);
       form.focusFirst();
       return;
@@ -287,11 +303,12 @@ export function SupplierDetails({
     setPayBusy(true);
     setPayError("");
     try {
-      const result = await owner.run(() =>
-        api<SupplierPaymentPlan>(`/suppliers/${supplier.id}/payments`, {
+      const result = await api<SupplierPaymentPlan>(
+        `/suppliers/${supplier.id}/payments`,
+        {
           method: "POST",
           body: { amount, note: payNote.trim() || undefined },
-        }),
+        },
       );
       // Warning only: the payment was saved. dry_run never returns one.
       if (result.warning)
@@ -314,7 +331,7 @@ export function SupplierDetails({
 
   useEffect(() => {
     let cancelled = false;
-    if (owner.active)
+    if (canAccount)
       api<{ stats: Stats }>(`/suppliers/${supplier.id}/summary?${rangeKey}`)
         .then((result) => {
           if (!cancelled) setStats(result.stats);
@@ -325,11 +342,11 @@ export function SupplierDetails({
     return () => {
       cancelled = true;
     };
-  }, [owner.active, supplier.id, rangeKey]);
+  }, [canAccount, supplier.id, rangeKey]);
 
   useEffect(() => {
     let cancelled = false;
-    if (owner.active && tab === "invoices")
+    if (canPurchases && tab === "invoices")
       api<Paged<Invoice>>(
         `/suppliers/${supplier.id}/purchases?${join(rangeKey, `page=${invoicePage}`, `page_size=${PAGE_SIZE}`)}`,
       )
@@ -342,11 +359,11 @@ export function SupplierDetails({
     return () => {
       cancelled = true;
     };
-  }, [owner.active, tab, supplier.id, rangeKey, invoicePage]);
+  }, [canPurchases, tab, supplier.id, rangeKey, invoicePage]);
 
   useEffect(() => {
     let cancelled = false;
-    if (owner.active && tab === "products")
+    if (canProducts && tab === "products")
       api<TopProduct[]>(
         `/suppliers/${supplier.id}/top-products?${join(rangeKey, "limit=50")}`,
       )
@@ -359,12 +376,12 @@ export function SupplierDetails({
     return () => {
       cancelled = true;
     };
-  }, [owner.active, tab, supplier.id, rangeKey]);
+  }, [canProducts, tab, supplier.id, rangeKey]);
 
   useEffect(() => {
     let cancelled = false;
     let timer: number | undefined;
-    if (owner.active && tab === "phones")
+    if (canPhones && tab === "phones")
       timer = window.setTimeout(() => {
         api<Paged<PhoneRow>>(
           `/suppliers/${supplier.id}/phones?${join(`search=${encodeURIComponent(phoneSearch)}`, `page=${phonePage}`, `page_size=${PAGE_SIZE}`)}`,
@@ -380,7 +397,7 @@ export function SupplierDetails({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [owner.active, tab, supplier.id, phoneSearch, phonePage]);
+  }, [canPhones, tab, supplier.id, phoneSearch, phonePage]);
 
   async function loadInvoiceItems(invoiceId: number) {
     setInvoiceErrors((current) => ({ ...current, [invoiceId]: "" }));
@@ -436,22 +453,26 @@ export function SupplierDetails({
           )}
         </div>
         <div className="flex shrink-0 gap-2">
-          {onNewPurchase && supplier.is_active === 1 && (
+          {onNewPurchase &&
+            supplier.is_active === 1 &&
+            can("tab.purchases.new") && (
+              <IconButton
+                type="button"
+                icon={FilePlus2}
+                label="فاتورة شراء جديدة"
+                variant="success"
+                onClick={onNewPurchase}
+              />
+            )}
+          {canManage && (
             <IconButton
               type="button"
-              icon={FilePlus2}
-              label="فاتورة شراء جديدة"
-              variant="success"
-              onClick={onNewPurchase}
+              icon={Pencil}
+              label="تعديل"
+              variant="primary"
+              onClick={onEdit}
             />
           )}
-          <IconButton
-            type="button"
-            icon={Pencil}
-            label="تعديل"
-            variant="primary"
-            onClick={onEdit}
-          />
           <IconButton
             type="button"
             icon={ArrowRight}
@@ -470,6 +491,7 @@ export function SupplierDetails({
         </div>
       )}
 
+      {canAccount && (
       <Card>
         <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
           <Field label="من تاريخ">
@@ -525,7 +547,9 @@ export function SupplierDetails({
           </div>
         </div>
       </Card>
+      )}
 
+      {canAccount && (
       <Card className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <div className="text-xs text-slate-500">باقي له</div>
@@ -533,17 +557,20 @@ export function SupplierDetails({
             {statement ? money(statement.total_remaining) : "—"}
           </div>
         </div>
-        <Button
-          type="button"
-          variant="success"
-          disabled={statement === null || statement.total_remaining === 0}
-          onClick={() => setPanel(panel === "pay" ? null : "pay")}
-        >
-          سدّد دفعة
-        </Button>
+        {canPay && (
+          <Button
+            type="button"
+            variant="success"
+            disabled={statement === null || statement.total_remaining === 0}
+            onClick={() => setPanel(panel === "pay" ? null : "pay")}
+          >
+            سدّد دفعة
+          </Button>
+        )}
       </Card>
+      )}
 
-      {panel === "pay" && (
+      {panel === "pay" && canPay && (
         <Card className="space-y-3">
           <ErrorSummary form={form} />
           <div className="font-semibold">سدّد دفعة</div>
@@ -616,7 +643,7 @@ export function SupplierDetails({
       )}
 
       <div className="flex gap-2">
-        {TABS.map((item) => (
+        {tabs.map((item) => (
           <Button
             key={item.key}
             type="button"

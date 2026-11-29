@@ -3,6 +3,7 @@ import {
   ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Gauge, Move, Printer, RotateCw, Ruler, Usb, Plug,
 } from "lucide-react";
 import { api, ApiRequestError } from "../../lib/api";
+import { usePermissions } from "../../lib/usePermissions";
 import { useToast } from "../../components/Toast";
 import { Button, Field, Input, Select } from "../../components/ui";
 import { SectionCard } from "../../components/SectionCard";
@@ -23,6 +24,10 @@ export function PrintingTab({
   logoRev: number;
 }) {
   const toast = useToast();
+  const { can } = usePermissions();
+  const canTest = can("action.print.test");
+  const canCalibrate = can("action.print.calibrate");
+  const canPreview = can("action.print.preview");
   const text = (k: string) => values[k] ?? "";
   const usb = text("receipt_printer_connection") === "usb";
   const labelUsb = text("label_printer_connection") === "usb";
@@ -30,7 +35,7 @@ export function PrintingTab({
   const [labelPrinting, setLabelPrinting] = useState(false);
 
   async function testPrint() {
-    if (printing) return;
+    if (printing || !canTest) return;
     setPrinting(true);
     try {
       await api("/print/test", { method: "POST" });
@@ -43,7 +48,7 @@ export function PrintingTab({
   }
 
   async function testLabelPrint() {
-    if (labelPrinting || dirty) return;
+    if (labelPrinting || dirty || !canCalibrate) return;
     setLabelPrinting(true);
     try {
       await api("/print/label-test", { method: "POST" });
@@ -56,7 +61,7 @@ export function PrintingTab({
   }
 
   async function calibrateLabelPaper() {
-    if (labelPrinting || dirty) return;
+    if (labelPrinting || dirty || !canCalibrate) return;
     setLabelPrinting(true);
     try {
       await api("/print/label-calibrate", { method: "POST" });
@@ -117,11 +122,13 @@ export function PrintingTab({
             </Field>
           </div>
           <div className="flex flex-wrap items-center gap-3 pt-1">
-            <Button variant="ghost" disabled={printing || dirty} onClick={() => void testPrint()}>
-              <Printer className="ml-2 inline-block h-4 w-4" aria-hidden="true" />
-              {printing ? "جاري الطباعة…" : "طباعة صفحة تجربة"}
-            </Button>
-            <p className="text-xs text-slate-500">احفظ التغييرات أولاً، ثم اطبع صفحة تجربة للتأكد.</p>
+            {canTest && (
+              <Button variant="ghost" disabled={printing || dirty} onClick={() => void testPrint()}>
+                <Printer className="ml-2 inline-block h-4 w-4" aria-hidden="true" />
+                {printing ? "جاري الطباعة…" : "طباعة صفحة تجربة"}
+              </Button>
+            )}
+            {canTest && <p className="text-xs text-slate-500">احفظ التغييرات أولاً، ثم اطبع صفحة تجربة للتأكد.</p>}
           </div>
           {dirty && <p className="text-sm text-amber-700">احفظ التغييرات أولاً قبل الطباعة التجريبية.</p>}
         </SectionCard>
@@ -197,32 +204,36 @@ export function PrintingTab({
         </div>
 
         {/* إجراءات */}
-        <div className="flex flex-wrap items-start gap-4 pt-1">
-          <div className="flex flex-col gap-1">
-            <Button variant="ghost" disabled={labelPrinting || dirty} onClick={() => void testLabelPrint()}>
-              <Printer className="ml-2 inline-block h-4 w-4" aria-hidden="true" />
-              {labelPrinting ? "جاري الطباعة…" : "طباعة استيكر تجربة"}
-            </Button>
-            <p className="text-xs text-slate-500 max-w-[220px]">اطبع استيكرًا حقيقيًا للتأكد من المقاس والضبط (احفظ أولاً).</p>
+        {canCalibrate && (
+          <div className="flex flex-wrap items-start gap-4 pt-1">
+            <div className="flex flex-col gap-1">
+              <Button variant="ghost" disabled={labelPrinting || dirty} onClick={() => void testLabelPrint()}>
+                <Printer className="ml-2 inline-block h-4 w-4" aria-hidden="true" />
+                {labelPrinting ? "جاري الطباعة…" : "طباعة استيكر تجربة"}
+              </Button>
+              <p className="text-xs text-slate-500 max-w-[220px]">اطبع استيكرًا حقيقيًا للتأكد من المقاس والضبط (احفظ أولاً).</p>
+            </div>
+            <div className="flex flex-col gap-1">
+              <Button variant="ghost" disabled={labelPrinting || dirty} onClick={() => void calibrateLabelPaper()}>
+                <Ruler className="ml-2 inline-block h-4 w-4" aria-hidden="true" />
+                {labelPrinting ? "جاري المعايرة…" : "معايرة الورق"}
+              </Button>
+              <p className="text-xs text-slate-500 max-w-[220px]">أعد قياس الفراغ بعد تغيير الورق (لا شيء يُطبع).</p>
+            </div>
           </div>
-          <div className="flex flex-col gap-1">
-            <Button variant="ghost" disabled={labelPrinting || dirty} onClick={() => void calibrateLabelPaper()}>
-              <Ruler className="ml-2 inline-block h-4 w-4" aria-hidden="true" />
-              {labelPrinting ? "جاري المعايرة…" : "معايرة الورق"}
-            </Button>
-            <p className="text-xs text-slate-500 max-w-[220px]">أعد قياس الفراغ بعد تغيير الورق (لا شيء يُطبع).</p>
-          </div>
-        </div>
-        {dirty && <p className="text-sm text-amber-700">احفظ التغييرات أولاً قبل الطباعة التجريبية.</p>}
+        )}
+        {dirty && (canTest || canCalibrate) && <p className="text-sm text-amber-700">احفظ التغييرات أولاً قبل الطباعة التجريبية.</p>}
       </div>
 
       {/* معاينة: لا تضيف ارتفاعًا؛ الارتفاع من عمود الإعدادات فقط. الاستيكر أعلى، الإيصال أسفل flex-1. */}
-      <div className="order-1 lg:order-2 relative min-w-0" data-preview-col>
-        <div className="flex flex-col gap-4 lg:absolute inset-0">
-          <PrintPreview kind="sticker" title="معاينة الاستيكر" values={values} keys={KEYS} className="flex-none max-h-[60vh] lg:max-h-none" />
-          <PrintPreview kind="receipt" title="معاينة الإيصال" values={values} keys={KEYS} rev={logoRev} className="flex-1 min-h-0 max-h-[60vh] lg:max-h-none" />
+      {canPreview && (
+        <div className="order-1 lg:order-2 relative min-w-0" data-preview-col>
+          <div className="flex flex-col gap-4 lg:absolute inset-0">
+            <PrintPreview kind="sticker" title="معاينة الاستيكر" values={values} keys={KEYS} className="flex-none max-h-[60vh] lg:max-h-none" />
+            <PrintPreview kind="receipt" title="معاينة الإيصال" values={values} keys={KEYS} rev={logoRev} className="flex-1 min-h-0 max-h-[60vh] lg:max-h-none" />
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 }

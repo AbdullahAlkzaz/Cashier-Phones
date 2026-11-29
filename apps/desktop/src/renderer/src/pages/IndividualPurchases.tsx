@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { formatEGP } from "@cashier/shared";
 import { api, ApiRequestError } from "../lib/api";
-import { useOwner } from "../lib/useOwner";
+import { usePermissions } from "../lib/usePermissions";
 import { Button, Card, Field, Input, Table } from "../components/ui";
 
 type Row = {
@@ -42,7 +42,8 @@ const errorText = (error: unknown) =>
   error instanceof ApiRequestError ? error.messageAr : "تعذر تحميل البيانات";
 
 export function IndividualPurchases() {
-  const owner = useOwner();
+  const { can } = usePermissions();
+  const canView = can("page.purchases") && can("tab.purchases.individual");
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
   const [data, setData] = useState<Paged<Row> | null>(null);
@@ -51,6 +52,7 @@ export function IndividualPurchases() {
   const [detail, setDetail] = useState<Detail | null>(null);
 
   useEffect(() => {
+    if (!canView) return;
     let cancelled = false;
     const timer = window.setTimeout(() => {
       setLoading(true);
@@ -60,8 +62,7 @@ export function IndividualPurchases() {
         page_size: String(PAGE_SIZE),
         search,
       });
-      owner
-        .run(() => api<Paged<Row>>(`/individual-purchases?${query.toString()}`))
+      api<Paged<Row>>(`/individual-purchases?${query.toString()}`)
         .then((result) => {
           if (!cancelled) setData(result);
         })
@@ -76,14 +77,12 @@ export function IndividualPurchases() {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [search, page]);
+  }, [canView, search, page]);
 
   async function openDetail(id: number) {
     setError("");
     try {
-      setDetail(
-        await owner.run(() => api<Detail>(`/individual-purchases/${id}`)),
-      );
+      setDetail(await api<Detail>(`/individual-purchases/${id}`));
     } catch (e) {
       setError(errorText(e));
     }
@@ -91,13 +90,20 @@ export function IndividualPurchases() {
 
   const pages = data ? Math.max(1, Math.ceil(data.total / PAGE_SIZE)) : 1;
 
+  if (!canView)
+    return (
+      <Card className="p-6 text-center text-slate-600">
+        لا تملك صلاحية عرض مشتريات الأفراد.
+      </Card>
+    );
+
   return (
     <div className="space-y-6">
       <Card className="space-y-4">
         <div>
           <h2 className="text-xl font-bold">مشتريات الأفراد</h2>
           <p className="mt-1 text-sm text-slate-500">
-            هواتف مستعملة اشتريتها من أفراد. بيانات البائعين للمالك فقط.
+            هواتف مستعملة اشتريتها من أفراد. بيانات البائعين لمن يملك الصلاحية.
           </p>
         </div>
         <Field label="بحث">

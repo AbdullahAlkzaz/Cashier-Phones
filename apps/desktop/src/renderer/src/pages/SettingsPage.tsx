@@ -8,10 +8,9 @@ import {
   Store,
 } from "lucide-react";
 import { api, apiBlob, apiMultipart, ApiRequestError } from "../lib/api";
-import { useVisibleTabs } from "../lib/usePermissions";
-import { useOwner } from "../lib/useOwner";
+import { usePermissions, useVisibleTabs } from "../lib/usePermissions";
 import { useToast } from "../components/Toast";
-import { Button } from "../components/ui";
+import { Button, Card } from "../components/ui";
 import { PageHeader } from "../components/PageHeader";
 import { Tabs, type TabItem } from "../components/Tabs";
 import { ShopTab } from "./settings/ShopTab";
@@ -35,7 +34,9 @@ function tabFromUrl(): TabKey {
 }
 
 export function SettingsPage() {
-  const owner = useOwner();
+  const { can } = usePermissions();
+  const canSave = can("action.settings.manage");
+  const canLogo = can("action.settings.logo");
   const toast = useToast();
   const [saved, setSaved] = useState<Values | null>(null);
   const [form, setForm] = useState<Values>({});
@@ -69,8 +70,12 @@ export function SettingsPage() {
     },
   );
 
+  const activeTab = tabs.some((item) => item.key === tab)
+    ? tab
+    : (tabs[0]?.key ?? "shop");
+
   function onTab(key: string) {
-    if (!isTab(key)) return;
+    if (!isTab(key) || !tabs.some((item) => item.key === key)) return;
     setTab(key);
     // persist in URL without navigating
     const url = `${window.location.pathname}${window.location.search}#tab=${encodeURIComponent(key)}`;
@@ -99,7 +104,7 @@ export function SettingsPage() {
   }, [logoPath]);
 
   async function uploadLogo(file: File) {
-    if (logoBusy) return;
+    if (logoBusy || !canLogo) return;
     if (!/^image\/(png|jpeg|webp)$/.test(file.type)) {
       toast.toast({ kind: "error", title: "نوع الملف غير مدعوم", message: "اختر صورة PNG أو JPG أو WebP", persistent: true });
       return;
@@ -110,7 +115,7 @@ export function SettingsPage() {
     }
     setLogoBusy(true);
     try {
-      const r = await owner.run(() => apiMultipart<{ logo_path: string }>("/settings/logo", file));
+      const r = await apiMultipart<{ logo_path: string }>("/settings/logo", file);
       setLogoPath(r.logo_path);
       setLogoRev((n) => n + 1);
       toast.toast({ kind: "success", title: "تم حفظ الشعار", message: "" });
@@ -123,10 +128,10 @@ export function SettingsPage() {
   }
 
   async function removeLogo() {
-    if (logoBusy || !window.confirm("حذف الشعار من الإيصال؟")) return;
+    if (logoBusy || !canLogo || !window.confirm("حذف الشعار من الإيصال؟")) return;
     setLogoBusy(true);
     try {
-      await owner.run(() => api("/settings/logo", { method: "DELETE" }));
+      await api("/settings/logo", { method: "DELETE" });
       setLogoPath("");
       setLogoRev((n) => n + 1);
       toast.toast({ kind: "success", title: "تم حذف الشعار", message: "" });
@@ -166,10 +171,10 @@ export function SettingsPage() {
   const set = (k: string, v: string) => setForm((f) => ({ ...f, [k]: v }));
 
   async function save() {
-    if (!dirty || saving) return;
+    if (!dirty || saving || !canSave) return;
     setSaving(true);
     try {
-      await owner.run(() => api("/settings", { method: "PUT", body: changes }));
+      await api("/settings", { method: "PUT", body: changes });
       setSaved({ ...form });
       toast.toast({ kind: "success", title: "تم حفظ الإعدادات", message: "" });
     } catch (e) {
@@ -178,6 +183,13 @@ export function SettingsPage() {
       setSaving(false);
     }
   }
+
+  if (!can("page.settings") || tabs.length === 0)
+    return (
+      <Card className="p-6 text-center text-slate-600">
+        لا تملك صلاحية عرض الإعدادات.
+      </Card>
+    );
 
   if (loadError)
     return (
@@ -194,7 +206,7 @@ export function SettingsPage() {
         icon={SettingsIcon}
         title="الإعدادات"
         subtitle="بيانات المحل على الفاتورة وإعدادات الطباعة"
-        action={tab === "security" ? undefined : (
+        action={activeTab === "security" || !canSave ? undefined : (
           <Button variant="success" disabled={!dirty || saving} onClick={() => void save()}>
             <Save className="ml-2 inline-block h-4 w-4" aria-hidden="true" />
             {saving ? "جاري الحفظ…" : "حفظ التغييرات"}
@@ -202,12 +214,13 @@ export function SettingsPage() {
         )}
       />
 
-      <Tabs tabs={tabs} active={tab} onChange={onTab} />
+      <Tabs tabs={tabs} active={activeTab} onChange={onTab} />
 
-      {tab === "shop" && (
+      {activeTab === "shop" && (
         <ShopTab
           values={form}
           set={set}
+          canLogo={canLogo}
           logo={{
             url: logoUrl,
             path: logoPath,
@@ -220,9 +233,9 @@ export function SettingsPage() {
           }}
         />
       )}
-      {tab === "printing" && <PrintingTab values={form} set={set} dirty={dirty} logoRev={logoRev} />}
-      {tab === "account" && <AccountTab />}
-      {tab === "security" && (
+      {activeTab === "printing" && <PrintingTab values={form} set={set} dirty={dirty} logoRev={logoRev} />}
+      {activeTab === "account" && <AccountTab />}
+      {activeTab === "security" && (
         <SecurityTab
           minutes={securityMinutes}
           enforced={securityEnforced}

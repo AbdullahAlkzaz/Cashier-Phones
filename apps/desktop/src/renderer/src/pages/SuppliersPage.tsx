@@ -7,7 +7,7 @@ import {
 } from "react";
 import { Truck } from "lucide-react";
 import { api, ApiRequestError } from "../lib/api";
-import { useOwner } from "../lib/useOwner";
+import { usePermissions } from "../lib/usePermissions";
 import { PageHeader } from "../components/PageHeader";
 import { SupplierDetails } from "./SupplierDetails";
 import { Button, Card, Field, Input, Select, Table } from "../components/ui";
@@ -53,7 +53,9 @@ export function SuppliersPage({
   focusSupplierId?: number | null;
   onFocusUsed?: () => void;
 } = {}) {
-  const owner = useOwner();
+  const { can } = usePermissions();
+  const canView = can("page.suppliers");
+  const canManage = can("action.supplier.manage");
   const [items, setItems] = useState<Supplier[]>([]);
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState<Status>("all");
@@ -74,10 +76,6 @@ export function SuppliersPage({
     onFocusUsed?.();
   }, [focusSupplierId, items, onFocusUsed]);
 
-  useEffect(() => {
-    if (!owner.active) void owner.request();
-  }, []);
-
   const load = useCallback(async () => {
     setLoading(true);
     try {
@@ -93,7 +91,7 @@ export function SuppliersPage({
   }, [search, status]);
 
   useEffect(() => {
-    if (!owner.active) {
+    if (!canView) {
       setItems([]);
       setForm(null);
       setToggling(null);
@@ -101,7 +99,7 @@ export function SuppliersPage({
     }
     const timer = window.setTimeout(() => void load(), 250);
     return () => window.clearTimeout(timer);
-  }, [owner.active, load]);
+  }, [canView, load]);
 
   const setField =
     (key: keyof FormState) => (event: ChangeEvent<HTMLInputElement>) =>
@@ -110,6 +108,7 @@ export function SuppliersPage({
       );
 
   function openAdd() {
+    if (!canManage) return;
     setEditingId(null);
     setForm({ ...EMPTY });
     setToggling(null);
@@ -117,6 +116,7 @@ export function SuppliersPage({
   }
 
   function openEdit(supplier: Supplier) {
+    if (!canManage) return;
     setEditingId(supplier.id);
     setForm({
       name: supplier.name,
@@ -130,6 +130,7 @@ export function SuppliersPage({
   }
 
   function openToggle(supplier: Supplier) {
+    if (!canManage) return;
     setToggling(supplier);
     setReason("");
     setForm(null);
@@ -139,7 +140,7 @@ export function SuppliersPage({
 
   async function save(event: FormEvent) {
     event.preventDefault();
-    if (!form || saving) return;
+    if (!canManage || !form || saving) return;
     setSaving(true);
     setMessage("");
     const body = {
@@ -150,14 +151,12 @@ export function SuppliersPage({
       notes: form.notes,
     };
     try {
-      await owner.run(() =>
-        editingId === null
-          ? api<Supplier>("/suppliers", { method: "POST", body })
-          : api<Supplier>(`/suppliers/${editingId}`, {
-              method: "PATCH",
-              body,
-            }),
-      );
+      await (editingId === null
+        ? api<Supplier>("/suppliers", { method: "POST", body })
+        : api<Supplier>(`/suppliers/${editingId}`, {
+            method: "PATCH",
+            body,
+          }));
       setForm(null);
       setEditingId(null);
       await load();
@@ -169,20 +168,18 @@ export function SuppliersPage({
   }
 
   async function confirmToggle() {
-    if (!toggling || saving) return;
+    if (!canManage || !toggling || saving) return;
     const target = toggling;
     setSaving(true);
     setMessage("");
     try {
-      await owner.run(() =>
-        api<Supplier>(`/suppliers/${target.id}/status`, {
-          method: "PATCH",
-          body: {
-            is_active: target.is_active !== 1,
-            reason: reason.trim() || undefined,
-          },
-        }),
-      );
+      await api<Supplier>(`/suppliers/${target.id}/status`, {
+        method: "PATCH",
+        body: {
+          is_active: target.is_active !== 1,
+          reason: reason.trim() || undefined,
+        },
+      });
       setToggling(null);
       setReason("");
       await load();
@@ -193,21 +190,16 @@ export function SuppliersPage({
     }
   }
 
-  if (!owner.active)
+  if (!canView)
     return (
       <div className="space-y-6">
         <PageHeader
           icon={Truck}
           title="الموردون"
-          subtitle="بيانات الموردين سرية وتتطلب كلمة سر المالك"
+          subtitle="بيانات الموردين"
         />
-        <Card className="space-y-4 text-center">
-          <p className="text-slate-600">
-            افتح صلاحية المالك لعرض بيانات الموردين.
-          </p>
-          <Button onClick={() => void owner.request()}>
-            فتح صلاحية المالك
-          </Button>
+        <Card className="space-y-4 p-6 text-center text-slate-600">
+          لا تملك صلاحية عرض الموردين.
         </Card>
       </div>
     );
@@ -233,7 +225,7 @@ export function SuppliersPage({
         icon={Truck}
         title="الموردون"
         subtitle="إدارة بيانات الموردين وتفعيلهم وتعطيلهم"
-        action={<Button onClick={openAdd}>إضافة مورد</Button>}
+        action={canManage ? <Button onClick={openAdd}>إضافة مورد</Button> : undefined}
       />
 
       {message && (
@@ -435,22 +427,26 @@ export function SuppliersPage({
                     >
                       التفاصيل
                     </Button>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      className="h-9 px-3 text-sm"
-                      onClick={() => openEdit(supplier)}
-                    >
-                      تعديل
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      className="h-9 px-3 text-sm"
-                      onClick={() => openToggle(supplier)}
-                    >
-                      {supplier.is_active === 1 ? "تعطيل" : "تفعيل"}
-                    </Button>
+                    {canManage && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        className="h-9 px-3 text-sm"
+                        onClick={() => openEdit(supplier)}
+                      >
+                        تعديل
+                      </Button>
+                    )}
+                    {canManage && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        className="h-9 px-3 text-sm"
+                        onClick={() => openToggle(supplier)}
+                      >
+                        {supplier.is_active === 1 ? "تعطيل" : "تفعيل"}
+                      </Button>
+                    )}
                   </div>
                 </td>
               </tr>

@@ -25,6 +25,7 @@ const fullProfile = {
     category_name: "إكسسوارات",
     cost_price: 8000,
     sale_price: 12000,
+    min_qty: 0,
     is_active: 1,
   },
   balance: 5,
@@ -135,6 +136,8 @@ describe("product profile charts", () => {
     expect(screen.queryByRole("tab", { name: "المشتريات" })).toBeNull();
     expect(screen.queryByText("تكلفة الوحدة")).toBeNull();
     expect(screen.queryByText("التكلفة")).toBeNull();
+    expect(screen.queryByText("هامش الربح")).toBeNull();
+    expect(screen.queryByTestId("negative-margin")).toBeNull();
     expect(screen.getByRole("img", { name: "رسم خطي لـ 2 سلاسل" })).toBeTruthy();
 
     fireEvent.click(screen.getByRole("tab", { name: "المبيعات" }));
@@ -148,5 +151,54 @@ describe("product profile charts", () => {
     expect(
       await screen.findByText("لا توجد نقاط كافية لرحلة الأسعار في هذه الفترة بعد"),
     ).toBeTruthy();
+    expect(screen.getByText("لا توجد تغييرات كافية للرسم")).toBeTruthy();
+  });
+
+  it("يُظهر الهامش بالأحمر عند بيع المنتج بأقل من التكلفة", async () => {
+    profileForTest = {
+      ...fullProfile,
+      product: { ...fullProfile.product, cost_price: 13000, sale_price: 12000 },
+    };
+    renderPage(["view.cost"]);
+    expect(await screen.findByTestId("negative-margin")).toBeTruthy();
+    expect(screen.getByTestId("negative-margin").className).toContain("text-red-600");
+  });
+
+  it("يعرض شارة المخزون حسب الرصيد والحد الأدنى", async () => {
+    profileForTest = {
+      ...fullProfile,
+      balance: 0,
+      product: { ...fullProfile.product, min_qty: 2 },
+    };
+    renderPage(["view.cost"]);
+    const badge = await screen.findByTestId("stock-badge");
+    expect(badge.textContent).toBe("نفد");
+    expect(badge.className).toContain("bg-red-50");
+  });
+
+  it("يخفي التكلفة والهامش بلا صلاحية view.cost حتى مع هامش سالب", async () => {
+    profileForTest = {
+      ...fullProfile,
+      product: { ...fullProfile.product, cost_price: 13000, sale_price: 12000 },
+    };
+    renderPage(["page.inventory"]);
+    expect(await screen.findByText("رحلة الأسعار")).toBeTruthy();
+    expect(screen.queryByText("التكلفة الحالية")).toBeNull();
+    expect(screen.queryByText("هامش الربح")).toBeNull();
+    expect(screen.queryByTestId("negative-margin")).toBeNull();
+  });
+
+  it("يعرض قائمة ⋯ ويطلب تأكيدًا قبل تعطيل المنتج", async () => {
+    renderPage(["action.product.manage"]);
+    expect(await screen.findByText("شاحن سريع")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "خيارات شاحن سريع" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "تعطيل" }));
+    expect(screen.getByText("تعطيل المنتج: شاحن سريع")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "تأكيد التعطيل" }));
+    await vi.waitFor(() => {
+      expect(apiMock).toHaveBeenCalledWith("/products/7/deactivate", { method: "POST" });
+    });
   });
 });

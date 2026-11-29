@@ -347,6 +347,9 @@ export const supplierStatementLineSchema = z.object({
   at: z.string().optional(),
   created_at: z.string().nullable().optional(),
   refund_amount: moneyField.optional(),
+  /** Read-only return document number and how much of it reduced the supplier debt. */
+  return_number: z.number().int().optional(),
+  debt_reduction: moneyField.optional(),
   /** Read-only item count so a zero-value return can still say how many pieces came back. */
   item_count: z.number().int().optional(),
   /** Read-only origin of a payment transaction; "purchase_invoice" means it happened at creation. */

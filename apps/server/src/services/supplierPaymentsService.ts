@@ -175,6 +175,8 @@ export function getSupplierStatement(
         at: event.at,
         created_at: event.created_at,
         refund_amount: event.refund_amount ?? undefined,
+        return_number: event.return_number ?? undefined,
+        debt_reduction: event.debt_reduction ?? undefined,
         item_count: event.item_count ?? undefined,
         origin: event.origin ?? undefined,
         type: event.type,

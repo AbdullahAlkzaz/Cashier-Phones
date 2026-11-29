@@ -183,41 +183,75 @@ describe("supplier statement presentation", () => {
     expect(card.querySelector("span.inline-flex")?.textContent).toBe("250 ج.م");
   });
 
-  it("uses clear labels, Cairo date-time and the real refund amount", async () => {
+  it("uses clear labels, Cairo date-time and the real refund route", async () => {
+    schedule = [
+      ...scheduleRows,
+      {
+        ...scheduleRows[0]!,
+        id: 8,
+        due_date: "2026-11-20",
+        original_due_date: "2026-11-20",
+        amount: 5000,
+        status: "scheduled",
+        overdue: true,
+      },
+    ];
     statement = makeStatement([
       line({ key: "schedule", type: "schedule", number: null, date: "2026-11-30", status: "scheduled", schedule_date: "2026-11-30", amount: 0, balance_after: 0 }),
       line({ key: "purchase", number: 3, date: "2026-11-18", at: "2026-11-18T13:45:00Z", status: "unpaid", balance_after: 200000 }),
-      line({ key: "return", type: "return", number: 3, date: "2026-11-21", at: "2026-11-21T10:00:00Z", amount: 0, refund_amount: 60000, status: "paid", balance_after: 200000 }),
-      line({ key: "payment", type: "payment", date: "2026-11-22", at: "2026-11-22T10:00:00Z", amount: -50000, method: "محفظة فودافون", status: "paid", balance_after: 150000 }),
+      line({ key: "return", type: "return", number: 3, return_number: 4, date: "2026-11-21", at: "2026-11-21T10:00:00Z", amount: 0, refund_amount: 60000, debt_reduction: 0, method: "خزنة المحل", status: "paid", balance_after: 200000 }),
+      line({ key: "payment", type: "payment", date: "2026-11-22", at: "2026-11-22T10:00:00Z", amount: -50000, method: "محفظة فودافون", status: "paid", balance_after: 150000, schedule_date: "2026-11-22" }),
     ]);
     renderDetails();
     await openStatement();
     expect(screen.queryByText("سجّلها")).toBeNull();
 
+    const upcoming = screen.getByTestId("upcoming-schedules");
+    expect(upcoming.textContent).toContain("مواعيد قادمة");
+    expect(upcoming.textContent).toContain("120.50");
+    expect(upcoming.textContent).toContain("قادم");
+    expect(upcoming.textContent).toContain("50");
+    expect(upcoming.textContent).toContain("متأخر");
+
     const rows = statementRows();
     expect(rows.map((row) => row.querySelector("td:nth-child(2)")?.textContent)).toEqual([
       "دفعة #12",
-      "مرتجع #3",
+      "مرتجع #4 · فاتورة #3",
       "فاتورة شراء #3",
-      "دفعة مجدولة",
     ]);
+    expect(statementRows().some((row) => row.textContent?.includes("دفعة مجدولة"))).toBe(false);
+    expect(rows[0]?.querySelector("td:nth-child(6)")?.textContent).toContain("1,500");
     expect(rows[1]?.querySelector("td:nth-child(3)")?.textContent).toBe("600 ج.م");
+    expect(rows[1]?.querySelector("td:nth-child(4)")?.textContent).toBe("استرداد نقدي · خزنة المحل");
     expect(rows[2]?.textContent).toContain("18 نوفمبر · 3:45 م");
     expect(rows[2]?.querySelector("td:nth-child(4)")?.textContent).toBe("آجل");
     expect(rows[2]?.querySelector("td:nth-child(5)")?.textContent).toBe("غير مسددة");
     expect(rows[2]?.querySelector("td:nth-child(6) span")?.className).not.toContain("text-red-700");
-    expect(rows[3]?.className).toContain("font-bold");
+    // الأحدث أولًا هو المُثقّل، ولا تظهر ملاحظة الموعد عندما يطابق تاريخ الصف.
+    expect(rows[0]?.className).toContain("font-bold");
+    expect(rows[1]?.className).not.toContain("font-bold");
+    expect(rows[0]?.textContent).not.toContain("عن موعد");
   });
 
-  it("labels a genuinely zero-value return with its piece count", async () => {
+  it("labels a genuinely zero-value return with both numbers and its piece count", async () => {
     statement = makeStatement([
-      line({ key: "zero", type: "return", number: 3, date: "2026-11-21", at: "2026-11-21T10:00:00Z", amount: 0, refund_amount: 0, item_count: 2, status: "paid", balance_after: 200000 }),
+      line({ key: "zero", type: "return", number: 3, return_number: 7, date: "2026-11-21", at: "2026-11-21T10:00:00Z", amount: 0, refund_amount: 0, debt_reduction: 45000, item_count: 2, status: "paid", balance_after: 200000 }),
     ]);
     renderDetails();
     await openStatement();
     const row = statementRows()[0]!;
-    expect(row.querySelector("td:nth-child(2)")?.textContent).toBe("مرتجع #3 · 2 قطعة");
+    expect(row.querySelector("td:nth-child(2)")?.textContent).toBe("مرتجع #7 · فاتورة #3 · 2 قطعة");
     expect(row.querySelector("td:nth-child(3)")?.textContent).toBe("0 ج.م");
+    expect(row.querySelector("td:nth-child(4)")?.textContent).toBe("خصم من الحساب");
+  });
+
+  it("keeps the schedule hint when the due date differs from the movement date", async () => {
+    statement = makeStatement([
+      line({ key: "linked", type: "payment", date: "2026-11-18", at: "2026-11-18T10:00:00Z", amount: -50000, method: "خزنة المحل", status: "paid", balance_after: 150000, schedule_date: "2026-11-30" }),
+    ]);
+    renderDetails();
+    await openStatement();
+    expect(statementRows()[0]?.textContent).toContain("عن موعد 30 نوفمبر");
   });
 
   it("shows the recorder column only when someone is named", async () => {

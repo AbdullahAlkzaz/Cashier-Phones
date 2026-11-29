@@ -13,7 +13,7 @@ import {
 } from "./supplierPaymentsService.js";
 
 type Db = ReturnType<typeof freshDb>;
-type PurchaseResult = { id: number; items: Array<{ id: number }> };
+type PurchaseResult = { id: number; number: number; items: Array<{ id: number }> };
 
 function seedSupplier(db: Db): number {
   return suppliersRepo.insertSupplier(db, {
@@ -167,6 +167,16 @@ describe("Part B: supplier debts", () => {
     const tx = first(db, "SELECT amount, direction FROM transactions WHERE kind = 'purchase_return'");
     expect(tx).toMatchObject({ amount: 100, direction: "in" });
     expect(allocationsRepo.invoiceRemaining(db, "purchase_invoice", invoice.id)).toBe(0);
+
+    const returnLine = getSupplierStatement(db, supplier).lines.find((line) => line.type === "return");
+    expect(returnLine).toMatchObject({
+      number: invoice.number,
+      return_number: ret.number,
+      refund_amount: 200,
+      debt_reduction: 100,
+    });
+    expect(typeof returnLine?.method).toBe("string");
+    expect(returnLine?.method).toBeTruthy();
   });
 
   test("purchase return that fully covers the debt: no cash row, remaining zero", () => {

@@ -120,6 +120,9 @@ type StatementLine = {
   at?: string;
   created_at?: string | null;
   refund_amount?: number;
+  /** Read-only return metadata: its own number and how much reduced the debt. */
+  return_number?: number;
+  debt_reduction?: number;
   item_count?: number;
   /** transactions.ref_type; "purchase_invoice" is the reliable at-creation marker. */
   origin?: string | null;
@@ -194,26 +197,36 @@ const parseDetailCategories = (value: string | null | undefined) =>
     : [];
 
 function statementTypeLabel(line: StatementLine): string {
+  if (line.type === "return") {
+    // Older replies only carry the invoice number; newer ones carry both document numbers.
+    const returnNumber = line.return_number !== undefined ? digits(line.return_number) : null;
+    const invoiceNumber = line.number !== null ? digits(line.number) : null;
+    let label =
+      returnNumber && invoiceNumber
+        ? `مرتجع #${returnNumber} · فاتورة #${invoiceNumber}`
+        : returnNumber
+          ? `مرتجع #${returnNumber}`
+          : invoiceNumber
+            ? `مرتجع #${invoiceNumber}`
+            : "مرتجع";
+    if (
+      (line.refund_amount ?? 0) === 0 &&
+      line.item_count &&
+      line.item_count > 0
+    ) {
+      label += ` · ${digits(line.item_count)} قطعة`;
+    }
+    return label;
+  }
   const label =
     line.type === "purchase"
       ? "فاتورة شراء"
       : line.type === "payment"
         ? "دفعة"
-        : line.type === "return"
-          ? "مرتجع"
-          : "دفعة مجدولة";
-  const base = line.type === "schedule" || line.number === null
+        : "دفعة مجدولة";
+  return line.type === "schedule" || line.number === null
     ? label
     : `${label} #${digits(line.number)}`;
-  if (
-    line.type === "return" &&
-    (line.refund_amount ?? 0) === 0 &&
-    line.item_count &&
-    line.item_count > 0
-  ) {
-    return `${base} · ${digits(line.item_count)} قطعة`;
-  }
-  return base;
 }
 
 /** Arabic alias folding: "الإكسسوارات" and "إكسسوارات" compare as one name. */
@@ -234,6 +247,18 @@ function normalizeArabic(value: string): string {
 function paymentMethodLabel(account: string | null): string {
   if (!account) return "—";
   return /خزنة|درج|main|shop|repair/i.test(account) ? `نقدي · ${account}` : account;
+}
+
+/** A return either refunded cash into a drawer/wallet or simply reduced what we owe. */
+function statementMethodLabel(line: StatementLine): string {
+  if (line.type === "return") {
+    if ((line.refund_amount ?? 0) > 0)
+      return line.method ? `استرداد نقدي · ${line.method}` : "استرداد نقدي";
+    if ((line.debt_reduction ?? -line.amount) > 0) return "خصم من الحساب";
+    return "—";
+  }
+  if (line.type === "payment") return paymentMethodLabel(line.method);
+  return line.method ?? "—";
 }
 
 /** Compact "نقدي 1,200 · فودافون 1,000" used inside a partially paid invoice row. */
@@ -341,8 +366,7 @@ function statementViewLines(
         line.type === "return" && line.refund_amount !== undefined
           ? line.refund_amount
           : Math.abs(line.amount),
-      displayMethod:
-        line.type === "payment" ? paymentMethodLabel(line.method) : (line.method ?? "—"),
+      displayMethod: statementMethodLabel(line),
       foldedPayments: [],
     });
   }
@@ -871,6 +895,10 @@ export function SupplierDetails({
     ([item.phone_brand, item.phone_model].filter(Boolean).join(" ") || "—");
 
   const openSchedules = schedules?.filter((row) => row.status === "scheduled") ?? [];
+  const upcomingSchedules = openSchedules.map((row) => ({
+    row,
+    hint: dueHint(row.due_date, clock()),
+  }));
   const nearestSchedule = openSchedules[0] ?? null;
   const scheduledTotal = openSchedules.reduce((sum, row) => sum + row.amount, 0);
   const unpaidInvoiceCount = statement?.invoices.length ?? null;
@@ -882,11 +910,10 @@ export function SupplierDetails({
   const invoiceRemaining = new Map(
     (statement?.invoices ?? []).map((invoice) => [invoice.number, invoice.remaining]),
   );
-  const statementRows = statementViewLines(statement?.lines ?? [], invoiceRemaining).sort((a, b) => {
-    if (a.type === "schedule" || b.type === "schedule")
-      return Number(a.type === "schedule") - Number(b.type === "schedule");
-    return (b.at || b.date).localeCompare(a.at || a.date);
-  });
+  // Scheduled rows are plans, not movements: they stay above the table and never touch its balance.
+  const statementRows = statementViewLines(statement?.lines ?? [], invoiceRemaining)
+    .filter((line) => line.type !== "schedule")
+    .sort((a, b) => (b.at || b.date).localeCompare(a.at || a.date));
   const showRecorder = statementRows.some((line) => !!line.recorder);
   const scheduledPercent =
     remainingTotal > 0
@@ -1523,6 +1550,30 @@ export function SupplierDetails({
               />
             </Field>
           </div>
+          {upcomingSchedules.length > 0 && (
+            <div data-testid="upcoming-schedules" className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+              <h3 className="mb-2 text-sm font-bold text-slate-800">مواعيد قادمة</h3>
+              <div className="flex flex-wrap gap-x-6 gap-y-2 text-xs text-slate-600">
+                {upcomingSchedules.map(({ row, hint }) => (
+                  <span key={row.id} className="inline-flex flex-wrap items-center gap-x-2">
+                    <strong className="text-slate-800">
+                      {arabicDateShort(row.due_date, clock())}
+                    </strong>
+                    <Money value={row.amount} tone="inherit" />
+                    <span
+                      className={`rounded-full px-2 py-0.5 font-semibold ${
+                        hint.overdue
+                          ? "bg-red-50 text-red-700"
+                          : "bg-emerald-50 text-emerald-700"
+                      }`}
+                    >
+                      {hint.overdue ? "متأخر" : "قادم"}
+                    </span>
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
           {statementLoading && !statement ? (
             <p className="p-6 text-center text-slate-500">جاري التحميل…</p>
           ) : (
@@ -1571,7 +1622,7 @@ export function SupplierDetails({
                               }
                             : undefined
                         }
-                        className={`border-t border-slate-100 ${index === statementRows.length - 1 ? "font-bold" : ""} ${expandable ? "cursor-pointer hover:bg-slate-50" : ""}`}
+                        className={`border-t border-slate-100 ${index === 0 ? "font-bold" : ""} ${expandable ? "cursor-pointer hover:bg-slate-50" : ""}`}
                       >
                         <td className="p-3">{arabicDateTime(line.at, line.date)}</td>
                         <td className="p-3 font-semibold">
@@ -1587,7 +1638,7 @@ export function SupplierDetails({
                         </td>
                         <td className="p-3">
                           <div>{line.displayMethod}</div>
-                          {line.schedule_date && (
+                          {line.schedule_date && line.schedule_date !== line.date && (
                             <div className="text-xs text-slate-500">
                               عن موعد {arabicDate(line.schedule_date)}
                             </div>

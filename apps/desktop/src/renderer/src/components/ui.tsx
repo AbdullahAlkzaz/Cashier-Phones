@@ -301,6 +301,7 @@ export function StatCard({
   label,
   value,
   change,
+  note,
   action,
   featured = false,
   tone = "default",
@@ -311,6 +312,8 @@ export function StatCard({
   label: string;
   value: number | string | ReactNode;
   change?: string;
+  /** Small Arabic note under the value (e.g. minimum stock or revenue). */
+  note?: ReactNode;
   action?: ReactNode;
   featured?: boolean;
   /** "payable" = money we owe (suppliers): calm red card with a white action button. */
@@ -362,6 +365,9 @@ export function StatCard({
         <p className={`mt-1 text-xs font-semibold ${lightText ? "text-white/85" : "text-slate-500"}`}>
           <bdi dir="ltr">{change}</bdi>
         </p>
+      )}
+      {note && (
+        <p className={`mt-1 text-xs ${lightText ? "text-white/85" : "text-slate-500"}`}>{note}</p>
       )}
       {action && (
         <div
@@ -427,6 +433,7 @@ export function ChartCard({
   emptyText = "لا توجد بيانات كافية للرسم بعد",
   onRetry,
   legend,
+  summary,
   children,
 }: {
   title: string;
@@ -438,12 +445,17 @@ export function ChartCard({
   emptyText?: string;
   onRetry?: () => void;
   legend?: ReactNode;
+  /** Small meta line under the title (highest / lowest / latest price). */
+  summary?: ReactNode;
   children: ReactNode;
 }) {
   return (
     <Card className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-lg font-bold text-slate-900">{title}</h2>
+        <div>
+          <h2 className="text-lg font-bold text-slate-900">{title}</h2>
+          {summary && <div className="mt-1 text-xs text-slate-500">{summary}</div>}
+        </div>
         <PeriodFilter value={period} onChange={onPeriodChange} />
       </div>
       {legend && <div className="flex flex-wrap gap-x-5 gap-y-2 text-xs text-slate-600">{legend}</div>}
@@ -477,6 +489,9 @@ export type ChartSeries = {
   color?: string;
   /** Different stroke patterns keep series distinguishable without relying on colour. */
   dash?: string;
+  /** "step" keeps price changes honest; "dots" draws observations without a connecting line. */
+  style?: "smooth" | "step" | "dots";
+  markerSize?: number;
 };
 
 const smoothPath = (points: Array<[number, number]>): string => {
@@ -491,6 +506,26 @@ const smoothPath = (points: Array<[number, number]>): string => {
   return path;
 };
 
+/** Horizontal-then-vertical segments: a price stays put until the next document. */
+const stepPath = (points: Array<[number, number]>): string => {
+  if (!points.length) return "";
+  let path = `M${points[0]![0]} ${points[0]![1]}`;
+  for (let i = 1; i < points.length; i++) {
+    const [x, y] = points[i]!;
+    path += ` H${x} V${y}`;
+  }
+  return path;
+};
+
+/** Round axis steps to 1 / 2 / 5 × 10ⁿ so labels read 0, 50, 100, 150. */
+export function niceAxisStep(range: number): number {
+  const raw = Math.abs(range) > 0 ? range : 1;
+  const magnitude = 10 ** Math.floor(Math.log10(raw));
+  const normalized = raw / magnitude;
+  const multiple = normalized <= 1 ? 1 : normalized <= 2 ? 2 : normalized <= 5 ? 5 : 10;
+  return multiple * magnitude;
+}
+
 const axisDate = (t: number) =>
   new Intl.DateTimeFormat("ar-EG-u-ca-gregory-nu-latn", {
     day: "numeric",
@@ -501,9 +536,12 @@ const axisDate = (t: number) =>
 export function LineAreaChart({
   series,
   digits = "western",
+  compact = false,
 }: {
   series: ChartSeries[];
   digits?: Digits;
+  /** Short price-history chart: rounded axis, no smoothing and no filled area. */
+  compact?: boolean;
 }) {
   const uid = useId().replace(/:/g, "");
   const [hover, setHover] = useState<{ t: number; x: number; y: number } | null>(null);
@@ -516,11 +554,11 @@ export function LineAreaChart({
     );
 
   const W = 720,
-    H = 260,
-    L = 76,
-    R = 18,
-    T = 18,
-    B = 34;
+    H = compact ? 220 : 260,
+    L = compact ? 68 : 76,
+    R = compact ? 16 : 18,
+    T = compact ? 14 : 18,
+    B = compact ? 30 : 34;
   let tMin = Math.min(...all.map((p) => p.t));
   let tMax = Math.max(...all.map((p) => p.t));
   if (tMin === tMax) {
@@ -529,30 +567,45 @@ export function LineAreaChart({
   }
   const vLo = Math.min(...all.map((p) => p.v));
   const vHi = Math.max(...all.map((p) => p.v));
-  const pad = (vHi - vLo || vHi || 100) * 0.1;
-  const lo = Math.max(0, vLo - pad);
-  const hi = vHi + pad || lo + 1;
+  let lo: number;
+  let hi: number;
+  let ticks: number[];
+  if (compact) {
+    const step = niceAxisStep((vHi - vLo || vHi || 100) / 3);
+    lo = Math.max(0, Math.floor(vLo / step) * step);
+    hi = Math.max(Math.ceil(vHi / step) * step, lo + 3 * step);
+    ticks = [0, 1, 2, 3].map((i) => lo + i * step);
+  } else {
+    const pad = (vHi - vLo || vHi || 100) * 0.1;
+    lo = Math.max(0, vLo - pad);
+    hi = vHi + pad || lo + 1;
+    ticks = [0, 1, 2, 3].map((i) => lo + ((hi - lo) * i) / 3);
+  }
   const x = (t: number) => L + ((t - tMin) / (tMax - tMin)) * (W - L - R);
   const y = (v: number) => T + (1 - (v - lo) / (hi - lo)) * (H - T - B);
   const base = y(lo);
-  const ticks = [0, 1, 2, 3].map((i) => lo + ((hi - lo) * i) / 3);
+  const dateTicks = compact
+    ? [0, 1, 2, 3].map((i) => tMin + ((tMax - tMin) * i) / 3)
+    : [tMin, tMax];
 
   return (
     <div dir="ltr" className="w-full">
       <svg
         viewBox={`0 0 ${W} ${H}`}
-        className="w-full"
+        className={compact ? "h-[220px] w-full" : "w-full"}
         role="img"
         aria-label={`رسم خطي لـ ${formatCount(series.length, digits)} سلاسل`}
       >
-        <defs>
-          {series.map((s, i) => (
-            <linearGradient key={`gradient-${i}`} id={`area-${uid}-${i}`} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor={s.color ?? CHART_PALETTE.primary} stopOpacity="0.22" />
-              <stop offset="100%" stopColor={s.color ?? CHART_PALETTE.primary} stopOpacity="0" />
-            </linearGradient>
-          ))}
-        </defs>
+        {!compact && (
+          <defs>
+            {series.map((s, i) => (
+              <linearGradient key={`gradient-${i}`} id={`area-${uid}-${i}`} x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor={s.color ?? CHART_PALETTE.primary} stopOpacity="0.22" />
+                <stop offset="100%" stopColor={s.color ?? CHART_PALETTE.primary} stopOpacity="0" />
+              </linearGradient>
+            ))}
+          </defs>
+        )}
         {ticks.map((tick, i) => (
           <g key={i}>
             <line x1={L} x2={W - R} y1={y(tick)} y2={y(tick)} stroke={CHART_PALETTE.grid} />
@@ -561,53 +614,67 @@ export function LineAreaChart({
             </text>
           </g>
         ))}
-        <text x={L} y={H - 8} fontSize="11" fill={CHART_PALETTE.label}>
-          {axisDate(tMin)}
-        </text>
-        <text x={W - R} y={H - 8} textAnchor="end" fontSize="11" fill={CHART_PALETTE.label}>
-          {axisDate(tMax)}
-        </text>
+        {dateTicks.map((tick, i) => (
+          <text
+            key={`date-${i}`}
+            x={L + ((W - L - R) * i) / (dateTicks.length - 1)}
+            y={H - 8}
+            textAnchor={i === 0 ? "start" : i === dateTicks.length - 1 ? "end" : "middle"}
+            fontSize="11"
+            fill={CHART_PALETTE.label}
+          >
+            {axisDate(tick)}
+          </text>
+        ))}
         {series.map((s, i) => {
           const color = s.color ?? [CHART_PALETTE.primary, CHART_PALETTE.secondary, CHART_PALETTE.tertiary][i % 3]!;
+          const style = s.style ?? "smooth";
           const coords = s.points.map((p) => [x(p.t), y(p.v)] as [number, number]);
-          const path = smoothPath(coords);
-          if (!path) return null;
+          const path =
+            style === "dots" ? "" : style === "step" ? stepPath(coords) : smoothPath(coords);
           const first = coords[0]!;
           const last = coords[coords.length - 1]!;
           return (
             <g key={`series-${i}`}>
-              <path
-                d={`${path} L${last[0]} ${base} L${first[0]} ${base} Z`}
-                fill={`url(#area-${uid}-${i})`}
-              />
-              <path
-                d={path}
-                fill="none"
-                stroke={color}
-                strokeWidth="2.5"
-                strokeDasharray={s.dash}
-                strokeLinecap="round"
-              />
-              {coords.map(([px, py], pointIndex) => {
-                const isEdge = pointIndex === 0 || pointIndex === coords.length - 1;
-                return (
-                  <circle
-                    key={`point-${i}-${pointIndex}`}
-                    cx={px}
-                    cy={py}
-                    r={isEdge ? 5.5 : 3.5}
-                    fill={color}
-                    stroke="#fff"
-                    strokeWidth="1.5"
-                  />
-                );
-              })}
+              {!compact && path && (
+                <path
+                  d={`${path} L${last[0]} ${base} L${first[0]} ${base} Z`}
+                  fill={`url(#area-${uid}-${i})`}
+                />
+              )}
+              {path && (
+                <path
+                  d={path}
+                  fill="none"
+                  stroke={color}
+                  strokeWidth={style === "step" && compact ? 2 : 2.5}
+                  strokeDasharray={s.dash}
+                  strokeLinecap="round"
+                />
+              )}
+              {style === "dots" || (!compact && path)
+                ? coords.map(([px, py], pointIndex) => {
+                    const isEdge = pointIndex === 0 || pointIndex === coords.length - 1;
+                    const radius = style === "dots" ? (s.markerSize ?? 4) : isEdge ? 5.5 : 3.5;
+                    return (
+                      <circle
+                        key={`point-${i}-${pointIndex}`}
+                        cx={px}
+                        cy={py}
+                        r={radius}
+                        fill={color}
+                        stroke="#fff"
+                        strokeWidth="1.5"
+                      />
+                    );
+                  })
+                : null}
               {s.points.map((p, pointIndex) => (
                 <circle
                   key={`hit-${i}-${pointIndex}`}
                   cx={x(p.t)}
                   cy={y(p.v)}
-                  r="12"
+                  r={compact ? 10 : 12}
                   fill="transparent"
                   data-testid="chart-hit"
                   onMouseEnter={() => setHover({ t: p.t, x: x(p.t), y: y(p.v) })}

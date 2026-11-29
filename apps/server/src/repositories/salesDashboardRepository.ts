@@ -190,6 +190,46 @@ export function listSaleReturnsDashboard(
   return { items, page: input.page, page_size: input.pageSize, total };
 }
 
+/**
+ * One row for the shared invoice-detail dialog. It reuses the exact same derived
+ * expressions as the dashboard list, so the modal and the table never disagree.
+ */
+export function saleDetailRow(db: Db, id: number): Row | undefined {
+  return db
+    .prepare(
+      `SELECT si.id, si.number, si.kind, si.invoice_date, si.created_at, si.status,
+         si.subtotal, si.tax_rate_bp, si.tax, si.total,
+         c.name AS customer_name, c.phone AS customer_phone,
+         u.name AS seller_name, si.created_by AS seller_id,
+         ${KINDS} AS sale_kind,
+         ${RETURNED_QTY} AS returned_qty,
+         ${RETURNED_TOTAL} AS returned_total,
+         CASE WHEN ${RETURNED_QTY} = 0 THEN 'none'
+              WHEN ${RETURNED_QTY} >= ${SOLD_QTY} THEN 'full' ELSE 'partial' END AS return_status,
+         ${PAID} AS paid,
+         ${DEBT_REDUCTION} AS returned_debt,
+         ${PAY_METHODS} AS payment_methods,
+         ${RETURNED_COST} AS returned_cost,
+         ${PHONE_COST} AS phone_cost,
+         ${PRODUCT_COST} AS product_cost
+       FROM sales_invoices si
+       LEFT JOIN customers c ON c.id = si.customer_id
+       LEFT JOIN users u ON u.id = si.created_by
+       WHERE si.id = ?`,
+    )
+    .get(id) as Row | undefined;
+}
+
+/** Returns posted against one invoice, shown inside the same detail dialog. */
+export function saleReturnsForInvoice(db: Db, id: number): Row[] {
+  return db
+    .prepare(
+      `SELECT sr.id, sr.number, sr.return_date, sr.total_refund
+       FROM sales_returns sr WHERE sr.sales_invoice_id = ? ORDER BY sr.id`,
+    )
+    .all(id) as Row[];
+}
+
 /** Cairo month boundaries are computed by the service, not the client. */
 export function salesOverview(
   db: Db,

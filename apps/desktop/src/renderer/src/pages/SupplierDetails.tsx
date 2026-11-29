@@ -402,8 +402,15 @@ function TabState({
   onRetry?: () => void;
   children: ReactNode;
 }) {
-  if (loading)
-    return <p className="p-6 text-center text-slate-500">جاري التحميل…</p>;
+  // Refetching keeps the previous rows on screen; only the first load uses a skeleton.
+  if (loading && empty)
+    return (
+      <div className="space-y-3 p-4" data-testid="supplier-tab-skeleton">
+        {[0, 1, 2].map((i) => (
+          <div key={i} className="h-12 animate-pulse rounded-xl bg-slate-100" />
+        ))}
+      </div>
+    );
   if (error)
     return (
       <div
@@ -416,7 +423,7 @@ function TabState({
           type="button"
           variant="ghost"
           className="mt-3 h-9 px-3 text-sm"
-          onClick={onRetry ?? (() => window.location.reload())}
+          onClick={onRetry}
         >
           إعادة المحاولة
         </Button>
@@ -424,7 +431,14 @@ function TabState({
     );
   if (empty)
     return <p className="p-6 text-center text-slate-500">لا توجد بيانات مطابقة</p>;
-  return <>{children}</>;
+  return (
+    <>
+      {loading && (
+        <p className="px-4 pt-2 text-xs text-slate-500">جاري التحديث…</p>
+      )}
+      {children}
+    </>
+  );
 }
 
 function Pager({
@@ -555,6 +569,8 @@ export function SupplierDetails({
   const [productsError, setProductsError] = useState("");
   const [phonesLoading, setPhonesLoading] = useState(false);
   const [phonesError, setPhonesError] = useState("");
+  // Retrying a failed tab read re-runs its effect instead of reloading the app.
+  const [tabRevision, setTabRevision] = useState(0);
   const [payAmount, setPayAmount] = useState("");
   const [payNote, setPayNote] = useState("");
   const [payPlan, setPayPlan] = useState<SupplierPaymentPlan["allocations"] | null>(null);
@@ -650,7 +666,6 @@ export function SupplierDetails({
 
   useEffect(() => {
     let cancelled = false;
-    setStatement(null);
     setStatementError("");
     if (canAccount) {
       setStatementLoading(true);
@@ -671,7 +686,7 @@ export function SupplierDetails({
     return () => {
       cancelled = true;
     };
-  }, [canAccount, supplier.id, statementQuery]);
+  }, [canAccount, supplier.id, statementQuery, tabRevision]);
 
   async function reloadStatement() {
     setStatementError("");
@@ -766,7 +781,6 @@ export function SupplierDetails({
 
   useEffect(() => {
     let cancelled = false;
-    setStats(null);
     setSummaryError("");
     if (canAccount) {
       setSummaryLoading(true);
@@ -784,11 +798,10 @@ export function SupplierDetails({
     return () => {
       cancelled = true;
     };
-  }, [canAccount, supplier.id]);
+  }, [canAccount, supplier.id, tabRevision]);
 
   useEffect(() => {
     let cancelled = false;
-    setInvoices(null);
     setInvoicesError("");
     if (canPurchases && tab === "invoices") {
       setInvoicesLoading(true);
@@ -808,11 +821,10 @@ export function SupplierDetails({
     return () => {
       cancelled = true;
     };
-  }, [canPurchases, tab, supplier.id, invoiceRangeKey, invoicePage]);
+  }, [canPurchases, tab, supplier.id, invoiceRangeKey, invoicePage, tabRevision]);
 
   useEffect(() => {
     let cancelled = false;
-    setProducts(null);
     setProductsError("");
     if (canProducts && tab === "products") {
       setProductsLoading(true);
@@ -832,12 +844,11 @@ export function SupplierDetails({
     return () => {
       cancelled = true;
     };
-  }, [canProducts, tab, supplier.id]);
+  }, [canProducts, tab, supplier.id, tabRevision]);
 
   useEffect(() => {
     let cancelled = false;
     let timer: number | undefined;
-    setPhones(null);
     setPhonesError("");
     if (canPhones && tab === "phones") {
       setPhonesLoading(true);
@@ -860,7 +871,7 @@ export function SupplierDetails({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [canPhones, tab, supplier.id, phoneSearch, phonePage]);
+  }, [canPhones, tab, supplier.id, phoneSearch, phonePage, tabRevision]);
 
   async function loadInvoiceItems(invoiceId: number) {
     setInvoiceErrors((current) => ({ ...current, [invoiceId]: "" }));
@@ -923,7 +934,7 @@ export function SupplierDetails({
       : 0;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6" data-testid="supplier-details">
       <div className="sticky -top-8 z-20 -mx-8 -mt-8 border-b border-slate-200 bg-surface px-8 pb-4 pt-8 flex items-start justify-between gap-4">
         <div className="min-w-0">
           <h1 className="truncate text-2xl font-bold text-slate-900">
@@ -1250,6 +1261,7 @@ export function SupplierDetails({
             loading={invoicesLoading}
             error={invoicesError}
             empty={!invoices || invoices.items.length === 0}
+            onRetry={() => setTabRevision((v) => v + 1)}
           >
           <Table>
             <thead>
@@ -1388,6 +1400,7 @@ export function SupplierDetails({
             loading={productsLoading}
             error={productsError}
             empty={!products || products.length === 0}
+            onRetry={() => setTabRevision((v) => v + 1)}
           >
           <Table>
             <thead>
@@ -1449,6 +1462,7 @@ export function SupplierDetails({
             loading={phonesLoading}
             error={phonesError}
             empty={!phones || phones.items.length === 0}
+            onRetry={() => setTabRevision((v) => v + 1)}
           >
           <Table>
             <thead>

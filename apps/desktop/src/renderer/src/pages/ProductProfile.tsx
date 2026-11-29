@@ -156,6 +156,7 @@ const errorText = (error: unknown) =>
 export function ProductProfile({ id, onBack }: { id: number; onBack: () => void }) {
   const [data, setData] = useState<Profile | null>(null);
   const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
   const [tab, setTab] = useState("movements");
   const [rev, setRev] = useState(0);
   const [period, setPeriod] = useState<Period>("all");
@@ -172,7 +173,7 @@ export function ProductProfile({ id, onBack }: { id: number; onBack: () => void 
 
   useEffect(() => {
     let active = true;
-    setData(null);
+    setLoading(true);
     setError("");
     api<Profile>(`/products/${id}/profile`)
       .then((result) => {
@@ -180,6 +181,9 @@ export function ProductProfile({ id, onBack }: { id: number; onBack: () => void 
       })
       .catch((cause: unknown) => {
         if (active) setError(errorText(cause));
+      })
+      .finally(() => {
+        if (active) setLoading(false);
       });
     return () => {
       active = false;
@@ -235,7 +239,7 @@ export function ProductProfile({ id, onBack }: { id: number; onBack: () => void 
       onClick={onBack}
     />
   );
-  if (error)
+  if (error && !data)
     return (
       <div className="space-y-4">
         {back}
@@ -249,10 +253,14 @@ export function ProductProfile({ id, onBack }: { id: number; onBack: () => void 
     );
   if (!data)
     return (
-      <div className="space-y-4">
+      <div className="space-y-4" data-testid="product-profile-skeleton">
         {back}
-        <div role="status" className="py-12 text-center text-slate-500">
-          جاري التحميل…
+        <div className="rounded-2xl border border-slate-200 bg-white p-5">
+          <div className="space-y-3">
+            {[0, 1, 2, 3].map((i) => (
+              <div key={i} className="h-12 animate-pulse rounded-xl bg-slate-100" />
+            ))}
+          </div>
         </div>
       </div>
     );
@@ -421,7 +429,21 @@ export function ProductProfile({ id, onBack }: { id: number; onBack: () => void 
   ];
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6" data-testid="product-profile">
+      {(error || loading) && (
+        <div
+          role={error ? "alert" : "status"}
+          className="flex items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800"
+          data-testid="product-profile-refresh-status"
+        >
+          <span>{error || "جاري التحديث…"}</span>
+          {error && (
+            <Button type="button" variant="ghost" className="h-8 px-3 text-xs" onClick={reload}>
+              إعادة المحاولة
+            </Button>
+          )}
+        </div>
+      )}
       <div className="sticky -top-8 z-20 -mx-8 -mt-8 border-b border-slate-200 bg-surface px-8 pb-4 pt-8">
         <div className="flex items-start justify-between gap-4">
           <div className="min-w-0">

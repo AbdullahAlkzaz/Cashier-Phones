@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { PermissionsProvider } from "../lib/usePermissions";
 import { SalesDashboard } from "./SalesDashboard";
 
@@ -30,6 +30,25 @@ const returnedSale = {
   seller_name: "كاشير 2", seller_id: 4, remaining: 0, payment_status: "unpaid", profit: 30000, status: "posted",
 };
 const ret = { id: 1, number: 7, invoice_number: 42, return_date: "2026-11-29", total_refund: 2000, refund_methods: "shop:2000", recorded_by: "كاشير 1", reason: "عيب", customer_name: "أحمد" };
+const detail = {
+  ...sale,
+  subtotal: 26000,
+  tax: 0,
+  paid: 16000,
+  remaining: 9000,
+  payment_status: "partial",
+  items: [
+    { id: 11, product_name: "شاحن", qty: 2, unit_price: 5000, line_total: 10000, imei: null },
+    { id: 12, phone_brand: "سامسونج", phone_model: "A54", qty: 1, unit_price: 15000, line_total: 15000, imei: "490154203237518" },
+  ],
+  payments: [
+    { account: "shop", name: "خزنة المحل", type: "cash", amount: 10000 },
+    { account: "instapay", name: "إنستاباي", type: "instapay", amount: 6000 },
+  ],
+  returns: [{ id: 1, number: 7, return_date: "2026-11-29", total_refund: 2000 }],
+};
+const paidDetail = { ...detail, id: 2, number: 43, paid: 90000, remaining: 0, payment_status: "paid", return_status: "full", returns: [] };
+const returnable = { invoice_id: 1, number: 42, items: [{ id: 11, name: "شاحن", qty: 2, returnable_qty: 1, unit_price: 5000, unit_cost: 3000 }] };
 
 function renderPage(isOwner = true) {
   return render(
@@ -47,6 +66,9 @@ beforeEach(() => {
     if (u.startsWith("/sales/dashboard/returns")) return { items: [ret], page: 1, page_size: 10, total: 1 };
     if (u.startsWith("/sales/dashboard/sellers")) return [{ id: 3, name: "كاشير 1" }, { id: 4, name: "كاشير 2" }];
     if (u.startsWith("/sales/dashboard")) return { items: [sale, returnedSale], page: 1, page_size: 10, total: 2 };
+    if (u === "/sales/1") return detail;
+    if (u === "/sales/2") return paidDetail;
+    if (u === "/sales/1/returnable") return returnable;
     return {};
   });
 });
@@ -117,5 +139,60 @@ describe("صفحة فواتير المبيعات الجديدة", () => {
     expect(screen.queryByText("مستحق على العملاء")).toBeNull();
     expect(screen.queryByText("البائع")).toBeNull();
     expect(screen.queryByText("كاشير 1")).toBeNull();
+  });
+
+  it("نافذة التفاصيل الموحّدة تعرض البنود والدفعات والمرتجع والربح", async () => {
+    renderPage();
+    await screen.findByText("#42");
+    fireEvent.click(screen.getByText("#42"));
+    const dialog = await screen.findByTestId("sale-detail-dialog");
+    expect(within(dialog).getByTestId("sale-detail-items").textContent).toContain("شاحن");
+    expect(within(dialog).getByTestId("sale-detail-items").textContent).toContain("490154203237518");
+    expect(within(dialog).getByTestId("sale-detail-payments").textContent).toContain("إنستاباي");
+    expect(within(dialog).getByTestId("sale-detail-returns").textContent).toContain("#7");
+    expect(within(dialog).getByTestId("sale-detail-remaining").textContent).toContain("الباقي");
+    expect(within(dialog).getByTestId("sale-detail-profit")).toBeTruthy();
+    expect(within(dialog).getByTestId("sale-detail-return")).toBeTruthy();
+  });
+
+  it("الفاتورة المسدّدة لا تعرض الباقي، والمرتجع الكلي لا يعرض زر المرتجع، والربح مخفي بلا صلاحية", async () => {
+    renderPage(false);
+    await screen.findByText("#43");
+    fireEvent.click(screen.getByText("#43"));
+    const dialog = await screen.findByTestId("sale-detail-dialog");
+    await waitFor(() => expect(within(dialog).queryByTestId("sale-detail-skeleton")).toBeNull());
+    expect(within(dialog).queryByTestId("sale-detail-remaining")).toBeNull();
+    expect(within(dialog).queryByTestId("sale-detail-profit")).toBeNull();
+    expect(within(dialog).queryByTestId("sale-detail-return")).toBeNull();
+  });
+
+  it("المرتجع من لوحة المبيعات يبقى في التبويب والفلاتر بعد الرجوع", async () => {
+    renderPage();
+    await screen.findByText("#42");
+    const search = screen.getByPlaceholderText("رقم الفاتورة / اسم أو تليفون العميل / IMEI");
+    fireEvent.change(search, { target: { value: "490154203237518" } });
+    await waitFor(() => expect(apiMock.mock.calls.some(([url]) => String(url).includes("490154203237518"))).toBe(true));
+    const row = screen.getByText("#42").closest("tr")!;
+    fireEvent.click(within(row).getByRole("button", { name: /خيارات الفاتورة 42/ }));
+    fireEvent.click(screen.getByTestId("sale-row-return"));
+    expect(await screen.findByTestId("sale-return-overlay")).toBeTruthy();
+    expect(await screen.findByTestId("return-panel")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "رجوع للوحة المبيعات" }));
+    expect(screen.queryByTestId("sale-return-overlay")).toBeNull();
+    expect(screen.getByTestId("sales-dashboard")).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "الفواتير" })).toBeTruthy();
+    expect((screen.getByPlaceholderText("رقم الفاتورة / اسم أو تليفون العميل / IMEI") as HTMLInputElement).value).toBe("490154203237518");
+  });
+
+  it("إنشاء فاتورة جديدة يبقى داخل اللوحة والرجوع لا يغيّر التبويب", async () => {
+    renderPage();
+    fireEvent.click(screen.getByRole("tab", { name: "المرتجعات" }));
+    await screen.findByText("#7");
+    fireEvent.click(screen.getByRole("button", { name: "فاتورة بيع جديدة" }));
+    expect(await screen.findByTestId("sale-create-overlay")).toBeTruthy();
+    expect(screen.getByTestId("sale-create-view")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "رجوع للوحة المبيعات" }));
+    expect(screen.queryByTestId("sale-create-overlay")).toBeNull();
+    expect(await screen.findByText("#7")).toBeTruthy();
   });
 });

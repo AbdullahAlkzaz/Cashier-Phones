@@ -198,6 +198,7 @@ export function ReturnPanel({
     <form
       onSubmit={(e) => void submit(e)}
       className="mt-5 space-y-4 rounded-xl border border-amber-200 bg-amber-50/60 p-4"
+      data-testid="return-panel"
     >
       <ErrorSummary form={form} />
       <div>
@@ -428,7 +429,7 @@ export function ReturnsList({ kind }: { kind: Kind }) {
   );
   const cols = kind === "purchase" ? 8 : 6;
   return (
-    <Card>
+    <Card data-testid="returns-list">
       <div className="mb-5 max-w-sm">
         <Field label="بحث برقم المرتجع">
           <Input

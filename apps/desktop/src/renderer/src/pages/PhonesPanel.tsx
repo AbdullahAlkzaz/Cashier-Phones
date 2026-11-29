@@ -270,7 +270,7 @@ export function PhonesPanel() {
   const hasSupplier = phones.some((phone) => Boolean(phone.supplier_name));
   const allConditions = ar.phones.allConditions;
   return (
-    <div className="space-y-4">
+    <div className="space-y-4" data-testid="phones-panel">
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
         <StatCard
           label={ar.phones.availableForSale}
@@ -336,8 +336,12 @@ export function PhonesPanel() {
           {error}
         </div>
       )}
-      {loading ? (
-        <div className="py-8 text-center text-slate-500">…</div>
+      {loading && !phones.length ? (
+        <div className="space-y-3 p-4" data-testid="phones-skeleton">
+          {[0, 1, 2].map((i) => (
+            <div key={i} className="h-12 animate-pulse rounded-xl bg-slate-100" />
+          ))}
+        </div>
       ) : !phones.length ? (
         <div className="flex min-h-[230px] flex-col items-center justify-center gap-3.5 rounded-[20px] border border-slate-200 bg-white text-slate-500">
           <div className="grid h-16 w-16 place-items-center rounded-full bg-brand-soft text-brand">
@@ -734,7 +738,7 @@ function PhonesEditor({
     }
   }
   return (
-    <form onSubmit={submit} className="space-y-4">
+    <form onSubmit={submit} className="space-y-4" data-testid="phones-editor">
       <ErrorSummary form={editorForm} />
       <div
         role="note"

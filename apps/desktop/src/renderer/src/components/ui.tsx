@@ -1,5 +1,6 @@
 import type {
   ButtonHTMLAttributes,
+  HTMLAttributes,
   InputHTMLAttributes,
   ReactNode,
   SelectHTMLAttributes,
@@ -68,12 +69,11 @@ export function Select(p: SelectHTMLAttributes<HTMLSelectElement>) {
 export function Card({
   children,
   className = "",
-}: {
-  children: ReactNode;
-  className?: string;
-}) {
+  ...props
+}: HTMLAttributes<HTMLDivElement>) {
   return (
     <div
+      {...props}
       className={`bg-white rounded-[20px] border border-slate-200 shadow-sm p-6 [&>div.tbl]:rounded-none [&>div.tbl]:border-0 ${className}`}
     >
       {children}

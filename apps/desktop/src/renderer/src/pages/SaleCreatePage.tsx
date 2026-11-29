@@ -1,9 +1,6 @@
-import { Undo2 } from "lucide-react";
-import { ReturnPanel, ReturnsList } from "../components/ReturnPanel";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 
 import { api, ApiRequestError } from "../lib/api";
-import { usePermissions } from "../lib/usePermissions";
 import { Button, Card, Field, Input, Select, Table, Money } from "../components/ui";
 import { useToast } from "../components/Toast";
 import {
@@ -14,10 +11,8 @@ import {
   type PayRow,
 } from "../components/PaymentPanel";
 import { SaleReceipt } from "../components/SaleReceipt";
-import { CreditCard, FilePlus2, Printer, X } from "lucide-react";
 import { ErrorSummary } from "../components/forms/ErrorSummary";
 import { FormField } from "../components/forms/FormField";
-import { serverErrorsToFormErrors } from "../components/forms/serverErrors";
 import { useFormValidation, type FieldSpec, type FormError } from "../components/forms/useFormValidation";
 
 type Kind = "products" | "phones";
@@ -86,153 +81,24 @@ const SALES_SPECS: FieldSpec[] = [
   { id: "date", label: "تاريخ الفاتورة", path: "date" },
 ];
 
-export function SalesPage({
-  initialMode = "list",
-  initialReturnInvoiceId,
-  onReturnOpened,
-}: {
-  initialMode?: "list" | "create" | "returns";
-  initialReturnInvoiceId?: number | null;
-  onReturnOpened?: () => void;
-} = {}) {
-  const { can } = usePermissions();
-  const [mode, setMode] = useState<"list" | "create" | "returns">(initialMode);
-  useEffect(() => {
-    onReturnOpened?.();
-  }, [initialReturnInvoiceId, onReturnOpened]);
-  const [data, setData] = useState<Page<Sale> | null>(null);
-  const [detail, setDetail] = useState<Detail | null>(null);
+export function SaleCreatePage({ onBack }: { onBack: () => void }) {
   const [receipt, setReceipt] = useState<Detail | null>(null);
-  const [page, setPage] = useState(1),
-    [search, setSearch] = useState(""),
-    [from, setFrom] = useState(""),
-    [to, setTo] = useState("");
-  const [loading, setLoading] = useState(false),
-    [error, setError] = useState("");
-  async function load() {
-    setLoading(true);
-    setError("");
-    try {
-      const q = new URLSearchParams({
-        page: String(page),
-        page_size: "10",
-        search,
-      });
-      if (from) q.set("date_from", from);
-      if (to) q.set("date_to", to);
-      setData(await api<Page<Sale>>(`/sales?${q}`));
-    } catch (e) {
-      setError(
-        e instanceof ApiRequestError
-          ? e.messageAr
-          : "تعذر تحميل فواتير المبيعات",
-      );
-    } finally {
-      setLoading(false);
-    }
-  }
-  useEffect(() => {
-    if (mode === "list") void load();
-  }, [mode, page, search, from, to]);
-  async function open(id: number) {
-    try {
-      setDetail(await api<Detail>(`/sales/${id}`));
-    } catch (e) {
-      setError(
-        e instanceof ApiRequestError ? e.messageAr : "تعذر تحميل التفاصيل",
-      );
-    }
-  }
   return (
-    <div className="space-y-6">
-      <div className="sticky -top-8 z-20 -mx-8 -mt-8 border-b border-slate-200 bg-surface px-8 pb-4 pt-8 flex flex-wrap items-end justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <CreditCard className="h-7 w-7 text-brand" aria-hidden="true" />
-          <div>
-            <h1 className="text-2xl font-bold">المبيعات</h1>
-            <p className="text-slate-500 mt-1">
-              بيع المنتجات والهواتف وتسجيل المقبوضات
-            </p>
-          </div>
+    <div className="space-y-5" data-testid="sale-create-view">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-5 py-4">
+        <div>
+          <h2 className="text-xl font-bold text-slate-900">فاتورة بيع جديدة</h2>
+          <p className="mt-1 text-sm text-slate-500">بيع المنتجات والهواتف وتسجيل المقبوضات</p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {can("tab.sales.new") && (
-            <Button
-              variant={mode === "create" ? "ghost" : "success"}
-              onClick={() => {
-                setMode(mode === "create" ? "list" : "create");
-                setDetail(null);
-                setReceipt(null);
-              }}
-            >
-              {mode === "create" ? (
-                <>
-                  <X className="ml-2 inline-block h-4 w-4" aria-hidden="true" />
-                  قائمة الفواتير
-                </>
-              ) : (
-                <>
-                  <FilePlus2
-                    className="ml-2 inline-block h-4 w-4"
-                    aria-hidden="true"
-                  />
-                  فاتورة بيع جديدة
-                </>
-              )}
-            </Button>
-          )}
-          {can("tab.sales.returns") && (
-            <Button
-              variant="ghost"
-              onClick={() => {
-                setMode(mode === "returns" ? "list" : "returns");
-                setDetail(null);
-              }}
-            >
-              <Undo2 className="ml-2 inline-block h-4 w-4" aria-hidden="true" />
-              {mode === "returns" ? "قائمة الفواتير" : "المرتجعات"}
-            </Button>
-          )}
-        </div>
+        <Button type="button" variant="ghost" onClick={onBack}>
+          رجوع للوحة المبيعات
+        </Button>
       </div>
-      {error && (
-        <div className="rounded-xl bg-red-50 border border-red-200 text-red-700 p-4">
-          {error}
-        </div>
-      )}
-      {mode === "create" ? (
-        receipt ? (
-          <SaleReceipt sale={receipt} onNew={() => setReceipt(null)} />
-        ) : (
-          <SaleForm onSaved={(saved) => setReceipt(saved)} />
-        )
-      ) : mode === "returns" ? (
-        <ReturnsList kind="sale" />
+      {receipt ? (
+        <SaleReceipt sale={receipt} onNew={() => setReceipt(null)} />
       ) : (
-        <SaleList
-          data={data}
-          loading={loading}
-          search={search}
-          setSearch={(v) => {
-            setSearch(v);
-            setPage(1);
-          }}
-          from={from}
-          setFrom={(v) => {
-            setFrom(v);
-            setPage(1);
-          }}
-          to={to}
-          setTo={(v) => {
-            setTo(v);
-            setPage(1);
-          }}
-          page={page}
-          setPage={setPage}
-          open={open}
-        />
+        <SaleForm onSaved={setReceipt} />
       )}
-      {detail && <SaleDetails sale={detail} close={() => setDetail(null)} />}
     </div>
   );
 }
@@ -717,275 +583,5 @@ function PhonePicker({
         </div>
       )}
     </div>
-  );
-}
-
-function ReturnBadge({ status }: { status?: string }) {
-  if (status !== "partial" && status !== "full") return null;
-  const full = status === "full";
-  return (
-    <span
-      className={`mx-2 inline-block rounded-full px-2 py-0.5 text-xs font-semibold ${
-        full ? "bg-red-100 text-red-700" : "bg-orange-100 text-orange-700"
-      }`}
-    >
-      {full ? "مرتجع كلي" : "مرتجع جزئي"}
-    </span>
-  );
-}
-
-function SaleList({
-  data,
-  loading,
-  search,
-  setSearch,
-  from,
-  setFrom,
-  to,
-  setTo,
-  page,
-  setPage,
-  open,
-}: {
-  data: Page<Sale> | null;
-  loading: boolean;
-  search: string;
-  setSearch: (v: string) => void;
-  from: string;
-  setFrom: (v: string) => void;
-  to: string;
-  setTo: (v: string) => void;
-  page: number;
-  setPage: (v: number) => void;
-  open: (id: number) => Promise<void>;
-}) {
-  const pages = Math.max(
-    1,
-    Math.ceil((data?.total ?? 0) / (data?.page_size ?? 10)),
-  );
-  return (
-    <Card>
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mb-5">
-        <Field label="بحث برقم الفاتورة">
-          <Input value={search} onChange={(e) => setSearch(e.target.value)} />
-        </Field>
-        <Field label="من تاريخ">
-          <Input
-            type="date"
-            value={from}
-            onChange={(e) => setFrom(e.target.value)}
-          />
-        </Field>
-        <Field label="إلى تاريخ">
-          <Input
-            type="date"
-            value={to}
-            onChange={(e) => setTo(e.target.value)}
-          />
-        </Field>
-      </div>
-      {loading ? (
-        <div className="py-8 text-center text-slate-500">جاري التحميل…</div>
-      ) : !data?.items.length ? (
-        <div className="py-8 text-center text-slate-500">
-          لا توجد فواتير مبيعات
-        </div>
-      ) : (
-        <>
-          <Table>
-            <thead>
-              <tr>
-                <th className="p-3">رقم الفاتورة</th>
-                <th className="p-3">التاريخ</th>
-                <th className="p-3">النوع</th>
-                <th className="p-3">الإجمالي</th>
-                <th className="p-3">الحالة</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody>
-              {data.items.map((s) => (
-                <tr className="border-t" key={s.id}>
-                  <td className="p-3 font-bold">
-                    #{s.number}
-                    <ReturnBadge status={s.return_status} />
-                  </td>
-                  <td className="p-3 ltr-num">{s.invoice_date}</td>
-                  <td className="p-3">
-                    {s.kind === "products" ? "منتجات" : "هواتف"}
-                  </td>
-                  <td className="p-3">
-                    {<Money value={s.total} />}
-                    {(s.returned_total ?? 0) > 0 && (
-                      <div className="text-xs text-slate-500">
-                        المرتجع: {<Money value={s.returned_total ?? 0} />}
-                      </div>
-                    )}
-                  </td>
-                  <td className="p-3">
-                    {s.status === "posted" ? "معتمدة" : s.status}
-                  </td>
-                  <td className="p-3">
-                    <Button
-                      variant="ghost"
-                      className="h-9 px-3"
-                      onClick={() => void open(s.id)}
-                    >
-                      التفاصيل
-                    </Button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </Table>
-          <div className="flex justify-between items-center mt-4 text-sm">
-            <span>إجمالي النتائج: {data.total}</span>
-            <div className="flex gap-2">
-              <Button
-                variant="ghost"
-                className="h-9 px-3"
-                disabled={page <= 1}
-                onClick={() => setPage(page - 1)}
-              >
-                السابق
-              </Button>
-              <span className="py-2">
-                صفحة {page} من {pages}
-              </span>
-              <Button
-                variant="ghost"
-                className="h-9 px-3"
-                disabled={page >= pages}
-                onClick={() => setPage(page + 1)}
-              >
-                التالي
-              </Button>
-            </div>
-          </div>
-        </>
-      )}
-    </Card>
-  );
-}
-
-function SaleDetails({ sale, close }: { sale: Detail; close: () => void }) {
-  const [returning, setReturning] = useState(false);
-  const [printing, setPrinting] = useState(false);
-  const toast = useToast();
-  async function printReceipt() {
-    if (printing) return;
-    setPrinting(true);
-    try {
-      await api(`/print/sales/${sale.id}`, { method: "POST" });
-      toast.toast({ kind: "success", title: "تم إرسال الفاتورة للطابعة", message: "" });
-    } catch (e) {
-      toast.toast({
-        kind: "error",
-        title: "تعذرت الطباعة",
-        message: e instanceof ApiRequestError ? e.messageAr : "حدث خطأ أثناء الطباعة",
-        persistent: true,
-      });
-    } finally {
-      setPrinting(false);
-    }
-  }
-  return (
-    <Card>
-      <div className="flex justify-between items-center mb-4">
-        <h2 className="text-xl font-bold">
-          تفاصيل فاتورة البيع #{sale.number}
-        </h2>
-        <div className="flex gap-2">
-          {sale.status !== "void" && (
-            <Button variant="success" disabled={printing} onClick={() => void printReceipt()}>
-              <Printer className="ml-2 inline-block h-4 w-4" aria-hidden="true" />
-              {printing ? "جاري الطباعة…" : "طباعة"}
-            </Button>
-          )}
-          {sale.status === "posted" && !returning && (
-            <Button variant="ghost" onClick={() => setReturning(true)}>
-              مرتجع
-            </Button>
-          )}
-          <Button variant="ghost" onClick={close}>
-            إغلاق
-          </Button>
-        </div>
-      </div>
-      {(sale.returned_total ?? 0) > 0 && (
-        <div className="mb-4 rounded-xl bg-orange-50 p-3 text-sm text-orange-800">
-          <strong>
-            {sale.return_status === "full"
-              ? "عليها مرتجع كلي"
-              : "عليها مرتجع جزئي"}
-          </strong>
-          {" — "}المرتجع: {<Money value={sale.returned_total ?? 0} />}
-          {" — "}الصافي بعد المرتجع:{" "}
-          {<Money value={sale.total - (sale.returned_total ?? 0)} />}
-        </div>
-      )}
-      <div className="grid grid-cols-2 md:grid-cols-5 gap-3 mb-5 text-sm">
-        <div>
-          التاريخ: <strong>{sale.invoice_date}</strong>
-        </div>
-        <div>
-          الحالة:{" "}
-          <strong>{sale.status === "posted" ? "معتمدة" : sale.status}</strong>
-        </div>
-        <div>
-          قبل الضريبة: <strong>{<Money value={sale.subtotal} />}</strong>
-        </div>
-        <div>
-          الضريبة: <strong>{<Money value={sale.tax} />}</strong>
-        </div>
-        <div>
-          الإجمالي: <strong>{<Money value={sale.total} />}</strong>
-        </div>
-      </div>
-      {sale.payments?.length ? (
-        <div className="mb-4 rounded-xl bg-slate-50 p-3 text-sm">
-          طريقة الدفع:{" "}
-          {sale.payments.map((p, i) => (
-            <span key={p.account}>
-              {i > 0 && " + "}
-              <strong>{p.type === "cash" ? "نقدًا" : p.name}</strong> {<Money value={p.amount} />}
-            </span>
-          ))}
-        </div>
-      ) : null}
-      <Table>
-        <thead>
-          <tr>
-            <th className="p-3">الصنف</th>
-            <th className="p-3">الكمية</th>
-            <th className="p-3">السعر</th>
-            <th className="p-3">الإجمالي</th>
-          </tr>
-        </thead>
-        <tbody>
-          {sale.items.map((x) => (
-            <tr className="border-t" key={x.id}>
-              <td className="p-3">
-                {x.product_name ||
-                  `${x.phone_brand || ""} ${x.phone_model || ""}`}
-                <div className="text-xs text-slate-500">{x.imei || ""}</div>
-              </td>
-              <td className="p-3">{x.qty}</td>
-              <td className="p-3">{<Money value={x.unit_price} />}</td>
-              <td className="p-3">{<Money value={x.line_total} />}</td>
-            </tr>
-          ))}
-        </tbody>
-      </Table>
-      {returning && (
-        <ReturnPanel
-          kind="sale"
-          invoiceId={sale.id}
-          invoiceNumber={sale.number}
-          onClose={() => setReturning(false)}
-          onDone={() => setReturning(false)}
-        />
-      )}
-    </Card>
   );
 }

@@ -114,7 +114,7 @@ export function IndividualPurchases() {
     );
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6" data-testid="individual-purchases">
       <Card className="space-y-4">
         <div>
           <h2 className="text-xl font-bold">مشتريات الأفراد</h2>

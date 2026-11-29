@@ -57,7 +57,7 @@ export function MovementsPanel() {
     setFilters({});
   };
   return (
-    <div className="space-y-4">
+    <div className="space-y-4" data-testid="movements-panel">
       <div className="flex flex-wrap items-end gap-3.5">
         <div className="min-w-[160px] flex-1">
           <Field label={ar.movementLog.movementType}>
@@ -136,8 +136,12 @@ export function MovementsPanel() {
           {error}
         </div>
       )}
-      {loading ? (
-        <div className="py-8 text-center text-slate-500">…</div>
+      {loading && !items.length ? (
+        <div className="space-y-3 p-4" data-testid="movements-skeleton">
+          {[0, 1, 2].map((i) => (
+            <div key={i} className="h-12 animate-pulse rounded-xl bg-slate-100" />
+          ))}
+        </div>
       ) : !items.length ? (
         <div className="py-8 text-center text-slate-500">
           {ar.movementLog.noMovements}

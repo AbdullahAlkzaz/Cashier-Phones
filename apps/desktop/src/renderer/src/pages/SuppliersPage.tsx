@@ -307,7 +307,7 @@ export function SuppliersPage({
     );
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6" data-testid="suppliers-list">
       <PageHeader
         icon={Truck}
         title="الموردون"

@@ -38,4 +38,24 @@ describe("Static guard — UI redesign without data or date changes", () => {
     expect(employees.includes("window.confirm(question)")).toBe(true);
     expect(employees.includes("variant=\"warning\"")).toBe(true);
   });
+
+  it("لا مسارات أو مكوّنات مبيعات قديمة بعد التوحيد", () => {
+    const app = read("App.tsx");
+    const dashboard = read("pages/SalesDashboard.tsx");
+    expect(app.includes("sales-new")).toBe(false);
+    expect(app.includes("sales-returns")).toBe(false);
+    expect(app.includes("navigate-sales-form")).toBe(false);
+    expect(app.includes("navigate-sale-return")).toBe(false);
+    expect(dashboard.includes("cashier:navigate-")).toBe(false);
+    expect(dashboard.includes("function SaleDetails")).toBe(false);
+    expect(dashboard.includes("SaleDetailDialog")).toBe(true);
+  });
+
+  it("لا إعادة تحميل كاملة للصفحة عند تعذّر قراءة التبويبات", () => {
+    const app = read("App.tsx");
+    const supplier = read("pages/SupplierDetails.tsx");
+    expect(app.includes("window.location.reload")).toBe(false);
+    expect(supplier.includes("window.location.reload")).toBe(false);
+    expect(supplier.includes("setTabRevision")).toBe(true);
+  });
 });

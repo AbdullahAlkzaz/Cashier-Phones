@@ -281,7 +281,7 @@ export function PurchasesPage({
   ];
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6" data-testid="purchases-view">
       <div className="sticky -top-8 z-20 -mx-8 -mt-8 flex flex-wrap items-end justify-between gap-3 border-b border-slate-200 bg-surface px-8 pb-4 pt-8">
         <div className="flex items-center gap-3">
           <ShoppingCart className="h-7 w-7 text-brand" aria-hidden="true" />
@@ -2164,7 +2164,7 @@ function PurchaseDetails({
     }
   }
   return (
-    <Card>
+    <Card data-testid="purchase-details">
       <div className="flex justify-between items-center mb-4">
         <h2 id="purchase-details" className="text-xl font-bold">
           تفاصيل فاتورة الشراء #{purchase.number}

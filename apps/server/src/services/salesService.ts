@@ -2,6 +2,7 @@ import { computeInvoiceTotals } from "@cashier/shared";
 import type { Db } from "../db/index.js";
 import { AppError, Errors } from "../errors.js";
 import * as repo from "../repositories/salesRepository.js";
+import * as dashboardRepo from "../repositories/salesDashboardRepository.js";
 import * as allocationsRepo from "../repositories/paymentAllocationsRepository.js";
 import { audit } from "./auditService.js";
 import { consumeFifo, lastInsertRowid, recordSaleLots } from "./fifoService.js";
@@ -36,8 +37,27 @@ function constraintError(error: unknown): never {
 
 function detail(db: Db, id: number): Record<string, unknown> {
   const invoice = repo.getSale(db, id);
-  if (!invoice) throw Errors.saleNotFound();
-  return { ...invoice, items: repo.getSaleItems(db, id), payments: repo.getSalePayments(db, id) };
+  const row = dashboardRepo.saleDetailRow(db, id);
+  if (!invoice || !row) throw Errors.saleNotFound();
+  const paid = Number(row.paid ?? 0);
+  const returnedDebt = Number(row.returned_debt ?? 0);
+  const total = Number(row.total ?? 0);
+  const remaining = Math.max(0, total - paid - returnedDebt);
+  const cost = Number(row.product_cost ?? 0) + Number(row.phone_cost ?? 0);
+  const profit = Math.round(
+    total - Number(row.returned_total ?? 0) - (cost - Number(row.returned_cost ?? 0)),
+  );
+  return {
+    ...invoice,
+    ...row,
+    paid,
+    remaining,
+    payment_status: remaining <= 0 ? "paid" : paid > 0 ? "partial" : "unpaid",
+    profit,
+    returns: dashboardRepo.saleReturnsForInvoice(db, id),
+    items: repo.getSaleItems(db, id),
+    payments: repo.getSalePayments(db, id),
+  };
 }
 
 export function getSales(

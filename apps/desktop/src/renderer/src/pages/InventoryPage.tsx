@@ -775,9 +775,11 @@ function ProductTable({
   const pages = Math.max(1, Math.ceil(total / pageSize));
   return (
     <Card>
-      {loading ? (
-        <div className="py-8 text-center text-slate-500">
-          {ar.common.loading}
+      {loading && !data.length ? (
+        <div className="space-y-3 p-4" data-testid="products-skeleton">
+          {[0, 1, 2].map((i) => (
+            <div key={i} className="h-12 animate-pulse rounded-xl bg-slate-100" />
+          ))}
         </div>
       ) : !data.length ? (
         <div className="py-8 text-center text-slate-500">
@@ -785,6 +787,7 @@ function ProductTable({
         </div>
       ) : (
         <>
+          {loading && <p className="px-4 pt-3 text-xs text-slate-500">جاري التحديث…</p>}
           <Table>
             <thead>
               <tr>
@@ -1217,7 +1220,7 @@ export function InventoryPage() {
   const [profileId, setProfileId] = useState<number | null>(null);
   return (
     <>
-      <div className={profileId !== null ? "hidden" : ""}>
+      <div className={profileId !== null ? "hidden" : ""} data-testid="inventory-view">
         <ProfileCtx.Provider value={setProfileId}>
           <InventoryPageInner />
         </ProfileCtx.Provider>

@@ -44,11 +44,9 @@ function authMe(
 }
 
 type SetPage = (page: any) => void;
-type SetId = (id: any) => void;
 
-function renderApp(page: "dashboard" | "sales" | "sales-new" | "sales-returns") {
+function renderApp(page: "dashboard" | "sales") {
   const setPage: SetPage = vi.fn((_page: any) => {});
-  const setSaleReturnId: SetId = vi.fn((_id: any) => {});
   const view = render(
     <AuthenticatedApp
       shopName="متجر التجربة"
@@ -58,17 +56,14 @@ function renderApp(page: "dashboard" | "sales" | "sales-new" | "sales-returns") 
       setPurchaseSupplierId={vi.fn()}
       supplierFocusId={null}
       setSupplierFocusId={vi.fn()}
-      saleReturnId={null}
-      setSaleReturnId={setSaleReturnId}
     />,
   );
-  return { rerender: view.rerender, setPage, setSaleReturnId };
+  return { rerender: view.rerender, setPage };
 }
 
 function nextApp(
-  page: "dashboard" | "sales" | "sales-new" | "sales-returns",
+  page: "dashboard" | "sales",
   setPage: SetPage,
-  setSaleReturnId: SetId,
 ) {
   return (
     <AuthenticatedApp
@@ -79,8 +74,6 @@ function nextApp(
       setPurchaseSupplierId={vi.fn()}
       supplierFocusId={null}
       setSupplierFocusId={vi.fn()}
-      saleReturnId={null}
-      setSaleReturnId={setSaleReturnId}
     />
   );
 }
@@ -94,18 +87,19 @@ describe("استقرار ترتيب الـ hooks في التطبيق", () => {
   it("لا يوجد خطأ hooks عند تغيير المستخدم: بلا مستخدم → مالك → موظف", async () => {
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     authState.value = authMe(null, false);
-    const { rerender, setPage, setSaleReturnId } = renderApp("dashboard");
+    const { rerender, setPage } = renderApp("dashboard");
     expect(await screen.findByText("أدخل رمز الدخول للمتابعة")).toBeTruthy();
 
     authState.value = authMe({ id: 1, name: "المالك", role: "owner" }, true);
-    expect(() => rerender(nextApp("sales", setPage, setSaleReturnId))).not.toThrow();
+    expect(() => rerender(nextApp("sales", setPage))).not.toThrow();
     expect(await screen.findByText("لوحة المبيعات")).toBeTruthy();
 
+    // A sale form and a sale return now stay inside the dashboard; they never swap pages.
     window.dispatchEvent(new CustomEvent("cashier:navigate-sales-form"));
-    expect(setPage).toHaveBeenCalledWith("sales-new");
+    expect(setPage).not.toHaveBeenCalled();
 
     authState.value = authMe({ id: 2, name: "كاشير", role: "cashier" }, false);
-    expect(() => rerender(nextApp("sales", setPage, setSaleReturnId))).not.toThrow();
+    expect(() => rerender(nextApp("sales", setPage))).not.toThrow();
     expect(screen.getByText("لوحة المبيعات")).toBeTruthy();
 
     const logs = errorSpy.mock.calls.flat().join(" ");

@@ -5,9 +5,11 @@ import {
   MoreHorizontal,
   Printer,
   RotateCcw,
-  X,
 } from "lucide-react";
 import { api, ApiRequestError } from "../lib/api";
+import { ReturnPanel } from "../components/ReturnPanel";
+import { SaleCreatePage } from "./SaleCreatePage";
+import { SaleDetailDialog } from "../components/SaleDetailDialog";
 import { usePermissions } from "../lib/usePermissions";
 import {
   Button,
@@ -21,7 +23,6 @@ import {
   arabicDateTime,
   formatAmount,
   formatCount,
-  paymentStatusBadge,
 } from "../components/ui";
 import { Tabs, type TabItem } from "../components/Tabs";
 import { useToast } from "../components/Toast";
@@ -125,7 +126,9 @@ export function SalesDashboard() {
   const [sellers, setSellers] = useState<Array<{ id: number; name: string }>>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const [detail, setDetail] = useState<(Sale & { paid?: number }) | null>(null);
+  const [detailId, setDetailId] = useState<number | null>(null);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [returnInvoice, setReturnInvoice] = useState<{ id: number; number: number } | null>(null);
   const [menu, setMenu] = useState<number | null>(null);
   const [search, setSearch] = useState("");
   const [kind, setKind] = useState("");
@@ -181,8 +184,9 @@ export function SalesDashboard() {
       .finally(() => setLoading(false));
   }, [active, returnsPage, search, from, to, isOwner]);
 
-  async function open(row: Sale) {
-    setDetail(row);
+  function open(row: Sale) {
+    setMenu(null);
+    setDetailId(row.id);
   }
 
   async function printReceipt(row: Sale) {
@@ -212,7 +216,7 @@ export function SalesDashboard() {
   const returnPages = Math.max(1, Math.ceil((returns?.total ?? 0) / (returns?.page_size ?? 10)));
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6" data-testid="sales-dashboard">
       <div className="sticky -top-8 z-20 -mx-8 -mt-8 flex flex-wrap items-end justify-between gap-3 border-b border-slate-200 bg-surface px-8 pb-4 pt-8">
         <div className="flex items-center gap-3">
           <CreditCard className="h-7 w-7 text-brand" aria-hidden="true" />
@@ -221,7 +225,7 @@ export function SalesDashboard() {
             <p className="mt-1 text-slate-500">فواتير البيع والمرتجعات</p>
           </div>
         </div>
-        <Button variant="primary" onClick={() => window.dispatchEvent(new CustomEvent("cashier:navigate-sales-form"))}>
+        <Button variant="primary" onClick={() => setCreateOpen(true)}>
           <FilePlus2 className="ml-2 inline-block h-4 w-4" aria-hidden="true" />
           فاتورة بيع جديدة
         </Button>
@@ -230,13 +234,13 @@ export function SalesDashboard() {
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <StatCard label="مبيعات اليوم" value={<Money value={summary?.day_sales ?? 0} tone="inherit" />} note={`${formatCount(summary?.day_count ?? 0)} فاتورة`} />
         {isOwner && <StatCard label="مبيعات الشهر" value={<Money value={summary?.month_sales ?? 0} tone="inherit" />} />}
-        {isOwner && <StatCard label="ربح الشهر" value={<Money value={summary?.month_profit ?? 0} tone="inherit" />} note="بعد المرتجعات" />}
+        {can("view.cost") && <StatCard label="ربح الشهر" value={<Money value={summary?.month_profit ?? 0} tone="inherit" />} note="بعد المرتجعات" />}
         {isOwner && <StatCard label="مرتجعات الشهر" value={<Money value={summary?.month_returns ?? 0} tone="inherit" />} />}
         {isOwner && (summary?.customer_due ?? 0) > 0 && (
           <StatCard label="مستحق على العملاء" value={<Money value={summary!.customer_due} tone="inherit" />} note="باقي على العملاء" className="border-amber-300 bg-amber-50 text-amber-900" />
         )}
       </div>
-      <Tabs tabs={tabs} active={active} onChange={(key) => { setActive(key); setDetail(null); setMenu(null); }} />
+      <Tabs tabs={tabs} active={active} onChange={(key) => { setActive(key); setDetailId(null); setReturnInvoice(null); setMenu(null); }} />
 
       {active === "invoices" ? (
         <Card>
@@ -284,12 +288,15 @@ export function SalesDashboard() {
               <Button type="button" variant="ghost" className="mb-0 h-[46px] shrink-0 px-3" disabled={!hasFilters} onClick={clear}>مسح</Button>
             </div>
           </div>
-          {loading ? (
-            <div className="py-8 text-center text-slate-500">جاري التحميل…</div>
+          {loading && !data ? (
+            <div className="space-y-3 py-6" data-testid="sales-invoices-skeleton">
+              {[0, 1, 2].map((i) => <div key={i} className="h-12 animate-pulse rounded-xl bg-slate-100" />)}
+            </div>
           ) : !data?.items.length ? (
             <div className="py-8 text-center text-slate-500">لا توجد فواتير مبيعات</div>
           ) : (
             <>
+              {loading && <p className="mb-2 text-xs text-slate-500" data-testid="sales-refreshing">جاري التحديث…</p>}
               <Table>
                 <thead>
                   <tr>
@@ -301,7 +308,7 @@ export function SalesDashboard() {
                     <th className="p-3">الإجمالي</th>
                     <th className="p-3">طريقة الدفع</th>
                     {isOwner && <th className="p-3">البائع</th>}
-                    {isOwner && <th className="p-3">الربح</th>}
+                    {can("view.cost") && <th className="p-3">الربح</th>}
                     {showStatus && <th className="p-3">الحالة</th>}
                     <th className="p-3" aria-label="خيارات" />
                   </tr>
@@ -324,7 +331,7 @@ export function SalesDashboard() {
                       </td>
                       <td className="p-3">{paymentCell(row.payment_methods)}</td>
                       {isOwner && <td className="p-3">{row.seller_name || "—"}</td>}
-                      {isOwner && <td className="p-3"><Money value={row.profit} tone="inherit" /></td>}
+                      {can("view.cost") && <td className="p-3"><Money value={row.profit} tone="inherit" /></td>}
                       {showStatus && <td className="p-3">{row.status === "posted" ? "معتمدة" : row.status === "void" ? "ملغية" : row.status}</td>}
                       <td className="relative p-3" onClick={(e) => e.stopPropagation()}>
                         <button type="button" aria-label={`خيارات الفاتورة ${row.number}`} aria-expanded={menu === row.id} className="rounded-lg p-2 text-slate-500 hover:bg-slate-100" onClick={() => setMenu(menu === row.id ? null : row.id)}>
@@ -339,7 +346,7 @@ export function SalesDashboard() {
                               </button>
                             )}
                             {can("action.sale.return") && (
-                              <button role="menuitem" type="button" className="block w-full rounded-lg px-3 py-2 text-right text-sm hover:bg-slate-50" onClick={() => { setMenu(null); window.dispatchEvent(new CustomEvent("cashier:navigate-sale-return", { detail: row.id })); }}>
+                              <button role="menuitem" type="button" data-testid="sale-row-return" className="block w-full rounded-lg px-3 py-2 text-right text-sm hover:bg-slate-50" onClick={() => { setMenu(null); setDetailId(null); setReturnInvoice({ id: row.id, number: row.number }); }}>
                                 <RotateCcw className="ml-2 inline h-4 w-4" aria-hidden="true" />مرتجع
                               </button>
                             )}
@@ -369,10 +376,15 @@ export function SalesDashboard() {
             {isOwner && <Field label="إلى"><Input type="date" value={to} onChange={(e) => { setTo(e.target.value); setReturnsPage(1); }} /></Field>}
             <div className="flex items-end"><Button variant="ghost" className="mb-0 h-[46px] shrink-0 px-3" disabled={!hasFilters} onClick={clear}>مسح</Button></div>
           </div>
-          {!returns?.items.length ? (
+          {loading && !returns ? (
+            <div className="space-y-3 py-6" data-testid="sales-returns-skeleton">
+              {[0, 1, 2].map((i) => <div key={i} className="h-12 animate-pulse rounded-xl bg-slate-100" />)}
+            </div>
+          ) : !returns?.items.length ? (
             <div className="py-8 text-center text-slate-500">لا توجد مرتجعات</div>
           ) : (
             <>
+              {loading && <p className="mb-2 text-xs text-slate-500" data-testid="sales-refreshing">جاري التحديث…</p>}
               <Table>
                 <thead><tr>
                   <th className="p-3">رقم المرتجع</th>
@@ -410,24 +422,34 @@ export function SalesDashboard() {
         </Card>
       )}
 
-      {detail && (
-        <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/40 p-6" role="dialog" aria-label={`تفاصيل الفاتورة ${detail.number}`} onClick={() => setDetail(null)}>
-          <div className="max-h-[85vh] w-full max-w-2xl overflow-auto" onClick={(e) => e.stopPropagation()}>
-          <Card className="max-h-[85vh] w-full max-w-2xl overflow-auto">
-            <div className="mb-4 flex items-center justify-between">
-              <h2 className="text-xl font-bold">تفاصيل الفاتورة #{detail.number}</h2>
-              <button type="button" aria-label="إغلاق" onClick={() => setDetail(null)}><X className="h-5 w-5" /></button>
+      <SaleDetailDialog
+        invoiceId={detailId}
+        onClose={() => setDetailId(null)}
+        onReturn={(invoice) => {
+          setDetailId(null);
+          setReturnInvoice({ id: invoice.id, number: invoice.number });
+        }}
+      />
+      {createOpen && (
+        <div className="fixed inset-0 z-40 overflow-auto bg-white p-4" data-testid="sale-create-overlay">
+          <SaleCreatePage onBack={() => setCreateOpen(false)} />
+        </div>
+      )}
+      {returnInvoice && (
+        <div className="fixed inset-0 z-40 flex items-start justify-center overflow-auto bg-black/40 p-4" data-testid="sale-return-overlay">
+          <Card className="w-full max-w-3xl">
+            <div className="mb-2 flex items-center justify-between gap-3">
+              <h2 className="text-xl font-bold">تسجيل مرتجع للفاتورة #{returnInvoice.number}</h2>
+              <Button type="button" variant="ghost" onClick={() => setReturnInvoice(null)}>رجوع للوحة المبيعات</Button>
             </div>
-            <div className="space-y-2 text-sm">
-              <p>العميل: {detail.customer_name || "عميل نقدي"}</p>
-              <p>التاريخ: {arabicDateTime(detail.created_at, detail.invoice_date)}</p>
-              <p>النوع: {detail.sale_kind === "phones" ? "هواتف" : detail.sale_kind === "mixed" ? "مختلط" : "منتجات"}</p>
-              <p>الإجمالي: <Money value={detail.total} /> · المدفوع: <Money value={detail.paid ?? 0} /> · الباقي: <Money value={detail.remaining} /></p>
-              <p>الحالة: {paymentStatusBadge(detail.payment_status)}</p>
-              {isOwner && <p>الربح: <Money value={detail.profit} tone="inherit" /></p>}
-            </div>
+            <ReturnPanel
+              kind="sale"
+              invoiceId={returnInvoice.id}
+              invoiceNumber={returnInvoice.number}
+              onClose={() => setReturnInvoice(null)}
+              onDone={() => setReturnInvoice(null)}
+            />
           </Card>
-          </div>
         </div>
       )}
     </div>

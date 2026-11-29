@@ -21,6 +21,7 @@ const apiMultipartListMock = vi.hoisted(() => vi.fn());
 
 vi.mock("../lib/api", () => ({
   api: (...args: unknown[]) => apiMock(...args),
+  apiParsed: async (url: string) => apiMock(url),
   apiBlob: (...args: unknown[]) => apiBlobMock(...args),
   apiBlobPost: (...args: unknown[]) => apiBlobPostMock(...args),
   apiMultipart: (...args: unknown[]) => apiMultipartMock(...args),
@@ -206,6 +207,9 @@ beforeEach(() => {
     if (u.includes("/attachments")) return [];
     if (u.startsWith("/suppliers?")) return [];
     if (u === "/suppliers") return [];
+    if (u.includes("/schedule/overdue-alert"))
+      return { count: 0, total: 0, items: [] };
+    if (u.includes("/schedule")) return [];
     if (u.includes("/statement"))
       return { supplier, invoices: [], total_remaining: 100 };
     if (u.includes("/summary"))

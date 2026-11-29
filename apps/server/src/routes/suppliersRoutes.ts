@@ -6,6 +6,11 @@ import {
   supplierStatusSchema,
   supplierPurchasesQuerySchema,
   supplierReportRangeSchema,
+  supplierStatementQuerySchema,
+  supplierStatementSchema,
+  supplierSummarySchema,
+  supplierScheduleListSchema,
+  supplierOverdueAlertSchema,
   supplierTopProductsSchema,
   supplierPhonesQuerySchema,
   supplierScheduleCancelSchema,
@@ -18,7 +23,10 @@ import type { Db } from "../db/index.js";
 import { Errors } from "../errors.js";
 import * as service from "../services/suppliersService.js";
 import * as supplierPayments from "../services/supplierPaymentsService.js";
-import { SupplierPaymentScheduleService } from "../services/supplierPaymentScheduleService.js";
+import {
+  SupplierPaymentScheduleService,
+  cairoDay,
+} from "../services/supplierPaymentScheduleService.js";
 import { registerIndividualPurchasesRoutes } from "./individualPurchasesRoutes.js";
 
 type Guard = (request: FastifyRequest) => Promise<void>;
@@ -45,8 +53,13 @@ export function registerSuppliersRoutes(
   app.get(
     "/api/v1/suppliers",
     { preHandler: requireOwner },
-    async (request) =>
-      service.getSuppliers(db, supplierListSchema.parse(request.query)),
+    async (request) => {
+      const input = supplierListSchema.parse(request.query);
+      return service.getSuppliers(db, {
+        ...input,
+        today: cairoDay((deps.scheduleNow ?? Date.now)()),
+      });
+    },
   );
   app.post(
     "/api/v1/suppliers",
@@ -81,10 +94,12 @@ export function registerSuppliersRoutes(
     "/api/v1/suppliers/:id/summary",
     { preHandler: requireOwner },
     async (request) =>
-      service.getSupplierSummary(
-        db,
-        id(request),
-        supplierReportRangeSchema.parse(request.query),
+      supplierSummarySchema.parse(
+        service.getSupplierSummary(
+          db,
+          id(request),
+          supplierReportRangeSchema.parse(request.query),
+        ),
       ),
   );
   app.get(
@@ -132,7 +147,14 @@ export function registerSuppliersRoutes(
   app.get(
     "/api/v1/suppliers/:id/statement",
     { preHandler: requireOwner },
-    async (request) => supplierPayments.getSupplierStatement(db, id(request)),
+    async (request) =>
+      supplierStatementSchema.parse(
+        supplierPayments.getSupplierStatement(
+          db,
+          id(request),
+          supplierStatementQuerySchema.parse(request.query),
+        ),
+      ),
   );
   app.get(
     "/api/v1/suppliers/debts",
@@ -144,12 +166,12 @@ export function registerSuppliersRoutes(
   app.get(
     "/api/v1/suppliers/schedule/overdue-alert",
     { preHandler: requireOwner },
-    async () => schedules.overdueAlert(),
+    async () => supplierOverdueAlertSchema.parse(schedules.overdueAlert()),
   );
   app.get(
     "/api/v1/suppliers/:id/schedule",
     { preHandler: requireOwner },
-    async (request) => schedules.list(id(request)),
+    async (request) => supplierScheduleListSchema.parse(schedules.list(id(request))),
   );
   app.post(
     "/api/v1/suppliers/:id/schedule",

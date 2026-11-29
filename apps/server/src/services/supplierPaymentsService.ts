@@ -5,6 +5,7 @@ import * as repo from "../repositories/suppliersRepository.js";
 import { audit } from "./auditService.js";
 import {
   assertPaymentSchedule,
+  cairoDayAt,
   linkPaymentToSchedule,
 } from "./supplierPaymentScheduleService.js";
 import { postCash, type PaymentSplit, type PaymentWarning } from "./paymentsService.js";
@@ -139,10 +140,72 @@ export function paySupplier(
   })();
 }
 
-/** Supplier statement: invoices, payments, returns, running remaining per invoice. */
-export function getSupplierStatement(db: Db, supplierId: number) {
+export type StatementQuery = {
+  status?: "all" | "paid" | "unpaid";
+  date_from?: string;
+  date_to?: string;
+};
+
+/**
+ * Supplier statement: one chronological timeline with a running balance. Scheduled rows are
+ * context only (amount 0), so they never move the balance. Read-only; no payment logic here.
+ */
+export function getSupplierStatement(
+  db: Db,
+  supplierId: number,
+  query: StatementQuery = {},
+) {
   assertSupplier(db, supplierId);
-  return allocationsRepo.supplierStatement(db, supplierId);
+  const base = allocationsRepo.supplierStatement(db, supplierId);
+  let balance = 0;
+  const purchased: number[] = [];
+  const returned: number[] = [];
+  const paid: number[] = [];
+  const lines = allocationsRepo
+    .supplierStatementEvents(db, supplierId)
+    .map((event) => {
+      const date = cairoDayAt(event.at);
+      if (event.type === "purchase") purchased.push(event.amount);
+      if (event.type === "return") returned.push(-event.amount);
+      if (event.type === "payment") paid.push(-event.amount);
+      if (event.type !== "schedule") balance += event.amount;
+      return {
+        key: event.key,
+        date,
+        type: event.type,
+        number: event.number,
+        amount: event.amount,
+        balance_after: balance,
+        method: event.account_name,
+        status:
+          event.type === "schedule"
+            ? "scheduled"
+            : event.type === "purchase" && (event.doc_remaining ?? 0) > 0
+              ? "unpaid"
+              : "paid",
+        recorder: event.recorder,
+        note: event.notes,
+        schedule_date: event.schedule_due_date,
+      };
+    })
+    .filter((line) => {
+      if (query.date_from && line.date < query.date_from) return false;
+      if (query.date_to && line.date > query.date_to) return false;
+      if (!query.status || query.status === "all") return true;
+      if (line.status === "scheduled") return false;
+      return line.status === query.status;
+    });
+  const sum = (values: number[]) => values.reduce((total, n) => total + n, 0);
+  return {
+    ...base,
+    lines,
+    cards: {
+      purchases: sum(purchased),
+      returns: sum(returned),
+      paid: sum(paid),
+      remaining: Math.max(0, balance),
+    },
+  };
 }
 
 /** Suppliers with debt, largest first, with the oldest open invoice date. */

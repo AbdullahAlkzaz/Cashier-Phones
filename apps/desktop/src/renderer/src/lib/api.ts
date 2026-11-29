@@ -1,4 +1,4 @@
-import type { ApiError } from "@cashier/shared";
+import type { ApiError, ZodType } from "@cashier/shared";
 
 const cfg = window.cashier ?? {
   apiBase: "http://127.0.0.1:4800",
@@ -151,6 +151,18 @@ export async function api<T>(
       (data as { fields?: Array<{ path: string; message_ar: string }> }).fields,
     );
   return data;
+}
+
+/**
+ * GET a read endpoint and validate it with the same shared schema the server
+ * uses. A stale server or a partial response becomes a normal error instead of
+ * an undefined field deep inside a page.
+ */
+export async function apiParsed<T>(
+  path: string,
+  schema: ZodType<T>,
+): Promise<T> {
+  return schema.parse(await api<unknown>(path));
 }
 
 function authHeaders(): Record<string, string> {

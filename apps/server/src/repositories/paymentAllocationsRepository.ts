@@ -183,6 +183,77 @@ function invoiceReturns(db: Db, invoiceId: number): SupplierStatementInvoice["re
     .all(invoiceId) as SupplierStatementInvoice["returns"];
 }
 
+export type SupplierStatementEvent = {
+  key: string;
+  at: string;
+  type: "purchase" | "payment" | "return" | "schedule";
+  number: number | null;
+  /** Signed piasters: a purchase raises what we owe, a payment or debt-reducing return lowers it. */
+  amount: number;
+  account_name: string | null;
+  recorder: string | null;
+  schedule_due_date: string | null;
+  /** Final remaining of the invoice this line belongs to; NULL for planning-only rows. */
+  doc_remaining: number | null;
+  notes: string | null;
+};
+
+/**
+ * One read-only query for the whole supplier timeline. Scheduled rows are included for context
+ * but carry amount 0, so they never change the running balance. Drawer/wallet comes from
+ * transactions.account_id -> accounts (there is no payment-method column in the schema).
+ */
+export function supplierStatementEvents(
+  db: Db,
+  supplierId: number,
+): SupplierStatementEvent[] {
+  return db
+    .prepare(
+      `WITH doc AS (
+         SELECT pi.id, pi.number, pi.invoice_date, pi.total, pi.created_by,
+                pi.total
+                - COALESCE((SELECT SUM(a.amount) FROM payment_allocations a
+                            WHERE a.doc_type = 'purchase_invoice' AND a.doc_id = pi.id), 0)
+                - COALESCE((SELECT SUM(pr.debt_reduction) FROM purchase_returns pr
+                            WHERE pr.purchase_invoice_id = pi.id), 0) AS remaining
+         FROM purchase_invoices pi
+         WHERE pi.supplier_id = @sid AND pi.status <> 'void'
+       ),
+       events AS (
+         SELECT 'purchase' AS type, 'p' || d.id AS key, d.number, d.invoice_date AS at,
+                d.total AS amount, NULL AS account_name, u.name AS recorder,
+                NULL AS schedule_due_date, d.remaining AS doc_remaining, NULL AS notes, 0 AS sort
+         FROM doc d LEFT JOIN users u ON u.id = d.created_by
+         UNION ALL
+         SELECT 'return', 'r' || pr.id, d.number, pr.return_date, -pr.debt_reduction,
+                NULL, ru.name, NULL, d.remaining, pr.reason, 1
+         FROM purchase_returns pr
+         JOIN doc d ON d.id = pr.purchase_invoice_id
+         LEFT JOIN users ru ON ru.id = pr.created_by
+         UNION ALL
+         SELECT 'payment', 'a' || a.id, d.number, t.at, -a.amount,
+                acc.name, tu.name, sc.due_date, d.remaining, t.description, 2
+         FROM payment_allocations a
+         JOIN doc d ON d.id = a.doc_id AND a.doc_type = 'purchase_invoice'
+         JOIN transactions t ON t.id = a.transaction_id
+         LEFT JOIN accounts acc ON acc.id = t.account_id
+         LEFT JOIN users tu ON tu.id = t.user_id
+         LEFT JOIN supplier_payment_schedule sc ON sc.payment_transaction_id = t.id
+         UNION ALL
+         SELECT 'schedule', 's' || sc.id, NULL, sc.due_date, 0,
+                NULL, su.name, sc.due_date, NULL, sc.note, 3
+         FROM supplier_payment_schedule sc
+         LEFT JOIN users su ON su.id = sc.created_by
+         WHERE sc.supplier_id = @sid
+       )
+       SELECT key, at, type, number, amount, account_name, recorder,
+              schedule_due_date, doc_remaining, notes
+       FROM events
+       ORDER BY substr(at, 1, 10), sort, CAST(substr(key, 2) AS INTEGER)`,
+    )
+    .all({ sid: supplierId }) as SupplierStatementEvent[];
+}
+
 /** Suppliers with debt, largest first, with the oldest open invoice date. */
 export function supplierDebts(db: Db): Array<{
   id: number;

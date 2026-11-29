@@ -295,6 +295,11 @@ export const supplierCreateSchema = z.object({
 export const supplierListSchema = z.object({
   search: z.string().trim().max(120).default(""),
   status: z.enum(["active", "inactive", "all"]).default("active"),
+  category: z.enum(SUPPLIER_CATEGORIES).optional(),
+  payable_only: z
+    .enum(["0", "1"])
+    .default("0")
+    .transform((value) => value === "1"),
 });
 const clearableText = (max: number) => z.string().trim().max(max);
 export const supplierUpdateSchema = z
@@ -319,6 +324,94 @@ export const supplierReportRangeSchema = z.object({
   date_from: isoDate.optional(),
   date_to: isoDate.optional(),
 });
+/** One read-only query for the supplier account statement. */
+export const supplierStatementQuerySchema = supplierReportRangeSchema.extend({
+  status: z.enum(["all", "paid", "unpaid"]).default("all"),
+});
+
+/* ── Read response contracts ─────────────────────────────────────────────────
+ * The server validates its replies with these and the renderer parses every
+ * response with the same schemas. A shape change can no longer reach a tab as
+ * an incomplete object and crash the whole page.
+ */
+const moneyField = z.number().int();
+export const supplierStatementLineSchema = z.object({
+  key: z.string(),
+  date: isoDate,
+  type: z.enum(["purchase", "payment", "return", "schedule"]),
+  number: z.number().int().nullable(),
+  amount: moneyField,
+  balance_after: moneyField,
+  method: z.string().nullable(),
+  status: z.enum(["paid", "unpaid", "scheduled"]),
+  recorder: z.string().nullable(),
+  note: z.string().nullable(),
+  schedule_date: isoDate.nullable(),
+});
+export const supplierStatementSchema = z.object({
+  supplier: z.object({ id: z.number().int(), name: z.string() }),
+  invoices: z.array(
+    z.object({
+      id: z.number().int(),
+      number: z.number().int(),
+      invoice_date: isoDate,
+      total: moneyField,
+      paid: moneyField,
+      returned: moneyField,
+      remaining: moneyField,
+    }),
+  ),
+  total_remaining: moneyField,
+  lines: z.array(supplierStatementLineSchema),
+  cards: z.object({
+    purchases: moneyField,
+    returns: moneyField,
+    paid: moneyField,
+    remaining: moneyField,
+  }),
+});
+export const supplierSummarySchema = z.object({
+  supplier: z.object({ id: z.number().int(), name: z.string() }).passthrough(),
+  stats: z.object({
+    invoice_count: z.number().int(),
+    void_count: z.number().int(),
+    total_purchases: moneyField,
+    first_invoice_date: isoDate.nullable(),
+    last_invoice_date: isoDate.nullable(),
+  }),
+});
+export const supplierScheduleRowSchema = z.object({
+  id: z.number().int(),
+  supplier_id: z.number().int(),
+  due_date: isoDate,
+  original_due_date: isoDate,
+  postpone_count: z.number().int(),
+  amount: moneyField,
+  note: z.string().nullable(),
+  status: z.enum(["scheduled", "paid", "cancelled"]),
+  overdue: z.boolean(),
+});
+export const supplierScheduleListSchema = z.array(supplierScheduleRowSchema);
+export const supplierOverdueAlertSchema = z.object({
+  count: z.number().int(),
+  total: moneyField,
+  items: z.array(
+    z.object({
+      id: z.number().int(),
+      supplier_id: z.number().int(),
+      supplier_name: z.string(),
+      due_date: isoDate,
+      original_due_date: isoDate,
+      postpone_count: z.number().int(),
+      amount: moneyField,
+    }),
+  ),
+});
+export type SupplierStatement = z.infer<typeof supplierStatementSchema>;
+export type SupplierStatementLine = z.infer<typeof supplierStatementLineSchema>;
+export type SupplierSummary = z.infer<typeof supplierSummarySchema>;
+export type SupplierScheduleRow = z.infer<typeof supplierScheduleRowSchema>;
+export type SupplierOverdueAlert = z.infer<typeof supplierOverdueAlertSchema>;
 export const supplierPurchasesQuerySchema = paginationSchema.extend({
   date_from: isoDate.optional(),
   date_to: isoDate.optional(),

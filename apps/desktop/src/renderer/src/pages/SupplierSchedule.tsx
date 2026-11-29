@@ -4,6 +4,7 @@ import {
   formatMoney,
   supplierScheduleCreateSchema,
   supplierSchedulePostponeSchema,
+  type SupplierScheduleRow,
 } from "@cashier/shared";
 import { api, ApiRequestError } from "../lib/api";
 import { useToast } from "../components/Toast";
@@ -12,8 +13,8 @@ import {
   Card,
   Drawer,
   Input,
+  Money,
   Table,
-  formatAmount,
   formatCount,
 } from "../components/ui";
 import { ErrorSummary } from "../components/forms/ErrorSummary";
@@ -26,17 +27,7 @@ import {
   type FormError,
 } from "../components/forms/useFormValidation";
 
-export type SupplierScheduleRow = {
-  id: number;
-  supplier_id: number;
-  due_date: string;
-  original_due_date: string;
-  postpone_count: number;
-  amount: number;
-  note: string | null;
-  status: "scheduled" | "paid" | "cancelled";
-  overdue: boolean;
-};
+export type { SupplierScheduleRow } from "@cashier/shared";
 
 type Mode = "add" | "edit" | "postpone" | "cancel";
 
@@ -49,11 +40,10 @@ const SPECS: FieldSpec[] = [
 
 const STATUS: Record<SupplierScheduleRow["status"], { label: string; cls: string }> = {
   scheduled: { label: "مجدول", cls: "bg-blue-50 text-blue-700" },
-  paid: { label: "مسدود", cls: "bg-emerald-50 text-emerald-700" },
+  paid: { label: "مسدد", cls: "bg-emerald-50 text-emerald-700" },
   cancelled: { label: "ملغي", cls: "bg-slate-100 text-slate-600" },
 };
 
-const money = formatAmount;
 const digits = formatCount;
 
 function errorText(error: unknown): string {
@@ -294,8 +284,8 @@ export function SupplierSchedule({
                       <div className="text-xs font-semibold text-red-700">متأخر</div>
                     )}
                   </td>
-                  <td className="p-3 ltr-num">
-                    <bdi dir="ltr">{money(row.amount)}</bdi>
+                  <td className="p-3">
+                    <Money value={row.amount} tone="payable" />
                   </td>
                   <td className="p-3">
                     <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${status.cls}`}>

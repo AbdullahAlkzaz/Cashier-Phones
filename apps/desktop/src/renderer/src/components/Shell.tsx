@@ -17,6 +17,7 @@ import {
   Wrench,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { ErrorBoundary } from "./ErrorBoundary";
 
 export type PageKey = keyof typeof ar.nav;
 const ORDER: PageKey[] = [
@@ -164,7 +165,9 @@ export function Shell({
           )}
         </div>
       </aside>
-      <main ref={mainRef} className="flex-1 overflow-y-auto p-8">{children}</main>
+      <main ref={mainRef} className="flex-1 overflow-y-auto p-8">
+        <ErrorBoundary>{children}</ErrorBoundary>
+      </main>
     </div>
   );
 }

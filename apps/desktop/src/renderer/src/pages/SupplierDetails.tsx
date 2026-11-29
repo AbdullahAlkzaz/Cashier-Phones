@@ -1,5 +1,16 @@
-import { Fragment, useCallback, useEffect, useState } from "react";
-import { api, ApiRequestError } from "../lib/api";
+import { Fragment, useCallback, useEffect, useState, type ReactNode } from "react";
+import { api, apiParsed, ApiRequestError } from "../lib/api";
+import {
+  egpToPiasters,
+  formatMoney,
+  supplierStatementSchema,
+  supplierSummarySchema,
+  supplierScheduleListSchema,
+  supplierOverdueAlertSchema,
+  type SupplierStatement as Statement,
+  type SupplierStatementLine,
+  type SupplierOverdueAlert as OverdueAlert,
+} from "@cashier/shared";
 import { ar } from "../lib/ar";
 import { usePermissions, useVisibleTabs } from "../lib/usePermissions";
 import { useToast } from "../components/Toast";
@@ -9,12 +20,15 @@ import {
   Field,
   IconButton,
   Input,
+  Money,
+  Select,
   StatCard,
   Table,
-  formatAmount,
+  arabicDate,
+  cairoDay,
+  dueHint,
   formatCount,
 } from "../components/ui";
-import { egpToPiasters, formatMoney } from "@cashier/shared";
 import {
   SupplierSchedule,
   type SupplierScheduleRow,
@@ -32,6 +46,8 @@ type SupplierInfo = {
   address: string | null;
   business: string | null;
   notes: string | null;
+  categories?: string | null;
+  has_phone_purchases?: number;
   is_active: number;
 };
 type Stats = {
@@ -94,31 +110,25 @@ type StatementInvoice = {
   returned: number;
   remaining: number;
 };
-type Statement = {
-  supplier: { id: number; name: string };
-  invoices: StatementInvoice[];
-  total_remaining: number;
+type StatementLine = {
+  key: string;
+  date: string;
+  type: "purchase" | "payment" | "return" | "schedule";
+  number: number | null;
+  amount: number;
+  balance_after: number;
+  method: string | null;
+  status: "paid" | "unpaid" | "scheduled";
+  recorder: string | null;
+  note: string | null;
+  schedule_date: string | null;
 };
 type SupplierPaymentPlan = {
   allocations: Array<{ doc_id: number; invoice_number: number; amount: number }>;
   warning?: { code?: string; message_ar?: string };
   schedule_id?: number;
 };
-type OverdueAlert = {
-  count: number;
-  total: number;
-  items: Array<{
-    id: number;
-    supplier_id: number;
-    supplier_name: string;
-    due_date: string;
-    original_due_date: string;
-    postpone_count: number;
-    amount: number;
-  }>;
-};
 
-const money = formatAmount;
 const digits = formatCount;
 
 function lowBalanceTitle(code: string | undefined): string {
@@ -151,6 +161,17 @@ const INVOICE_STATUS: Record<string, { label: string; cls: string }> = {
   void: { label: "ملغاة", cls: "bg-red-50 text-red-700" },
   draft: { label: "مسودة", cls: "bg-slate-100 text-slate-600" },
 };
+const STATEMENT_TYPES: Record<StatementLine["type"], string> = {
+  purchase: "مشترى",
+  payment: "دفعة",
+  return: "مرتجع",
+  schedule: "موعد مجدول",
+};
+const STATEMENT_STATUS: Record<StatementLine["status"], string> = {
+  paid: "مسدد",
+  unpaid: "غير مسدد",
+  scheduled: "مجدول",
+};
 const PHONE_STATUS: Record<string, string> = {
   in_stock: "متاح",
   sold: "مباع",
@@ -161,9 +182,49 @@ const PHONE_STATUS: Record<string, string> = {
 
 const join = (...parts: string[]) => parts.filter(Boolean).join("&");
 function errorText(error: unknown): string {
-  return error instanceof ApiRequestError
-    ? error.messageAr
-    : "حدث خطأ غير متوقع";
+  if (error instanceof ApiRequestError) return error.messageAr;
+  if (error instanceof Error && error.name === "ZodError")
+    return "الرد القادم من السيرفر غير مطابق للصيغة المتوقعة";
+  return "حدث خطأ غير متوقع";
+}
+
+/** A failed read stays inside its tab; the rest of the page keeps working. */
+function TabState({
+  loading,
+  error,
+  empty,
+  onRetry,
+  children,
+}: {
+  loading: boolean;
+  error: string;
+  empty: boolean;
+  onRetry?: () => void;
+  children: ReactNode;
+}) {
+  if (loading)
+    return <p className="p-6 text-center text-slate-500">جاري التحميل…</p>;
+  if (error)
+    return (
+      <div
+        role="alert"
+        className="m-3 rounded-xl border border-red-200 bg-red-50 p-4 text-red-800"
+      >
+        <p className="font-semibold">تعذّر تحميل بيانات هذا التبويب</p>
+        <p className="mt-1 text-sm">{error}</p>
+        <Button
+          type="button"
+          variant="ghost"
+          className="mt-3 h-9 px-3 text-sm"
+          onClick={onRetry ?? (() => window.location.reload())}
+        >
+          إعادة المحاولة
+        </Button>
+      </div>
+    );
+  if (empty)
+    return <p className="p-6 text-center text-slate-500">لا توجد بيانات مطابقة</p>;
+  return <>{children}</>;
 }
 
 function Pager({
@@ -224,11 +285,14 @@ export function SupplierDetails({
   onBack,
   onEdit,
   onNewPurchase,
+  now = Date.now,
 }: {
   supplier: SupplierInfo;
   onBack: () => void;
   onEdit: () => void;
   onNewPurchase?: () => void;
+  /** Injected Cairo clock; tests and the app can pass a stable instant. */
+  now?: () => number;
 }) {
   const { can } = usePermissions();
   const canManage = can("action.supplier.manage");
@@ -238,8 +302,15 @@ export function SupplierDetails({
   const canProducts = can("tab.suppliers.products");
   const canPhones = can("tab.suppliers.phones");
   const canSchedule = can("action.supplier.schedule.manage");
+  const supplierHasPhones =
+    (supplier.categories ?? "").split(",").includes("phones") ||
+    supplier.has_phone_purchases === 1;
   const baseTabs = useVisibleTabs(
-    TABS.filter((item) => item.key !== "schedule"),
+    TABS.filter(
+      (item) =>
+        item.key !== "schedule" &&
+        (item.key !== "phones" || (canPhones && supplierHasPhones)),
+    ),
     TAB_RULES,
   );
   // The schedule tab is a shared space: managers edit it, payers can act on overdue rows.
@@ -270,6 +341,19 @@ export function SupplierDetails({
   const SUPPLIER_PAY_SPECS: FieldSpec[] = [{ id: "payAmount", label: "المبلغ (ج.م)", path: "payAmount" }];
   const [panel, setPanel] = useState<"pay" | null>(null);
   const [statement, setStatement] = useState<Statement | null>(null);
+  const [statementStatus, setStatementStatus] = useState<"all" | "paid" | "unpaid">("all");
+  const [statementFrom, setStatementFrom] = useState("");
+  const [statementTo, setStatementTo] = useState("");
+  const [statementLoading, setStatementLoading] = useState(false);
+  const [statementError, setStatementError] = useState("");
+  const [summaryLoading, setSummaryLoading] = useState(false);
+  const [summaryError, setSummaryError] = useState("");
+  const [invoicesLoading, setInvoicesLoading] = useState(false);
+  const [invoicesError, setInvoicesError] = useState("");
+  const [productsLoading, setProductsLoading] = useState(false);
+  const [productsError, setProductsError] = useState("");
+  const [phonesLoading, setPhonesLoading] = useState(false);
+  const [phonesError, setPhonesError] = useState("");
   const [payAmount, setPayAmount] = useState("");
   const [payNote, setPayNote] = useState("");
   const [payPlan, setPayPlan] = useState<SupplierPaymentPlan["allocations"] | null>(null);
@@ -285,6 +369,8 @@ export function SupplierDetails({
     useState<SupplierScheduleRow | null>(null);
 
   const canSeeCost = can("view.cost");
+  const clock = now;
+  const today = cairoDay(clock());
 
   // The compact date filter belongs to the invoices tab only; top cards stay overall.
   const invoiceRangeKey = join(
@@ -297,10 +383,11 @@ export function SupplierDetails({
     setScheduleLoading(true);
     setScheduleError("");
     try {
-      const result = await api<SupplierScheduleRow[]>(
+      const result = await apiParsed(
         `/suppliers/${supplier.id}/schedule`,
+        supplierScheduleListSchema,
       );
-      setSchedules(Array.isArray(result) ? result : []);
+      setSchedules(result);
     } catch (error) {
       setScheduleError(errorText(error));
     } finally {
@@ -311,10 +398,11 @@ export function SupplierDetails({
   const reloadAlert = useCallback(async () => {
     if (!canPay) return;
     try {
-      const result = await api<OverdueAlert>(
+      const result = await apiParsed(
         `/suppliers/schedule/overdue-alert`,
+        supplierOverdueAlertSchema,
       );
-      setAlert(result && Array.isArray(result.items) ? result : null);
+      setAlert(result);
     } catch {
       // The alert is an aid, never a blocker; a failed refresh stays silent.
       setAlert(null);
@@ -348,28 +436,53 @@ export function SupplierDetails({
     void reloadAlert();
   }, [canPay, reloadAlert]);
 
+  // If a category edit removes the selected tab, quietly fall back to the first visible one.
+  useEffect(() => {
+    if (!canViewTab(tab)) setTab(tabs[0]?.key ?? "invoices");
+  }, [canViewTab, tab, tabs]);
+
+  const statementQuery = join(
+    `status=${statementStatus}`,
+    statementFrom ? `date_from=${statementFrom}` : "",
+    statementTo ? `date_to=${statementTo}` : "",
+  );
+
   useEffect(() => {
     let cancelled = false;
     setStatement(null);
+    setStatementError("");
     if (canAccount) {
-      void api<Statement>(`/suppliers/${supplier.id}/statement`)
+      setStatementLoading(true);
+      void apiParsed(
+        `/suppliers/${supplier.id}/statement?${statementQuery}`,
+        supplierStatementSchema,
+      )
         .then((result) => {
           if (!cancelled) setStatement(result);
         })
         .catch((error) => {
-          if (!cancelled) setMessage(errorText(error));
+          if (!cancelled) setStatementError(errorText(error));
+        })
+        .finally(() => {
+          if (!cancelled) setStatementLoading(false);
         });
     }
     return () => {
       cancelled = true;
     };
-  }, [canAccount, supplier.id]);
+  }, [canAccount, supplier.id, statementQuery]);
 
   async function reloadStatement() {
+    setStatementError("");
     try {
-      setStatement(await api<Statement>(`/suppliers/${supplier.id}/statement`));
+      setStatement(
+        await apiParsed(
+          `/suppliers/${supplier.id}/statement?${statementQuery}`,
+          supplierStatementSchema,
+        ),
+      );
     } catch (error) {
-      setMessage(errorText(error));
+      setStatementError(errorText(error));
     }
   }
 
@@ -452,14 +565,21 @@ export function SupplierDetails({
 
   useEffect(() => {
     let cancelled = false;
-    if (canAccount)
-      api<{ stats: Stats }>(`/suppliers/${supplier.id}/summary`)
+    setStats(null);
+    setSummaryError("");
+    if (canAccount) {
+      setSummaryLoading(true);
+      void apiParsed(`/suppliers/${supplier.id}/summary`, supplierSummarySchema)
         .then((result) => {
           if (!cancelled) setStats(result.stats);
         })
         .catch((error) => {
-          if (!cancelled) setMessage(errorText(error));
+          if (!cancelled) setSummaryError(errorText(error));
+        })
+        .finally(() => {
+          if (!cancelled) setSummaryLoading(false);
         });
+    }
     return () => {
       cancelled = true;
     };
@@ -467,16 +587,23 @@ export function SupplierDetails({
 
   useEffect(() => {
     let cancelled = false;
-    if (canPurchases && tab === "invoices")
-      api<Paged<Invoice>>(
+    setInvoices(null);
+    setInvoicesError("");
+    if (canPurchases && tab === "invoices") {
+      setInvoicesLoading(true);
+      void api<Paged<Invoice>>(
         `/suppliers/${supplier.id}/purchases?${join(invoiceRangeKey, `page=${invoicePage}`, `page_size=${PAGE_SIZE}`)}`,
       )
         .then((result) => {
           if (!cancelled) setInvoices(result);
         })
         .catch((error) => {
-          if (!cancelled) setMessage(errorText(error));
+          if (!cancelled) setInvoicesError(errorText(error));
+        })
+        .finally(() => {
+          if (!cancelled) setInvoicesLoading(false);
         });
+    }
     return () => {
       cancelled = true;
     };
@@ -484,16 +611,23 @@ export function SupplierDetails({
 
   useEffect(() => {
     let cancelled = false;
-    if (canProducts && tab === "products")
-      api<TopProduct[]>(
+    setProducts(null);
+    setProductsError("");
+    if (canProducts && tab === "products") {
+      setProductsLoading(true);
+      void api<TopProduct[]>(
         `/suppliers/${supplier.id}/top-products?limit=50`,
       )
         .then((result) => {
           if (!cancelled) setProducts(result);
         })
         .catch((error) => {
-          if (!cancelled) setMessage(errorText(error));
+          if (!cancelled) setProductsError(errorText(error));
+        })
+        .finally(() => {
+          if (!cancelled) setProductsLoading(false);
         });
+    }
     return () => {
       cancelled = true;
     };
@@ -502,18 +636,25 @@ export function SupplierDetails({
   useEffect(() => {
     let cancelled = false;
     let timer: number | undefined;
-    if (canPhones && tab === "phones")
+    setPhones(null);
+    setPhonesError("");
+    if (canPhones && tab === "phones") {
+      setPhonesLoading(true);
       timer = window.setTimeout(() => {
-        api<Paged<PhoneRow>>(
+        void api<Paged<PhoneRow>>(
           `/suppliers/${supplier.id}/phones?${join(`search=${encodeURIComponent(phoneSearch)}`, `page=${phonePage}`, `page_size=${PAGE_SIZE}`)}`,
         )
           .then((result) => {
             if (!cancelled) setPhones(result);
           })
           .catch((error) => {
-            if (!cancelled) setMessage(errorText(error));
+            if (!cancelled) setPhonesError(errorText(error));
+          })
+          .finally(() => {
+            if (!cancelled) setPhonesLoading(false);
           });
       }, 250);
+    }
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
@@ -626,6 +767,17 @@ export function SupplierDetails({
         </div>
       )}
 
+      {canAccount && (summaryLoading || statementLoading) && (
+        <p data-testid="cards-loading" className="text-sm text-slate-500">
+          جاري التحميل…
+        </p>
+      )}
+      {canAccount && summaryError && (
+        <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-red-800">
+          <p className="font-semibold">تعذّر تحميل ملخص المورد</p>
+          <p className="mt-1 text-sm">{summaryError}</p>
+        </div>
+      )}
       {canAccount && (
       <Card>
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-5">
@@ -635,26 +787,45 @@ export function SupplierDetails({
           />
           <StatCard
             label="إجمالي المشتريات"
-            value={stats ? money(stats.total_purchases) : "—"}
+            value={stats ? <Money value={stats.total_purchases} tone="inherit" /> : "—"}
           />
-          <StatCard
-            label="موعد السداد القادم"
-            value={
-              nearestSchedule
-                ? digits(nearestSchedule.due_date)
-                : canSchedule
-                  ? "لا يوجد موعد"
-                  : "—"
-            }
-            change={
-              nearestSchedule?.overdue
-                ? "متأخر"
-                : nearestSchedule
-                  ? `المتبقي ${money(nearestSchedule.amount)}`
-                  : undefined
-            }
-            featured={nearestSchedule?.overdue}
-          />
+          <div
+            data-testid="next-due-card"
+            className={`rounded-[20px] border p-5 shadow-sm ${
+              nearestSchedule && dueHint(nearestSchedule.due_date, clock()).overdue
+                ? "border-red-200 bg-red-50 text-red-800"
+                : "border-slate-200 bg-white text-slate-900"
+            }`}
+          >
+            <p className="text-[13px] font-semibold text-slate-500">موعد السداد القادم</p>
+            {nearestSchedule ? (
+              (() => {
+                const hint = dueHint(nearestSchedule.due_date, clock());
+                return (
+                  <>
+                    <p className="mt-2 text-2xl font-bold">
+                      {arabicDate(nearestSchedule.due_date)}
+                    </p>
+                    <p
+                      className={`mt-1 text-sm font-semibold ${
+                        hint.overdue ? "text-red-700" : "text-emerald-700"
+                      }`}
+                    >
+                      {hint.label}
+                    </p>
+                    <p className="mt-1 text-sm text-slate-600">
+                      قيمة الدفعة{" "}
+                      <Money value={nearestSchedule.amount} tone={hint.overdue ? "payable" : "inherit"} />
+                    </p>
+                  </>
+                );
+              })()
+            ) : (
+              <p className="mt-2 text-sm text-slate-500">
+                {canSchedule ? "لا يوجد موعد" : "—"}
+              </p>
+            )}
+          </div>
           <div className="rounded-[20px] border border-slate-200 bg-white p-5 shadow-sm">
             <p className="text-[13px] font-semibold text-slate-500">
               المجدول مقابل المتبقي
@@ -663,13 +834,15 @@ export function SupplierDetails({
             statement &&
             (scheduledTotal > 0 || remainingTotal > 0) ? (
               <>
-                <p
-                  data-testid="scheduled-vs-remaining"
-                  className="mt-2 text-base font-medium ltr-num"
-                >
-                  <bdi dir="ltr">
-                    {money(scheduledTotal)} من {money(remainingTotal)}
-                  </bdi>
+                <p data-testid="scheduled-vs-remaining" className="mt-2 text-base font-medium">
+                  <Money value={scheduledTotal} tone="inherit" /> من{" "}
+                  <Money value={remainingTotal} tone="payable" />
+                  {remainingTotal - scheduledTotal > 0 && (
+                    <>
+                      {" · "}
+                      <Money value={remainingTotal - scheduledTotal} tone="payable" /> غير مجدول
+                    </>
+                  )}
                 </p>
                 <div
                   dir="ltr"
@@ -687,25 +860,37 @@ export function SupplierDetails({
               </p>
             )}
           </div>
-          <StatCard
-            label="باقي له"
-            value={statement ? money(remainingTotal) : "—"}
-            featured
-            action={
-              canPay && statement && remainingTotal > 0 ? (
-                <Button
-                  type="button"
-                  variant="success"
-                  className="h-9 px-3 text-sm"
-                  onClick={() =>
-                    panel === "pay" ? setPanel(null) : openPay(nearestSchedule)
-                  }
-                >
-                  سدّد دفعة
-                </Button>
-              ) : undefined
-            }
-          />
+          {statement && remainingTotal > 0 ? (
+            <StatCard
+              label="باقي له"
+              tone="payable"
+              value={<Money value={remainingTotal} tone="inherit" />}
+              action={
+                canPay ? (
+                  <Button
+                    type="button"
+                    variant="success"
+                    className="h-9 px-3 text-sm"
+                    onClick={() =>
+                      panel === "pay" ? setPanel(null) : openPay(nearestSchedule)
+                    }
+                  >
+                    سدّد دفعة
+                  </Button>
+                ) : undefined
+              }
+            />
+          ) : (
+            <StatCard
+              label="باقي له"
+              className="border-emerald-100 bg-emerald-50"
+              value={
+                <span className="text-2xl font-bold text-emerald-700">
+                  {statement ? "لا يوجد مستحق" : "—"}
+                </span>
+              }
+            />
+          )}
         </div>
       </Card>
       )}
@@ -715,17 +900,15 @@ export function SupplierDetails({
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <div className="font-bold text-amber-900">
-                <bdi dir="ltr">
-                  يوجد {digits(overdueItems.length)} موعد سداد متأخر بقيمة {money(overdueTotal)}
-                </bdi>
+                حتى {arabicDate(today)}: يوجد {digits(overdueItems.length)} موعد سداد متأخر بقيمة{" "}
+                <Money value={overdueTotal} tone="payable" />
               </div>
               <div className="mt-1 text-sm text-amber-800">
                 {overdueItems.map((item) => (
                   <div key={item.id}>
-                    <bdi dir="ltr">
-                      {digits(item.due_date)} — {money(item.amount)}
-                      {item.postpone_count > 0 && ` · أُجّل ${digits(item.postpone_count)} مرة`}
-                    </bdi>
+                    {arabicDate(item.due_date)} —{" "}
+                    <Money value={item.amount} tone="payable" />
+                    {item.postpone_count > 0 && ` · أُجّل ${digits(item.postpone_count)} مرة`}
                   </div>
                 ))}
               </div>
@@ -815,6 +998,11 @@ export function SupplierDetails({
               مسح
             </Button>
           </div>
+          <TabState
+            loading={invoicesLoading}
+            error={invoicesError}
+            empty={!invoices || invoices.items.length === 0}
+          >
           <Table>
             <thead>
               <tr>
@@ -852,7 +1040,7 @@ export function SupplierDetails({
                     <td className="p-3">
                       {invoice.kind === "products" ? "منتجات" : "هواتف"}
                     </td>
-                    <td className="p-3">{money(invoice.total)}</td>
+                    <td className="p-3"><Money value={invoice.total} /></td>
                     <td className="p-3">
                       <StatusBadge status={invoice.status} />
                     </td>
@@ -915,12 +1103,12 @@ export function SupplierDetails({
                                   <td className="p-2">{digits(item.qty)}</td>
                                   {canSeeCost && (
                                     <td className="p-2">
-                                      {money(item.unit_cost)}
+                                      <Money value={item.unit_cost} />
                                     </td>
                                   )}
                                   {canSeeCost && (
                                     <td className="p-2">
-                                      {money(item.line_total)}
+                                      <Money value={item.line_total} />
                                     </td>
                                   )}
                                 </tr>
@@ -935,6 +1123,7 @@ export function SupplierDetails({
               ))}
             </tbody>
           </Table>
+          </TabState>
           {invoices && (
             <Pager
               page={invoicePage}
@@ -947,6 +1136,11 @@ export function SupplierDetails({
 
       {tab === "products" && (
         <Card>
+          <TabState
+            loading={productsLoading}
+            error={productsError}
+            empty={!products || products.length === 0}
+          >
           <Table>
             <thead>
               <tr>
@@ -973,10 +1167,10 @@ export function SupplierDetails({
                 <tr key={row.product_id} className="border-t border-slate-100">
                   <td className="p-3 font-semibold">{row.name}</td>
                   <td className="p-3">{digits(row.total_qty)}</td>
-                  {canSeeCost && <td className="p-3">{money(row.total_cost)}</td>}
+                  {canSeeCost && <td className="p-3"><Money value={row.total_cost} /></td>}
                   <td className="p-3">{digits(row.invoice_count)}</td>
                   {canSeeCost && (
-                    <td className="p-3">{money(row.last_unit_cost)}</td>
+                    <td className="p-3"><Money value={row.last_unit_cost} /></td>
                   )}
                   <td className="p-3">
                     <bdi dir="ltr">{digits(row.last_invoice_date)}</bdi>
@@ -985,6 +1179,7 @@ export function SupplierDetails({
               ))}
             </tbody>
           </Table>
+          </TabState>
         </Card>
       )}
 
@@ -1002,6 +1197,11 @@ export function SupplierDetails({
               />
             </Field>
           </div>
+          <TabState
+            loading={phonesLoading}
+            error={phonesError}
+            empty={!phones || phones.items.length === 0}
+          >
           <Table>
             <thead>
               <tr>
@@ -1037,7 +1237,7 @@ export function SupplierDetails({
                   <td className="p-3">
                     <bdi dir="ltr">{digits(row.imei)}</bdi>
                   </td>
-                  {canSeeCost && <td className="p-3">{money(row.unit_cost)}</td>}
+                  {canSeeCost && <td className="p-3"><Money value={row.unit_cost} /></td>}
                   <td className="p-3">
                     #{digits(row.invoice_number)}{" "}
                     {row.invoice_status === "void" && (
@@ -1054,6 +1254,7 @@ export function SupplierDetails({
               ))}
             </tbody>
           </Table>
+          </TabState>
           {phones && (
             <Pager
               page={phonePage}
@@ -1066,41 +1267,139 @@ export function SupplierDetails({
 
       {tab === "statement" && (
         <Card>
-          <Table>
-            <thead>
-              <tr>
-                <th className="p-3">رقم الفاتورة</th>
-                <th className="p-3">التاريخ</th>
-                <th className="p-3">الإجمالي</th>
-                <th className="p-3">المدفوع</th>
-                <th className="p-3">المرتجع</th>
-                <th className="p-3">باقي</th>
-              </tr>
-            </thead>
-            <tbody>
-              {(!statement?.invoices.length) && (
+          {statementError ? (
+            <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-red-800">
+              <p className="font-semibold">تعذّر تحميل كشف الحساب</p>
+              <p className="mt-1 text-sm">{statementError}</p>
+              <Button
+                type="button"
+                variant="ghost"
+                className="mt-3 h-9 px-3 text-sm"
+                onClick={() => void reloadStatement()}
+              >
+                إعادة المحاولة
+              </Button>
+            </div>
+          ) : (
+          <>
+          <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+            <StatCard
+              label="إجمالي المشتريات"
+              value={statement ? <Money value={statement.cards.purchases} tone="inherit" /> : "—"}
+            />
+            <StatCard
+              label="المرتجع"
+              value={statement ? <Money value={statement.cards.returns} tone="inherit" /> : "—"}
+            />
+            <StatCard
+              label="المدفوع"
+              value={statement ? <Money value={statement.cards.paid} tone="inherit" /> : "—"}
+            />
+            <StatCard
+              label="باقي له"
+              tone={statement && statement.cards.remaining > 0 ? "payable" : "default"}
+              value={
+                statement ? (
+                  <Money
+                    value={statement.cards.remaining}
+                    tone={statement.cards.remaining > 0 ? "inherit" : "success"}
+                  />
+                ) : (
+                  "—"
+                )
+              }
+            />
+          </div>
+          <div className="mt-4 flex flex-wrap items-end gap-2">
+            <Field label="الحالة">
+              <Select
+                aria-label="حالة السداد"
+                value={statementStatus}
+                onChange={(event) =>
+                  setStatementStatus(event.target.value as "all" | "paid" | "unpaid")
+                }
+              >
+                <option value="all">الكل</option>
+                <option value="paid">مسدد</option>
+                <option value="unpaid">غير مسدد</option>
+              </Select>
+            </Field>
+            <Field label="من تاريخ">
+              <Input
+                type="date"
+                aria-label="من تاريخ الحساب"
+                value={statementFrom}
+                onChange={(event) => setStatementFrom(event.target.value)}
+              />
+            </Field>
+            <Field label="إلى تاريخ">
+              <Input
+                type="date"
+                aria-label="إلى تاريخ الحساب"
+                value={statementTo}
+                onChange={(event) => setStatementTo(event.target.value)}
+              />
+            </Field>
+          </div>
+          {statementLoading && !statement ? (
+            <p className="p-6 text-center text-slate-500">جاري التحميل…</p>
+          ) : (
+            <Table>
+              <thead>
                 <tr>
-                  <td colSpan={6} className="p-6 text-center text-slate-500">
-                    {statement ? "لا توجد فواتير بقي عليها" : "جاري التحميل…"}
-                  </td>
+                  <th className="p-3">التاريخ</th>
+                  <th className="p-3">النوع</th>
+                  <th className="p-3">المبلغ</th>
+                  <th className="p-3">الطريقة / الخزنة</th>
+                  <th className="p-3">الحالة</th>
+                  <th className="p-3">الرصيد بعده</th>
+                  <th className="p-3">سجّلها</th>
                 </tr>
-              )}
-              {statement?.invoices.map((inv) => (
-                <tr key={inv.id} className="border-t border-slate-100">
-                  <td className="p-3 font-semibold">#{digits(inv.number)}</td>
-                  <td className="p-3">
-                    <bdi dir="ltr">{digits(inv.invoice_date)}</bdi>
-                  </td>
-                  <td className="p-3"><bdi dir="ltr">{money(inv.total)}</bdi></td>
-                  <td className="p-3">{money(inv.paid)}</td>
-                  <td className="p-3">{money(inv.returned)}</td>
-                  <td className="p-3">
-                    <span className="text-emerald-700">{money(inv.remaining)}</span>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </Table>
+              </thead>
+              <tbody>
+                {statement?.lines.length === 0 && (
+                  <tr>
+                    <td colSpan={7} className="p-6 text-center text-slate-500">
+                      لا توجد حركات مطابقة
+                    </td>
+                  </tr>
+                )}
+                {statement?.lines.map((line) => (
+                  <tr key={line.key} className="border-t border-slate-100">
+                    <td className="p-3">{arabicDate(line.date)}</td>
+                    <td className="p-3 font-semibold">
+                      {STATEMENT_TYPES[line.type]}
+                      {line.number !== null && ` #${digits(line.number)}`}
+                    </td>
+                    <td className="p-3">
+                      <Money
+                        value={line.amount}
+                        tone={line.amount > 0 ? "default" : "success"}
+                      />
+                    </td>
+                    <td className="p-3">
+                      <div>{line.method ?? "—"}</div>
+                      {line.schedule_date && (
+                        <div className="text-xs text-slate-500">
+                          عن موعد {arabicDate(line.schedule_date)}
+                        </div>
+                      )}
+                    </td>
+                    <td className="p-3">{STATEMENT_STATUS[line.status]}</td>
+                    <td className="p-3">
+                      <Money
+                        value={line.balance_after}
+                        tone={line.balance_after > 0 ? "payable" : "success"}
+                      />
+                    </td>
+                    <td className="p-3">{line.recorder ?? "—"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </Table>
+          )}
+          </>
+          )}
         </Card>
       )}
 
@@ -1152,8 +1451,8 @@ export function SupplierDetails({
                 {payPlan.map((row) => (
                   <li key={row.doc_id} className="flex justify-between gap-3">
                     <span>فاتورة #{digits(row.invoice_number)}</span>
-                    <strong className="ltr-num">
-                      <bdi dir="ltr">{money(row.amount)}</bdi>
+                    <strong>
+                      <Money value={row.amount} />
                     </strong>
                   </li>
                 ))}

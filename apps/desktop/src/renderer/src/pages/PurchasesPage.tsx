@@ -2223,7 +2223,7 @@ function PurchaseAttachments({ purchaseId }: { purchaseId: number }) {
         </label>
       </div>
       <p className="text-xs text-slate-500">
-        المسموح: JPEG وPNG وWebP وPDF، بحد أقصى 10 ميجا للملف و5 مرفقات للفاتورة.
+        المسموح: JPEG و PNG و WebP و PDF، بحد أقصى 10 ميجا للملف و5 مرفقات للفاتورة.
       </p>
       {message && <div className="text-sm text-red-700">{message}</div>}
       {items.length === 0 ? (

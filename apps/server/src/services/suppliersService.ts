@@ -37,9 +37,21 @@ function editable(row: SupplierRow): Editable {
 
 export function getSuppliers(
   db: Db,
-  input: { search: string; status: SupplierStatusFilter },
+  input: {
+    search: string;
+    status: SupplierStatusFilter;
+    category?: "phones" | "accessories" | "parts";
+    payable_only?: boolean;
+    today?: string;
+  },
 ) {
-  return repo.listSuppliers(db, input);
+  return repo.listSuppliers(db, {
+    search: input.search,
+    status: input.status,
+    category: input.category,
+    payableOnly: input.payable_only,
+    today: input.today,
+  });
 }
 
 export function createSupplier(

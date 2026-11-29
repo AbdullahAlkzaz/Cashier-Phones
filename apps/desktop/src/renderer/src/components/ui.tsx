@@ -4,7 +4,7 @@ import type {
   ReactNode,
   SelectHTMLAttributes,
 } from "react";
-import { useId, useState } from "react";
+import { isValidElement, useId, useState } from "react";
 import { X } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { formatEGP } from "@cashier/shared";
@@ -128,15 +128,132 @@ export function formatCount(value: number | string, digits: Digits = "western"):
     : text.replace(/\d/g, (d) => AR_DIGITS[Number(d)]!);
 }
 
-/**
- * Piasters -> "3,609 ج.م" via the central formatEGP.
- * Whole amounts lose ".00"; fractional amounts keep it. Digits stay Western by default.
- */
-export function formatAmount(piasters: number, digits: Digits = "western"): string {
-  const text = formatEGP(piasters).replace(/\.00(?= ج\.م$)/, "");
+/** Piasters -> "3,609" (no currency). Whole amounts lose ".00"; fractions keep it. */
+export function formatAmountNumber(
+  piasters: number,
+  digits: Digits = "western",
+): string {
+  const text = formatEGP(piasters)
+    .replace(/ ج\.م$/, "")
+    .replace(/\.00$/, "");
   return digits === "western"
     ? text
     : text.replace(/\d/g, (d) => AR_DIGITS[Number(d)]!);
+}
+
+/** Piasters -> "3,609 ج.م" via the central formatter. Kept for plain-text callers. */
+export function formatAmount(piasters: number, digits: Digits = "western"): string {
+  return `${formatAmountNumber(piasters, digits)} ج.م`;
+}
+
+/**
+ * One money renderer. Only the number is inside <bdi dir="ltr">; the currency label stays
+ * outside, so RTL reads "250 ج.م" instead of reversing the whole phrase.
+ */
+export function Money({
+  value,
+  tone = "default",
+  digits = "western",
+  className = "",
+  alwaysCents = false,
+}: {
+  value: number;
+  tone?: "default" | "inherit" | "in" | "out" | "auto" | "success" | "payable";
+  digits?: Digits;
+  className?: string;
+  /** Cashbox history still shows ".00"; supplier screens use the shorter default. */
+  alwaysCents?: boolean;
+}) {
+  const color =
+    tone === "in" || tone === "success"
+      ? "text-emerald-700"
+      : tone === "out" || tone === "payable"
+        ? "text-red-700"
+        : tone === "auto"
+          ? value < 0
+            ? "text-red-700"
+            : value > 0
+              ? "text-emerald-700"
+              : "text-slate-700"
+          : tone === "inherit"
+            ? ""
+            : "text-slate-900";
+  const shown = alwaysCents
+    ? formatEGP(value)
+        .replace(/ ج\.م$/, "")
+        .replace(/\d/g, (d) => (digits === "western" ? d : AR_DIGITS[Number(d)]!))
+    : formatAmountNumber(value, digits);
+  return (
+    <span
+      dir="rtl"
+      className={`inline-flex whitespace-nowrap tabular-nums ${color} ${className}`}
+    >
+      <bdi dir="ltr">{shown}</bdi> ج.م
+    </span>
+  );
+}
+
+const AR_MONTHS = [
+  "يناير",
+  "فبراير",
+  "مارس",
+  "أبريل",
+  "مايو",
+  "يونيو",
+  "يوليو",
+  "أغسطس",
+  "سبتمبر",
+  "أكتوبر",
+  "نوفمبر",
+  "ديسمبر",
+] as const;
+
+/** Cairo calendar day (YYYY-MM-DD) from an injectable clock. */
+export function cairoDay(now: number = Date.now()): string {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "Africa/Cairo",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date(now));
+  const part = (type: Intl.DateTimeFormatPartTypes) =>
+    parts.find((item) => item.type === type)?.value ?? "";
+  return `${part("year")}-${part("month")}-${part("day")}`;
+}
+
+/** "2026-11-30" -> "30 نوفمبر 2026" (Western digits, Arabic month). */
+export function arabicDate(iso: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+  if (!match) return iso;
+  const day = Number(match[3]);
+  const month = Number(match[2]);
+  if (month < 1 || month > 12 || day < 1 || day > 31) return iso;
+  return `${day} ${AR_MONTHS[month - 1]} ${match[1]}`;
+}
+
+/** Plain-Arabic relative hint for a due day, measured against the injected Cairo clock. */
+export function dueHint(
+  dueDate: string,
+  now: number = Date.now(),
+): { label: string; overdue: boolean; days: number } {
+  const parse = (value: string) => {
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+    return match
+      ? Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
+      : Number.NaN;
+  };
+  const due = parse(dueDate);
+  const today = parse(cairoDay(now));
+  if (Number.isNaN(due) || Number.isNaN(today))
+    return { label: "", overdue: false, days: 0 };
+  const days = Math.round((due - today) / 86_400_000);
+  if (days === 0) return { label: "اليوم", overdue: false, days };
+  if (days === 1) return { label: "بعد يوم", overdue: false, days };
+  if (days === 2) return { label: "بعد يومين", overdue: false, days };
+  if (days > 0) return { label: `بعد ${days} أيام`, overdue: false, days };
+  if (days === -1) return { label: "متأخر يوم", overdue: true, days };
+  if (days === -2) return { label: "متأخر يومين", overdue: true, days };
+  return { label: `متأخر ${Math.abs(days)} أيام`, overdue: true, days };
 }
 
 /** Piasters -> label via the central formatEGP. Values themselves never change. */
@@ -162,6 +279,8 @@ export function StatCard({
   change,
   action,
   featured = false,
+  tone = "default",
+  className = "",
   icon: Icon,
   digits = "western",
 }: {
@@ -170,53 +289,67 @@ export function StatCard({
   change?: string;
   action?: ReactNode;
   featured?: boolean;
+  /** "payable" = money we owe (suppliers): calm red card with a white action button. */
+  tone?: "default" | "payable";
+  className?: string;
   icon?: LucideIcon;
   digits?: Digits;
 }) {
   const numberLike =
     typeof value === "number" ||
-    (typeof value === "string" &&
-      (/^-?\d[\d.,-]*$/.test(value) || /\d.*ج\.م/.test(value)));
+    isValidElement(value) ||
+    (typeof value === "string" && /^-?\d[\d.,-]*$/.test(value));
   const shown =
     typeof value === "number"
       ? formatCount(value, digits)
       : typeof value === "string" && digits !== "western"
         ? value.replace(/\d/g, (d) => AR_DIGITS[Number(d)]!)
         : value;
+  const payable = tone === "payable";
+  const lightText = featured || payable;
   return (
     <div
-      className={`rounded-[20px] border p-5 shadow-sm ${
-        featured
-          ? "border-brand bg-gradient-to-bl from-brand to-brand-dark text-white shadow-[0_10px_24px_rgba(47,85,212,.22)]"
-          : "border-slate-200 bg-white text-slate-900"
+      className={`rounded-[20px] border p-5 shadow-sm ${className} ${
+        payable
+          ? "border-red-200 bg-red-600 text-white shadow-[0_10px_24px_rgba(190,45,45,.20)]"
+          : featured
+            ? "border-brand bg-gradient-to-bl from-brand to-brand-dark text-white shadow-[0_10px_24px_rgba(47,85,212,.22)]"
+            : "border-slate-200 bg-white text-slate-900"
       }`}
     >
       <div className="flex items-center justify-between gap-2">
-        <p className={`text-[13px] font-semibold ${featured ? "text-white/80" : "text-slate-500"}`}>
+        <p className={`text-[13px] font-semibold ${lightText ? "text-white/80" : "text-slate-500"}`}>
           {label}
         </p>
         {Icon && (
-          <Icon
-            className={`h-5 w-5 ${featured ? "text-white/80" : "text-brand"}`}
-            aria-hidden="true"
-          />
+          <Icon className={`h-5 w-5 ${lightText ? "text-white/80" : "text-brand"}`} aria-hidden="true" />
         )}
       </div>
       <p
         className={`mt-2 ${
           numberLike
             ? "text-2xl font-bold ltr-num"
-            : `text-sm font-normal ${featured ? "text-white/80" : "text-slate-500"}`
+            : `text-sm font-normal ${lightText ? "text-white/85" : "text-slate-500"}`
         }`}
       >
-        {numberLike ? <bdi dir="ltr">{shown}</bdi> : shown}
+        {numberLike && typeof shown !== "object" ? <bdi dir="ltr">{shown}</bdi> : shown}
       </p>
       {change && (
-        <p className={`mt-1 text-xs font-semibold ${featured ? "text-white/85" : "text-slate-500"}`}>
+        <p className={`mt-1 text-xs font-semibold ${lightText ? "text-white/85" : "text-slate-500"}`}>
           <bdi dir="ltr">{change}</bdi>
         </p>
       )}
-      {action && <div className="mt-3">{action}</div>}
+      {action && (
+        <div
+          className={`mt-3 ${
+            payable
+              ? "[&>button]:!border-white/40 [&>button]:!bg-white [&>button]:!text-red-700 [&>button]:hover:!bg-red-50"
+              : ""
+          }`}
+        >
+          {action}
+        </div>
+      )}
     </div>
   );
 }

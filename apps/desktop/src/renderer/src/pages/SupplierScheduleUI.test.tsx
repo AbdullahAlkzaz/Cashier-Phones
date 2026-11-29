@@ -1,6 +1,12 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  supplierOverdueAlertSchema,
+  supplierScheduleListSchema,
+  supplierStatementSchema,
+  supplierSummarySchema,
+} from "@cashier/shared";
 import { PermissionsProvider } from "../lib/usePermissions";
 import { SupplierDetails } from "./SupplierDetails";
 
@@ -9,6 +15,8 @@ const toastMock = vi.hoisted(() => vi.fn());
 
 vi.mock("../lib/api", () => ({
   api: (...args: unknown[]) => apiMock(...args),
+  apiParsed: async (url: string, schema: { parse: (value: unknown) => unknown }) =>
+    schema.parse(await apiMock(url)),
   ApiRequestError: class ApiRequestError extends Error {
     status: number;
     code: string;
@@ -31,6 +39,8 @@ const supplier: {
   address: string | null;
   business: string | null;
   notes: string | null;
+  categories?: string | null;
+  has_phone_purchases?: number;
   is_active: number;
 } = {
   id: 1,
@@ -42,7 +52,7 @@ const supplier: {
   is_active: 1,
 };
 
-const baseRows = [
+const baseRows = supplierScheduleListSchema.parse([
   {
     id: 7,
     supplier_id: 1,
@@ -54,9 +64,9 @@ const baseRows = [
     status: "scheduled",
     overdue: false,
   },
-];
+]);
 
-const baseAlert = {
+const baseAlert = supplierOverdueAlertSchema.parse({
   count: 1,
   total: 5000,
   items: [
@@ -70,17 +80,76 @@ const baseAlert = {
       amount: 5000,
     },
   ],
-};
+});
 
 let scheduleRows: typeof baseRows;
 let overdueAlert: typeof baseAlert | null;
 let remaining: number;
 let purchases: number;
+let statementResponse: unknown;
+let summaryResponse: unknown;
+
+const CLOCK = () => Date.parse("2026-11-29T10:00:00Z");
+
+function makeStatement() {
+  return supplierStatementSchema.parse({
+    supplier: { id: 1, name: supplier.name },
+    invoices: remaining > 0
+      ? [
+          {
+            id: 1,
+            number: 10,
+            invoice_date: "2026-11-01",
+            total: remaining,
+            paid: 0,
+            returned: 0,
+            remaining,
+          },
+        ]
+      : [],
+    total_remaining: remaining,
+    lines: [
+      {
+        key: "p1",
+        date: "2026-11-01",
+        type: "purchase",
+        number: 10,
+        amount: remaining,
+        balance_after: remaining,
+        method: null,
+        status: remaining > 0 ? "unpaid" : "paid",
+        recorder: "أمين",
+        note: null,
+        schedule_date: null,
+      },
+    ],
+    cards: {
+      purchases: remaining,
+      returns: 0,
+      paid: 0,
+      remaining,
+    },
+  });
+}
+
+function makeSummary() {
+  return supplierSummarySchema.parse({
+    supplier: { id: 1, name: supplier.name },
+    stats: {
+      invoice_count: 1,
+      void_count: 0,
+      total_purchases: purchases,
+      first_invoice_date: null,
+      last_invoice_date: null,
+    },
+  });
+}
 
 function renderDetails(
   permissions: string[],
   isOwner = false,
   supplierOverride = supplier,
+  now: () => number = CLOCK,
 ) {
   return render(
     <PermissionsProvider permissions={permissions} isOwner={isOwner}>
@@ -88,6 +157,7 @@ function renderDetails(
         supplier={supplierOverride}
         onBack={vi.fn()}
         onEdit={vi.fn()}
+        now={now}
       />
     </PermissionsProvider>,
   );
@@ -101,6 +171,8 @@ describe("supplier schedule UI", () => {
     overdueAlert = baseAlert;
     remaining = 19050;
     purchases = 19050;
+    statementResponse = makeStatement();
+    summaryResponse = makeSummary();
     apiMock.mockImplementation(
       async (url: string, options?: { method?: string; body?: Record<string, unknown> }) => {
         const path = String(url);
@@ -111,35 +183,23 @@ describe("supplier schedule UI", () => {
           if (options?.method === "POST") return { ...baseRows[0], ...(options.body ?? {}) };
           return scheduleRows;
         }
-        if (path.includes("/statement"))
+        if (path.includes("/statement")) {
+          const query = new URLSearchParams(path.split("?")[1] ?? "");
+          const status = query.get("status") ?? "all";
+          const from = query.get("date_from") ?? "";
+          const to = query.get("date_to") ?? "";
+          const response = statementResponse as ReturnType<typeof makeStatement>;
           return {
-            supplier: { id: 1, name: supplier.name },
-            invoices:
-              remaining > 0
-                ? [
-                    {
-                      id: 1,
-                      number: 10,
-                      invoice_date: "2026-11-01",
-                      total: remaining,
-                      paid: 0,
-                      returned: 0,
-                      remaining,
-                    },
-                  ]
-                : [],
-            total_remaining: remaining,
+            ...response,
+            lines: response.lines.filter(
+              (line) =>
+                (status === "all" || line.status === status) &&
+                (!from || line.date >= from) &&
+                (!to || line.date <= to),
+            ),
           };
-        if (path.includes("/summary"))
-          return {
-            stats: {
-              invoice_count: 1,
-              void_count: 0,
-              total_purchases: purchases,
-              first_invoice_date: null,
-              last_invoice_date: null,
-            },
-          };
+        }
+        if (path.includes("/summary")) return summaryResponse;
         if (options?.method === "POST") {
           if (options.body?.dry_run)
             return { allocations: [{ doc_id: 1, invoice_number: 10, amount: 100 }] };
@@ -160,11 +220,14 @@ describe("supplier schedule UI", () => {
     expect(screen.getByText("المجدول مقابل المتبقي")).toBeTruthy();
 
     const pair = screen.getByTestId("scheduled-vs-remaining");
-    expect(pair.textContent).toBe("120.50 ج.م من 190.50 ج.م");
+    expect(pair.textContent).toBe("120.50 ج.م من 190.50 ج.م · 70 ج.م غير مجدول");
     expect(pair.className).toContain("text-base");
     expect(pair.querySelector("bdi")?.getAttribute("dir")).toBe("ltr");
+    expect(pair.querySelector("bdi")?.textContent).toBe("120.50");
+    expect(pair.querySelector("bdi")?.parentElement?.textContent).toBe("120.50 ج.م");
     expect(pair.parentElement?.querySelector('[style*="width"]')).toBeTruthy();
-    expect(screen.getAllByText("2026-12-20").length).toBeGreaterThan(0);
+    expect(screen.getByText("20 ديسمبر 2026")).toBeTruthy();
+    expect(screen.getByText("بعد 21 أيام")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "سدّد دفعة" }));
     const amount = screen.getByLabelText("المبلغ (ج.م)") as HTMLInputElement;
@@ -185,20 +248,24 @@ describe("supplier schedule UI", () => {
     scheduleRows = [{ ...baseRows[0]!, amount: 360900 }];
     remaining = 360900;
     purchases = 360900;
+    statementResponse = makeStatement();
+    summaryResponse = makeSummary();
     renderDetails([], true);
     expect(await screen.findByTestId("scheduled-vs-remaining")).toBeTruthy();
     expect(screen.getByTestId("scheduled-vs-remaining").textContent).toBe(
       "3,609 ج.م من 3,609 ج.م",
     );
     expect(screen.queryByText(/3,609\.00/)).toBeNull();
-    expect(
-      screen.getAllByText("3,609 ج.م").every((node) => node.tagName === "BDI"),
-    ).toBe(true);
+    const moneyNodes = screen.getAllByText("3,609");
+    expect(moneyNodes.length).toBeGreaterThan(0);
+    expect(moneyNodes.every((node) => node.tagName === "BDI")).toBe(true);
+    expect(moneyNodes[0]?.nextSibling?.textContent).toBe(" ج.م");
   });
 
   it("shows no schedule text and no faded pay button when everything is zero", async () => {
     scheduleRows = [];
     remaining = 0;
+    statementResponse = makeStatement();
     renderDetails([], true);
     expect(await screen.findByText("لا توجد جدولة")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "سدّد دفعة" })).toBeNull();
@@ -212,7 +279,7 @@ describe("supplier schedule UI", () => {
     expect(countValue?.className).toContain("text-2xl");
 
     const dateLabel = screen.getByText("موعد السداد القادم");
-    const dateValue = dateLabel.parentElement?.parentElement?.querySelector("p.mt-2");
+    const dateValue = dateLabel.parentElement?.querySelector("p.mt-2");
     expect(dateValue?.textContent).toBe("لا يوجد موعد");
     expect(dateValue?.className).toContain("text-sm");
     expect(dateValue?.className).toContain("text-slate-500");
@@ -261,7 +328,6 @@ describe("supplier schedule UI", () => {
     const labels = [
       "فواتير الشراء",
       "الأصناف المشتراة",
-      "الهواتف",
       "الحساب",
       "جدول السداد",
     ];
@@ -287,8 +353,9 @@ describe("supplier schedule UI", () => {
 
   it("shows an overdue bar with pay/postpone actions to a cashier who can pay", async () => {
     renderDetails(["action.supplier.pay"]);
-    const bar = await screen.findByText(/يوجد 1 موعد سداد متأخر بقيمة 50 ج\.م/);
-    expect(bar).toBeTruthy();
+    const bar = await screen.findByText(/يوجد 1 موعد سداد متأخر بقيمة/);
+    expect(bar.textContent).toContain("50 ج.م");
+    expect(bar.textContent).toContain("حتى 29 نوفمبر 2026");
     expect(screen.getByText(/أُجّل 1 مرة/)).toBeTruthy();
     expect(screen.getAllByRole("button", { name: "سدّد الآن" }).length).toBeGreaterThan(0);
     // No schedule management: the drawer actions in the table are hidden.
@@ -322,6 +389,86 @@ describe("supplier schedule UI", () => {
     expect(screen.queryByText(/موعد سداد متأخر/)).toBeNull();
     expect(screen.queryByRole("button", { name: "سدّد الآن" })).toBeNull();
     expect(screen.queryByRole("button", { name: "أجّل" })).toBeNull();
+  });
+
+  it("renders Money with the LTR number before the Arabic currency label", async () => {
+    renderDetails([], true);
+    const label = await screen.findByText("إجمالي المشتريات");
+    const value = label.parentElement!.parentElement!.querySelector("span.inline-flex")!;
+    expect(value.querySelector("bdi")?.textContent).toBe("190.50");
+    expect(value.querySelector("bdi")?.getAttribute("dir")).toBe("ltr");
+    expect(value.textContent).toBe("190.50 ج.م");
+    expect(value.querySelector("bdi")?.nextSibling?.textContent).toBe(" ج.م");
+  });
+
+  it("colors the payable card red when we owe money and calm green when we do not", async () => {
+    renderDetails([], true);
+    const label = await screen.findByText("باقي له");
+    const card = label.parentElement!.parentElement!;
+    expect(card.className).toContain("bg-red-600");
+    expect(within(card).getByRole("button", { name: "سدّد دفعة" })).toBeTruthy();
+    expect(card.querySelector("[class*='bg-white']")).toBeTruthy();
+
+    cleanup();
+    remaining = 0;
+    statementResponse = makeStatement();
+    renderDetails([], true);
+    const zeroLabel = await screen.findByText("لا يوجد مستحق");
+    const zeroCard = zeroLabel.parentElement!.parentElement!;
+    expect(zeroCard.className).toContain("bg-emerald-50");
+    expect(within(zeroCard).queryByRole("button", { name: "سدّد دفعة" })).toBeNull();
+  });
+
+  it("shows the phones tab only for phone suppliers and falls back when it disappears", async () => {
+    const view = renderDetails([], true, { ...supplier, categories: "phones" });
+    expect(await screen.findByRole("button", { name: "الهواتف" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "الهواتف" }));
+    expect(screen.getByRole("button", { name: "الهواتف" }).className).toContain("bg-brand");
+
+    view.rerender(
+      <PermissionsProvider permissions={[]} isOwner>
+        <SupplierDetails supplier={supplier} onBack={vi.fn()} onEdit={vi.fn()} now={CLOCK} />
+      </PermissionsProvider>,
+    );
+    await waitFor(() => expect(screen.queryByRole("button", { name: "الهواتف" })).toBeNull());
+    expect(screen.getByRole("button", { name: "فواتير الشراء" }).className).toContain("bg-brand");
+  });
+
+  it("shows an Arabic tab error when the server omits statement cards", async () => {
+    const { cards: _cards, ...missingCards } = statementResponse as ReturnType<
+      typeof makeStatement
+    >;
+    statementResponse = missingCards;
+    renderDetails([], true);
+    fireEvent.click(await screen.findByRole("button", { name: "الحساب" }));
+    expect(await screen.findByText("تعذّر تحميل كشف الحساب")).toBeTruthy();
+    expect(
+      screen.getByText("الرد القادم من السيرفر غير مطابق للصيغة المتوقعة"),
+    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "إعادة المحاولة" })).toBeTruthy();
+  });
+
+  it("filters the statement by payment status and Cairo dates", async () => {
+    renderDetails([], true);
+    fireEvent.click(await screen.findByRole("button", { name: "الحساب" }));
+    expect(await screen.findByText("1 نوفمبر 2026")).toBeTruthy();
+    expect(screen.getByText("أمين")).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText("حالة السداد"), { target: { value: "paid" } });
+    fireEvent.change(screen.getByLabelText("من تاريخ الحساب"), {
+      target: { value: "2026-11-01" },
+    });
+    fireEvent.change(screen.getByLabelText("إلى تاريخ الحساب"), {
+      target: { value: "2026-11-30" },
+    });
+    await waitFor(() =>
+      expect(
+        apiMock.mock.calls.some(([url]) =>
+          String(url).includes("/statement?status=paid&date_from=2026-11-01&date_to=2026-11-30"),
+        ),
+      ).toBe(true),
+    );
+    await waitFor(() => expect(screen.getByText("لا توجد حركات مطابقة")).toBeTruthy());
   });
 
   it("adds a schedule in piasters and shows a field error for a bad amount", async () => {

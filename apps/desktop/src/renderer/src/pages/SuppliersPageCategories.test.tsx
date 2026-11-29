@@ -1,10 +1,13 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { PermissionsProvider } from "../lib/usePermissions";
 import { SuppliersPage } from "./SuppliersPage";
 
 const apiMock = vi.hoisted(() => vi.fn());
+const toastMock = vi.hoisted(() => vi.fn());
+
+vi.mock("../components/Toast", () => ({ useToast: () => ({ toast: toastMock }) }));
 
 vi.mock("../lib/api", () => ({
   api: (...args: unknown[]) => apiMock(...args),
@@ -26,13 +29,18 @@ const suppliers = [
   {
     id: 1,
     name: "مورد الهواتف",
-    phone: null,
+    phone: "٠١٢٣٤٥٦٧٨٩",
     address: null,
     business: null,
     notes: null,
     categories: "phones,accessories",
     is_active: 1,
     updated_at: null,
+    balance: 12345,
+    next_due_date: "2026-11-20",
+    is_overdue: 1,
+    last_purchase_at: "2026-11-02",
+    unpaid_invoices_count: 3,
   },
   {
     id: 2,
@@ -44,6 +52,11 @@ const suppliers = [
     categories: "parts",
     is_active: 1,
     updated_at: null,
+    balance: 0,
+    next_due_date: null,
+    is_overdue: 0,
+    last_purchase_at: "2026-10-30",
+    unpaid_invoices_count: 0,
   },
 ];
 
@@ -60,7 +73,12 @@ describe("supplier categories", () => {
     apiMock.mockReset();
     apiMock.mockImplementation(async (url: string, options?: { method?: string; body?: Record<string, unknown> }) => {
       const path = String(url);
-      if (path.startsWith("/suppliers?")) return suppliers;
+      if (path.startsWith("/suppliers?")) {
+        const category = new URLSearchParams(path.split("?")[1] ?? "").get("category");
+        return category
+          ? suppliers.filter((supplier) => supplier.categories?.includes(category))
+          : suppliers;
+      }
       if (options?.method === "POST") return { ...suppliers[0], ...options.body };
       if (options?.method === "PATCH") return suppliers[0];
       return suppliers;
@@ -79,7 +97,7 @@ describe("supplier categories", () => {
     fireEvent.change(screen.getByLabelText("التصنيف"), {
       target: { value: "parts" },
     });
-    expect(screen.queryByText("مورد الهواتف")).toBeNull();
+    await waitFor(() => expect(screen.queryByText("مورد الهواتف")).toBeNull());
     expect(screen.getByText("مورد القطع")).toBeTruthy();
   });
 
@@ -100,6 +118,63 @@ describe("supplier categories", () => {
             String(url) === "/suppliers" &&
             options?.method === "POST" &&
             JSON.stringify(options.body?.categories) === JSON.stringify(["phones", "parts"]),
+        ),
+      ).toBe(true),
+    );
+  });
+
+  it("shows payable, next due and unpaid-count columns with Western dates and numbers", async () => {
+    renderPage(["page.suppliers", "action.supplier.manage", "action.supplier.pay"]);
+    expect(await screen.findByText("مورد الهواتف")).toBeTruthy();
+    expect(screen.getByText("باقي له")).toBeTruthy();
+    const headers = screen.getAllByRole("columnheader").map((node) => node.textContent);
+    expect(headers).toEqual(
+      expect.arrayContaining([
+        "المورد",
+        "باقي له",
+        "الموعد القادم",
+        "آخر شراء",
+        "فواتير غير مسددة",
+      ]),
+    );
+    const row = screen.getByText("مورد الهواتف").closest("tr")!;
+    expect(headers).not.toContain("الهاتف");
+    expect(within(row).getByText("0123456789").tagName).toBe("BDI");
+    expect(within(row).getByText("123.45")).toBeTruthy();
+    expect(within(row).getByText("20 نوفمبر 2026")).toBeTruthy();
+    expect(within(row).getByText("متأخر 9 أيام")).toBeTruthy();
+    expect(within(row).getByText("2026-11-02")).toBeTruthy();
+    expect(within(row).getByText("3")).toBeTruthy();
+    const card = screen.getByText("إجمالي باقي له").parentElement!.parentElement!;
+    expect(card.className).toContain("bg-red-600");
+  });
+
+  it("opens details from a row click", async () => {
+    renderPage(["page.suppliers", "action.supplier.manage", "action.supplier.pay"]);
+    const row = await screen.findByText("مورد الهواتف");
+    fireEvent.click(row.closest("tr")!);
+    expect(await screen.findByRole("button", { name: "رجوع للموردين" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "مورد الهواتف" })).toBeTruthy();
+  });
+
+  it("keeps edit and disable in the ⋯ menu and asks for confirmation before disabling", async () => {
+    renderPage(["page.suppliers", "action.supplier.manage"]);
+    const menu = await screen.findByRole("button", { name: "خيارات مورد الهواتف" });
+    expect(screen.queryByRole("button", { name: "تعطيل" })).toBeNull();
+    fireEvent.click(menu);
+    expect(screen.getByRole("menu")).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: "تعديل" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("menuitem", { name: "تعطيل" }));
+    expect(screen.getByText("تعطيل المورد: مورد الهواتف")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "تأكيد التعطيل" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "تأكيد التعطيل" }));
+    await waitFor(() =>
+      expect(
+        apiMock.mock.calls.some(
+          ([url, options]) =>
+            String(url) === "/suppliers/1/status" &&
+            options?.method === "PATCH" &&
+            options?.body?.is_active === false,
         ),
       ).toBe(true),
     );

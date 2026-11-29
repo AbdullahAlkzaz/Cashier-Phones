@@ -11,6 +11,13 @@ export type SupplierRow = {
   categories: string | null;
   is_active: number;
   updated_at: string | null;
+  /** Read-only list metrics (piasters / Cairo day). Optional on older callers. */
+  balance?: number;
+  next_due_date?: string | null;
+  is_overdue?: number;
+  last_purchase_at?: string | null;
+  unpaid_invoices_count?: number;
+  has_phone_purchases?: number;
 };
 export type SupplierStatusFilter = "active" | "inactive" | "all";
 
@@ -19,18 +26,82 @@ const COLUMNS =
 
 export function listSuppliers(
   db: Db,
-  input: { search: string; status: SupplierStatusFilter },
+  input: {
+    search: string;
+    status: SupplierStatusFilter;
+    category?: string;
+    payableOnly?: boolean;
+    today?: string;
+  },
 ): SupplierRow[] {
   const where = [
-    "(name LIKE @q OR IFNULL(phone, '') LIKE @q OR IFNULL(business, '') LIKE @q)",
+    "(s.name LIKE @q OR IFNULL(s.phone, '') LIKE @q OR IFNULL(s.business, '') LIKE @q)",
   ];
-  if (input.status === "active") where.push("is_active = 1");
-  if (input.status === "inactive") where.push("is_active = 0");
+  if (input.status === "active") where.push("s.is_active = 1");
+  if (input.status === "inactive") where.push("s.is_active = 0");
+  if (input.category)
+    where.push(
+      "instr(',' || IFNULL(s.categories, '') || ',', ',' || @category || ',') > 0",
+    );
+  if (input.payableOnly) where.push("COALESCE(debt.balance, 0) > 0");
+  const params = {
+    q: `%${input.search}%`,
+    category: input.category ?? "",
+    today: input.today ?? "9999-12-31",
+  };
+  // One statement computes every list metric; no per-row queries (no N+1).
   return db
     .prepare(
-      `SELECT ${COLUMNS} FROM suppliers WHERE ${where.join(" AND ")} ORDER BY name COLLATE NOCASE, id LIMIT 200`,
+      `WITH debt AS (
+         SELECT pi.supplier_id AS sid,
+           COALESCE(SUM(pi.total
+             - COALESCE((SELECT SUM(a.amount) FROM payment_allocations a
+                         WHERE a.doc_type = 'purchase_invoice' AND a.doc_id = pi.id), 0)
+             - COALESCE((SELECT SUM(pr.debt_reduction) FROM purchase_returns pr
+                         WHERE pr.purchase_invoice_id = pi.id), 0)), 0) AS balance,
+           SUM(CASE WHEN pi.status = 'posted' AND pi.total
+             - COALESCE((SELECT SUM(a.amount) FROM payment_allocations a
+                         WHERE a.doc_type = 'purchase_invoice' AND a.doc_id = pi.id), 0)
+             - COALESCE((SELECT SUM(pr.debt_reduction) FROM purchase_returns pr
+                         WHERE pr.purchase_invoice_id = pi.id), 0) > 0 THEN 1 ELSE 0 END) AS unpaid_count,
+           MAX(CASE WHEN pi.kind = 'phones' THEN 1 ELSE 0 END) AS has_phone
+         FROM purchase_invoices pi
+         WHERE pi.status <> 'void'
+         GROUP BY pi.supplier_id
+       ),
+       sched AS (
+         SELECT supplier_id AS sid, MIN(due_date) AS next_due_date
+         FROM supplier_payment_schedule
+         WHERE status = 'scheduled'
+         GROUP BY supplier_id
+       ),
+       last_buy AS (
+         SELECT supplier_id AS sid, MAX(invoice_date) AS last_purchase_at
+         FROM purchase_invoices
+         WHERE status = 'posted'
+         GROUP BY supplier_id
+       )
+       SELECT s.id, s.name, s.phone, s.address, s.business, s.notes, s.categories,
+         s.is_active, s.updated_at,
+         COALESCE(debt.balance, 0) AS balance,
+         sched.next_due_date AS next_due_date,
+         CASE WHEN sched.next_due_date IS NOT NULL AND sched.next_due_date < @today
+              THEN 1 ELSE 0 END AS is_overdue,
+         last_buy.last_purchase_at AS last_purchase_at,
+         COALESCE(debt.unpaid_count, 0) AS unpaid_invoices_count,
+         COALESCE(debt.has_phone, 0) AS has_phone_purchases
+       FROM suppliers s
+       LEFT JOIN debt ON debt.sid = s.id
+       LEFT JOIN sched ON sched.sid = s.id
+       LEFT JOIN last_buy ON last_buy.sid = s.id
+       WHERE ${where.join(" AND ")}
+       ORDER BY
+         CASE WHEN sched.next_due_date IS NOT NULL AND sched.next_due_date < @today THEN 0 ELSE 1 END,
+         COALESCE(debt.balance, 0) DESC,
+         s.name COLLATE NOCASE, s.id
+       LIMIT 200`,
     )
-    .all({ q: `%${input.search}%` }) as SupplierRow[];
+    .all(params) as SupplierRow[];
 }
 
 export function findSupplier(db: Db, id: number): SupplierRow | undefined {

@@ -33,6 +33,26 @@ function assertAmount(amount: number): void {
   if (!Number.isSafeInteger(amount) || amount <= 0) throw E.invalidAmount();
 }
 
+/** Shared Cairo calendar day for read-only overdue checks; injectable for tests. */
+export function cairoDay(now: number = Date.now()): string {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "Africa/Cairo",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date(now));
+  const part = (type: Intl.DateTimeFormatPartTypes) =>
+    parts.find((item) => item.type === type)?.value ?? "";
+  return `${part("year")}-${part("month")}-${part("day")}`;
+}
+
+/** Stored UTC timestamp (ISO or SQLite datetime) -> Cairo calendar day for display. */
+export function cairoDayAt(at: string): string {
+  const hasZone = /(Z|[+-]\d{2}:\d{2})$/i.test(at);
+  const ms = new Date(hasZone ? at : `${at.replace(" ", "T")}Z`).getTime();
+  return Number.isNaN(ms) ? at.slice(0, 10) : cairoDay(ms);
+}
+
 /** Called by the payment service inside its transaction, before any cash row is posted. */
 export function assertPaymentSchedule(
   db: Db,
@@ -69,15 +89,7 @@ export class SupplierPaymentScheduleService {
   ) {}
 
   private cairoToday(): string {
-    const parts = new Intl.DateTimeFormat("en-US", {
-      timeZone: "Africa/Cairo",
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-    }).formatToParts(new Date(this.now()));
-    const part = (type: Intl.DateTimeFormatPartTypes) =>
-      parts.find((item) => item.type === type)?.value ?? "";
-    return `${part("year")}-${part("month")}-${part("day")}`;
+    return cairoDay(this.now());
   }
 
   list(supplierId: number) {

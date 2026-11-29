@@ -8,6 +8,7 @@ const toastMock = vi.hoisted(() => vi.fn());
 
 vi.mock("../lib/api", () => ({
   api: (...args: unknown[]) => apiMock(...args),
+  apiParsed: async (url: string) => apiMock(url),
   ApiRequestError: class ApiRequestError extends Error {
     status: number;
     code: string;
@@ -51,6 +52,9 @@ describe("SupplierDetails payment warning", () => {
           warning: { code: "SAFE_LOW", message_ar: "رصيد الخزنة الرئيسية أقل من المبلغ" },
         };
       }
+      if (value.includes("/schedule/overdue-alert"))
+        return { count: 0, total: 0, items: [] };
+      if (value.includes("/schedule")) return [];
       if (value.includes("/statement"))
         return {
           supplier: { id: 1, name: supplier.name },

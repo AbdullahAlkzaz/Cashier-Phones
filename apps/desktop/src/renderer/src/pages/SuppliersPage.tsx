@@ -5,13 +5,26 @@ import {
   type ChangeEvent,
   type FormEvent,
 } from "react";
-import { Truck } from "lucide-react";
+import { MoreHorizontal, Truck } from "lucide-react";
 import { SUPPLIER_CATEGORIES } from "@cashier/shared";
 import { api, ApiRequestError } from "../lib/api";
 import { usePermissions } from "../lib/usePermissions";
 import { PageHeader } from "../components/PageHeader";
 import { SupplierDetails } from "./SupplierDetails";
-import { Button, Card, Field, Input, Select, Table } from "../components/ui";
+import {
+  Button,
+  Card,
+  Field,
+  Input,
+  Money,
+  Select,
+  StatCard,
+  Table,
+  arabicDate,
+  cairoDay,
+  dueHint,
+  formatCount,
+} from "../components/ui";
 
 type SupplierCategory = (typeof SUPPLIER_CATEGORIES)[number];
 type Supplier = {
@@ -24,6 +37,12 @@ type Supplier = {
   categories: string | null;
   is_active: number;
   updated_at: string | null;
+  balance?: number;
+  next_due_date?: string | null;
+  is_overdue?: number;
+  last_purchase_at?: string | null;
+  unpaid_invoices_count?: number;
+  has_phone_purchases?: number;
 };
 type Status = "active" | "inactive" | "all";
 type FormState = {
@@ -56,6 +75,8 @@ const parseCategories = (value: string | null): SupplierCategory[] =>
         ))
     : [];
 
+const digits = formatCount;
+
 function errorText(error: unknown): string {
   return error instanceof ApiRequestError
     ? error.messageAr
@@ -66,10 +87,12 @@ export function SuppliersPage({
   onNewPurchase,
   focusSupplierId,
   onFocusUsed,
+  now = Date.now,
 }: {
   onNewPurchase?: (supplierId: number) => void;
   focusSupplierId?: number | null;
   onFocusUsed?: () => void;
+  now?: () => number;
 } = {}) {
   const { can } = usePermissions();
   const canView = can("page.suppliers");
@@ -78,7 +101,9 @@ export function SuppliersPage({
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState<Status>("all");
   const [category, setCategory] = useState<SupplierCategory | "">("");
+  const [payableOnly, setPayableOnly] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [menuFor, setMenuFor] = useState<number | null>(null);
   const [message, setMessage] = useState("");
   const [form, setForm] = useState<FormState | null>(null);
   const [editingId, setEditingId] = useState<number | null>(null);
@@ -98,16 +123,23 @@ export function SuppliersPage({
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const rows = await api<Supplier[]>(
-        `/suppliers?search=${encodeURIComponent(search)}&status=${status}`,
-      );
+      const query = [
+        `search=${encodeURIComponent(search)}`,
+        `status=${status}`,
+        category ? `category=${category}` : "",
+        payableOnly ? "payable_only=1" : "",
+      ]
+        .filter(Boolean)
+        .join("&");
+      const rows = await api<Supplier[]>(`/suppliers?${query}`);
       setItems(rows);
+      setMessage("");
     } catch (error) {
       setMessage(errorText(error));
     } finally {
       setLoading(false);
     }
-  }, [search, status]);
+  }, [search, status, category, payableOnly]);
 
   useEffect(() => {
     if (!canView) {
@@ -223,11 +255,26 @@ export function SuppliersPage({
     }
   }
 
-  const visibleItems = category
-    ? items.filter((supplier) =>
-        parseCategories(supplier.categories).includes(category),
-      )
-    : items;
+  // The server already sorts overdue first, then by the largest payable amount.
+  const visibleItems = items;
+  const today = cairoDay(now());
+  const activeCount = items.filter((supplier) => supplier.is_active === 1).length;
+  const totalPayable = items.reduce(
+    (sum, supplier) => sum + (supplier.balance ?? 0),
+    0,
+  );
+  const overdueRows = items.filter(
+    (supplier) => supplier.next_due_date && supplier.is_overdue === 1,
+  );
+  const overdueAmount = overdueRows.reduce(
+    (sum, supplier) => sum + (supplier.balance ?? 0),
+    0,
+  );
+  const dueSoonCount = items.filter((supplier) => {
+    if (!supplier.next_due_date || supplier.is_overdue === 1) return false;
+    const hint = dueHint(supplier.next_due_date, now());
+    return !hint.overdue && hint.days >= 0 && hint.days <= 7;
+  }).length;
 
   if (!canView)
     return (
@@ -255,6 +302,7 @@ export function SuppliersPage({
           setSelected(null);
           openEdit(selected);
         }}
+        now={now}
       />
     );
 
@@ -275,6 +323,27 @@ export function SuppliersPage({
           {message}
         </div>
       )}
+
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
+        <StatCard label="الموردون النشطون" value={digits(activeCount)} />
+        <StatCard
+          label="إجمالي باقي له"
+          tone={totalPayable > 0 ? "payable" : "default"}
+          value={<Money value={totalPayable} tone="inherit" />}
+        />
+        <StatCard
+          label="مواعيد متأخرة"
+          tone={overdueAmount > 0 ? "payable" : "default"}
+          value={
+            <span className="text-2xl font-bold">
+              {digits(overdueRows.length)} ·{" "}
+              <Money value={overdueAmount} tone="inherit" />
+            </span>
+          }
+          change={`حتى ${arabicDate(today)}`}
+        />
+        <StatCard label="مستحق خلال 7 أيام" value={digits(dueSoonCount)} />
+      </div>
 
       {form && (
         <Card>
@@ -419,7 +488,7 @@ export function SuppliersPage({
       )}
 
       <Card>
-        <div className="mb-4 grid grid-cols-1 gap-3 md:grid-cols-3">
+        <div className="mb-4 flex flex-wrap items-end gap-3">
           <Field label="بحث">
             <Input
               placeholder="الاسم أو الهاتف أو النشاط"
@@ -452,16 +521,25 @@ export function SuppliersPage({
               ))}
             </Select>
           </Field>
+          <label className="flex h-10 items-center gap-2 text-sm text-slate-700">
+            <input
+              type="checkbox"
+              className="h-4 w-4 rounded border-slate-300 text-brand focus:ring-brand"
+              checked={payableOnly}
+              onChange={(event) => setPayableOnly(event.target.checked)}
+            />
+            لديهم ديون فقط
+          </label>
         </div>
         <Table>
           <thead>
             <tr>
               <th className="p-3">المورد</th>
-              <th className="p-3">النشاط</th>
               <th className="p-3">التصنيفات</th>
-              <th className="p-3">الهاتف</th>
-              <th className="p-3">العنوان</th>
-              <th className="p-3">الحالة</th>
+              <th className="p-3">باقي له</th>
+              <th className="p-3">الموعد القادم</th>
+              <th className="p-3">آخر شراء</th>
+              <th className="p-3">فواتير غير مسددة</th>
               <th className="p-3">الإجراء</th>
             </tr>
           </thead>
@@ -473,84 +551,130 @@ export function SuppliersPage({
                 </td>
               </tr>
             )}
-            {visibleItems.map((supplier) => (
-              <tr key={supplier.id} className="border-t border-slate-100">
-                <td className="p-3">
-                  <button
-                    type="button"
-                    className="font-semibold text-brand hover:underline"
-                    onClick={() => setSelected(supplier)}
-                  >
-                    {supplier.name}
-                  </button>
-                  {supplier.notes && (
-                    <div className="text-xs text-slate-500">
-                      {supplier.notes}
-                    </div>
-                  )}
-                </td>
-                <td className="p-3">{supplier.business || "—"}</td>
-                <td className="p-3">
-                  {parseCategories(supplier.categories).length ? (
-                    <div className="flex flex-wrap gap-1">
-                      {parseCategories(supplier.categories).map((value) => (
-                        <span
-                          key={value}
-                          className="rounded-full bg-blue-50 px-2 py-1 text-xs font-semibold text-blue-700"
-                        >
-                          {CATEGORY_LABELS[value]}
-                        </span>
-                      ))}
-                    </div>
-                  ) : (
-                    "—"
-                  )}
-                </td>
-                <td className="p-3">
-                  {supplier.phone ? <span dir="ltr">{supplier.phone}</span> : "—"}
-                </td>
-                <td className="p-3">{supplier.address || "—"}</td>
-                <td className="p-3">
-                  <span
-                    className={`rounded-full px-2.5 py-1 text-xs font-semibold ${supplier.is_active === 1 ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-600"}`}
-                  >
-                    {supplier.is_active === 1 ? "نشط" : "معطل"}
-                  </span>
-                </td>
-                <td className="p-3">
-                  <div className="flex gap-2">
-                    <Button
+            {visibleItems.map((supplier) => {
+              const hint = supplier.next_due_date
+                ? dueHint(supplier.next_due_date, now())
+                : null;
+              return (
+                <tr
+                  key={supplier.id}
+                  className="cursor-pointer border-t border-slate-100 hover:bg-slate-50"
+                  onClick={() => setSelected(supplier)}
+                >
+                  <td className="p-3">
+                    <button
                       type="button"
-                      variant="ghost"
-                      className="h-9 px-3 text-sm"
+                      className="font-semibold text-brand hover:underline"
                       onClick={() => setSelected(supplier)}
                     >
-                      التفاصيل
-                    </Button>
-                    {canManage && (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        className="h-9 px-3 text-sm"
-                        onClick={() => openEdit(supplier)}
-                      >
-                        تعديل
-                      </Button>
+                      {supplier.name}
+                    </button>
+                    <div className="text-xs text-slate-500">
+                      {supplier.business ||
+                        (supplier.is_active === 1 ? "نشط" : "معطل")}
+                    </div>
+                    {supplier.phone && (
+                      <div className="text-xs text-slate-500">
+                        <bdi dir="ltr">{digits(supplier.phone)}</bdi>
+                      </div>
                     )}
-                    {canManage && (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        className="h-9 px-3 text-sm"
-                        onClick={() => openToggle(supplier)}
-                      >
-                        {supplier.is_active === 1 ? "تعطيل" : "تفعيل"}
-                      </Button>
+                  </td>
+                  <td className="p-3">
+                    {parseCategories(supplier.categories).length ? (
+                      <div className="flex flex-wrap gap-1">
+                        {parseCategories(supplier.categories).map((value) => (
+                          <span
+                            key={value}
+                            className="rounded-full bg-blue-50 px-2 py-1 text-xs font-semibold text-blue-700"
+                          >
+                            {CATEGORY_LABELS[value]}
+                          </span>
+                        ))}
+                      </div>
+                    ) : (
+                      "—"
                     )}
-                  </div>
-                </td>
-              </tr>
-            ))}
+                  </td>
+                  <td className="p-3">
+                    <Money
+                      value={supplier.balance ?? 0}
+                      tone={(supplier.balance ?? 0) > 0 ? "payable" : "success"}
+                    />
+                  </td>
+                  <td className="p-3">
+                    {supplier.next_due_date ? (
+                      <>
+                        <div>{arabicDate(supplier.next_due_date)}</div>
+                        <div
+                          className={`text-xs font-semibold ${
+                            hint?.overdue ? "text-red-700" : "text-slate-500"
+                          }`}
+                        >
+                          {hint?.label}
+                        </div>
+                      </>
+                    ) : (
+                      "—"
+                    )}
+                  </td>
+                  <td className="p-3">
+                    {supplier.last_purchase_at ? (
+                      <bdi dir="ltr">{digits(supplier.last_purchase_at)}</bdi>
+                    ) : (
+                      "—"
+                    )}
+                  </td>
+                  <td className="p-3">{digits(supplier.unpaid_invoices_count ?? 0)}</td>
+                  <td className="p-3">
+                    <div
+                      className="relative flex justify-end"
+                      onClick={(event) => event.stopPropagation()}
+                    >
+                      <button
+                        type="button"
+                        aria-label={`خيارات ${supplier.name}`}
+                        aria-expanded={menuFor === supplier.id}
+                        className="rounded-lg p-2 text-slate-600 hover:bg-slate-100"
+                        onClick={() =>
+                          setMenuFor(menuFor === supplier.id ? null : supplier.id)
+                        }
+                      >
+                        <MoreHorizontal className="h-5 w-5" aria-hidden="true" />
+                      </button>
+                      {menuFor === supplier.id && canManage && (
+                        <div
+                          role="menu"
+                          className="absolute z-10 mt-8 w-36 rounded-xl border border-slate-200 bg-white p-1 shadow-lg"
+                        >
+                          <button
+                            role="menuitem"
+                            type="button"
+                            className="block w-full rounded-lg px-3 py-2 text-start text-sm hover:bg-slate-50"
+                            onClick={() => {
+                              setMenuFor(null);
+                              openEdit(supplier);
+                            }}
+                          >
+                            تعديل
+                          </button>
+                          <button
+                            role="menuitem"
+                            type="button"
+                            className="block w-full rounded-lg px-3 py-2 text-start text-sm text-red-700 hover:bg-red-50"
+                            onClick={() => {
+                              setMenuFor(null);
+                              openToggle(supplier);
+                            }}
+                          >
+                            {supplier.is_active === 1 ? "تعطيل" : "تفعيل"}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </Table>
       </Card>

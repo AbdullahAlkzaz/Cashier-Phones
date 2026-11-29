@@ -41,6 +41,7 @@ import { registerInventoryRoutes } from "./routes/inventoryRoutes.js";
 import { registerPurchasesRoutes } from "./routes/purchasesRoutes.js";
 import { registerSuppliersRoutes } from "./routes/suppliersRoutes.js";
 import { registerSalesRoutes } from "./routes/salesRoutes.js";
+import { registerSalesDashboardRoutes } from "./routes/salesDashboardRoutes.js";
 import { registerReturnsRoutes } from "./routes/returnsRoutes.js";
 import { registerRepairsRoutes } from "./routes/repairsRoutes.js";
 import { registerAccountsRoutes } from "./routes/accountsRoutes.js";
@@ -323,6 +324,7 @@ export async function buildApp({
    * permission; owner-only paths (users, devices, backup, security) are absent.
    */
   const LEGACY_FLEXIBLE_PERMISSIONS = new Set<string>([
+    "tab.sales.list",
     "page.purchases",
     "action.purchase.create",
     "action.purchase.edit",
@@ -535,6 +537,12 @@ export async function buildApp({
   });
   registerPurchaseAttachmentRoutes(app, { db, requireOwner: legacyFlexibleRequireOwner, imageDir });
   registerSalesRoutes(app, db);
+  registerSalesDashboardRoutes(app, {
+    db,
+    requireOwner: legacyFlexibleRequireOwner,
+    isOwner,
+    now: authClock,
+  });
   registerReturnsRoutes(app, {
     db,
     requireOwner: legacyInventoryRequireOwner,

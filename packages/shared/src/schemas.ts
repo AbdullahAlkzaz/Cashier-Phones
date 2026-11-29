@@ -639,6 +639,13 @@ export const saleListSchema = paginationSchema.extend({
   return_filter: z.enum(["all", "none", "has_return"]).default("all"),
 });
 
+/** Read-only sales list: every filter is applied server-side, in one query. */
+export const salesDashboardListSchema = saleListSchema.extend({
+  kind: z.enum(["products", "phones", "mixed"]).optional(),
+  payment_method: z.string().trim().max(40).optional(),
+  seller_id: z.coerce.number().int().positive().optional(),
+});
+
 export const purchaseUpdateSchema = z
   .object({
     supplier_id: z.number().int().positive().optional(),

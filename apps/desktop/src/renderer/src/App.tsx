@@ -12,6 +12,7 @@ import { HomePage } from "./pages/HomePage";
 import { InventoryPage } from "./pages/InventoryPage";
 import { PurchasesPage } from "./pages/PurchasesPage";
 import { SalesPage } from "./pages/SalesPage";
+import { SalesDashboard } from "./pages/SalesDashboard";
 import { SuppliersPage } from "./pages/SuppliersPage";
 import { RepairsPage } from "./pages/RepairsPage";
 import { SettingsPage } from "./pages/SettingsPage";
@@ -20,6 +21,7 @@ import { EmployeesPage } from "./pages/employees/EmployeesPage";
 import { Button } from "./components/ui";
 import { OwnerProvider } from "./lib/useOwner";
 import { ToastProvider } from "./components/Toast";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 
 type State =
   | { kind: "loading" }
@@ -29,17 +31,22 @@ type State =
 
 export default function App() {
   return (
-    <OwnerProvider>
-      <ToastProvider>
-        <AppContent />
-      </ToastProvider>
-    </OwnerProvider>
+    <ErrorBoundary
+      retryLabel="إعادة تحميل"
+      onRetry={() => window.location.reload()}
+    >
+      <OwnerProvider>
+        <ToastProvider>
+          <AppContent />
+        </ToastProvider>
+      </OwnerProvider>
+    </ErrorBoundary>
   );
 }
 
 function AppContent() {
   const [state, setState] = useState<State>({ kind: "loading" });
-  const [page, setPage] = useState<PageKey>(() => {
+  const [page, setPage] = useState<PageKey | "sales-new" | "sales-returns">(() => {
     const saved = localStorage.getItem("app.page");
     return saved && saved in ar.nav ? (saved as PageKey) : "dashboard";
   });
@@ -48,6 +55,7 @@ function AppContent() {
     null,
   );
   const [supplierFocusId, setSupplierFocusId] = useState<number | null>(null);
+  const [saleReturnId, setSaleReturnId] = useState<number | null>(null);
 
   const boot = useCallback(() => {
     if (bootInFlight.current) return bootInFlight.current;
@@ -97,12 +105,14 @@ function AppContent() {
         setPurchaseSupplierId={setPurchaseSupplierId}
         supplierFocusId={supplierFocusId}
         setSupplierFocusId={setSupplierFocusId}
+        saleReturnId={saleReturnId}
+        setSaleReturnId={setSaleReturnId}
       />
     </AuthProvider>
   );
 }
 
-function AuthenticatedApp({
+export function AuthenticatedApp({
   shopName,
   page,
   setPage,
@@ -110,14 +120,18 @@ function AuthenticatedApp({
   setPurchaseSupplierId,
   supplierFocusId,
   setSupplierFocusId,
+  saleReturnId,
+  setSaleReturnId,
 }: {
   shopName: string;
-  page: PageKey;
-  setPage: (page: PageKey) => void;
+  page: PageKey | "sales-new" | "sales-returns";
+  setPage: (page: PageKey | "sales-new" | "sales-returns") => void;
   purchaseSupplierId: number | null;
   setPurchaseSupplierId: (id: number | null) => void;
   supplierFocusId: number | null;
   setSupplierFocusId: (id: number | null) => void;
+  saleReturnId: number | null;
+  setSaleReturnId: (id: number | null) => void;
 }) {
   const auth = useAuth();
   useEffect(() => {
@@ -125,11 +139,29 @@ function AuthenticatedApp({
   }, [page]);
 
   const me = auth.me;
+  const hasUser = Boolean(me?.user);
   useEffect(() => {
     if (!me?.user || me.is_owner) return;
-    const needed = PAGE_PERMISSIONS[page];
+    const needed = PAGE_PERMISSIONS[page === "sales-new" || page === "sales-returns" ? "sales" : page];
     if (needed && !me.permissions.includes(needed)) setPage("dashboard");
   }, [me, page, setPage]);
+
+  // All hooks must run before any early return; the login guard lives inside the effect.
+  useEffect(() => {
+    if (!hasUser) return;
+    const openForm = () => setPage("sales-new");
+    const openReturn = (event: Event) => {
+      const detail = (event as CustomEvent<number>).detail;
+      setSaleReturnId(detail ?? null);
+      setPage("sales-returns");
+    };
+    window.addEventListener("cashier:navigate-sales-form", openForm);
+    window.addEventListener("cashier:navigate-sale-return", openReturn);
+    return () => {
+      window.removeEventListener("cashier:navigate-sales-form", openForm);
+      window.removeEventListener("cashier:navigate-sale-return", openReturn);
+    };
+  }, [hasUser, setPage, setSaleReturnId]);
 
   if (auth.status === "loading")
     return (
@@ -156,7 +188,11 @@ function AuthenticatedApp({
         onPrefillUsed={() => setPurchaseSupplierId(null)}
       />
     ) : page === "sales" ? (
-      <SalesPage />
+      <SalesDashboard />
+    ) : page === "sales-new" ? (
+      <SalesPage initialMode="create" />
+    ) : page === "sales-returns" ? (
+      <SalesPage initialMode="returns" initialReturnInvoiceId={saleReturnId} onReturnOpened={() => setSaleReturnId(null)} />
     ) : page === "repairs" ? (
       <RepairsPage />
     ) : page === "accounts" ? (
@@ -180,14 +216,14 @@ function AuthenticatedApp({
         }}
       />
     ) : (
-      <HomePage page={page} shopName={shopName} />
+      <HomePage page={page as PageKey} shopName={shopName} />
     );
 
   return (
     <PermissionsProvider permissions={me.permissions} isOwner={me.is_owner}>
       <Shell
-        page={page}
-        onNavigate={setPage}
+        page={page === "sales-new" || page === "sales-returns" ? "sales" : page}
+        onNavigate={(next) => setPage(next)}
         shopName={shopName}
         user={me.user}
         onLock={() => void auth.lock()}

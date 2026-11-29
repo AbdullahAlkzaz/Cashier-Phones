@@ -86,9 +86,20 @@ const SALES_SPECS: FieldSpec[] = [
   { id: "date", label: "تاريخ الفاتورة", path: "date" },
 ];
 
-export function SalesPage() {
+export function SalesPage({
+  initialMode = "list",
+  initialReturnInvoiceId,
+  onReturnOpened,
+}: {
+  initialMode?: "list" | "create" | "returns";
+  initialReturnInvoiceId?: number | null;
+  onReturnOpened?: () => void;
+} = {}) {
   const { can } = usePermissions();
-  const [mode, setMode] = useState<"list" | "create" | "returns">("list");
+  const [mode, setMode] = useState<"list" | "create" | "returns">(initialMode);
+  useEffect(() => {
+    onReturnOpened?.();
+  }, [initialReturnInvoiceId, onReturnOpened]);
   const [data, setData] = useState<Page<Sale> | null>(null);
   const [detail, setDetail] = useState<Detail | null>(null);
   const [receipt, setReceipt] = useState<Detail | null>(null);

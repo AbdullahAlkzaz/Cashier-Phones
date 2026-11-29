@@ -501,4 +501,56 @@ describe("supplier schedule UI", () => {
       ).toBe(true),
     );
   });
+
+  it("shows the schedule budget line, defaults and caps the amount at what is available", async () => {
+    renderDetails([], true);
+    fireEvent.click(screen.getByRole("button", { name: "جدول السداد" }));
+    fireEvent.click(await screen.findByRole("button", { name: "إضافة موعد" }));
+    const dialog = screen.getByRole("dialog", { name: "إضافة موعد سداد" });
+    expect(screen.getByTestId("schedule-budget-line").textContent).toContain(
+      "متاح للجدولة",
+    );
+    expect(screen.getByTestId("schedule-budget-line").textContent).toContain("70");
+    const amount = screen.getByLabelText("المبلغ (ج.م)") as HTMLInputElement;
+    expect(amount.value).toBe("70");
+    expect(amount.max).toBe("70");
+    expect(
+      within(dialog).getByRole("button", { name: "حفظ" }).hasAttribute("disabled"),
+    ).toBe(false);
+
+    fireEvent.change(amount, { target: { value: "100" } });
+    expect(
+      within(dialog).getByRole("button", { name: "حفظ" }).hasAttribute("disabled"),
+    ).toBe(true);
+    expect(screen.getByText(/المتاح للجدولة 70 ج.م فقط/).textContent).toContain(
+      "الباقي 190.50، المجدول 120.50",
+    );
+  });
+
+  it("locks the add button with a plain note when everything left is already scheduled", async () => {
+    remaining = 12050; // 190.50 - 120.50 = 0 available
+    statementResponse = makeStatement();
+    renderDetails([], true);
+    fireEvent.click(screen.getByRole("button", { name: "جدول السداد" }));
+    await screen.findByRole("heading", { name: "جدول السداد" });
+    const buttons = screen.getAllByRole("button", { name: "إضافة موعد" });
+    expect(buttons.length).toBe(1);
+    expect(buttons[0]!.hasAttribute("disabled")).toBe(true);
+    expect(screen.getByText("كل المستحق مجدول")).toBeTruthy();
+  });
+
+  it("warns in the scheduled card and the payment table when plans exceed the debt", async () => {
+    remaining = 10000; // a payment or return reduced the debt after scheduling
+    statementResponse = makeStatement();
+    renderDetails([], true);
+    expect(
+      (await screen.findByTestId("scheduled-over-remaining-card")).textContent,
+    ).toContain("المجدول أكبر من المستحق بـ 20.50");
+    fireEvent.click(screen.getByRole("button", { name: "جدول السداد" }));
+    expect(
+      (await screen.findByTestId("scheduled-over-remaining-table")).textContent,
+    ).toContain("المجدول أكبر من المستحق بـ 20.50");
+    // Nothing is cancelled or rewritten automatically.
+    expect(screen.getByText("القسط الأول")).toBeTruthy();
+  });
 });

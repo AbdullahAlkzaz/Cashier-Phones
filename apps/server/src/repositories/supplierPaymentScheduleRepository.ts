@@ -47,6 +47,23 @@ export function listBySupplier(
     .all(supplierId) as SupplierScheduleRow[];
 }
 
+/** Sum of still-scheduled plans for a supplier; an edited row is excluded from the total. */
+export function scheduledTotal(
+  db: Db,
+  supplierId: number,
+  excludeId?: number,
+): number {
+  return (
+    db
+      .prepare(
+        `SELECT COALESCE(SUM(amount), 0) AS n FROM supplier_payment_schedule
+         WHERE supplier_id = ? AND status = 'scheduled'
+           AND (? IS NULL OR id <> ?)`,
+      )
+      .get(supplierId, excludeId ?? null, excludeId ?? null) as { n: number }
+  ).n;
+}
+
 export function find(
   db: Db,
   id: number,

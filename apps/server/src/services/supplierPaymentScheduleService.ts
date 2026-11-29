@@ -1,6 +1,7 @@
 import type { Db } from "../db/index.js";
 import { AppError, Errors } from "../errors.js";
 import * as suppliersRepo from "../repositories/suppliersRepository.js";
+import * as allocationsRepo from "../repositories/paymentAllocationsRepository.js";
 import * as repo from "../repositories/supplierPaymentScheduleRepository.js";
 import type {
   SupplierScheduleRow,
@@ -8,12 +9,56 @@ import type {
 import { currentActor } from "./actorContext.js";
 import { audit } from "./auditService.js";
 
+/** Piasters -> plain Arabic-readable EGP text, same whole-amount style as the UI. */
+function egp(piasters: number): string {
+  return (piasters / 100).toLocaleString("en-US", { maximumFractionDigits: 2 });
+}
+
+export type ScheduleBudget = {
+  remaining: number;
+  scheduled: number;
+  available: number;
+  overage: number;
+};
+
+/**
+ * Read-only budget for a supplier's plans. Always called inside the caller's transaction
+ * so the remaining debt and the other scheduled rows are read from one consistent snapshot.
+ * `excludeId` is the row being edited (its own amount must not count against itself).
+ */
+export function scheduleBudget(
+  db: Db,
+  supplierId: number,
+  excludeId?: number,
+): ScheduleBudget {
+  const remaining = Math.max(0, allocationsRepo.supplierRemaining(db, supplierId));
+  const scheduled = repo.scheduledTotal(db, supplierId, excludeId);
+  return {
+    remaining,
+    scheduled,
+    available: Math.max(0, remaining - scheduled),
+    overage: Math.max(0, scheduled - remaining),
+  };
+}
+
 const E = {
   invalidDate: () =>
     new AppError(400, "SUPPLIER_SCHEDULE_DATE", "التاريخ غير صحيح", undefined, "due_date"),
   invalidAmount: () =>
     new AppError(400, "SUPPLIER_SCHEDULE_AMOUNT", "المبلغ يجب أن يكون أكبر من صفر", undefined, "amount"),
+  overAvailable: (b: ScheduleBudget) =>
+    new AppError(
+      400,
+      "SUPPLIER_SCHEDULE_OVER_AVAILABLE",
+      `المتاح للجدولة ${egp(b.available)} ج.م فقط (الباقي ${egp(b.remaining)}، المجدول ${egp(b.scheduled)})`,
+      undefined,
+      "amount",
+    ),
 };
+
+function assertWithinAvailable(amount: number, budget: ScheduleBudget): void {
+  if (amount > budget.available) throw E.overAvailable(budget);
+}
 
 function nullable(value: string | null | undefined): string | null {
   return typeof value === "string" && value.trim() ? value.trim() : null;
@@ -110,6 +155,7 @@ export class SupplierPaymentScheduleService {
     if (!isCalendarDate(input.due_date)) throw E.invalidDate();
     assertAmount(input.amount);
     return this.db.transaction(() => {
+      assertWithinAvailable(input.amount, scheduleBudget(this.db, supplierId));
       const id = repo.insert(this.db, {
         supplierId,
         dueDate: input.due_date,
@@ -148,6 +194,12 @@ export class SupplierPaymentScheduleService {
         amount: input.amount ?? before.amount,
         note: input.note === undefined ? before.note : nullable(input.note),
       };
+      // Editing an amount excludes the row itself from "already scheduled".
+      if (input.amount !== undefined && input.amount !== before.amount)
+        assertWithinAvailable(
+          input.amount,
+          scheduleBudget(this.db, supplierId, scheduleId),
+        );
       if (
         after.due_date === before.due_date &&
         after.amount === before.amount &&

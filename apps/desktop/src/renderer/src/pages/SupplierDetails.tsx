@@ -907,6 +907,8 @@ export function SupplierDetails({
   );
   const overdueTotal = overdueItems.reduce((sum, item) => sum + item.amount, 0);
   const remainingTotal = statement?.total_remaining ?? 0;
+  const availableTotal = Math.max(0, remainingTotal - scheduledTotal);
+  const overScheduled = Math.max(0, scheduledTotal - remainingTotal);
   const invoiceRemaining = new Map(
     (statement?.invoices ?? []).map((invoice) => [invoice.number, invoice.remaining]),
   );
@@ -1081,6 +1083,15 @@ export function SupplierDetails({
                     </>
                   )}
                 </p>
+                {overScheduled > 0 && (
+                  <p
+                    role="alert"
+                    data-testid="scheduled-over-remaining-card"
+                    className="mt-2 rounded-lg bg-red-50 px-2 py-1 text-sm font-semibold text-red-700"
+                  >
+                    المجدول أكبر من المستحق بـ <Money value={overScheduled} tone="payable" />
+                  </p>
+                )}
                 <div
                   dir="ltr"
                   className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-slate-100"
@@ -1690,6 +1701,10 @@ export function SupplierDetails({
           error={scheduleError}
           canManage={canSchedule}
           canPay={canPay}
+          remaining={remainingTotal}
+          scheduled={scheduledTotal}
+          available={availableTotal}
+          overage={overScheduled}
           onReload={() => void reloadSchedules()}
           onPay={(row) => openPay(row)}
           postponeRequest={postponeRequest}

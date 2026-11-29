@@ -57,6 +57,10 @@ export function SupplierSchedule({
   error,
   canManage,
   canPay,
+  remaining,
+  scheduled,
+  available,
+  overage,
   onReload,
   onPay,
   postponeRequest,
@@ -68,6 +72,11 @@ export function SupplierSchedule({
   error: string;
   canManage: boolean;
   canPay: boolean;
+  /** Piasters, read from the supplier statement and this same schedule list. */
+  remaining: number;
+  scheduled: number;
+  available: number;
+  overage: number;
   onReload: () => void;
   onPay: (row: SupplierScheduleRow) => void;
   postponeRequest?: SupplierScheduleRow | null;
@@ -83,6 +92,14 @@ export function SupplierSchedule({
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [saveError, setSaveError] = useState("");
+
+  // The edited row is not part of "already scheduled"; its own amount stays editable.
+  const amountLimit = available + (mode === "edit" ? (current?.amount ?? 0) : 0);
+  const enteredAmount =
+    mode === "add" || mode === "edit" ? egpToPiasters(amountText) : null;
+  const overLimit = enteredAmount !== null && enteredAmount > amountLimit;
+  const scheduledForLimit = scheduled - (mode === "edit" ? (current?.amount ?? 0) : 0);
+  const limitMessage = `المتاح للجدولة ${formatAmountNumber(amountLimit)} ج.م فقط (الباقي ${formatAmountNumber(remaining)}، المجدول ${formatAmountNumber(scheduledForLimit)})`;
 
   // The overdue alert can request a postponement without reaching into this drawer's internals.
   useEffect(() => {
@@ -102,7 +119,9 @@ export function SupplierSchedule({
     setDueDate(
       mode === "add" ? "" : (row?.due_date ?? ""),
     );
-    setAmountText(row ? formatAmountNumber(row.amount) : "");
+    setAmountText(
+      row ? formatAmountNumber(row.amount) : formatAmountNumber(available),
+    );
     setNote(
       mode === "add" ? "" : (row?.note ?? ""),
     );
@@ -212,11 +231,31 @@ export function SupplierSchedule({
           </p>
         </div>
         {canManage && !!rows?.length && (
-          <Button type="button" variant="success" onClick={() => open("add")}>
-            إضافة موعد
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              variant="success"
+              disabled={available <= 0}
+              onClick={() => open("add")}
+            >
+              إضافة موعد
+            </Button>
+            {available <= 0 && (
+              <span className="text-xs font-semibold text-amber-700">كل المستحق مجدول</span>
+            )}
+          </div>
         )}
       </div>
+
+      {overage > 0 && (
+        <p
+          role="alert"
+          data-testid="scheduled-over-remaining-table"
+          className="rounded-lg bg-red-50 px-3 py-2 text-sm font-semibold text-red-700"
+        >
+          المجدول أكبر من المستحق بـ <Money value={overage} tone="payable" />
+        </p>
+      )}
 
       {error && (
         <div
@@ -243,14 +282,20 @@ export function SupplierSchedule({
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-500">
           <span>لا توجد مواعيد مجدولة</span>
           {canManage && (
-            <Button
-              type="button"
-              variant="success"
-              className="h-9 px-3 text-sm"
-              onClick={() => open("add")}
-            >
-              إضافة موعد
-            </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                variant="success"
+                className="h-9 px-3 text-sm"
+                disabled={available <= 0}
+                onClick={() => open("add")}
+              >
+                إضافة موعد
+              </Button>
+              {available <= 0 && (
+                <span className="text-xs font-semibold text-amber-700">كل المستحق مجدول</span>
+              )}
+            </div>
           )}
         </div>
       ) : (
@@ -357,7 +402,12 @@ export function SupplierSchedule({
         onClose={close}
         footer={
           <>
-            <Button type="button" variant="success" disabled={busy} onClick={() => void save()}>
+            <Button
+              type="button"
+              variant="success"
+              disabled={busy || overLimit}
+              onClick={() => void save()}
+            >
               {busy ? "جاري الحفظ…" : mode === "cancel" ? "تأكيد الإلغاء" : "حفظ"}
             </Button>
             <Button type="button" variant="ghost" onClick={close}>
@@ -368,6 +418,14 @@ export function SupplierSchedule({
       >
         <div className="space-y-4">
           <ErrorSummary form={form} />
+          <p
+            data-testid="schedule-budget-line"
+            className="rounded-lg bg-slate-50 px-3 py-2 text-sm font-semibold text-slate-700"
+          >
+            الباقي <Money value={remaining} tone="inherit" /> · مجدول{" "}
+            <Money value={scheduled} tone="inherit" /> · متاح للجدولة{" "}
+            <Money value={available} tone="inherit" />
+          </p>
           {(mode === "add" || mode === "edit" || mode === "postpone") && (
             <FormField id="scheduleDueDate" label="الموعد" form={form}>
               <Input
@@ -386,6 +444,7 @@ export function SupplierSchedule({
                   inputMode="decimal"
                   dir="ltr"
                   value={amountText}
+                  max={formatAmountNumber(amountLimit)}
                   onChange={(event) => setAmountText(event.target.value)}
                 />
               </FormField>
@@ -397,6 +456,11 @@ export function SupplierSchedule({
                   onChange={(event) => setNote(event.target.value)}
                 />
               </FormField>
+              {overLimit && (
+                <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm font-semibold text-red-700">
+                  {limitMessage}
+                </p>
+              )}
             </>
           )}
           {(mode === "postpone" || mode === "cancel") && (

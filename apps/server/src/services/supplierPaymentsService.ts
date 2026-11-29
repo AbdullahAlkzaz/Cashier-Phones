@@ -166,12 +166,17 @@ export function getSupplierStatement(
     .map((event) => {
       const date = cairoDayAt(event.at);
       if (event.type === "purchase") purchased.push(event.amount);
-      if (event.type === "return") returned.push(-event.amount);
+      if (event.type === "return") returned.push(event.refund_amount ?? -event.amount);
       if (event.type === "payment") paid.push(-event.amount);
       if (event.type !== "schedule") balance += event.amount;
       return {
         key: event.key,
         date,
+        at: event.at,
+        created_at: event.created_at,
+        refund_amount: event.refund_amount ?? undefined,
+        item_count: event.item_count ?? undefined,
+        origin: event.origin ?? undefined,
         type: event.type,
         number: event.number,
         amount: event.amount,

@@ -1,6 +1,6 @@
 import { ReturnPanel, ReturnsList } from "../components/ReturnPanel";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { egpToPiasters, formatEGP } from "@cashier/shared";
+import { egpToPiasters } from "@cashier/shared";
 import {
   api,
   apiBlob,
@@ -9,7 +9,7 @@ import {
   apiMultipartList, apiUploadFile,
   ApiRequestError,
 } from "../lib/api";
-import { Button, Card, Field, Input, Select, Table } from "../components/ui";
+import { Button, Card, Field, Input, Select, Table, Money, formatAmount } from "../components/ui";
 import { usePermissions } from "../lib/usePermissions";
 import {
   PaymentPanel,
@@ -945,12 +945,12 @@ function PurchaseForm({
         <div className="rounded-xl bg-blue-50 border border-blue-100 p-4 space-y-3">
           <div className="flex justify-between text-lg font-bold text-blue-800 border-b border-blue-200 pb-2">
             <span>إجمالي الفاتورة</span>
-            <strong>{formatEGP(total)}</strong>
+            <strong>{<Money value={total} />}</strong>
           </div>
           {taxEnabled && (
             <div className="flex justify-between">
               <span>الضريبة</span>
-              <strong>{formatEGP(tax)}</strong>
+              <strong>{<Money value={tax} />}</strong>
             </div>
           )}
           <div className="flex items-center justify-between gap-3">
@@ -963,8 +963,8 @@ function PurchaseForm({
               dir="ltr"
               className="w-44"
               disabled={isIndividual}
-              value={isIndividual ? formatEGP(total) : paidNowStr}
-              placeholder={formatEGP(total)}
+              value={isIndividual ? formatAmount(total) : paidNowStr}
+              placeholder={formatAmount(total)}
               onChange={(e) => setPaidNowStr(e.target.value)}
             />
           </div>
@@ -985,7 +985,7 @@ function PurchaseForm({
           {!isIndividual && (
             <div className="flex justify-between border-t border-blue-200 pt-2">
               <span>الباقي للمود</span>
-              <strong className="ltr-num text-amber-700">{formatEGP(debtPiasters)}</strong>
+              <strong className="ltr-num text-amber-700">{<Money value={debtPiasters} />}</strong>
             </div>
           )}
         </div>
@@ -1306,7 +1306,7 @@ function ProductLines({
                       {line.isNew && (
                         <span className="block text-xs text-slate-500">
                           سعر البيع:{" "}
-                          {formatEGP(egpToPiasters(line.sale_price || "0") ?? 0)}
+                          {<Money value={egpToPiasters(line.sale_price || "0") ?? 0} />}
                           {line.barcode ? ` · باركود: ${line.barcode}` : ""}
                         </span>
                       )}
@@ -1349,10 +1349,9 @@ function ProductLines({
                   />
                 </td>
                 <td className="p-3">
-                  {formatEGP(
-                    Number(line.qty || 0) *
-                      (egpToPiasters(line.unit_cost) ?? 0),
-                  )}
+                  {<Money
+                    value={Number(line.qty || 0) * (egpToPiasters(line.unit_cost) ?? 0)}
+                  />}
                 </td>
                 <td className="p-3">
                   <Button
@@ -1842,7 +1841,7 @@ function PurchaseList({
                     {purchase.supplier_name ||
                       (purchase.is_individual ? "فرد (مستعمل)" : "—")}
                   </td>
-                  <td className="p-3">{formatEGP(purchase.total)}</td>
+                  <td className="p-3">{<Money value={purchase.total} />}</td>
                   <td className="p-3">
                     {purchase.status === "posted" ? "معتمدة" : purchase.status}
                   </td>
@@ -2059,7 +2058,7 @@ function PurchaseDetails({
           </strong>
         </div>
         <div>
-          الإجمالي: <strong>{formatEGP(purchase.total)}</strong>
+          الإجمالي: <strong>{<Money value={purchase.total} />}</strong>
         </div>
       </div>
       <Table>
@@ -2080,8 +2079,8 @@ function PurchaseDetails({
                 <div className="text-xs text-slate-500">{item.imei || ""}</div>
               </td>
               <td className="p-3">{item.qty}</td>
-              <td className="p-3">{formatEGP(item.unit_cost)}</td>
-              <td className="p-3">{formatEGP(item.line_total)}</td>
+              <td className="p-3">{<Money value={item.unit_cost} />}</td>
+              <td className="p-3">{<Money value={item.line_total} />}</td>
             </tr>
           ))}
         </tbody>

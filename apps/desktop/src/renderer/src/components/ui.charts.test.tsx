@@ -96,7 +96,7 @@ describe("shared cards and charts", () => {
     fireEvent.mouseEnter(hit);
     const tooltip = screen.getByTestId("chart-tooltip");
     expect(tooltip.textContent).toContain("سعر البيع المعروض");
-    expect(tooltip.textContent).toContain("120.00 ج.م");
+    expect(tooltip.textContent).toContain("120\u00a0ج.م");
     fireEvent.mouseLeave(hit);
     expect(screen.queryByTestId("chart-tooltip")).toBeNull();
   });

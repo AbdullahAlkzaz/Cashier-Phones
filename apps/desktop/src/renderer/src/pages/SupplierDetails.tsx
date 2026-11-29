@@ -2,7 +2,6 @@ import { Fragment, useCallback, useEffect, useState, type ReactNode } from "reac
 import { api, apiParsed, ApiRequestError } from "../lib/api";
 import {
   egpToPiasters,
-  formatMoney,
   supplierStatementSchema,
   supplierSummarySchema,
   supplierScheduleListSchema,
@@ -25,9 +24,13 @@ import {
   StatCard,
   Table,
   arabicDate,
+  arabicDateTime,
+  arabicDateShort,
   cairoDay,
   dueHint,
   formatCount,
+  formatAmount,
+  formatAmountNumber,
 } from "../components/ui";
 import {
   SupplierSchedule,
@@ -113,6 +116,13 @@ type StatementInvoice = {
 type StatementLine = {
   key: string;
   date: string;
+  /** Read-only extras from the statement API; older responses simply omit them. */
+  at?: string;
+  created_at?: string | null;
+  refund_amount?: number;
+  item_count?: number;
+  /** transactions.ref_type; "purchase_invoice" is the reliable at-creation marker. */
+  origin?: string | null;
   type: "purchase" | "payment" | "return" | "schedule";
   number: number | null;
   amount: number;
@@ -122,6 +132,13 @@ type StatementLine = {
   recorder: string | null;
   note: string | null;
   schedule_date: string | null;
+};
+type StatementViewLine = StatementLine & {
+  typeLabel: string;
+  displayAmount: number;
+  displayMethod: string;
+  statusText: string;
+  foldedPayments: StatementLine[];
 };
 type SupplierPaymentPlan = {
   allocations: Array<{ doc_id: number; invoice_number: number; amount: number }>;
@@ -161,17 +178,176 @@ const INVOICE_STATUS: Record<string, { label: string; cls: string }> = {
   void: { label: "ملغاة", cls: "bg-red-50 text-red-700" },
   draft: { label: "مسودة", cls: "bg-slate-100 text-slate-600" },
 };
-const STATEMENT_TYPES: Record<StatementLine["type"], string> = {
-  purchase: "مشترى",
-  payment: "دفعة",
-  return: "مرتجع",
-  schedule: "موعد مجدول",
+const CATEGORY_LABELS: Record<string, string> = {
+  phones: "هواتف",
+  accessories: "إكسسوارات",
+  parts: "قطع غيار",
 };
 const STATEMENT_STATUS: Record<StatementLine["status"], string> = {
-  paid: "مسدد",
-  unpaid: "غير مسدد",
+  paid: "مسددة",
+  unpaid: "غير مسددة",
   scheduled: "مجدول",
 };
+const parseDetailCategories = (value: string | null | undefined) =>
+  value
+    ? value.split(",").map((part) => part.trim()).filter(Boolean)
+    : [];
+
+function statementTypeLabel(line: StatementLine): string {
+  const label =
+    line.type === "purchase"
+      ? "فاتورة شراء"
+      : line.type === "payment"
+        ? "دفعة"
+        : line.type === "return"
+          ? "مرتجع"
+          : "دفعة مجدولة";
+  const base = line.type === "schedule" || line.number === null
+    ? label
+    : `${label} #${digits(line.number)}`;
+  if (
+    line.type === "return" &&
+    (line.refund_amount ?? 0) === 0 &&
+    line.item_count &&
+    line.item_count > 0
+  ) {
+    return `${base} · ${digits(line.item_count)} قطعة`;
+  }
+  return base;
+}
+
+/** Arabic alias folding: "الإكسسوارات" and "إكسسوارات" compare as one name. */
+function normalizeArabic(value: string): string {
+  return value
+    .replace(/[\u0640]/g, "")
+    .replace(/[أإآ]/g, "ا")
+    .replace(/ة/g, "ه")
+    .split(/\s+/)
+    .map((part) => part.replace(/^و?ال/, ""))
+    .join(" ")
+    .replace(/[^\u0600-\u06FFa-zA-Z0-9\s]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** Cash drawers/safe are "نقدي"; wallets keep their own name as the method. */
+function paymentMethodLabel(account: string | null): string {
+  if (!account) return "—";
+  return /خزنة|درج|main|shop|repair/i.test(account) ? `نقدي · ${account}` : account;
+}
+
+/** Compact "نقدي 1,200 · فودافون 1,000" used inside a partially paid invoice row. */
+function shortMethodLabel(account: string | null): string {
+  if (!account) return "—";
+  return /خزنة|درج|main|shop|repair/i.test(account)
+    ? "نقدي"
+    : account.replace(/^محفظة\s*/, "").trim();
+}
+
+function timestamp(value: string | null | undefined): number | null {
+  if (!value) return null;
+  const raw = value.length === 10 ? `${value}T00:00:00Z` : value.replace(" ", "T");
+  const normalized = /[Zz]|[+-]\d{2}:?\d{2}$/.test(raw) ? raw : `${raw}Z`;
+  const ms = new Date(normalized).getTime();
+  return Number.isNaN(ms) ? null : ms;
+}
+
+/**
+ * A payment belongs to the purchase operation when its transaction origin says so.
+ * Older responses may omit the origin; then a payment linked to the same invoice
+ * within 120 seconds of its creation is treated as purchase-time.
+ */
+function paidAtPurchase(payment: StatementLine, invoice: StatementLine): boolean {
+  if (payment.origin) return payment.origin === "purchase_invoice";
+  const at = timestamp(payment.at);
+  const anchor =
+    timestamp(payment.created_at) ??
+    timestamp(invoice.created_at) ??
+    timestamp(invoice.at) ??
+    timestamp(invoice.date);
+  return at !== null && anchor !== null && Math.abs(at - anchor) <= 120_000;
+}
+
+/**
+ * Presentation-only: purchase-time payments fold into their invoice row.
+ * The API still returns every row; balances and cards stay untouched.
+ */
+function statementViewLines(
+  lines: StatementLine[],
+  invoiceRemaining: Map<number, number>,
+): StatementViewLine[] {
+  const payments = lines.filter((line) => line.type === "payment");
+  const purchasePayments = (invoice: StatementLine) =>
+    payments.filter(
+      (payment) => payment.number === invoice.number && paidAtPurchase(payment, invoice),
+    );
+  const folded = new Set<string>();
+  const view: StatementViewLine[] = [];
+  for (const line of lines) {
+    if (line.type === "purchase" && line.number !== null) {
+      const paidNow = purchasePayments(line);
+      const paidSum = paidNow.reduce((sum, payment) => sum - payment.amount, 0);
+      const remaining =
+        invoiceRemaining.get(line.number) ?? line.amount - paidSum;
+      const last = paidNow[paidNow.length - 1];
+      if (paidSum > 0 && paidSum === line.amount) {
+        paidNow.forEach((payment) => folded.add(payment.key));
+        view.push({
+          ...line,
+          at: last?.at ?? line.at,
+          statusText: "مسددة",
+          typeLabel: statementTypeLabel(line),
+          displayAmount: line.amount,
+          displayMethod: paidNow.map((payment) => paymentMethodLabel(payment.method)).join(" + "),
+          balance_after: last?.balance_after ?? line.balance_after,
+          foldedPayments: [],
+        });
+        continue;
+      }
+      if (paidSum > 0) {
+        paidNow.forEach((payment) => folded.add(payment.key));
+        view.push({
+          ...line,
+          at: last?.at ?? line.at,
+          statusText: `مسددة جزئيًا · باقي ${formatAmount(remaining)}`,
+          typeLabel: statementTypeLabel(line),
+          displayAmount: line.amount,
+          displayMethod: paidNow
+            .map(
+              (payment) =>
+                `${shortMethodLabel(payment.method)} ${formatAmount(-payment.amount)}`,
+            )
+            .join(" · "),
+          balance_after: last?.balance_after ?? line.balance_after,
+          foldedPayments: paidNow,
+        });
+        continue;
+      }
+      view.push({
+        ...line,
+        statusText: "غير مسددة",
+        typeLabel: statementTypeLabel(line),
+        displayAmount: line.amount,
+        displayMethod: "آجل",
+        foldedPayments: [],
+      });
+      continue;
+    }
+    view.push({
+      ...line,
+      statusText: STATEMENT_STATUS[line.status] ?? "—",
+      typeLabel: statementTypeLabel(line),
+      displayAmount:
+        line.type === "return" && line.refund_amount !== undefined
+          ? line.refund_amount
+          : Math.abs(line.amount),
+      displayMethod:
+        line.type === "payment" ? paymentMethodLabel(line.method) : (line.method ?? "—"),
+      foldedPayments: [],
+    });
+  }
+  return view.filter((line) => !folded.has(line.key));
+}
 const PHONE_STATUS: Record<string, string> = {
   in_stock: "متاح",
   sold: "مباع",
@@ -344,6 +520,7 @@ export function SupplierDetails({
   const [statementStatus, setStatementStatus] = useState<"all" | "paid" | "unpaid">("all");
   const [statementFrom, setStatementFrom] = useState("");
   const [statementTo, setStatementTo] = useState("");
+  const [expandedPayments, setExpandedPayments] = useState<Record<string, boolean>>({});
   const [statementLoading, setStatementLoading] = useState(false);
   const [statementError, setStatementError] = useState("");
   const [summaryLoading, setSummaryLoading] = useState(false);
@@ -413,7 +590,7 @@ export function SupplierDetails({
 
   function openPay(schedule?: { id: number; amount: number } | null) {
     setLinkedScheduleId(schedule?.id ?? null);
-    setPayAmount(schedule ? formatMoney(schedule.amount) : "");
+    setPayAmount(schedule ? formatAmountNumber(schedule.amount) : "");
     setPayPlan(null);
     setPayError("");
     form.setErrors([]);
@@ -702,6 +879,15 @@ export function SupplierDetails({
   );
   const overdueTotal = overdueItems.reduce((sum, item) => sum + item.amount, 0);
   const remainingTotal = statement?.total_remaining ?? 0;
+  const invoiceRemaining = new Map(
+    (statement?.invoices ?? []).map((invoice) => [invoice.number, invoice.remaining]),
+  );
+  const statementRows = statementViewLines(statement?.lines ?? [], invoiceRemaining).sort((a, b) => {
+    if (a.type === "schedule" || b.type === "schedule")
+      return Number(a.type === "schedule") - Number(b.type === "schedule");
+    return (b.at || b.date).localeCompare(a.at || a.date);
+  });
+  const showRecorder = statementRows.some((line) => !!line.recorder);
   const scheduledPercent =
     remainingTotal > 0
       ? Math.min(100, Math.round((scheduledTotal / remainingTotal) * 100))
@@ -715,7 +901,31 @@ export function SupplierDetails({
             {supplier.name}
           </h1>
           <div className="mt-1 flex flex-wrap gap-x-5 gap-y-1 text-sm text-slate-600">
-            {supplier.business && <span>النشاط: {supplier.business}</span>}
+            {(() => {
+              const categories = parseDetailCategories(supplier.categories);
+              const labels = categories.map((key) => CATEGORY_LABELS[key] ?? key);
+              const business = supplier.business?.trim() ?? "";
+              const normalizedBusiness = normalizeArabic(business);
+              const normalizedLabels = labels.map(normalizeArabic);
+              const repeated =
+                !!normalizedBusiness &&
+                normalizedLabels.length > 0 &&
+                (normalizedLabels.includes(normalizedBusiness) ||
+                  normalizedLabels.join(" ") === normalizedBusiness);
+              return (
+                <>
+                  {labels.map((label) => (
+                    <span
+                      key={label}
+                      className="rounded-full bg-blue-50 px-2.5 py-1 text-xs font-semibold text-blue-700"
+                    >
+                      {label}
+                    </span>
+                  ))}
+                  {business && !repeated && <span>النشاط: {business}</span>}
+                </>
+              );
+            })()}
             {supplier.phone && (
               <span>
                 الهاتف: <bdi dir="ltr">{digits(supplier.phone)}</bdi>
@@ -804,7 +1014,7 @@ export function SupplierDetails({
                 return (
                   <>
                     <p className="mt-2 text-2xl font-bold">
-                      {arabicDate(nearestSchedule.due_date)}
+                      {arabicDateShort(nearestSchedule.due_date, clock())}
                     </p>
                     <p
                       className={`mt-1 text-sm font-semibold ${
@@ -1282,35 +1492,7 @@ export function SupplierDetails({
             </div>
           ) : (
           <>
-          <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-            <StatCard
-              label="إجمالي المشتريات"
-              value={statement ? <Money value={statement.cards.purchases} tone="inherit" /> : "—"}
-            />
-            <StatCard
-              label="المرتجع"
-              value={statement ? <Money value={statement.cards.returns} tone="inherit" /> : "—"}
-            />
-            <StatCard
-              label="المدفوع"
-              value={statement ? <Money value={statement.cards.paid} tone="inherit" /> : "—"}
-            />
-            <StatCard
-              label="باقي له"
-              tone={statement && statement.cards.remaining > 0 ? "payable" : "default"}
-              value={
-                statement ? (
-                  <Money
-                    value={statement.cards.remaining}
-                    tone={statement.cards.remaining > 0 ? "inherit" : "success"}
-                  />
-                ) : (
-                  "—"
-                )
-              }
-            />
-          </div>
-          <div className="mt-4 flex flex-wrap items-end gap-2">
+          <div className="flex flex-wrap items-end gap-2">
             <Field label="الحالة">
               <Select
                 aria-label="حالة السداد"
@@ -1353,48 +1535,94 @@ export function SupplierDetails({
                   <th className="p-3">الطريقة / الخزنة</th>
                   <th className="p-3">الحالة</th>
                   <th className="p-3">الرصيد بعده</th>
-                  <th className="p-3">سجّلها</th>
+                  {showRecorder && <th className="p-3">سجّلها</th>}
                 </tr>
               </thead>
               <tbody>
-                {statement?.lines.length === 0 && (
+                {statementRows.length === 0 && (
                   <tr>
-                    <td colSpan={7} className="p-6 text-center text-slate-500">
+                    <td colSpan={showRecorder ? 7 : 6} className="p-6 text-center text-slate-500">
                       لا توجد حركات مطابقة
                     </td>
                   </tr>
                 )}
-                {statement?.lines.map((line) => (
-                  <tr key={line.key} className="border-t border-slate-100">
-                    <td className="p-3">{arabicDate(line.date)}</td>
-                    <td className="p-3 font-semibold">
-                      {STATEMENT_TYPES[line.type]}
-                      {line.number !== null && ` #${digits(line.number)}`}
-                    </td>
-                    <td className="p-3">
-                      <Money
-                        value={line.amount}
-                        tone={line.amount > 0 ? "default" : "success"}
-                      />
-                    </td>
-                    <td className="p-3">
-                      <div>{line.method ?? "—"}</div>
-                      {line.schedule_date && (
-                        <div className="text-xs text-slate-500">
-                          عن موعد {arabicDate(line.schedule_date)}
-                        </div>
+                {statementRows.map((line, index) => {
+                  const expandable = line.foldedPayments.length > 0;
+                  const expanded = !!expandedPayments[line.key];
+                  const toggle = () =>
+                    setExpandedPayments((previous) => ({
+                      ...previous,
+                      [line.key]: !previous[line.key],
+                    }));
+                  return (
+                    <Fragment key={line.key}>
+                      <tr
+                        data-testid={`statement-row-${line.key}`}
+                        aria-expanded={expandable ? expanded : undefined}
+                        tabIndex={expandable ? 0 : undefined}
+                        onClick={expandable ? toggle : undefined}
+                        onKeyDown={
+                          expandable
+                            ? (event) => {
+                                if (event.key === "Enter" || event.key === " ") {
+                                  event.preventDefault();
+                                  toggle();
+                                }
+                              }
+                            : undefined
+                        }
+                        className={`border-t border-slate-100 ${index === statementRows.length - 1 ? "font-bold" : ""} ${expandable ? "cursor-pointer hover:bg-slate-50" : ""}`}
+                      >
+                        <td className="p-3">{arabicDateTime(line.at, line.date)}</td>
+                        <td className="p-3 font-semibold">
+                          {line.typeLabel}
+                          {expandable && (
+                            <span className="ms-2 text-xs text-slate-400">
+                              {expanded ? "▴" : "▾"}
+                            </span>
+                          )}
+                        </td>
+                        <td className="p-3">
+                          <Money value={line.displayAmount} tone="inherit" />
+                        </td>
+                        <td className="p-3">
+                          <div>{line.displayMethod}</div>
+                          {line.schedule_date && (
+                            <div className="text-xs text-slate-500">
+                              عن موعد {arabicDate(line.schedule_date)}
+                            </div>
+                          )}
+                        </td>
+                        <td className="p-3">{line.statusText}</td>
+                        <td className="p-3">
+                          <Money value={line.balance_after} tone="inherit" />
+                        </td>
+                        {showRecorder && <td className="p-3">{line.recorder ?? "—"}</td>}
+                      </tr>
+                      {expandable && expanded && (
+                        <tr data-testid={`payment-details-${line.key}`}>
+                          <td
+                            colSpan={showRecorder ? 7 : 6}
+                            className="bg-slate-50 px-6 py-2 text-xs text-slate-600"
+                          >
+                            <div className="font-semibold">دفعات وقت الشراء</div>
+                            {line.foldedPayments.map((payment) => (
+                              <div
+                                key={payment.key}
+                                className="flex flex-wrap items-center gap-x-4 gap-y-1 py-1"
+                              >
+                                <span>{arabicDateTime(payment.at, payment.date)}</span>
+                                <span>{paymentMethodLabel(payment.method)}</span>
+                                <Money value={-payment.amount} tone="inherit" />
+                                {payment.recorder && <span>سجّلها {payment.recorder}</span>}
+                              </div>
+                            ))}
+                          </td>
+                        </tr>
                       )}
-                    </td>
-                    <td className="p-3">{STATEMENT_STATUS[line.status]}</td>
-                    <td className="p-3">
-                      <Money
-                        value={line.balance_after}
-                        tone={line.balance_after > 0 ? "payable" : "success"}
-                      />
-                    </td>
-                    <td className="p-3">{line.recorder ?? "—"}</td>
-                  </tr>
-                ))}
+                    </Fragment>
+                  );
+                })}
               </tbody>
             </Table>
           )}

@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
-import { egpToPiasters, formatEGP } from "@cashier/shared";
+import { egpToPiasters } from "@cashier/shared";
 import { api, ApiRequestError } from "../lib/api";
-import { Button, Field, Input, Select } from "./ui";
+import { Button, Field, Input, Select, Money, formatAmountNumber } from "./ui";
 import { WalletIcon } from "../components/WalletIcon";
 
 export type PaymentMethod = {
@@ -24,8 +24,7 @@ export type PaymentEvaluation = {
 };
 
 const uid = () => globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`;
-export const plain = (piasters: number) =>
-  piasters % 100 === 0 ? String(piasters / 100) : (piasters / 100).toFixed(2);
+export const plain = (piasters: number) => formatAmountNumber(piasters);
 
 export const newPayRow = (account: string, text = ""): PayRow => ({ id: uid(), account, text });
 
@@ -300,7 +299,7 @@ export function PaymentPanel({
       {normal && rows.length > 0 && (
         <div className="flex items-center justify-between text-sm">
           <span>
-            موزّع {formatEGP(rowsSum)} من {formatEGP(total)}
+            موزّع {<Money value={rowsSum} />} من {<Money value={total} />}
           </span>
           <span className={equal ? "text-emerald-700 font-semibold" : "text-red-600"}>
             {equal ? "✓" : ""}
@@ -315,15 +314,15 @@ export function PaymentPanel({
         <div className="rounded-xl bg-slate-50 p-3 text-sm space-y-1">
           <div className="flex justify-between">
             <span>المطلوب</span>
-            <strong>{formatEGP(total)}</strong>
+            <strong>{<Money value={total} />}</strong>
           </div>
           <div className="flex justify-between">
             <span>المدفوع</span>
-            <strong>{formatEGP(ev.paid)}</strong>
+            <strong>{<Money value={ev.paid} />}</strong>
           </div>
           <div className={`flex justify-between ${ev.remaining === 0 ? "text-emerald-700" : "text-red-600"}`}>
             <span>{ev.remaining < 0 ? "زيادة عن المطلوب" : "المتبقي"}</span>
-            <strong>{formatEGP(Math.abs(ev.remaining))}</strong>
+            <strong>{<Money value={Math.abs(ev.remaining)} />}</strong>
           </div>
           {ev.error && <div className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{ev.error}</div>}
         </div>

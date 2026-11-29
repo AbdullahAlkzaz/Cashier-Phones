@@ -7,7 +7,7 @@ import type {
 import { isValidElement, useId, useState } from "react";
 import { X } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import { formatEGP } from "@cashier/shared";
+import { formatMoney } from "@cashier/shared";
 
 export function Button({
   variant = "primary",
@@ -132,18 +132,20 @@ export function formatCount(value: number | string, digits: Digits = "western"):
 export function formatAmountNumber(
   piasters: number,
   digits: Digits = "western",
+  group = true,
 ): string {
-  const text = formatEGP(piasters)
-    .replace(/ ج\.م$/, "")
-    .replace(/\.00$/, "");
+  const plain = formatMoney(piasters).replace(/\.00$/, "");
+  const text = group ? plain : plain.replace(/,/g, "");
   return digits === "western"
     ? text
     : text.replace(/\d/g, (d) => AR_DIGITS[Number(d)]!);
 }
 
-/** Piasters -> "3,609 ج.م" via the central formatter. Kept for plain-text callers. */
+const NBSP = "\u00a0";
+
+/** Piasters -> "3,609\u00a0ج.م" via the same formatter used by <Money />. */
 export function formatAmount(piasters: number, digits: Digits = "western"): string {
-  return `${formatAmountNumber(piasters, digits)} ج.م`;
+  return `${formatAmountNumber(piasters, digits)}${NBSP}ج.م`;
 }
 
 /**
@@ -155,14 +157,11 @@ export function Money({
   tone = "default",
   digits = "western",
   className = "",
-  alwaysCents = false,
 }: {
   value: number;
   tone?: "default" | "inherit" | "in" | "out" | "auto" | "success" | "payable";
   digits?: Digits;
   className?: string;
-  /** Cashbox history still shows ".00"; supplier screens use the shorter default. */
-  alwaysCents?: boolean;
 }) {
   const color =
     tone === "in" || tone === "success"
@@ -178,17 +177,14 @@ export function Money({
           : tone === "inherit"
             ? ""
             : "text-slate-900";
-  const shown = alwaysCents
-    ? formatEGP(value)
-        .replace(/ ج\.م$/, "")
-        .replace(/\d/g, (d) => (digits === "western" ? d : AR_DIGITS[Number(d)]!))
-    : formatAmountNumber(value, digits);
+  const shown = formatAmountNumber(value, digits);
   return (
     <span
       dir="rtl"
       className={`inline-flex whitespace-nowrap tabular-nums ${color} ${className}`}
     >
-      <bdi dir="ltr">{shown}</bdi> ج.م
+      <bdi dir="ltr">{shown}</bdi>
+      {`${NBSP}ج.م`}
     </span>
   );
 }
@@ -231,6 +227,37 @@ export function arabicDate(iso: string): string {
   return `${day} ${AR_MONTHS[month - 1]} ${match[1]}`;
 }
 
+/** Due-day label: "30 نوفمبر"; the year appears only when it differs from the Cairo clock. */
+export function arabicDateShort(iso: string, now: number = Date.now()): string {
+  const full = arabicDate(iso);
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+  if (!match) return full;
+  return match[1] === cairoDay(now).slice(0, 4) ? full.slice(0, -5) : full;
+}
+
+/** Stored UTC timestamp -> "18 نوفمبر · 3:45 م" in Africa/Cairo. */
+export function arabicDateTime(utc: string | null | undefined, fallbackDate?: string): string {
+  const raw = utc || fallbackDate || "";
+  if (!raw) return "—";
+  const iso = /[Zz]|[+-]\d{2}:?\d{2}$/.test(raw) ? raw : `${raw.replace(" ", "T")}Z`;
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return arabicDate(raw.slice(0, 10));
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "Africa/Cairo",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "numeric",
+    minute: "2-digit",
+    hour12: true,
+  }).formatToParts(date);
+  const get = (type: Intl.DateTimeFormatPartTypes) =>
+    parts.find((item) => item.type === type)?.value ?? "";
+  const month = Number(get("month"));
+  const day = Number(get("day"));
+  const period = get("dayPeriod").toLowerCase().startsWith("a") ? "ص" : "م";
+  return `${day} ${AR_MONTHS[month - 1] ?? ""} · ${get("hour")}:${get("minute")} ${period}`;
+}
+
 /** Plain-Arabic relative hint for a due day, measured against the injected Cairo clock. */
 export function dueHint(
   dueDate: string,
@@ -256,12 +283,9 @@ export function dueHint(
   return { label: `متأخر ${Math.abs(days)} أيام`, overdue: true, days };
 }
 
-/** Piasters -> label via the central formatEGP. Values themselves never change. */
+/** Piasters -> chart label built on the same number formatter as <Money />. */
 export function formatChartMoney(piasters: number, digits: Digits = "western"): string {
-  const text = formatEGP(Math.round(piasters));
-  return digits === "western"
-    ? text
-    : text.replace(/\d/g, (d) => AR_DIGITS[Number(d)]!);
+  return formatAmount(Math.round(piasters), digits);
 }
 
 /** One blue palette for all charts; dashes carry meaning besides colour. */

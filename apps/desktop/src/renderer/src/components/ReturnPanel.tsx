@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { formatEGP } from "@cashier/shared";
+
 import { api, ApiRequestError } from "../lib/api";
 import { usePermissions } from "../lib/usePermissions";
-import { Button, Card, Field, Input, Table } from "./ui";
+import { Button, Card, Field, Input, Table, Money, formatAmount } from "./ui";
 import { useToast } from "./Toast";
 import { ErrorSummary } from "./forms/ErrorSummary";
 import { FormField } from "./forms/FormField";
@@ -166,7 +166,7 @@ export function ReturnPanel({
       toast.toast({
         kind: "success",
         title: "تم تسجيل المرتجع",
-        message: `مرتجع رقم ${created.number} بمبلغ ${formatEGP(created.total_refund)} ${kind === "sale" ? "(خرج من خزينة المحل)" : "(دخل خزينة المحل)"}`,
+        message: `مرتجع رقم ${created.number} بمبلغ ${formatAmount(created.total_refund)} ${kind === "sale" ? "(خرج من خزينة المحل)" : "(دخل خزينة المحل)"}`,
       });
       onDone();
     } catch (error) {
@@ -284,7 +284,7 @@ export function ReturnPanel({
                       </label>
                     </td>
                   )}
-                  <td className="p-3">{formatEGP(qtyOf(l) * unitOf(l))}</td>
+                  <td className="p-3">{<Money value={qtyOf(l) * unitOf(l)} />}</td>
                 </tr>
               ))}
             </tbody>
@@ -299,7 +299,7 @@ export function ReturnPanel({
             </FormField>
             <div className="self-end text-lg">
               الإجمالي المتوقع (قبل الضريبة):{" "}
-              <strong>{formatEGP(total)}</strong>
+              <strong>{<Money value={total} />}</strong>
             </div>
           </div>
         </>
@@ -474,7 +474,7 @@ export function ReturnsList({ kind }: { kind: Kind }) {
                       {kind === "purchase" && (
                         <td className="p-3">{row.supplier_name || "—"}</td>
                       )}
-                      <td className="p-3">{formatEGP(row.total_refund)}</td>
+                      <td className="p-3">{<Money value={row.total_refund} />}</td>
                       <td className="p-3">{row.reason || "—"}</td>
                       <td className="p-3">
                         <Button
@@ -512,7 +512,7 @@ export function ReturnsList({ kind }: { kind: Kind }) {
                                     </td>
                                     <td className="p-2">{item.qty}</td>
                                     <td className="p-2">
-                                      {formatEGP(item.line_total)}
+                                      {<Money value={item.line_total} />}
                                     </td>
                                     {kind === "sale" && (
                                       <td className="p-2">

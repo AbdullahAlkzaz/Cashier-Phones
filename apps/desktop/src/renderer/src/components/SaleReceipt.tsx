@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CheckCircle2, FilePlus2, Printer } from "lucide-react";
-import { formatEGP } from "@cashier/shared";
+
 import { api, ApiRequestError } from "../lib/api";
-import { Button, Card } from "./ui";
+import { Button, Card, Money } from "./ui";
 import { useToast } from "./Toast";
 
 export type ReceiptSale = {
@@ -105,7 +105,7 @@ export function SaleReceipt({ sale, onNew }: { sale: ReceiptSale; onNew: () => v
                 {x.qty > 1 && <span className="text-slate-500"> × {x.qty}</span>}
                 {x.imei && <div className="text-xs text-slate-500 ltr-num">{x.imei}</div>}
               </span>
-              <strong className="whitespace-nowrap">{formatEGP(x.line_total)}</strong>
+              <strong className="whitespace-nowrap">{<Money value={x.line_total} />}</strong>
             </div>
           ))}
         </div>
@@ -113,12 +113,12 @@ export function SaleReceipt({ sale, onNew }: { sale: ReceiptSale; onNew: () => v
           {sale.tax_rate_bp > 0 && (
             <div className="flex justify-between">
               <span>الضريبة</span>
-              <span>{formatEGP(sale.tax)}</span>
+              <span>{<Money value={sale.tax} />}</span>
             </div>
           )}
           <div className="flex justify-between text-lg font-bold">
             <span>الإجمالي</span>
-            <span>{formatEGP(sale.total)}</span>
+            <span>{<Money value={sale.total} />}</span>
           </div>
         </div>
         <div className="space-y-1 rounded-xl bg-slate-50 p-3">
@@ -127,7 +127,7 @@ export function SaleReceipt({ sale, onNew }: { sale: ReceiptSale; onNew: () => v
             payments.map((p) => (
               <div key={p.account} className="flex justify-between">
                 <span>{payLabel(p)}</span>
-                <span>{formatEGP(p.amount)}</span>
+                <span>{<Money value={p.amount} />}</span>
               </div>
             ))
           ) : (

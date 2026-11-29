@@ -343,6 +343,14 @@ export const supplierStatementLineSchema = z.object({
   number: z.number().int().nullable(),
   amount: moneyField,
   balance_after: moneyField,
+  /** Read-only extras for display: full UTC timestamp, invoice creation time, actual refund. */
+  at: z.string().optional(),
+  created_at: z.string().nullable().optional(),
+  refund_amount: moneyField.optional(),
+  /** Read-only item count so a zero-value return can still say how many pieces came back. */
+  item_count: z.number().int().optional(),
+  /** Read-only origin of a payment transaction; "purchase_invoice" means it happened at creation. */
+  origin: z.string().nullable().optional(),
   method: z.string().nullable(),
   status: z.enum(["paid", "unpaid", "scheduled"]),
   recorder: z.string().nullable(),

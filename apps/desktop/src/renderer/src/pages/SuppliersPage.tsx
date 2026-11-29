@@ -569,15 +569,15 @@ export function SuppliersPage({
                     >
                       {supplier.name}
                     </button>
+                    {supplier.phone && (
+                      <div className="text-xs text-slate-500">
+                        الهاتف: <bdi dir="ltr">{digits(supplier.phone)}</bdi>
+                      </div>
+                    )}
                     <div className="text-xs text-slate-500">
                       {supplier.business ||
                         (supplier.is_active === 1 ? "نشط" : "معطل")}
                     </div>
-                    {supplier.phone && (
-                      <div className="text-xs text-slate-500">
-                        <bdi dir="ltr">{digits(supplier.phone)}</bdi>
-                      </div>
-                    )}
                   </td>
                   <td className="p-3">
                     {parseCategories(supplier.categories).length ? (

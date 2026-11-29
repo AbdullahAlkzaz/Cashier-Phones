@@ -139,6 +139,10 @@ describe("supplier categories", () => {
     );
     const row = screen.getByText("مورد الهواتف").closest("tr")!;
     expect(headers).not.toContain("الهاتف");
+    const nameCell = screen.getByText("مورد الهواتف").parentElement!;
+    expect(nameCell.children[0]?.textContent).toBe("مورد الهواتف");
+    expect(nameCell.children[1]?.className).toContain("text-xs");
+    expect(nameCell.children[1]?.textContent).toContain("الهاتف: 0123456789");
     expect(within(row).getByText("0123456789").tagName).toBe("BDI");
     expect(within(row).getByText("123.45")).toBeTruthy();
     expect(within(row).getByText("20 نوفمبر 2026")).toBeTruthy();

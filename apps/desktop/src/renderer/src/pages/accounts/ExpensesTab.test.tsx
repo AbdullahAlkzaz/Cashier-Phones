@@ -356,7 +356,7 @@ describe("ExpensesTab", () => {
 
     expect(screen.getByText("مصروفاتي النهارده")).toBeTruthy();
     expect(screen.getByText("نور المحل")).toBeTruthy();
-    expect(screen.getAllByText(/125\.00/).length).toBeGreaterThan(0);
+    expect([...document.querySelectorAll("span.inline-flex")].some((node) => /125\s+ج\.م/.test(node.textContent ?? ""))).toBe(true);
     expect(screen.queryByText("آخر المصروفات والمرتبات")).toBeNull();
     expect(screen.queryByText("فتح صلاحية المالك")).toBeNull();
     expect(

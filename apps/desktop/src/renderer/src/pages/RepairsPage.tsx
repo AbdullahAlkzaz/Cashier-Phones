@@ -13,10 +13,20 @@ import {
   Wrench,
   X,
 } from "lucide-react";
-import { egpToPiasters, formatEGP } from "@cashier/shared";
+import { egpToPiasters } from "@cashier/shared";
 import { api, ApiRequestError } from "../lib/api";
 import { usePermissions, useVisibleTabs } from "../lib/usePermissions";
-import { Button, Card, Field, Input, Select, Table } from "../components/ui";
+import {
+  Button,
+  Card,
+  Field,
+  Input,
+  Select,
+  Table,
+  Money,
+  formatAmount,
+  formatAmountNumber,
+} from "../components/ui";
 import { PageHeader } from "../components/PageHeader";
 import { Tabs, type TabItem } from "../components/Tabs";
 import { useToast } from "../components/Toast";
@@ -140,8 +150,7 @@ function parseEGP(value: string): number | null {
 }
 function egpText(piasters: number | null | undefined): string {
   if (piasters === null || piasters === undefined) return "";
-  const rest = piasters % 100;
-  return `${Math.floor(piasters / 100)}${rest ? "." + String(rest).padStart(2, "0") : ""}`;
+  return formatAmountNumber(piasters, "western", false);
 }
 /** Phone/amount inputs accept Arabic-Indic digits; stored as Western digits. */
 const toLatinDigits = (v: string) =>
@@ -464,7 +473,7 @@ export function RepairsPage() {
                       </td>
                       {canSeeMoney && (
                         <td className="p-3">
-                          {r.deposits_paid > 0 ? formatEGP(r.deposits_paid) : "—"}
+                          {r.deposits_paid > 0 ? <Money value={r.deposits_paid} /> : "—"}
                         </td>
                       )}
                       <td className="p-3 ltr-num">
@@ -1023,8 +1032,8 @@ function TicketView({
             <div className="font-bold text-amber-900">بانتظار موافقة العميل على تعديل السعر</div>
             {canSeeMoney && (
               <div className="text-sm">
-                من <strong>{pending.old_price !== null ? formatEGP(pending.old_price) : "غير محدد"}</strong> إلى{" "}
-                <strong>{formatEGP(pending.new_price)}</strong>
+                من <strong>{pending.old_price !== null ? <Money value={pending.old_price} /> : "غير محدد"}</strong> إلى{" "}
+                <strong>{<Money value={pending.new_price} />}</strong>
               </div>
             )}
             <div className="text-sm">السبب: {pending.reason}</div>
@@ -1104,7 +1113,7 @@ function TicketView({
               <Field label="سبب الإلغاء">
                 <Input maxLength={300} value={cancelReason} onChange={(e) => setCancelReason(e.target.value)} />
               </Field>
-              <Field label={`مبلغ الإرجاع للعميل (ج) — المتاح ${formatEGP(held)}`}>
+              <Field label={`مبلغ الإرجاع للعميل (ج) — المتاح ${formatAmount(held)}`}>
                 <Input inputMode="decimal" value={refundText} onChange={(e) => setRefundText(e.target.value)} />
               </Field>
             </div>
@@ -1140,7 +1149,7 @@ function TicketView({
               <div className="rounded-xl border border-slate-200 bg-white p-3 text-sm">
                 <div className="flex flex-wrap items-center gap-3">
                   <span>
-                    المبلغ المقترح للإرجاع: <strong>{formatEGP(suggestedRefund)}</strong> (العربون {formatEGP(held)} ناقص تكلفة القطع اللي هتفضل: {formatEGP(keptCost)})
+                    المبلغ المقترح للإرجاع: <strong>{<Money value={suggestedRefund} />}</strong> (العربون {<Money value={held} />} ناقص تكلفة القطع اللي هتفضل: {<Money value={keptCost} />})
                   </span>
                   <Button variant="ghost" className="h-9 px-3" onClick={() => setRefundText(egpText(suggestedRefund))}>
                     استخدم المبلغ المقترح
@@ -1185,9 +1194,9 @@ function TicketView({
                     )}
                   </td>
                   <td className="p-3">{p.qty}</td>
-                  {canSeeMoney && <td className="p-3">{formatEGP(p.unit_price)}</td>}
-                  {canSeeMoney && <td className="p-3">{formatEGP(p.unit_price * p.qty)}</td>}
-                  {fullView && <td className="p-3">{formatEGP(p.cost_total ?? 0)}</td>}
+                  {canSeeMoney && <td className="p-3">{<Money value={p.unit_price} />}</td>}
+                  {canSeeMoney && <td className="p-3">{<Money value={p.unit_price * p.qty} />}</td>}
+                  {fullView && <td className="p-3">{<Money value={p.cost_total ?? 0} />}</td>}
                   <td className="p-3">
                     {partsEditable && mayVoidPart && !p.voided_at && !(p.non_returnable === 1 && p.product_id !== null) && (
                       <Button
@@ -1218,16 +1227,16 @@ function TicketView({
       <Card>
         <h3 className="mb-3 text-lg font-bold">الحساب</h3>
         <div className="grid grid-cols-2 gap-3 text-sm md:grid-cols-4">
-          <div>سعر القطع للعميل: <strong>{formatEGP(ticket.parts_price)}</strong></div>
-          <div>التقدير: <strong>{ticket.estimated_price !== null ? formatEGP(ticket.estimated_price) : "—"}</strong></div>
-          <div>السعر النهائي: <strong>{ticket.final_price !== null ? formatEGP(ticket.final_price) : "—"}</strong></div>
-          <div>العربون المحتجز: <strong>{formatEGP(held)}</strong></div>
+          <div>سعر القطع للعميل: <strong>{<Money value={ticket.parts_price} />}</strong></div>
+          <div>التقدير: <strong>{ticket.estimated_price !== null ? <Money value={ticket.estimated_price} /> : "—"}</strong></div>
+          <div>السعر النهائي: <strong>{ticket.final_price !== null ? <Money value={ticket.final_price} /> : "—"}</strong></div>
+          <div>العربون المحتجز: <strong>{<Money value={held} />}</strong></div>
           {fullView && (
             <>
-              <div>تكلفة القطع: <strong>{formatEGP(ticket.parts_cost ?? 0)}</strong></div>
+              <div>تكلفة القطع: <strong>{<Money value={ticket.parts_cost ?? 0} />}</strong></div>
               <div>
                 الربح:{" "}
-                <strong>{ticket.profit === null || ticket.profit === undefined ? "— (بعد تحديد السعر النهائي)" : formatEGP(ticket.profit)}</strong>
+                <strong>{ticket.profit === null || ticket.profit === undefined ? "— (بعد تحديد السعر النهائي)" : <Money value={ticket.profit} />}</strong>
               </div>
             </>
           )}
@@ -1249,8 +1258,8 @@ function TicketView({
               <tbody>
                 {ticket.price_requests.map((r) => (
                   <tr className="border-t" key={r.id}>
-                    {canSeeMoney && <td className="p-3">{r.old_price !== null ? formatEGP(r.old_price) : "—"}</td>}
-                    {canSeeMoney && <td className="p-3">{formatEGP(r.new_price)}</td>}
+                    {canSeeMoney && <td className="p-3">{r.old_price !== null ? <Money value={r.old_price} /> : "—"}</td>}
+                    {canSeeMoney && <td className="p-3">{<Money value={r.new_price} />}</td>}
                     <td className="p-3">{r.reason}</td>
                     <td className="p-3">{r.status === "approved" ? "وافق" : r.status === "rejected" ? "رفض" : "بانتظار الرد"}</td>
                     <td className="p-3">{r.decision_channel === "phone" ? "اتصال" : r.decision_channel === "in_person" ? "حضوري" : r.decision_channel === "message" ? "رسالة" : "—"}</td>
@@ -1275,7 +1284,7 @@ function TicketView({
                 {ticket.payments.map((pay) => (
                   <tr className="border-t" key={pay.id}>
                     <td className="p-3">{pay.type === "deposit" ? "عربون" : pay.type === "final" ? "سداد نهائي" : "إرجاع عربون"}</td>
-                    <td className="p-3">{pay.type === "refund" ? "−" : ""}{formatEGP(pay.amount)}</td>
+                    <td className="p-3">{pay.type === "refund" ? "−" : ""}{<Money value={pay.amount} />}</td>
                     <td className="p-3 ltr-num">{formatDateTime(pay.paid_at)}</td>
                   </tr>
                 ))}
@@ -1441,11 +1450,11 @@ export function DeliverForm({
           <Input inputMode="decimal" value={text} onChange={(e) => setText(toLatinDigits(e.target.value))} />
         </FormField>
         <div className="pb-2 text-sm">
-          العربون المحتجز: <strong>{formatEGP(held)}</strong>
+          العربون المحتجز: <strong>{<Money value={held} />}</strong>
           {due !== null && (
             <>
               {" "}— المتبقي على العميل:{" "}
-              <strong className={due < 0 ? "text-red-700" : ""}>{formatEGP(Math.max(due, 0))}</strong>
+              <strong className={due < 0 ? "text-red-700" : ""}>{<Money value={Math.max(due, 0)} />}</strong>
             </>
           )}
         </div>
@@ -1712,7 +1721,7 @@ export function AddPart({
                   >
                     <span>{r.name}</span>
                     <span className="text-slate-500">
-                      {formatEGP(r.sale_price)}
+                      {<Money value={r.sale_price} />}
                       {r.qty !== undefined ? ` — المتاح ${r.qty}` : ""}
                     </span>
                   </button>
@@ -1751,7 +1760,7 @@ export function AddPart({
       )}
       {picked && (
         <div className="text-sm text-slate-600">
-          سعر القطعة للعميل: <strong>{formatEGP(picked.sale_price)}</strong> للوحدة
+          سعر القطعة للعميل: <strong>{<Money value={picked.sale_price} />}</strong> للوحدة
         </div>
       )}
       <Button disabled={busy} onClick={submit}>

@@ -8,7 +8,7 @@ import { api } from "../../lib/api";
 import { ar } from "../../lib/ar";
 import { usePermissions } from "../../lib/usePermissions";
 import { useToast } from "../../components/Toast";
-import { Button, Input, Select } from "../../components/ui";
+import { Button, Input, Select, formatAmountNumber } from "../../components/ui";
 import { ErrorSummary } from "../../components/forms/ErrorSummary";
 import { FormField } from "../../components/forms/FormField";
 import { useFormValidation, type FieldSpec, type FormError } from "../../components/forms/useFormValidation";
@@ -109,7 +109,7 @@ export function RecurringExpensesPanel({
 
   function openPay(target: Target) {
     setPayTarget(target);
-    setAmount(target.item.is_variable ? "" : (target.item.amount / 100).toFixed(2));
+    setAmount(target.item.is_variable ? "" : formatAmountNumber(target.item.amount));
     setPayAccount(
       target.item.default_account && accounts.some((a) => a.code === target.item.default_account)
         ? target.item.default_account

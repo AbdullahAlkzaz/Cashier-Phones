@@ -152,17 +152,17 @@ describe("CashboxTab", () => {
 
     const main = cards[0]!;
     expect(main.className).toContain("sm:row-span-2");
-    expect(within(main).getByText("900.00 ج.م")).toBeTruthy();
+    expect(main.querySelector("span.inline-flex")?.textContent).toMatch(/900\s+ج\.م/);
     expect(main.querySelector('[aria-label="رصيد موجب"]')).toBeTruthy();
     const repair = cards[2]!;
-    expect(within(repair).getByText(/-5.00 ج.م/)).toBeTruthy();
+    expect(repair.querySelector("span.inline-flex")?.textContent).toMatch(/-5\s+ج\.م/);
     expect(repair.querySelector('[aria-label="رصيد سالب"]')).toBeTruthy();
     expect(repair.querySelector("title")?.textContent).toBe("رصيد سالب — راجع الرصيد الافتتاحي");
     const wallets = cards[3]!;
-    expect(within(wallets).getByText("350.00 ج.م")).toBeTruthy();
+    expect(wallets.querySelector("span.inline-flex")?.textContent).toMatch(/350\s+ج\.م/);
     expect(wallets.querySelector('[aria-label="رصيد موجب"]')).toBeTruthy();
     const services = cards[4]!;
-    expect(within(services).getByText("120.00 ج.م")).toBeTruthy();
+    expect(services.querySelector("span.inline-flex")?.textContent).toMatch(/120\s+ج\.م/);
     expect(services.querySelector('[aria-label="رصيد موجب"]')).toBeTruthy();
     expect(groupAccounts(accounts).map((g) => g.key)).toEqual([
       "shop",
@@ -237,7 +237,7 @@ describe("CashboxTab", () => {
 
     const panel = await screen.findByText("الديون المستحقة");
     const box = panel.closest("div")!.parentElement!;
-    expect(within(box).getByText("950.00 ج.م")).toBeTruthy();
+    expect([...box.querySelectorAll("span.inline-flex")].some((node) => /950\s+ج\.م/.test(node.textContent ?? ""))).toBe(true);
     const names = within(box)
       .getAllByRole("button")
       .map((button) => button.textContent ?? "");

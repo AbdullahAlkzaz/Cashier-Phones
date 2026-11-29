@@ -21,6 +21,7 @@ import {
   parseEgp,
   type ClosingView,
 } from "./shared";
+import { formatAmountNumber } from "../../components/ui";
 
 const t = ar.accounts;
 type AccountType = "cash" | "wallet" | "instapay";
@@ -71,7 +72,7 @@ type Status = {
 };
 
 /** Integer piasters -> plain EGP input text (no thousands separator, no currency label). */
-const egpInput = (piasters: number) => (piasters / 100).toFixed(2);
+const egpInput = (piasters: number) => formatAmountNumber(piasters, "western", false);
 const isCashAccount = (type: AccountType | undefined) => type === "cash" || type === undefined;
 
 export function ClosingTab({ onChanged }: { onChanged: () => void }) {

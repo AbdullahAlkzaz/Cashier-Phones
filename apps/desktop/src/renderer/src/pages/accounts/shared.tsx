@@ -2,7 +2,11 @@ import type { ReactNode } from "react";
 import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Minus } from "lucide-react";
 import { ApiRequestError } from "../../lib/api";
 import { ar } from "../../lib/ar";
-import { IconButton } from "../../components/ui";
+import {
+  IconButton,
+  Money as CentralMoney,
+  formatAmount,
+} from "../../components/ui";
 
 const t = ar.accounts;
 
@@ -63,13 +67,9 @@ export function kindLabel(kind: string): string {
   return (t.kinds as Record<string, string>)[kind] ?? kind;
 }
 
-/** Piasters -> "1,234.50 ج.م". Display only; all stored/sent money stays integer piasters. */
+/** Piasters -> the one shared money label. Display only; stored money stays integer piasters. */
 export function moneyText(piasters: number): string {
-  const sign = piasters < 0 ? "-" : "";
-  const abs = Math.abs(piasters);
-  const whole = Math.floor(abs / 100);
-  const frac = String(abs % 100).padStart(2, "0");
-  return `${sign}${whole.toLocaleString("en-US")}.${frac} ج.م`;
+  return formatAmount(piasters);
 }
 
 /** "12.5" / "١٢٫٥" -> 1250 piasters. Returns null for anything that is not a plain amount. */
@@ -122,23 +122,7 @@ export function Money({
   value: number;
   tone?: "in" | "out" | "auto";
 }) {
-  const color =
-    tone === "in"
-      ? "text-emerald-700"
-      : tone === "out"
-        ? "text-red-600"
-        : tone === "auto"
-          ? value < 0
-            ? "text-red-600"
-            : value > 0
-              ? "text-emerald-700"
-              : "text-slate-700"
-          : "";
-  return (
-    <span dir="ltr" className={`inline-block tabular-nums ${color}`}>
-      {moneyText(value)}
-    </span>
-  );
+  return <CentralMoney value={value} tone={tone ?? "default"} />;
 }
 
 /** Accessible status indicator for every cashbox card and group total. */

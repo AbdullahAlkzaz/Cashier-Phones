@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
-import { formatEGP } from "@cashier/shared";
+
 import { api, ApiRequestError } from "../lib/api";
 import { usePermissions } from "../lib/usePermissions";
-import { Button, Card, Field, Input, Table } from "../components/ui";
+import { Button, Card, Field, Input, Table, Money } from "../components/ui";
 
 type Row = {
   id: number;
@@ -156,7 +156,7 @@ export function IndividualPurchases() {
                   <span dir="ltr">{row.national_id_masked ?? "—"}</span>
                 </td>
                 <td className="p-3">{row.devices ?? "—"}</td>
-                <td className="p-3">{formatEGP(row.total)}</td>
+                <td className="p-3">{<Money value={row.total} />}</td>
                 <td className="p-3">
                   <Button
                     type="button"
@@ -239,13 +239,13 @@ export function IndividualPurchases() {
                   <td className="p-3">
                     <span dir="ltr">{item.imei ?? "—"}</span>
                   </td>
-                  <td className="p-3">{formatEGP(item.line_total)}</td>
+                  <td className="p-3">{<Money value={item.line_total} />}</td>
                 </tr>
               ))}
             </tbody>
           </Table>
           <div className="text-sm">
-            الإجمالي: <strong>{formatEGP(detail.total)}</strong>
+            الإجمالي: <strong>{<Money value={detail.total} />}</strong>
             {" · "}
             الحالة: <strong>{statusLabel(detail.status)}</strong>
           </div>

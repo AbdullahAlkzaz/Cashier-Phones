@@ -4,7 +4,7 @@ import { api } from "../../lib/api";
 import { ar } from "../../lib/ar";
 import { usePermissions } from "../../lib/usePermissions";
 import { useToast } from "../../components/Toast";
-import { Button, Card, Input, Select, Table } from "../../components/ui";
+import { Button, Card, Input, Select, Table, formatAmountNumber } from "../../components/ui";
 import { ErrorSummary } from "../../components/forms/ErrorSummary";
 import { FormField } from "../../components/forms/FormField";
 import { useFormValidation, type FieldSpec, type FormError } from "../../components/forms/useFormValidation";
@@ -97,7 +97,7 @@ export function RecurringExpensesManager({
     setForm({
       name: item.name,
       categoryId: String(item.category_id ?? ""),
-      amount: (item.amount / 100).toFixed(2),
+      amount: formatAmountNumber(item.amount),
       variable: item.is_variable,
       period: item.period,
       dueDay: String(item.due_day),

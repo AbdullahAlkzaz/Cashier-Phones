@@ -190,6 +190,13 @@ export type SupplierStatementEvent = {
   number: number | null;
   /** Signed piasters: a purchase raises what we owe, a payment or debt-reducing return lowers it. */
   amount: number;
+  /** Invoice creation time / actual refund / payment origin — read-only display fields. */
+  created_at: string | null;
+  refund_amount: number | null;
+  /** Read-only piece count for a zero-value return. */
+  item_count: number | null;
+  /** transactions.ref_type: "purchase_invoice" marks a payment made at invoice creation. */
+  origin: string | null;
   account_name: string | null;
   recorder: string | null;
   schedule_due_date: string | null;
@@ -210,7 +217,7 @@ export function supplierStatementEvents(
   return db
     .prepare(
       `WITH doc AS (
-         SELECT pi.id, pi.number, pi.invoice_date, pi.total, pi.created_by,
+         SELECT pi.id, pi.number, pi.invoice_date, pi.total, pi.created_by, pi.created_at,
                 pi.total
                 - COALESCE((SELECT SUM(a.amount) FROM payment_allocations a
                             WHERE a.doc_type = 'purchase_invoice' AND a.doc_id = pi.id), 0)
@@ -221,17 +228,21 @@ export function supplierStatementEvents(
        ),
        events AS (
          SELECT 'purchase' AS type, 'p' || d.id AS key, d.number, d.invoice_date AS at,
-                d.total AS amount, NULL AS account_name, u.name AS recorder,
+                d.total AS amount, d.created_at AS created_at, NULL AS refund_amount,
+                NULL AS item_count, NULL AS origin, NULL AS account_name, u.name AS recorder,
                 NULL AS schedule_due_date, d.remaining AS doc_remaining, NULL AS notes, 0 AS sort
          FROM doc d LEFT JOIN users u ON u.id = d.created_by
          UNION ALL
          SELECT 'return', 'r' || pr.id, d.number, pr.return_date, -pr.debt_reduction,
-                NULL, ru.name, NULL, d.remaining, pr.reason, 1
+                d.created_at, pr.total_refund,
+                (SELECT SUM(pri.qty) FROM purchase_return_items pri WHERE pri.return_id = pr.id),
+                NULL, NULL, ru.name, NULL, d.remaining, pr.reason, 1
          FROM purchase_returns pr
          JOIN doc d ON d.id = pr.purchase_invoice_id
          LEFT JOIN users ru ON ru.id = pr.created_by
          UNION ALL
          SELECT 'payment', 'a' || a.id, d.number, t.at, -a.amount,
+                d.created_at, NULL, NULL, t.ref_type,
                 acc.name, tu.name, sc.due_date, d.remaining, t.description, 2
          FROM payment_allocations a
          JOIN doc d ON d.id = a.doc_id AND a.doc_type = 'purchase_invoice'
@@ -241,13 +252,14 @@ export function supplierStatementEvents(
          LEFT JOIN supplier_payment_schedule sc ON sc.payment_transaction_id = t.id
          UNION ALL
          SELECT 'schedule', 's' || sc.id, NULL, sc.due_date, 0,
-                NULL, su.name, sc.due_date, NULL, sc.note, 3
+                NULL, NULL, NULL,
+                NULL, NULL, su.name, sc.due_date, NULL, sc.note, 3
          FROM supplier_payment_schedule sc
          LEFT JOIN users su ON su.id = sc.created_by
          WHERE sc.supplier_id = @sid
        )
-       SELECT key, at, type, number, amount, account_name, recorder,
-              schedule_due_date, doc_remaining, notes
+       SELECT key, at, type, number, amount, created_at, refund_amount, item_count, origin,
+              account_name, recorder, schedule_due_date, doc_remaining, notes
        FROM events
        ORDER BY substr(at, 1, 10), sort, CAST(substr(key, 2) AS INTEGER)`,
     )

@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import {
   egpToPiasters,
-  formatMoney,
   supplierScheduleCreateSchema,
   supplierSchedulePostponeSchema,
   type SupplierScheduleRow,
@@ -16,6 +15,7 @@ import {
   Money,
   Table,
   formatCount,
+  formatAmountNumber,
 } from "../components/ui";
 import { ErrorSummary } from "../components/forms/ErrorSummary";
 import { FormField } from "../components/forms/FormField";
@@ -102,7 +102,7 @@ export function SupplierSchedule({
     setDueDate(
       mode === "add" ? "" : (row?.due_date ?? ""),
     );
-    setAmountText(row ? formatMoney(row.amount) : "");
+    setAmountText(row ? formatAmountNumber(row.amount) : "");
     setNote(
       mode === "add" ? "" : (row?.note ?? ""),
     );

@@ -1,7 +1,7 @@
 import { useState } from "react";
-import { egpToPiasters, formatMoney } from "@cashier/shared";
+import { egpToPiasters } from "@cashier/shared";
 import { ar } from "../lib/ar";
-import { Input } from "./ui";
+import { Input, Money, formatAmountNumber } from "./ui";
 
 /**
  * Denomination counter for drawers and the main safe.
@@ -101,7 +101,7 @@ export function CashCounter({
               />
               <div className="flex justify-between text-[11px] text-slate-500">
                 <span>{t.count}</span>
-                <span dir="ltr">{formatMoney(qty * note * 100)}</span>
+                <span dir="ltr">{formatAmountNumber(qty * note * 100)}</span>
               </div>
             </div>
           );
@@ -125,13 +125,13 @@ export function CashCounter({
           />
           <div className="flex justify-between text-[11px] text-slate-500">
             <span>{t.line}</span>
-            <span dir="ltr">{formatMoney(looseOf(loose))}</span>
+            <span dir="ltr">{formatAmountNumber(looseOf(loose))}</span>
           </div>
         </div>
       </div>
       <div className="flex items-center justify-between border-t border-line pt-3 text-sm font-bold text-slate-800">
         <span>{t.total}</span>
-        <span dir="ltr">{formatMoney(total)} ج.م</span>
+        <Money value={total} />
       </div>
     </div>
   );

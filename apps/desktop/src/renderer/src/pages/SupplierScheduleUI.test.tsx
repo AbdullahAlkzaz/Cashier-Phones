@@ -112,6 +112,8 @@ function makeStatement() {
       {
         key: "p1",
         date: "2026-11-01",
+        at: "2026-11-01T12:45:00Z",
+        created_at: "2026-11-01T12:45:00Z",
         type: "purchase",
         number: 10,
         amount: remaining,
@@ -220,13 +222,13 @@ describe("supplier schedule UI", () => {
     expect(screen.getByText("المجدول مقابل المتبقي")).toBeTruthy();
 
     const pair = screen.getByTestId("scheduled-vs-remaining");
-    expect(pair.textContent).toBe("120.50 ج.م من 190.50 ج.م · 70 ج.م غير مجدول");
+    expect(pair.textContent).toBe("120.50\u00a0ج.م من 190.50\u00a0ج.م · 70\u00a0ج.م غير مجدول");
     expect(pair.className).toContain("text-base");
     expect(pair.querySelector("bdi")?.getAttribute("dir")).toBe("ltr");
     expect(pair.querySelector("bdi")?.textContent).toBe("120.50");
-    expect(pair.querySelector("bdi")?.parentElement?.textContent).toBe("120.50 ج.م");
+    expect(pair.querySelector("bdi")?.parentElement?.textContent).toBe("120.50\u00a0ج.م");
     expect(pair.parentElement?.querySelector('[style*="width"]')).toBeTruthy();
-    expect(screen.getByText("20 ديسمبر 2026")).toBeTruthy();
+    expect(screen.getByText("20 ديسمبر")).toBeTruthy();
     expect(screen.getByText("بعد 21 أيام")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "سدّد دفعة" }));
@@ -253,13 +255,13 @@ describe("supplier schedule UI", () => {
     renderDetails([], true);
     expect(await screen.findByTestId("scheduled-vs-remaining")).toBeTruthy();
     expect(screen.getByTestId("scheduled-vs-remaining").textContent).toBe(
-      "3,609 ج.م من 3,609 ج.م",
+      "3,609\u00a0ج.م من 3,609\u00a0ج.م",
     );
     expect(screen.queryByText(/3,609\.00/)).toBeNull();
     const moneyNodes = screen.getAllByText("3,609");
     expect(moneyNodes.length).toBeGreaterThan(0);
     expect(moneyNodes.every((node) => node.tagName === "BDI")).toBe(true);
-    expect(moneyNodes[0]?.nextSibling?.textContent).toBe(" ج.م");
+    expect(moneyNodes[0]?.nextSibling?.textContent).toBe("\u00a0ج.م");
   });
 
   it("shows no schedule text and no faded pay button when everything is zero", async () => {
@@ -354,7 +356,7 @@ describe("supplier schedule UI", () => {
   it("shows an overdue bar with pay/postpone actions to a cashier who can pay", async () => {
     renderDetails(["action.supplier.pay"]);
     const bar = await screen.findByText(/يوجد 1 موعد سداد متأخر بقيمة/);
-    expect(bar.textContent).toContain("50 ج.م");
+    expect(bar.textContent).toContain("50\u00a0ج.م");
     expect(bar.textContent).toContain("حتى 29 نوفمبر 2026");
     expect(screen.getByText(/أُجّل 1 مرة/)).toBeTruthy();
     expect(screen.getAllByRole("button", { name: "سدّد الآن" }).length).toBeGreaterThan(0);
@@ -397,8 +399,8 @@ describe("supplier schedule UI", () => {
     const value = label.parentElement!.parentElement!.querySelector("span.inline-flex")!;
     expect(value.querySelector("bdi")?.textContent).toBe("190.50");
     expect(value.querySelector("bdi")?.getAttribute("dir")).toBe("ltr");
-    expect(value.textContent).toBe("190.50 ج.م");
-    expect(value.querySelector("bdi")?.nextSibling?.textContent).toBe(" ج.م");
+    expect(value.textContent).toBe("190.50\u00a0ج.م");
+    expect(value.querySelector("bdi")?.nextSibling?.textContent).toBe("\u00a0ج.م");
   });
 
   it("colors the payable card red when we owe money and calm green when we do not", async () => {
@@ -451,7 +453,7 @@ describe("supplier schedule UI", () => {
   it("filters the statement by payment status and Cairo dates", async () => {
     renderDetails([], true);
     fireEvent.click(await screen.findByRole("button", { name: "الحساب" }));
-    expect(await screen.findByText("1 نوفمبر 2026")).toBeTruthy();
+    expect(await screen.findByText("1 نوفمبر · 2:45 م")).toBeTruthy();
     expect(screen.getByText("أمين")).toBeTruthy();
 
     fireEvent.change(screen.getByLabelText("حالة السداد"), { target: { value: "paid" } });

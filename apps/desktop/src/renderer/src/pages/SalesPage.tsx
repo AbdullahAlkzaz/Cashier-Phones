@@ -1,10 +1,10 @@
 import { Undo2 } from "lucide-react";
 import { ReturnPanel, ReturnsList } from "../components/ReturnPanel";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { formatEGP } from "@cashier/shared";
+
 import { api, ApiRequestError } from "../lib/api";
 import { usePermissions } from "../lib/usePermissions";
-import { Button, Card, Field, Input, Select, Table } from "../components/ui";
+import { Button, Card, Field, Input, Select, Table, Money } from "../components/ui";
 import { useToast } from "../components/Toast";
 import {
   PaymentPanel,
@@ -421,12 +421,12 @@ function SaleForm({ onSaved }: { onSaved: (sale: Detail) => void }) {
           {taxEnabled && (
             <div className="flex justify-between text-sm text-slate-600">
               <span>الضريبة</span>
-              <span>{formatEGP(tax)}</span>
+              <span>{<Money value={tax} />}</span>
             </div>
           )}
           <div className="flex justify-between text-2xl font-bold text-blue-800">
             <span>الإجمالي المطلوب</span>
-            <strong>{formatEGP(total)}</strong>
+            <strong>{<Money value={total} />}</strong>
           </div>
         </div>
         {methodsLoading ? (
@@ -494,17 +494,17 @@ function SaleForm({ onSaved }: { onSaved: (sale: Detail) => void }) {
         <div className="rounded-xl bg-blue-50 border border-blue-100 p-4 space-y-2">
           <div className="flex justify-between">
             <span>الإجمالي قبل الضريبة</span>
-            <strong>{formatEGP(subtotal)}</strong>
+            <strong>{<Money value={subtotal} />}</strong>
           </div>
           {taxEnabled && (
             <div className="flex justify-between">
               <span>الضريبة</span>
-              <strong>{formatEGP(tax)}</strong>
+              <strong>{<Money value={tax} />}</strong>
             </div>
           )}
           <div className="flex justify-between text-lg font-bold text-blue-800 border-t border-blue-200 pt-2">
             <span>الإجمالي النهائي</span>
-            <strong>{formatEGP(total)}</strong>
+            <strong>{<Money value={total} />}</strong>
           </div>
         </div>
         {message && (
@@ -555,7 +555,7 @@ function ProductPicker({
               >
                 {p.name}
                 <span className="text-xs text-slate-500 mr-3">
-                  المتاح: {p.current_qty} — {formatEGP(p.sale_price)}
+                  المتاح: {p.current_qty} — {<Money value={p.sale_price} />}
                 </span>
               </button>
             ))
@@ -597,9 +597,9 @@ function ProductPicker({
                     }
                   />
                 </td>
-                <td className="p-3">{formatEGP(x.unit_price)}</td>
+                <td className="p-3">{<Money value={x.unit_price} />}</td>
                 <td className="p-3">
-                  {formatEGP(Number(x.qty || 0) * x.unit_price)}
+                  {<Money value={Number(x.qty || 0) * x.unit_price} />}
                 </td>
                 <td className="p-3">
                   <Button
@@ -661,7 +661,7 @@ function PhonePicker({
               >
                 {p.brand} {p.model} — {p.imei}
                 <span className="text-xs text-slate-500 mr-3">
-                  {formatEGP(p.sale_price)}
+                  {<Money value={p.sale_price} />}
                 </span>
               </button>
             ))
@@ -685,7 +685,7 @@ function PhonePicker({
               <tr className="border-t" key={x.id}>
                 <td className="p-3">{x.name}</td>
                 <td className="p-3 ltr-num">{x.imei}</td>
-                <td className="p-3">{formatEGP(x.unit_price)}</td>
+                <td className="p-3">{<Money value={x.unit_price} />}</td>
                 <td className="p-3">
                   <Button
                     type="button"
@@ -804,10 +804,10 @@ function SaleList({
                     {s.kind === "products" ? "منتجات" : "هواتف"}
                   </td>
                   <td className="p-3">
-                    {formatEGP(s.total)}
+                    {<Money value={s.total} />}
                     {(s.returned_total ?? 0) > 0 && (
                       <div className="text-xs text-slate-500">
-                        المرتجع: {formatEGP(s.returned_total ?? 0)}
+                        المرتجع: {<Money value={s.returned_total ?? 0} />}
                       </div>
                     )}
                   </td>
@@ -908,9 +908,9 @@ function SaleDetails({ sale, close }: { sale: Detail; close: () => void }) {
               ? "عليها مرتجع كلي"
               : "عليها مرتجع جزئي"}
           </strong>
-          {" — "}المرتجع: {formatEGP(sale.returned_total ?? 0)}
+          {" — "}المرتجع: {<Money value={sale.returned_total ?? 0} />}
           {" — "}الصافي بعد المرتجع:{" "}
-          {formatEGP(sale.total - (sale.returned_total ?? 0))}
+          {<Money value={sale.total - (sale.returned_total ?? 0)} />}
         </div>
       )}
       <div className="grid grid-cols-2 md:grid-cols-5 gap-3 mb-5 text-sm">
@@ -922,13 +922,13 @@ function SaleDetails({ sale, close }: { sale: Detail; close: () => void }) {
           <strong>{sale.status === "posted" ? "معتمدة" : sale.status}</strong>
         </div>
         <div>
-          قبل الضريبة: <strong>{formatEGP(sale.subtotal)}</strong>
+          قبل الضريبة: <strong>{<Money value={sale.subtotal} />}</strong>
         </div>
         <div>
-          الضريبة: <strong>{formatEGP(sale.tax)}</strong>
+          الضريبة: <strong>{<Money value={sale.tax} />}</strong>
         </div>
         <div>
-          الإجمالي: <strong>{formatEGP(sale.total)}</strong>
+          الإجمالي: <strong>{<Money value={sale.total} />}</strong>
         </div>
       </div>
       {sale.payments?.length ? (
@@ -937,7 +937,7 @@ function SaleDetails({ sale, close }: { sale: Detail; close: () => void }) {
           {sale.payments.map((p, i) => (
             <span key={p.account}>
               {i > 0 && " + "}
-              <strong>{p.type === "cash" ? "نقدًا" : p.name}</strong> {formatEGP(p.amount)}
+              <strong>{p.type === "cash" ? "نقدًا" : p.name}</strong> {<Money value={p.amount} />}
             </span>
           ))}
         </div>
@@ -960,8 +960,8 @@ function SaleDetails({ sale, close }: { sale: Detail; close: () => void }) {
                 <div className="text-xs text-slate-500">{x.imei || ""}</div>
               </td>
               <td className="p-3">{x.qty}</td>
-              <td className="p-3">{formatEGP(x.unit_price)}</td>
-              <td className="p-3">{formatEGP(x.line_total)}</td>
+              <td className="p-3">{<Money value={x.unit_price} />}</td>
+              <td className="p-3">{<Money value={x.line_total} />}</td>
             </tr>
           ))}
         </tbody>

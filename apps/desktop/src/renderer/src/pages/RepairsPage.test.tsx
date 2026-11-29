@@ -52,7 +52,7 @@ describe("فورم الصيانة على نظام forms", () => {
     apiMock.mockResolvedValue([]);
   });
 
-  it("استلام جهاز: بيانات ناقصة → لا طلب لـ /repairs، يظهر ملخص الأخطاء، الزر غير معطّل، والضغط على الملخص يركز على الحقل", async () => {
+  it("استلام جهاز: بيانات ناقصة → لا طلب لـ /repairs ويظهر ملخص الأخطاء، الزر غير معطّل، والضغط على الملخص يركز على الحقل", async () => {
     const user = userEvent.setup();
     render(<TicketForm busy={false} submitLabel="حفظ التذكرة" onCancel={vi.fn()} onCreated={vi.fn()} />);
     const confirm = screen.getByRole("button", { name: "حفظ التذكرة" });
@@ -66,7 +66,7 @@ describe("فورم الصيانة على نظام forms", () => {
     expect(document.activeElement).toBe(document.getElementById("customer_name"));
   });
 
-  it("إضافة قطعة: بدون اختيار قطعة → لا طلب لـ /repairs/5/parts، يظهر ملخص الأخطاء، الزر غير معطّل", async () => {
+  it("إضافة قطعة: بدون اختيار قطعة → لا طلب لـ /repairs/5/parts ويظهر ملخص الأخطاء، الزر غير معطّل", async () => {
     const user = userEvent.setup();
     render(<AddPart ticketId={5} fullView={false} onAdded={vi.fn()} />);
     const confirm = screen.getByRole("button", { name: "إضافة القطعة" });
@@ -77,7 +77,7 @@ describe("فورم الصيانة على نظام forms", () => {
     assertDisabled(confirm, false);
   });
 
-  it("دفعة: مبلغ مفقود → لا طلب لـ /repairs/5/deposit، يظهر ملخص الأخطاء، الزر غير معطّل", async () => {
+  it("دفعة: مبلغ مفقود → لا طلب لـ /repairs/5/deposit ويظهر ملخص الأخطاء، الزر غير معطّل", async () => {
     const user = userEvent.setup();
     render(<DepositForm ticketId={5} busy={false} onDone={vi.fn()} />);
     const confirm = screen.getByRole("button", { name: "تسجيل العربون" });
@@ -88,7 +88,7 @@ describe("فورم الصيانة على نظام forms", () => {
     assertDisabled(confirm, false);
   });
 
-  it("تسليم: سعر النهائي مفقود → لا طلب لـ /repairs/5/deliver، يظهر ملخص الأخطاء، الزر غير معطّل", async () => {
+  it("تسليم: سعر النهائي مفقود → لا طلب لـ /repairs/5/deliver ويظهر ملخص الأخطاء، الزر غير معطّل", async () => {
     const user = userEvent.setup();
     render(<DeliverForm ticketId={5} held={0} busy={false} onDone={vi.fn()} />);
     const confirm = screen.getByRole("button", { name: "تأكيد التسليم وقبض المتبقي" });
@@ -99,7 +99,7 @@ describe("فورم الصيانة على نظام forms", () => {
     assertDisabled(confirm, false);
   });
 
-  it("طلب تعديل سعر: سعر + سبب مفقودان → لا طلب لـ /repairs/5/price-requests، يظهر ملخص الأخطاء، الزر غير معطّل", async () => {
+  it("طلب تعديل سعر: سعر + سبب مفقودان → لا طلب لـ /repairs/5/price-requests ويظهر ملخص الأخطاء، الزر غير معطّل", async () => {
     const user = userEvent.setup();
     render(<PriceRequestForm ticketId={5} busy={false} onDone={vi.fn()} />);
     const confirm = screen.getByRole("button", { name: "تسجيل الطلب" });

@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { PERMISSION_CATALOG, OWNER_ONLY } from "@cashier/shared";
 import { migrate, openDb, type Db } from "../src/db/index.js";
+import { skipMigrations } from "../src/testUtils.js";
 
 const backup = fileURLToPath(
   new URL("../../desktop/data/cashier.db.bak-before-0023", import.meta.url),
@@ -29,6 +30,7 @@ describe.skipIf(!fs.existsSync(backup))("0024 migration on a backup copy", () =>
       const target = path.join(dir, "cashier.db");
       fs.copyFileSync(backup, target);
       const db = openDb(target);
+      skipMigrations(db);
       const oldTables = (
         db
           .prepare(
@@ -89,6 +91,7 @@ describe.skipIf(!fs.existsSync(backup))("0024 migration on a backup copy", () =>
         const target = path.join(dir, "cashier.db");
         fs.copyFileSync(backup, target);
         const db = openDb(target);
+        skipMigrations(db);
         migrate(db);
         resetMigration(db);
         addUser(db, 1, "كاشير", "cashier");

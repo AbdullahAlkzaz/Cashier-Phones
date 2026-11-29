@@ -4,12 +4,12 @@ import {
   OWNER_ONLY_SET,
   PERMISSION_CATALOG,
   isPermission,
-  type StaffRole,
 } from "@cashier/shared";
 import type { Db } from "../db/index.js";
 import * as repo from "../repositories/authRepository.js";
 import { Errors } from "../errors.js";
 import { audit } from "./auditService.js";
+import { assertManagedUser } from "./staffGuard.js";
 import type { AuthMeta } from "./authMeta.js";
 
 export interface PermissionsResult {
@@ -30,13 +30,12 @@ export class PermissionsService {
   }
 
   list(userId: number): PermissionsResult {
-    if (!repo.findUserById(this.db, userId)) throw Errors.userNotFound();
+    assertManagedUser(repo.findUserById(this.db, userId));
     return { user_id: userId, permissions: repo.listUserPermissions(this.db, userId) };
   }
 
   replace(userId: number, input: readonly string[], meta: AuthMeta): PermissionsResult {
-    const user = repo.findUserById(this.db, userId);
-    if (!user) throw Errors.userNotFound();
+    assertManagedUser(repo.findUserById(this.db, userId));
     const permissions = this.validate(input);
     const before = repo.listUserPermissions(this.db, userId);
     this.db.transaction(() => {
@@ -54,9 +53,8 @@ export class PermissionsService {
   }
 
   applyTemplate(userId: number, meta: AuthMeta): PermissionsResult {
-    const user = repo.findUserById(this.db, userId);
-    if (!user) throw Errors.userNotFound();
-    const permissions = DEFAULT_TEMPLATES[user.role as StaffRole];
+    const user = assertManagedUser(repo.findUserById(this.db, userId));
+    const permissions = DEFAULT_TEMPLATES[user.role];
     if (!permissions) throw Errors.userNotFound();
     const before = repo.listUserPermissions(this.db, userId);
     this.db.transaction(() => {

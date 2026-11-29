@@ -27,8 +27,10 @@ import { UserSessions } from "../services/userSessionsService.js";
 import { UsersService } from "../services/usersService.js";
 import { pinInUse } from "../services/pinService.js";
 import {
+  findOwnerUser,
   listActiveUsers,
   listAllUsers,
+  type SessionRow,
   type UserRow,
 } from "../repositories/authRepository.js";
 
@@ -76,6 +78,12 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): v
     return { token, session };
   };
 
+  /** New owner sessions carry the owner id; legacy NULL sessions still count as owner. */
+  const isOwnerSessionRow = (session: SessionRow): boolean => {
+    const owner = findOwnerUser(db);
+    return session.user_id === null || session.user_id === owner?.id;
+  };
+
   /** PIN المالك وكلمة سر المالك يتشاركان منع المحاولات نفسه لمدة دقيقة. */
   const verifyOwner = async (
     req: FastifyRequest,
@@ -95,12 +103,14 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): v
   };
 
   const ownerSession = (req: FastifyRequest, deviceId: number) => {
+    const ownerUser = findOwnerUser(db);
+    if (!ownerUser) throw Errors.ownerNotFound();
     const owner = ownerSessions.create();
-    const session = staffSessions.create(null, deviceId);
+    const session = staffSessions.create(ownerUser.id, deviceId);
     audit(db, {
       action: "owner.login",
       deviceName: deviceName(req),
-      userId: null,
+      userId: ownerUser.id,
       deviceId,
     });
     return {
@@ -108,7 +118,7 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): v
       session_token: session.token,
       expires_in: owner.expiresInSec,
       session_expires_in: session.expires_in,
-      user: { id: 0, name: "المالك", role: "owner" },
+      user: { id: ownerUser.id, name: ownerUser.name, role: ownerUser.role },
     };
   };
 
@@ -209,14 +219,14 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): v
   app.post(`${P}/auth/owner-pin`, { preHandler: requireOwner }, async (req) => {
     const { pin, current_password } = ownerPinSetSchema.parse(req.body);
     const { session } = sessionContext(req);
-    if (session.user_id !== null) throw Errors.ownerRequired();
+    if (!isOwnerSessionRow(session)) throw Errors.ownerRequired();
     if (await pinInUse(db, pin, { skipOwner: true })) throw Errors.pinInUse();
     await verifyOwner(req, current_password, "password", "owner.pin_change_failed");
     await authService.setOwnerPin(db, pin);
     audit(db, {
       action: "owner.pin_changed",
       deviceName: deviceName(req),
-      userId: null,
+      userId: session.user_id,
       deviceId: session.device_id,
       after: { owner_pin_set: true },
     });
@@ -235,13 +245,14 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): v
     const guardWait = loginGuard.lockedFor(session.device_id);
     if (guardWait) throw Errors.locked(guardWait);
 
-    if (session.user_id === null) {
+    if (isOwnerSessionRow(session)) {
       await verifyOwnerSecret(req, secret, session.device_id, "auth.unlock_failed");
       staffSessions.unlock(token);
       return { ok: true };
     }
 
     // Only the PIN of the user who owns this session can unlock it.
+    if (session.user_id === null) throw Errors.sessionInvalid();
     const user = users.findById(session.user_id);
     if (!user.is_active) throw Errors.userInactive();
     const userWait = users.lockRemaining(user);
@@ -287,8 +298,10 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): v
     // A device without a session still needs to be known (local PC vs unpaired PC).
     const currentDevice = ctx?.device ?? context.resolveDevice(req, false) ?? null;
     let user: { id: number; name: string; role: string } | null = null;
-    if (ctx?.isOwnerSession) user = { id: 0, name: "المالك", role: "owner" };
-    else if (ctx?.userId !== null && ctx?.userId !== undefined) {
+    if (ctx?.isOwnerSession) {
+      const owner = findOwnerUser(db);
+      if (owner) user = { id: owner.id, name: owner.name, role: owner.role };
+    } else if (ctx?.userId !== null && ctx?.userId !== undefined) {
       const row = users.findById(ctx.userId);
       user = { id: row.id, name: row.name, role: row.role };
     }

@@ -2,6 +2,7 @@ import { computeInvoiceTotals } from "@cashier/shared";
 import type { Db } from "../db/index.js";
 import { AppError, Errors } from "../errors.js";
 import * as repo from "../repositories/salesRepository.js";
+import * as allocationsRepo from "../repositories/paymentAllocationsRepository.js";
 import { audit } from "./auditService.js";
 import { consumeFifo, lastInsertRowid, recordSaleLots } from "./fifoService.js";
 import { postCash, type PaymentSplit } from "./paymentsService.js";
@@ -190,6 +191,15 @@ export function createSale(db: Db, input: SaleInput): Record<string, unknown> {
         total: totals.total,
         payments: input.payments,
       });
+      // Same-transaction allocation as purchases; mixed payments give one row per split.
+      for (const p of posted.payments)
+        allocationsRepo.insertAllocation(db, {
+          partyType: "customer",
+          docType: "sales_invoice",
+          docId: invoiceId,
+          transactionId: p.id,
+          amount: p.amount,
+        });
       audit(db, {
         action: "sale.create",
         entity: "sales_invoice",

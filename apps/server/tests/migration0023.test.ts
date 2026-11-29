@@ -4,6 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { migrate, openDb } from "../src/db/index.js";
+import { skipMigrations } from "../src/testUtils.js";
 
 const backup = fileURLToPath(
   new URL("../../desktop/data/cashier.db.bak-before-0023", import.meta.url),
@@ -33,6 +34,7 @@ describe.skipIf(!fs.existsSync(backup))("0023 migration on a backup copy", () =>
       const target = path.join(dir, "cashier.db");
       fs.copyFileSync(backup, target);
       const db = openDb(target);
+      skipMigrations(db);
       const oldTables = (
         db
           .prepare(

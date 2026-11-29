@@ -468,7 +468,12 @@ describe("new auth routes", () => {
       user_id: number | null;
       device_id: number;
     };
-    expect(row.user_id).toBeNull();
+    const ownerId = (
+      db.prepare("SELECT value FROM settings WHERE key='owner_user_id'").get() as {
+        value: string;
+      }
+    ).value;
+    expect(row.user_id).toBe(Number(ownerId));
     expect(row.device_id).toBe(paired.device_id);
 
     const existing = await app.inject({

@@ -1,7 +1,7 @@
 import type { FastifyRequest } from "fastify";
 import { OWNER_ONLY_SET, PERMISSION_CATALOG, can } from "@cashier/shared";
 import { Errors } from "../errors.js";
-import { listUserPermissions } from "../repositories/authRepository.js";
+import { listUserPermissions, ownerUserId } from "../repositories/authRepository.js";
 import type { DeviceRow } from "../repositories/authRepository.js";
 import type { Db } from "../db/index.js";
 import { getSetting } from "../services/settingsService.js";
@@ -17,8 +17,10 @@ export interface Actor {
 
 export interface AuthContext extends Actor {
   device: DeviceRow | null;
-  /** A session created by owner-login (user_id = NULL), not merely an owner token. */
+  /** Owner-login session (new owner id or legacy NULL) or a valid legacy owner token. */
   isOwnerSession: boolean;
+  /** The session row itself is an owner session, regardless of an attached owner token. */
+  sessionIsOwner: boolean;
   /** A staff session carrying a valid legacy owner token. */
   elevated: boolean;
   permissions: string[];
@@ -116,15 +118,23 @@ export class RequestContext {
       }
     }
 
-    const isOwnerSession = ownerValid || session?.user_id === null;
-    const userId = session?.user_id ?? null;
+    const ownerId = ownerUserId(this.deps.db);
+    // Legacy owner sessions have user_id = NULL; new ones use the owner row id.
+    const sessionIsOwner =
+      session !== undefined &&
+      (session.user_id === null || (ownerId !== null && session.user_id === ownerId));
+    const isOwnerSession = ownerValid || sessionIsOwner;
+    const userId = session?.user_id ?? (isOwnerSession ? ownerId : null);
     const permissions =
-      userId === null ? [] : listUserPermissions(this.deps.db, userId);
+      userId === null || userId === ownerId
+        ? []
+        : listUserPermissions(this.deps.db, userId);
     const ctx: AuthContext = {
       userId,
       deviceId: device?.id ?? null,
       device: device ?? null,
       isOwnerSession,
+      sessionIsOwner,
       elevated: ownerValid && !isOwnerSession,
       permissions,
     };

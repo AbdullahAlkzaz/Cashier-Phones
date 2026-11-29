@@ -3,6 +3,7 @@ import * as repo from "../repositories/authRepository.js";
 import { Errors } from "../errors.js";
 import { audit } from "./auditService.js";
 import type { AuthMeta } from "./authMeta.js";
+import { assertManagedUser } from "./staffGuard.js";
 import type { UsersService } from "./usersService.js";
 import type { UserSessions } from "./userSessionsService.js";
 
@@ -18,8 +19,7 @@ export async function loginWithPin(
   expires_in: number;
   user: { id: number; name: string; role: "cashier" | "technician" };
 }> {
-  const user = repo.findUserById(db, input.userId);
-  if (!user) throw Errors.userNotFound();
+  const user = assertManagedUser(repo.findUserById(db, input.userId));
   if (!user.is_active) throw Errors.userInactive();
 
   const userWait = users.lockRemaining(user);

@@ -29,7 +29,7 @@ CREATE INDEX idx_audit_at ON audit_log(at);
 CREATE TABLE users (
   id INTEGER PRIMARY KEY,
   name TEXT NOT NULL UNIQUE,
-  role TEXT NOT NULL CHECK (role IN ('cashier','technician')),
+  role TEXT NOT NULL CHECK (role IN ('cashier','technician','owner')),  -- 0028: owner is an actor identity, never a PIN account
   pin_hash TEXT NOT NULL,
   is_active INTEGER NOT NULL DEFAULT 1,
   failed_attempts INTEGER NOT NULL DEFAULT 0,
@@ -58,7 +58,7 @@ CREATE TABLE pairing_codes (
 CREATE TABLE user_sessions (
   id INTEGER PRIMARY KEY,
   token_hash TEXT NOT NULL UNIQUE,
-  user_id INTEGER REFERENCES users(id),          -- NULL = owner session
+  user_id INTEGER REFERENCES users(id),          -- NULL = legacy owner session; new owner sessions use settings.owner_user_id
   device_id INTEGER NOT NULL REFERENCES devices(id),
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   last_active_at TEXT NOT NULL DEFAULT (datetime('now')),
@@ -98,6 +98,7 @@ INSERT INTO settings(key,value) VALUES
  ('qr_caption','تواصل معنا'), -- small text under the QR
  ('auth_enforced','0'),       -- 0023: login rollout switch; owner enables it only after a cashier and a paired repair device exist,
  ('auto_lock_minutes','10'),  -- 0024: 0 disables idle lock; absolute 16-hour session expiry still applies
+  -- 0028: owner_user_id is written by the migration from the owner row; no static seed.
   -- owner_pin_hash: optional 6-digit owner PIN (argon2id hash only, written at runtime by POST /auth/owner-pin).
   -- No migration: settings(key,value) accepts it; it is a secret and is never returned by GET /settings.
  -- Printers (Xprinter). connection: 'lan' | 'usb'. LAN uses host:port (default 9100).
@@ -538,6 +539,9 @@ CREATE TABLE payment_allocations (
 );
 CREATE INDEX idx_alloc_doc ON payment_allocations(doc_type, doc_id);
 CREATE INDEX idx_alloc_tx  ON payment_allocations(transaction_id);
+-- 0029: createSale allocates every posted payment in the same transaction; the backfill adds
+-- one allocation per old original sale transaction that had none. Sales dashboard keeps its
+-- transactions+allocations dedup for legacy rows.
 -- 0015: a return first reduces the invoice's remaining debt; the rest is cash.
 ALTER TABLE purchase_returns ADD COLUMN debt_reduction INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE sales_returns    ADD COLUMN debt_reduction INTEGER NOT NULL DEFAULT 0;

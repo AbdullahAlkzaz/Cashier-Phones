@@ -1,12 +1,13 @@
 import type { Db } from "../db/index.js";
 
 export type StaffRole = "cashier" | "technician";
+export type UserRole = StaffRole | "owner";
 export type DeviceKind = "cashier_pc" | "repair_pc" | "mobile";
 
 export interface UserRow {
   id: number;
   name: string;
-  role: StaffRole;
+  role: UserRole;
   pin_hash: string;
   is_active: number;
   failed_attempts: number;
@@ -54,6 +55,21 @@ export function findUserById(db: Db, id: number): UserRow | undefined {
 export function findUserByName(db: Db, name: string): UserRow | undefined {
   return db.prepare("SELECT * FROM users WHERE name = ?").get(name) as UserRow | undefined;
 }
+
+/** Owner identity id, written by migration 0028. Never a PIN login account. */
+export function ownerUserId(db: Db): number | null {
+  const row = db
+    .prepare("SELECT value FROM settings WHERE key = 'owner_user_id'")
+    .get() as { value: string } | undefined;
+  if (!row) return null;
+  const id = Number(row.value);
+  return Number.isSafeInteger(id) && id > 0 ? id : null;
+}
+
+export function findOwnerUser(db: Db): UserRow | undefined {
+  const id = ownerUserId(db);
+  return id === null ? undefined : findUserById(db, id);
+}
 export function hasActiveCashierWithPin(db: Db): boolean {
   return Boolean(
     db
@@ -87,7 +103,8 @@ export function usersWithoutPermissions(db: Db): Array<{ id: number; name: strin
   return db
     .prepare(
       `SELECT u.id, u.name FROM users u
-       WHERE NOT EXISTS (SELECT 1 FROM user_permissions p WHERE p.user_id = u.id)
+       WHERE u.role IN ('cashier','technician')
+         AND NOT EXISTS (SELECT 1 FROM user_permissions p WHERE p.user_id = u.id)
        ORDER BY u.id`,
     )
     .all() as Array<{ id: number; name: string }>;
@@ -95,14 +112,14 @@ export function usersWithoutPermissions(db: Db): Array<{ id: number; name: strin
 
 export function listPublicUsers(db: Db): PublicUser[] {
   return db
-    .prepare("SELECT id, name, role FROM users WHERE is_active = 1 ORDER BY name, id")
+    .prepare("SELECT id, name, role FROM users WHERE is_active = 1 AND role IN ('cashier','technician') ORDER BY name, id")
     .all() as PublicUser[];
 }
 
 /** Active users with their PIN hashes, for one-field login and PIN uniqueness checks. */
 export function listActiveUsers(db: Db): UserRow[] {
   return db
-    .prepare("SELECT * FROM users WHERE is_active = 1 ORDER BY id")
+    .prepare("SELECT * FROM users WHERE is_active = 1 AND role IN ('cashier','technician') ORDER BY id")
     .all() as UserRow[];
 }
 
@@ -110,7 +127,7 @@ export function listActiveUsers(db: Db): UserRow[] {
 export function listAllUsers(db: Db): ManagedUser[] {
   return (
     db
-      .prepare("SELECT id, name, role, is_active FROM users ORDER BY name, id")
+      .prepare("SELECT id, name, role, is_active FROM users WHERE role IN ('cashier','technician') ORDER BY name, id")
       .all() as Array<Omit<ManagedUser, "is_active"> & { is_active: number }>
   ).map((row) => ({ ...row, is_active: row.is_active === 1 }));
 }

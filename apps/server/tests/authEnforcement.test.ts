@@ -57,14 +57,23 @@ async function pairedHeaders(
   };
 }
 
+function ownerId(f: Awaited<ReturnType<typeof make>>): number {
+  const row = f.db
+    .prepare("SELECT value FROM settings WHERE key='owner_user_id'")
+    .get() as { value: string };
+  return Number(row.value);
+}
+
 function ownerHeaders(
   f: Awaited<ReturnType<typeof make>>,
   deviceId: number,
   extra: Headers = {},
   token?: string,
+  legacy = false,
 ): Headers {
   const ownerToken = token ?? f.sessions.create().token;
-  const session = f.staffSessions.create(null, deviceId);
+  // legacy = an old owner session row created before migration 0028 (user_id NULL).
+  const session = f.staffSessions.create(legacy ? null : ownerId(f), deviceId);
   return {
     ...extra,
     "x-owner-token": ownerToken,
@@ -401,14 +410,54 @@ describe("task 004 step 2C — enforcement", () => {
     const ownerSaleId = (ownerSale.json() as { id: number }).id;
     expect(
       (f.db.prepare("SELECT created_by FROM sales_invoices WHERE id=?").get(ownerSaleId) as { created_by: number | null }).created_by,
-    ).toBeNull();
+    ).toBe(ownerId(f));
 
     const audits = f.db
       .prepare("SELECT action, user_id, device_id FROM audit_log WHERE action='sale.create' ORDER BY id")
       .all() as Array<{ action: string; user_id: number | null; device_id: number | null }>;
     expect(audits).toHaveLength(2);
     expect(audits[0]).toMatchObject({ user_id: cashier.id, device_id: device.id });
-    expect(audits[1]).toMatchObject({ user_id: null, device_id: device.id });
+    expect(audits[1]).toMatchObject({ user_id: ownerId(f), device_id: device.id });
+
+    const ownerHeadersForActor = () => ownerHeaders(f, device.id, local);
+    const item = f.db
+      .prepare("SELECT id FROM sales_items WHERE invoice_id=?")
+      .get(ownerSaleId) as { id: number };
+    const returned = await f.app.inject({
+      method: "POST",
+      url: "/api/v1/sale-returns",
+      headers: ownerHeadersForActor(),
+      payload: {
+        sales_invoice_id: ownerSaleId,
+        return_date: DATE,
+        items: [{ sales_item_id: item.id, qty: 1 }],
+        payments: [{ account: "shop", amount: 1000 }],
+      },
+    });
+    expect(returned.statusCode).toBe(201);
+    const returnId = (returned.json() as { id: number }).id;
+    expect(
+      (f.db.prepare("SELECT created_by FROM sales_returns WHERE id=?").get(returnId) as { created_by: number | null }).created_by,
+    ).toBe(ownerId(f));
+
+    const expense = await f.app.inject({
+      method: "POST",
+      url: "/api/v1/accounts/expenses",
+      headers: ownerHeadersForActor(),
+      payload: { account: "shop", category_id: 5, amount: 500, description: "مصروف كهرباء" },
+    });
+    expect(expense.statusCode).toBe(201);
+    const expenseTx = f.db
+      .prepare("SELECT user_id FROM transactions WHERE kind='expense' AND amount=500 ORDER BY id DESC LIMIT 1")
+      .get() as { user_id: number | null };
+    expect(expenseTx.user_id).toBe(ownerId(f));
+    const otherAudits = f.db
+      .prepare("SELECT action, user_id FROM audit_log WHERE action IN ('sale_return.create','expense.create') ORDER BY id")
+      .all() as Array<{ action: string; user_id: number | null }>;
+    expect(otherAudits).toEqual([
+      { action: "sale_return.create", user_id: ownerId(f) },
+      { action: "expense.create", user_id: ownerId(f) },
+    ]);
 
     await f.app.close();
     f.db.close();
@@ -447,7 +496,7 @@ describe("task 004 step 2C — enforcement", () => {
       .prepare("SELECT action, user_id, device_id FROM audit_log WHERE action='settings.auth_enforced.changed' ORDER BY id DESC LIMIT 1")
       .get() as { action: string; user_id: number | null; device_id: number | null };
     expect(audit.device_id).toBe(deviceId);
-    expect(audit.user_id).toBeNull();
+    expect(audit.user_id).toBe(ownerId(f));
 
     const staff = await f.app.inject({
       method: "POST",

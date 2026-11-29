@@ -21,7 +21,7 @@ export async function pinInUse(
     if (ownerHash && (await argon2.verify(ownerHash, candidate))) return true;
   }
   for (const user of repo.listActiveUsers(db)) {
-    if (user.id === options.exceptUserId) continue;
+    if (user.id === options.exceptUserId || user.role === "owner") continue;
     if (await argon2.verify(user.pin_hash, candidate)) return true;
   }
   return false;

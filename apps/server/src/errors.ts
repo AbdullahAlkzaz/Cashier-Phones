@@ -231,6 +231,10 @@ export const Errors = {
   userNotFound: () => new AppError(404, "USER_NOT_FOUND", "المستخدم غير موجود"),
   userInactive: () => new AppError(403, "USER_INACTIVE", "المستخدم معطل"),
   duplicateUser: () => new AppError(409, "DUPLICATE_USER", "اسم المستخدم مستخدم من قبل"),
+  ownerNotStaff: () =>
+    new AppError(403, "OWNER_NOT_STAFF", "المالك لا يدخل ولا يُدار كموظف"),
+  ownerNotFound: () =>
+    new AppError(409, "OWNER_USER_MISSING", "لم يتم تجهيز هوية المالك بعد"),
   badPin: (remaining?: number) =>
     new AppError(
       401,

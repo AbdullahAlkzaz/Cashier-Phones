@@ -109,7 +109,9 @@ export function EmployeesPage() {
     setLoading(true);
     setLoadError("");
     try {
-      setUsers(await owner.run(() => api<ManagedUser[]>("/users")));
+      const list = await owner.run(() => api<ManagedUser[]>("/users"));
+      // Defence in depth: the server already hides the owner identity row.
+      setUsers(list.filter((u) => (u.role as string) !== "owner"));
     } catch (e) {
       setLoadError(errorText(e, "تعذر تحميل الموظفين"));
     } finally {

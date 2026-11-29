@@ -25,6 +25,9 @@ export function migrationsDir(): string {
 }
 
 /** Applies src/db/migrations/*.sql in name order, each in its own transaction, once. */
+/** A migration that rebuilds a parent table must switch FKs outside its transaction. */
+const FOREIGN_KEY_OFF = /^\s*--\s*cashier:foreign_keys=off\s*$/m;
+
 export function migrate(db: Db): string[] {
   const dir = migrationsDir();
   db.exec(
@@ -43,10 +46,16 @@ export function migrate(db: Db): string[] {
     .sort()) {
     if (done.has(file)) continue;
     const sql = fs.readFileSync(path.join(dir, file), "utf8");
-    db.transaction(() => {
-      db.exec(sql);
-      db.prepare("INSERT INTO _migrations(name) VALUES (?)").run(file);
-    })();
+    const disableForeignKeys = FOREIGN_KEY_OFF.test(sql);
+    if (disableForeignKeys) db.pragma("foreign_keys = OFF");
+    try {
+      db.transaction(() => {
+        db.exec(sql);
+        db.prepare("INSERT INTO _migrations(name) VALUES (?)").run(file);
+      })();
+    } finally {
+      if (disableForeignKeys) db.pragma("foreign_keys = ON");
+    }
     applied.push(file);
   }
   return applied;

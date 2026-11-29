@@ -194,4 +194,23 @@ describe("accounting invariants over a populated test database", () => {
       expect(t.final_price - t.deposits - t.finals + t.refunds).toBeGreaterThanOrEqual(0);
     }
   });
+
+  test("a legacy sale transaction without an allocation (before 0029) stays within range", () => {
+    const db = freshDb();
+    const shopId = accountsRepo.findAccount(db, "shop")!.id;
+    db.prepare(
+      "INSERT INTO sales_invoices(number, kind, invoice_date, subtotal, total, status) VALUES (1, 'products', '2026-11-29', 500, 500, 'posted')",
+    ).run();
+    const saleId = selectOne(db, "SELECT id FROM sales_invoices WHERE number=1").id as number;
+    db.prepare(
+      "INSERT INTO transactions(account_id, direction, amount, kind, ref_type, ref_id, description, user_id, business_unit) VALUES (?, 'in', 500, 'sale', 'sales_invoice', ?, 'بيع قديم', ?, 'shop')",
+    ).run(shopId, saleId, null);
+    // Pre-backfill shape: the cash row exists but no payment_allocations row does.
+    expect(allocationsRepo.allocationsOf(db, "sales_invoice", saleId)).toEqual([]);
+    const remaining = allocationsRepo.invoiceRemaining(db, "sales_invoice", saleId);
+    expect(remaining).toBe(500);
+    expect(remaining).toBeGreaterThanOrEqual(0);
+    expect(remaining).toBeLessThanOrEqual(500);
+    db.close();
+  });
 });

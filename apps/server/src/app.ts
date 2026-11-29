@@ -228,11 +228,13 @@ export async function buildApp({
     const rawToken = req.headers["x-owner-token"];
     const ownerTokenValid =
       typeof rawToken === "string" && ownerSessions.check(rawToken);
+    const hasSession = typeof req.headers["x-session-token"] === "string";
     try {
       const ctx = requestAuth(req) ?? context.resolve(req);
-      if (ctx && ctx.userId !== null) return false;
-      if (ownerTokenValid) return true;
-      return Boolean(ctx?.isOwnerSession);
+      // A staff session plus an owner token stays staff here; an owner session has
+      // its own row (new id or legacy NULL) and an owner token alone still works.
+      if (ctx) return ctx.sessionIsOwner || (ownerTokenValid && !hasSession);
+      return ownerTokenValid;
     } catch {
       // An owner token alone is enough while enforcement is off; an invalid
       // staff session never turns a plain staff request into an owner request.

@@ -4,6 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { migrate, openDb, type Db } from "../src/db/index.js";
+import { skipMigrations } from "../src/testUtils.js";
 
 const backup = fileURLToPath(
   new URL("../../desktop/data/cashier.db.bak-before-0024", import.meta.url),
@@ -49,6 +50,7 @@ describe.skipIf(!fs.existsSync(backup))("0025 migration on a backup copy", () =>
     const { dir, target } = tempCopy();
     try {
       const db = openDb(target);
+      skipMigrations(db);
       const ticketId = (
         db.prepare("SELECT id FROM repair_tickets ORDER BY id LIMIT 1").get() as { id: number }
       ).id;

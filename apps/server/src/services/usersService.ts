@@ -6,6 +6,7 @@ import type { PublicUser, StaffRole, UserRow } from "../repositories/authReposit
 import { AppError, Errors } from "../errors.js";
 import { audit } from "./auditService.js";
 import { pinInUse } from "./pinService.js";
+import { assertManagedUser } from "./staffGuard.js";
 import type { AuthMeta } from "./authMeta.js";
 
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -20,7 +21,8 @@ export class UsersService {
   ) {}
 
   private publicUser(row: UserRow): PublicUser {
-    return { id: row.id, name: row.name, role: row.role };
+    const staff = assertManagedUser(row);
+    return { id: staff.id, name: staff.name, role: staff.role };
   }
 
   private parsePin(pin: string): string {
@@ -78,8 +80,7 @@ export class UsersService {
     input: { name?: string; role?: StaffRole; isActive?: boolean },
     meta: AuthMeta,
   ): Promise<PublicUser> {
-    const row = repo.findUserById(this.db, id);
-    if (!row) throw Errors.userNotFound();
+    const row = assertManagedUser(repo.findUserById(this.db, id));
     const name = input.name?.trim();
     if (name && name !== row.name && repo.findUserByName(this.db, name))
       throw Errors.duplicateUser();
@@ -98,8 +99,7 @@ export class UsersService {
   }
 
   async resetPin(id: number, pin: string, meta: AuthMeta): Promise<PublicUser> {
-    const row = repo.findUserById(this.db, id);
-    if (!row) throw Errors.userNotFound();
+    const row = assertManagedUser(repo.findUserById(this.db, id));
     const value = this.parsePin(pin);
     if (await pinInUse(this.db, value, { exceptUserId: id })) throw Errors.pinInUse();
     const pinHash = await argon2.hash(value);
@@ -115,12 +115,13 @@ export class UsersService {
   }
 
   async verifyPin(user: UserRow, pin: string): Promise<boolean> {
+    // The owner identity has a PIN-shaped column but is never a PIN account.
+    if (user.role === "owner") return false;
     return argon2.verify(user.pin_hash, pin);
   }
 
   async verifyPinForUser(userId: number, pin: string): Promise<boolean> {
-    const user = repo.findUserById(this.db, userId);
-    if (!user) throw Errors.userNotFound();
+    const user = assertManagedUser(repo.findUserById(this.db, userId));
     return this.verifyPin(user, pin);
   }
 

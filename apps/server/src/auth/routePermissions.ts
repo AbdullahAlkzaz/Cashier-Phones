@@ -91,6 +91,7 @@ const ROUTE_PERMISSIONS: Record<string, RoutePermission> = {
   [`GET /api/v1/phones/:id/images/:imageId`]: "tab.inventory.phones",
 
   [`GET /api/v1/purchases`]: "page.purchases",
+  [`GET /api/v1/purchases/summary`]: "page.purchases",
   [`POST /api/v1/purchases`]: "action.purchase.create",
   [`GET /api/v1/purchases/:id`]: "page.purchases",
   [`PATCH /api/v1/purchases/:id`]: "action.purchase.edit",

@@ -232,12 +232,18 @@ export function listPurchases(
     search: string;
     dateFrom?: string;
     dateTo?: string;
+    supplierId?: number;
+    kind?: "products" | "phones";
+    paymentStatus?: "paid" | "partial" | "unpaid";
     page: number;
     pageSize: number;
   },
-): Page<Record<string, unknown>> {
-  const where: string[] = ["CAST(pi.number AS TEXT) LIKE ?"];
-  const params: Array<string | number> = [`%${input.search}%`];
+): Page<Record<string, unknown>> & { has_unposted: boolean } {
+  const where: string[] = [
+    "(CAST(pi.number AS TEXT) LIKE ? OR s.name LIKE ? OR pi.seller_name LIKE ?)",
+  ];
+  const like = `%${input.search}%`;
+  const params: Array<string | number> = [like, like, like];
   if (input.dateFrom !== undefined) {
     where.push("pi.invoice_date >= ?");
     params.push(input.dateFrom);
@@ -246,27 +252,112 @@ export function listPurchases(
     where.push("pi.invoice_date <= ?");
     params.push(input.dateTo);
   }
+  if (input.supplierId !== undefined) {
+    where.push("pi.supplier_id = ?");
+    params.push(input.supplierId);
+  }
+  if (input.kind !== undefined) {
+    where.push("pi.kind = ?");
+    params.push(input.kind);
+  }
+  const paidSql = `COALESCE((SELECT SUM(a.amount) FROM payment_allocations a
+                             WHERE a.doc_type = 'purchase_invoice' AND a.doc_id = pi.id), 0)`;
+  const debtSql = `COALESCE((SELECT SUM(pr.debt_reduction) FROM purchase_returns pr
+                             WHERE pr.purchase_invoice_id = pi.id), 0)`;
+  const statusSql = `CASE WHEN pi.total - ${paidSql} - ${debtSql} <= 0 THEN 'paid'
+                          WHEN ${paidSql} > 0 THEN 'partial' ELSE 'unpaid' END`;
+  if (input.paymentStatus !== undefined) {
+    where.push(`${statusSql} = ?`);
+    params.push(input.paymentStatus);
+  }
   const filter = where.join(" AND ");
   const total = (
     db
       .prepare(
-        `SELECT COUNT(*) AS count FROM purchase_invoices pi WHERE ${filter}`,
+        `SELECT COUNT(*) AS count FROM purchase_invoices pi
+         LEFT JOIN suppliers s ON s.id = pi.supplier_id WHERE ${filter}`,
+      )
+      .get(...params) as { count: number }
+  ).count;
+  const hasUnposted = (
+    db
+      .prepare(
+        `SELECT COUNT(*) AS count FROM purchase_invoices pi
+         LEFT JOIN suppliers s ON s.id = pi.supplier_id WHERE ${filter} AND pi.status <> 'posted'`,
       )
       .get(...params) as { count: number }
   ).count;
   const offset = (input.page - 1) * input.pageSize;
+  // All money fields are computed in this one list query — no per-row follow-up reads.
   const items = db
     .prepare(
       `
     SELECT pi.id, pi.number, pi.kind, pi.invoice_date, pi.subtotal, pi.tax, pi.total, pi.status,
-      pi.supplier_id, s.name AS supplier_name, pi.created_at,
-      (pi.seller_name IS NOT NULL) AS is_individual
+      pi.supplier_id, s.name AS supplier_name, pi.seller_name, pi.created_at,
+      (pi.seller_name IS NOT NULL) AS is_individual,
+      COALESCE((SELECT SUM(a.amount) FROM payment_allocations a
+                 WHERE a.doc_type = 'purchase_invoice' AND a.doc_id = pi.id), 0) AS paid,
+      COALESCE((SELECT SUM(pr.total_refund) FROM purchase_returns pr
+                 WHERE pr.purchase_invoice_id = pi.id), 0) AS returned,
+      COALESCE((SELECT SUM(pr.debt_reduction) FROM purchase_returns pr
+                 WHERE pr.purchase_invoice_id = pi.id), 0) AS returned_debt
     FROM purchase_invoices pi LEFT JOIN suppliers s ON s.id = pi.supplier_id
     WHERE ${filter} ORDER BY pi.invoice_date DESC, pi.id DESC LIMIT ? OFFSET ?
   `,
     )
     .all(...params, input.pageSize, offset) as Array<Record<string, unknown>>;
-  return { items, page: input.page, page_size: input.pageSize, total };
+  return {
+    items,
+    page: input.page,
+    page_size: input.pageSize,
+    total,
+    has_unposted: hasUnposted > 0,
+  };
+}
+
+/** Read-only cards for the purchases page. Dates are already Cairo calendar days. */
+export function purchaseOverview(
+  db: Db,
+  from: string,
+  to: string,
+  today: string,
+): {
+  month_purchases: number;
+  month_invoice_count: number;
+  month_returns: number;
+  payable: number;
+  overdue_count: number;
+  overdue_amount: number;
+} {
+  return db
+    .prepare(
+      `SELECT
+        (SELECT COALESCE(SUM(total), 0) FROM purchase_invoices
+          WHERE status = 'posted' AND invoice_date >= @from AND invoice_date <= @to) AS month_purchases,
+        (SELECT COUNT(*) FROM purchase_invoices
+          WHERE status = 'posted' AND invoice_date >= @from AND invoice_date <= @to) AS month_invoice_count,
+        (SELECT COALESCE(SUM(total_refund), 0) FROM purchase_returns
+          WHERE return_date >= @from AND return_date <= @to) AS month_returns,
+        (SELECT COALESCE(SUM(pi.total
+                              - COALESCE((SELECT SUM(a.amount) FROM payment_allocations a
+                                           WHERE a.doc_type = 'purchase_invoice' AND a.doc_id = pi.id), 0)
+                              - COALESCE((SELECT SUM(pr.debt_reduction) FROM purchase_returns pr
+                                           WHERE pr.purchase_invoice_id = pi.id), 0)), 0)
+           FROM purchase_invoices pi
+          WHERE pi.status <> 'void' AND pi.supplier_id IS NOT NULL) AS payable,
+        (SELECT COUNT(*) FROM supplier_payment_schedule
+          WHERE status = 'scheduled' AND due_date < @today) AS overdue_count,
+        (SELECT COALESCE(SUM(amount), 0) FROM supplier_payment_schedule
+          WHERE status = 'scheduled' AND due_date < @today) AS overdue_amount`,
+    )
+    .get({ from, to, today }) as {
+    month_purchases: number;
+    month_invoice_count: number;
+    month_returns: number;
+    payable: number;
+    overdue_count: number;
+    overdue_amount: number;
+  };
 }
 
 export function getPurchase(

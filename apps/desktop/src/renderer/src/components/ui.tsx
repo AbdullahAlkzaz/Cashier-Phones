@@ -189,6 +189,22 @@ export function Money({
   );
 }
 
+/** One badge for invoice settlement, shared by purchases, individuals and returns. */
+export function paymentStatusBadge(
+  status: "paid" | "partial" | "unpaid" | undefined,
+): ReactNode {
+  const badge = {
+    paid: { label: "مسددة", className: "bg-emerald-50 text-emerald-700" },
+    partial: { label: "جزئي", className: "bg-amber-50 text-amber-700" },
+    unpaid: { label: "آجل", className: "bg-red-50 text-red-700" },
+  }[status ?? "unpaid"];
+  return (
+    <span className={`rounded-full px-2 py-1 text-xs font-semibold ${badge.className}`}>
+      {badge.label}
+    </span>
+  );
+}
+
 const AR_MONTHS = [
   "يناير",
   "فبراير",
@@ -533,6 +549,22 @@ const axisDate = (t: number) =>
     timeZone: "UTC",
   }).format(new Date(t));
 
+const axisDayKey = new Intl.DateTimeFormat("en-CA", {
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  timeZone: "Africa/Cairo",
+});
+
+/** When every point falls on the same Cairo day, the useful axis unit is the hour. */
+const axisTime = (t: number) =>
+  new Intl.DateTimeFormat("ar-EG-u-ca-gregory-nu-latn", {
+    hour: "numeric",
+    minute: "2-digit",
+    hour12: true,
+    timeZone: "Africa/Cairo",
+  }).format(new Date(t));
+
 export function LineAreaChart({
   series,
   digits = "western",
@@ -559,11 +591,20 @@ export function LineAreaChart({
     R = compact ? 16 : 18,
     T = compact ? 14 : 18,
     B = compact ? 30 : 34;
+  const days = [...new Set(all.map((p) => axisDayKey.format(new Date(p.t))))];
+  const sameDay = days.length <= 1;
   let tMin = Math.min(...all.map((p) => p.t));
   let tMax = Math.max(...all.map((p) => p.t));
   if (tMin === tMax) {
-    tMin -= 86400000;
-    tMax += 86400000;
+    // A single observation still needs a visible width; keep the hour readable the same day.
+    const pad = sameDay ? 3_600_000 : 86_400_000;
+    tMin -= pad;
+    tMax += pad;
+  } else {
+    // Inner axis margin: the first and last dots never touch the plotting edge.
+    const pad = (tMax - tMin) * 0.05;
+    tMin -= pad;
+    tMax += pad;
   }
   const vLo = Math.min(...all.map((p) => p.v));
   const vHi = Math.max(...all.map((p) => p.v));
@@ -584,9 +625,15 @@ export function LineAreaChart({
   const x = (t: number) => L + ((t - tMin) / (tMax - tMin)) * (W - L - R);
   const y = (v: number) => T + (1 - (v - lo) / (hi - lo)) * (H - T - B);
   const base = y(lo);
-  const dateTicks = compact
+  // One day → hours; several days → distinct date labels, never a repeated label.
+  const labelFor = (t: number) => (sameDay ? axisTime(t) : axisDate(t));
+  const rawTicks: number[] =
+    days.length <= 4
+      ? days.map((day) => Date.parse(`${day}T00:00:00Z`))
+      : [0, 1, 2, 3].map((i) => Date.parse(`${days[Math.round((i * (days.length - 1)) / 3)]}T00:00:00Z`));
+  const dateTicks = sameDay
     ? [0, 1, 2, 3].map((i) => tMin + ((tMax - tMin) * i) / 3)
-    : [tMin, tMax];
+    : [...new Map(rawTicks.map((tick) => [labelFor(tick), tick])).values()];
 
   return (
     <div dir="ltr" className="w-full">
@@ -614,18 +661,21 @@ export function LineAreaChart({
             </text>
           </g>
         ))}
-        {dateTicks.map((tick, i) => (
-          <text
-            key={`date-${i}`}
-            x={L + ((W - L - R) * i) / (dateTicks.length - 1)}
-            y={H - 8}
-            textAnchor={i === 0 ? "start" : i === dateTicks.length - 1 ? "end" : "middle"}
-            fontSize="11"
-            fill={CHART_PALETTE.label}
-          >
-            {axisDate(tick)}
-          </text>
-        ))}
+        {dateTicks.map((tick, i) => {
+          const at = Math.min(W - R, Math.max(L, x(tick)));
+          return (
+            <text
+              key={`date-${i}`}
+              x={at}
+              y={H - 8}
+              textAnchor={i === 0 ? "start" : i === dateTicks.length - 1 ? "end" : "middle"}
+              fontSize="11"
+              fill={CHART_PALETTE.label}
+            >
+              {labelFor(tick)}
+            </text>
+          );
+        })}
         {series.map((s, i) => {
           const color = s.color ?? [CHART_PALETTE.primary, CHART_PALETTE.secondary, CHART_PALETTE.tertiary][i % 3]!;
           const style = s.style ?? "smooth";
@@ -694,7 +744,7 @@ export function LineAreaChart({
                       {
                         id: `${seriesIndex}-${pointIndex}`,
                         label: s.label,
-                        time: axisDate(p.t),
+                        time: labelFor(p.t),
                         value: formatChartMoney(p.v, digits),
                       },
                     ]

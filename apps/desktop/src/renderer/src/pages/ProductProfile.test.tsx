@@ -37,6 +37,7 @@ const fullProfile = {
       unit_cost: 8000,
       at: "2024-01-01",
       invoice_number: 1,
+      original_invoice_number: null as number | null,
       balance_after: 5,
     },
   ],
@@ -125,6 +126,24 @@ describe("product profile charts", () => {
     fireEvent.click(week);
     expect(week.getAttribute("aria-pressed")).toBe("true");
     expect(screen.getByText("رحلة الأسعار")).toBeTruthy();
+  });
+
+  it("يكتب عمود الفاتورة نوع كل حركة ويظهر فاتورة المرتجع الأصلية", async () => {
+    profileForTest = {
+      ...fullProfile,
+      movements: [
+        { id: 1, qty_change: 2, reason: "purchase", unit_cost: 8000, at: "2024-01-01", invoice_number: 11, original_invoice_number: null, balance_after: 2 },
+        { id: 2, qty_change: -1, reason: "sale", unit_cost: 8000, at: "2024-01-02", invoice_number: 12, original_invoice_number: null, balance_after: 1 },
+        { id: 3, qty_change: 1, reason: "sale_return", unit_cost: 8000, at: "2024-01-03", invoice_number: 3, original_invoice_number: 12, balance_after: 2 },
+        { id: 4, qty_change: -1, reason: "purchase_return", unit_cost: 8000, at: "2024-01-04", invoice_number: 4, original_invoice_number: 11, balance_after: 1 },
+      ],
+    };
+    renderPage(["view.cost"]);
+    expect(await screen.findByText("شراء #11")).toBeTruthy();
+    expect(screen.getByText("بيع #12")).toBeTruthy();
+    expect(screen.getByText("مرتجع بيع #3")).toBeTruthy();
+    expect(screen.getByText("مرتجع شراء #4")).toBeTruthy();
+    expect(screen.getAllByText("من فاتورة")).toHaveLength(2);
   });
 
   it("يخفي التكلفة وكل ما يخص الشراء بلا صلاحية view.cost", async () => {

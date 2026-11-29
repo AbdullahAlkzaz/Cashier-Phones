@@ -607,6 +607,8 @@ export interface ProductHistory {
     unit_cost: number | null;
     at: string;
     invoice_number: number | null;
+    /** For a return, the original invoice number it came from. */
+    original_invoice_number: number | null;
   }>;
   purchases: Array<Record<string, unknown>>;
   sales: Array<Record<string, unknown>>;
@@ -624,10 +626,16 @@ export function productHistory(db: Db, productId: number): ProductHistory {
     .prepare(
       `SELECT sm.id, sm.qty_change, sm.reason, sm.ref_type, sm.ref_id, sm.unit_cost, sm.at,
         CASE WHEN sm.reason IN ('purchase','purchase_void') THEN pi.number
-             WHEN sm.reason IN ('sale','sale_void') THEN si.number END AS invoice_number
+             WHEN sm.reason IN ('sale','sale_void') THEN si.number
+             WHEN sm.reason = 'purchase_return' THEN pr.number
+             WHEN sm.reason = 'sale_return' THEN sr.number END AS invoice_number,
+        CASE WHEN sm.reason = 'purchase_return' THEN pi.number
+             WHEN sm.reason = 'sale_return' THEN si.number END AS original_invoice_number
       FROM stock_movements sm
       LEFT JOIN purchase_invoices pi ON sm.reason IN ('purchase','purchase_void') AND pi.id = sm.ref_id
       LEFT JOIN sales_invoices si ON sm.reason IN ('sale','sale_void') AND si.id = sm.ref_id
+      LEFT JOIN purchase_returns pr ON sm.reason = 'purchase_return' AND pr.id = sm.ref_id
+      LEFT JOIN sales_returns sr ON sm.reason = 'sale_return' AND sr.id = sm.ref_id
       WHERE sm.product_id = ?
       ORDER BY sm.at ASC, sm.id ASC`,
     )

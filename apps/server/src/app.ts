@@ -527,7 +527,7 @@ export async function buildApp({
     requireOwner: legacyInventoryRequireOwner,
     imageDir,
   });
-  registerPurchasesRoutes(app, { db, requireOwner: legacyFlexibleRequireOwner, isOwner });
+  registerPurchasesRoutes(app, { db, requireOwner: legacyFlexibleRequireOwner, isOwner, now: authClock });
   registerSuppliersRoutes(app, {
     db,
     requireOwner: legacyFlexibleRequireOwner,

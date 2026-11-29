@@ -3,7 +3,7 @@ import { Errors } from "../errors.js";
 import * as repo from "../repositories/individualPurchasesRepository.js";
 import * as purchasesRepo from "../repositories/purchasesRepository.js";
 import { audit } from "./auditService.js";
-import { normalizePhone } from "./purchasesService.js";
+import { normalizePhone, withPurchaseMoney } from "./purchasesService.js";
 
 export function maskNationalId(value: unknown): string | null {
   if (typeof value !== "string" || value.length < 4) return null;
@@ -21,10 +21,12 @@ export function listIndividualPurchases(
   });
   return {
     ...result,
-    items: result.items.map(({ seller_national_id, ...rest }) => ({
-      ...rest,
-      national_id_masked: maskNationalId(seller_national_id),
-    })),
+    items: result.items.map(({ seller_national_id, ...rest }) =>
+      withPurchaseMoney({
+        ...rest,
+        national_id_masked: maskNationalId(seller_national_id),
+      }),
+    ),
   };
 }
 

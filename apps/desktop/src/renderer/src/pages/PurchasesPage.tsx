@@ -9,7 +9,21 @@ import {
   apiMultipartList, apiUploadFile,
   ApiRequestError,
 } from "../lib/api";
-import { Button, Card, Field, Input, Select, Table, Money, formatAmount } from "../components/ui";
+import {
+  Button,
+  Card,
+  Field,
+  Input,
+  Select,
+  Table,
+  Money,
+  StatCard,
+  arabicDate,
+  formatAmount,
+  formatCount,
+  paymentStatusBadge,
+} from "../components/ui";
+import { Tabs, type TabItem } from "../components/Tabs";
 import { usePermissions } from "../lib/usePermissions";
 import {
   PaymentPanel,
@@ -18,7 +32,7 @@ import {
   type PayRow,
 } from "../components/PaymentPanel";
 import { useToast } from "../components/Toast";
-import { FilePlus2, ShoppingCart, X } from "lucide-react";
+import { FilePlus2, FileText, MoreHorizontal, RotateCcw, ShoppingCart, UserRound, X } from "lucide-react";
 import { IndividualPurchases } from "./IndividualPurchases";
 import { ErrorSummary } from "../components/forms/ErrorSummary";
 import { FormField } from "../components/forms/FormField";
@@ -48,6 +62,19 @@ type Purchase = {
   supplier_name?: string | null;
   supplier_id?: number | null;
   is_individual?: number;
+  seller_name?: string | null;
+  paid?: number;
+  returned?: number;
+  remaining?: number;
+  payment_status?: "paid" | "partial" | "unpaid";
+};
+type PurchaseOverview = {
+  month_purchases: number;
+  month_invoice_count: number;
+  month_returns: number;
+  payable: number;
+  overdue_count: number;
+  overdue_amount: number;
 };
 type PurchaseDetail = Purchase & {
   discount: number;
@@ -129,6 +156,15 @@ const normalizeEgPhone = (value: string) => {
   return digits;
 };
 
+function purchaseStatusBadge(status: string) {
+  if (status === "posted") return null;
+  return (
+    <span className="rounded-full bg-slate-100 px-2 py-1 text-xs font-semibold text-slate-700">
+      {status === "void" ? "ملغية" : "مسودة"}
+    </span>
+  );
+}
+
 export function PurchasesPage({
   prefillSupplierId = null,
   onPrefillUsed,
@@ -140,8 +176,13 @@ export function PurchasesPage({
   const [mode, setMode] = useState<"list" | "create" | "individuals" | "returns">("list");
   const [list, setList] = useState<Page<Purchase> | null>(null);
   const [listSearch, setListSearch] = useState("");
+  const [supplierId, setSupplierId] = useState("");
+  const [kindFilter, setKindFilter] = useState("");
+  const [statusFilter, setStatusFilter] = useState("");
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
+  const [suppliers, setSuppliers] = useState<Supplier[]>([]);
+  const [overview, setOverview] = useState<PurchaseOverview | null>(null);
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -161,6 +202,20 @@ export function PurchasesPage({
     if (mode !== "create") setFormSupplierId(null);
   }, [mode]);
 
+  useEffect(() => {
+    if (!can("page.purchases")) return;
+    void api<Supplier[]>("/suppliers")
+      .then((rows) => setSuppliers(Array.isArray(rows) ? rows : []))
+      .catch(() => setSuppliers([]));
+  }, [can]);
+
+  useEffect(() => {
+    if (!can("page.purchases")) return;
+    void api<PurchaseOverview>("/purchases/summary")
+      .then((result) => setOverview(result ?? null))
+      .catch(() => setOverview(null));
+  }, [can]);
+
   async function loadList() {
     setLoading(true);
     setError("");
@@ -172,6 +227,9 @@ export function PurchasesPage({
       });
       if (dateFrom) query.set("date_from", dateFrom);
       if (dateTo) query.set("date_to", dateTo);
+      if (supplierId) query.set("supplier_id", supplierId);
+      if (kindFilter) query.set("kind", kindFilter);
+      if (statusFilter) query.set("payment_status", statusFilter);
       setList(await api<Page<Purchase>>(`/purchases?${query.toString()}`));
     } catch (e) {
       setError(
@@ -185,7 +243,7 @@ export function PurchasesPage({
   }
   useEffect(() => {
     if (mode === "list") void loadList();
-  }, [mode, page, listSearch, dateFrom, dateTo]);
+  }, [mode, page, listSearch, supplierId, kindFilter, statusFilter, dateFrom, dateTo]);
   useEffect(() => {
     if (detail)
       document
@@ -212,85 +270,91 @@ export function PurchasesPage({
       </Card>
     );
 
+  const tabs: TabItem[] = [
+    { key: "list", label: "الفواتير", icon: FileText },
+    ...(can("tab.purchases.individual")
+      ? [{ key: "individuals", label: "مشتريات الأفراد", icon: UserRound }]
+      : []),
+    ...(can("tab.purchases.returns")
+      ? [{ key: "returns", label: "مرتجعات الشراء", icon: RotateCcw }]
+      : []),
+  ];
+
   return (
     <div className="space-y-6">
-      <div className="sticky -top-8 z-20 -mx-8 -mt-8 border-b border-slate-200 bg-surface px-8 pb-4 pt-8 flex flex-wrap items-end justify-between gap-3">
+      <div className="sticky -top-8 z-20 -mx-8 -mt-8 flex flex-wrap items-end justify-between gap-3 border-b border-slate-200 bg-surface px-8 pb-4 pt-8">
         <div className="flex items-center gap-3">
           <ShoppingCart className="h-7 w-7 text-brand" aria-hidden="true" />
           <div>
             <h1 className="text-2xl font-bold">المشتريات</h1>
-            <p className="text-slate-500 mt-1">
+            <p className="mt-1 text-slate-500">
               إضافة البضاعة إلى المخزون وخزينة المحل
             </p>
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {can("tab.purchases.new") && (
-            <Button
-              variant={mode === "create" ? "ghost" : "success"}
-              onClick={() => {
-                if (mode === "create") {
-                  setMode("list");
-                  setDetail(null);
-                  return;
-                }
-                setMode("create");
-                setDetail(null);
-              }}
-            >
-              {mode === "create" ? (
-                <>
-                  <X className="ml-2 inline-block h-4 w-4" aria-hidden="true" />
-                  قائمة الفواتير
-                </>
-              ) : (
-                <>
-                  <FilePlus2
-                    className="ml-2 inline-block h-4 w-4"
-                    aria-hidden="true"
-                  />
-                  فاتورة شراء جديدة
-                </>
-              )}
-            </Button>
-          )}
-          {can("tab.purchases.individual") && (
-            <Button
-              variant="ghost"
-              onClick={() => {
-                if (mode === "individuals") {
-                  setMode("list");
-                  return;
-                }
-                setMode("individuals");
-                setDetail(null);
-              }}
-            >
-              {mode === "individuals" ? "قائمة الفواتير" : "مشتريات الأفراد"}
-            </Button>
-          )}
-          {can("tab.purchases.returns") && (
-            <Button
-              variant="ghost"
-              onClick={() => {
-                if (mode === "returns") {
-                  setMode("list");
-                  return;
-                }
-                setMode("returns");
-                setDetail(null);
-              }}
-            >
-              {mode === "returns" ? "قائمة الفواتير" : "مرتجعات الشراء"}
-            </Button>
-          )}
-        </div>
+        {can("tab.purchases.new") && (
+          <Button
+            variant={mode === "create" ? "ghost" : "success"}
+            onClick={() => {
+              setMode(mode === "create" ? "list" : "create");
+              setDetail(null);
+            }}
+          >
+            {mode === "create" ? (
+              <>
+                <X className="ml-2 inline-block h-4 w-4" aria-hidden="true" />
+                قائمة الفواتير
+              </>
+            ) : (
+              <>
+                <FilePlus2 className="ml-2 inline-block h-4 w-4" aria-hidden="true" />
+                فاتورة شراء جديدة
+              </>
+            )}
+          </Button>
+        )}
       </div>
       {error && (
         <div className="rounded-xl bg-red-50 border border-red-200 text-red-700 p-4">
           {error}
         </div>
       )}
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <StatCard
+          label="مشتريات الشهر"
+          value={<Money value={overview?.month_purchases ?? 0} tone="inherit" />}
+          note={`${formatCount(overview?.month_invoice_count ?? 0)} فاتورة`}
+        />
+        <StatCard
+          label="المستحق للموردين"
+          value={<Money value={overview?.payable ?? 0} tone="inherit" />}
+          tone="payable"
+          note="باقي له"
+        />
+        <StatCard
+          label="دفعات متأخرة"
+          tone={(overview?.overdue_count ?? 0) > 0 ? "payable" : "default"}
+          value={<Money value={overview?.overdue_amount ?? 0} tone="inherit" />}
+          note={
+            (overview?.overdue_count ?? 0) > 0
+              ? `${formatCount(overview!.overdue_count)} دفعة متأخرة`
+              : "لا توجد دفعات متأخرة"
+          }
+        />
+        <StatCard
+          label="مرتجعات الشهر"
+          value={<Money value={overview?.month_returns ?? 0} tone="inherit" />}
+          note="قيمة ما رُد للموردين"
+        />
+      </div>
+      <Tabs
+        tabs={tabs}
+        active={mode === "create" ? "list" : mode}
+        onChange={(key) => {
+          setMode(key as typeof mode);
+          setDetail(null);
+        }}
+      />
       {mode === "individuals" ? (
         <IndividualPurchases />
       ) : mode === "returns" ? (
@@ -311,6 +375,22 @@ export function PurchasesPage({
           search={listSearch}
           setSearch={(value) => {
             setListSearch(value);
+            setPage(1);
+          }}
+          suppliers={suppliers}
+          supplierId={supplierId}
+          setSupplierId={(value) => {
+            setSupplierId(value);
+            setPage(1);
+          }}
+          kindFilter={kindFilter}
+          setKindFilter={(value) => {
+            setKindFilter(value);
+            setPage(1);
+          }}
+          statusFilter={statusFilter}
+          setStatusFilter={(value) => {
+            setStatusFilter(value);
             setPage(1);
           }}
           dateFrom={dateFrom}
@@ -1770,6 +1850,13 @@ function PurchaseList({
   loading,
   search,
   setSearch,
+  suppliers,
+  supplierId,
+  setSupplierId,
+  kindFilter,
+  setKindFilter,
+  statusFilter,
+  setStatusFilter,
   dateFrom,
   setDateFrom,
   dateTo,
@@ -1778,10 +1865,17 @@ function PurchaseList({
   setPage,
   openDetail,
 }: {
-  data: Page<Purchase> | null;
+  data: (Page<Purchase> & { has_unposted?: boolean }) | null;
   loading: boolean;
   search: string;
   setSearch: (v: string) => void;
+  suppliers: Supplier[];
+  supplierId: string;
+  setSupplierId: (v: string) => void;
+  kindFilter: string;
+  setKindFilter: (v: string) => void;
+  statusFilter: string;
+  setStatusFilter: (v: string) => void;
   dateFrom: string;
   setDateFrom: (v: string) => void;
   dateTo: string;
@@ -1790,26 +1884,87 @@ function PurchaseList({
   setPage: (v: number) => void;
   openDetail: (id: number) => Promise<void>;
 }) {
+  const [openMenu, setOpenMenu] = useState<number | null>(null);
+  const showStatus = data?.has_unposted === true;
+  const clearFilters = () => {
+    setSearch("");
+    setSupplierId("");
+    setKindFilter("");
+    setStatusFilter("");
+    setDateFrom("");
+    setDateTo("");
+    setPage(1);
+  };
+  const hasFilters = Boolean(
+    search || supplierId || kindFilter || statusFilter || dateFrom || dateTo,
+  );
+
   return (
     <Card>
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-3 mb-5">
-        <Field label="بحث برقم الفاتورة">
-          <Input value={search} onChange={(e) => setSearch(e.target.value)} />
-        </Field>
-        <Field label="من تاريخ">
+      <div className="mb-5 grid grid-cols-1 gap-3 md:grid-cols-6">
+        <Field label="بحث">
           <Input
-            type="date"
-            value={dateFrom}
-            onChange={(e) => setDateFrom(e.target.value)}
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="رقم الفاتورة أو اسم المورد"
           />
         </Field>
-        <Field label="إلى تاريخ">
-          <Input
-            type="date"
-            value={dateTo}
-            onChange={(e) => setDateTo(e.target.value)}
-          />
+        <Field label="المورد">
+          <Select value={supplierId} onChange={(e) => setSupplierId(e.target.value)}>
+            <option value="">كل الموردين</option>
+            {suppliers.map((supplier) => (
+              <option key={supplier.id} value={supplier.id}>
+                {supplier.name}
+              </option>
+            ))}
+          </Select>
         </Field>
+        <Field label="النوع">
+          <Select value={kindFilter} onChange={(e) => setKindFilter(e.target.value)}>
+            <option value="">الكل</option>
+            <option value="products">منتجات</option>
+            <option value="phones">هواتف</option>
+          </Select>
+        </Field>
+        <div className="flex items-end gap-1">
+          <Field label="حالة السداد">
+            <div className="flex h-[46px] items-center gap-1 rounded-xl border border-line bg-white p-1">
+              {[
+                { value: "", label: "الكل" },
+                { value: "paid", label: "مسددة" },
+                { value: "partial", label: "جزئي" },
+                { value: "unpaid", label: "آجل" },
+              ].map((item) => (
+                <button
+                  key={item.value}
+                  type="button"
+                  aria-pressed={statusFilter === item.value}
+                  className={`rounded-lg px-2 py-1 text-xs font-semibold ${statusFilter === item.value ? "bg-brand text-white" : "text-slate-600 hover:bg-slate-100"}`}
+                  onClick={() => setStatusFilter(item.value)}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          </Field>
+        </div>
+        <Field label="من">
+          <Input type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} />
+        </Field>
+        <div className="flex items-end gap-2">
+          <Field label="إلى">
+            <Input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} />
+          </Field>
+          <Button
+            type="button"
+            variant="ghost"
+            className="mb-0 h-[46px] shrink-0 px-3"
+            disabled={!hasFilters}
+            onClick={clearFilters}
+          >
+            مسح
+          </Button>
+        </div>
       </div>
       {loading ? (
         <Loading />
@@ -1822,40 +1977,92 @@ function PurchaseList({
               <tr>
                 <th className="p-3">رقم الفاتورة</th>
                 <th className="p-3">التاريخ</th>
-                <th className="p-3">النوع</th>
                 <th className="p-3">المورد</th>
+                <th className="p-3">النوع</th>
                 <th className="p-3">الإجمالي</th>
-                <th className="p-3">الحالة</th>
-                <th className="p-3">إجراء</th>
+                <th className="p-3">المدفوع</th>
+                <th className="p-3">الباقي</th>
+                <th className="p-3">السداد</th>
+                {showStatus && <th className="p-3">الحالة</th>}
+                <th className="p-3" aria-label="خيارات" />
               </tr>
             </thead>
             <tbody>
-              {data.items.map((purchase) => (
-                <tr key={purchase.id} className="border-t">
-                  <td className="p-3 font-bold">#{purchase.number}</td>
-                  <td className="p-3 ltr-num">{purchase.invoice_date}</td>
-                  <td className="p-3">
-                    {purchase.kind === "products" ? "منتجات" : "هواتف"}
-                  </td>
-                  <td className="p-3">
-                    {purchase.supplier_name ||
-                      (purchase.is_individual ? "فرد (مستعمل)" : "—")}
-                  </td>
-                  <td className="p-3">{<Money value={purchase.total} />}</td>
-                  <td className="p-3">
-                    {purchase.status === "posted" ? "معتمدة" : purchase.status}
-                  </td>
-                  <td className="p-3">
-                    <Button
-                      variant="ghost"
-                      className="h-9 px-3"
-                      onClick={() => void openDetail(purchase.id)}
-                    >
-                      التفاصيل
-                    </Button>
-                  </td>
-                </tr>
-              ))}
+              {data.items.map((purchase) => {
+                const returned = purchase.returned ?? 0;
+                const remaining = purchase.remaining ?? 0;
+                const supplier = purchase.is_individual
+                  ? `فرد${purchase.seller_name ? ` · ${purchase.seller_name}` : ""}`
+                  : purchase.supplier_name || "—";
+                return (
+                  <tr
+                    key={purchase.id}
+                    className="cursor-pointer border-t hover:bg-slate-50"
+                    onClick={() => void openDetail(purchase.id)}
+                  >
+                    <td className="p-3 font-bold">
+                      <bdi dir="ltr">#{purchase.number}</bdi>
+                      {returned > 0 && (
+                        <span className="mt-1 block w-fit rounded-full bg-violet-50 px-2 py-0.5 text-xs font-semibold text-violet-700">
+                          عليها مرتجع
+                        </span>
+                      )}
+                    </td>
+                    <td className="p-3">{arabicDate(purchase.invoice_date)}</td>
+                    <td className="p-3">{supplier}</td>
+                    <td className="p-3">
+                      <span className="rounded-full bg-slate-100 px-2 py-1 text-xs font-semibold text-slate-700">
+                        {purchase.kind === "products" ? "منتجات" : "هواتف"}
+                      </span>
+                    </td>
+                    <td className="p-3">
+                      <Money value={purchase.total} />
+                      {returned > 0 && (
+                        <span className="mt-1 block text-xs text-slate-500">
+                          مرتجع −<Money value={returned} tone="inherit" />
+                        </span>
+                      )}
+                    </td>
+                    <td className="p-3"><Money value={purchase.paid ?? 0} /></td>
+                    <td className="p-3">
+                      <Money value={remaining} tone={remaining > 0 ? "payable" : "default"} />
+                    </td>
+                    <td className="p-3">{paymentStatusBadge(purchase.payment_status)}</td>
+                    {showStatus && (
+                      <td className="p-3">{purchaseStatusBadge(purchase.status)}</td>
+                    )}
+                    <td className="relative p-3" onClick={(event) => event.stopPropagation()}>
+                      <button
+                        type="button"
+                        aria-label={`خيارات الفاتورة ${purchase.number}`}
+                        aria-expanded={openMenu === purchase.id}
+                        className="rounded-lg p-2 text-slate-500 hover:bg-slate-100"
+                        onClick={() => setOpenMenu(openMenu === purchase.id ? null : purchase.id)}
+                      >
+                        <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
+                      </button>
+                      {openMenu === purchase.id && (
+                        <div
+                          role="menu"
+                          className="absolute left-2 top-10 z-10 min-w-[140px] rounded-xl border border-slate-200 bg-white p-1 shadow-lg"
+                        >
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="block w-full rounded-lg px-3 py-2 text-right text-sm hover:bg-slate-50"
+                            onClick={() => {
+                              setOpenMenu(null);
+                              void openDetail(purchase.id);
+                            }}
+                          >
+                            التفاصيل
+                          </button>
+                        </div>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </Table>
           <Pager

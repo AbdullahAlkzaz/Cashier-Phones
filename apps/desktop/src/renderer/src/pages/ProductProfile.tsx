@@ -36,6 +36,7 @@ type Movement = {
   unit_cost: number | null;
   at: string;
   invoice_number: number | null;
+  original_invoice_number?: number | null;
   balance_after: number;
   ref_type?: string | null;
   ref_id?: number | null;
@@ -365,6 +366,53 @@ export function ProductProfile({ id, onBack }: { id: number; onBack: () => void 
     );
   };
 
+  /** Movement rows name the document type; plain "#N" was ambiguous in a mixed timeline. */
+  const movementInvoiceCell = (move: {
+    reason?: string | null;
+    ref_type?: string | null;
+    ref_id?: number | null;
+    invoice_number?: number | null;
+    original_invoice_number?: number | null;
+  }) => {
+    const number = move.invoice_number;
+    if (!number) return "—";
+    const text =
+      move.reason === "purchase_return" || move.ref_type === "purchase_return"
+        ? "مرتجع شراء"
+        : move.reason === "sale_return" || move.ref_type === "sales_return"
+          ? "مرتجع بيع"
+          : move.reason === "purchase" || move.ref_type === "purchase" || move.ref_type === "purchase_void"
+            ? "شراء"
+            : "بيع";
+    const label = (
+      <span className="block">
+        <bdi dir="ltr">{`${text} #${number}`}</bdi>
+        {move.original_invoice_number ? (
+          <span className="mt-0.5 block text-xs text-slate-500">
+            من فاتورة <bdi dir="ltr">#{move.original_invoice_number}</bdi>
+          </span>
+        ) : null}
+      </span>
+    );
+    const kind =
+      move.reason === "purchase" || move.reason === "purchase_void" || move.ref_type === "purchase"
+        ? "purchase"
+        : move.reason === "sale" || move.reason === "sale_void" || move.ref_type === "sale"
+          ? "sale"
+          : null;
+    if (!move.ref_id || !kind) return label;
+    return (
+      <button
+        type="button"
+        className="font-semibold text-brand hover:underline"
+        aria-label={`فتح ${text} #${number}`}
+        onClick={() => void openInvoice(kind, move.ref_id!, number)}
+      >
+        {label}
+      </button>
+    );
+  };
+
   const tabs: TabItem[] = [
     { key: "movements", label: "الحركات", icon: ArrowLeftRight },
     { key: "sales", label: "المبيعات", icon: CreditCard },
@@ -633,12 +681,6 @@ export function ProductProfile({ id, onBack }: { id: number; onBack: () => void 
               </thead>
               <tbody>
                 {data.movements.map((move) => {
-                  const kind =
-                    move.ref_type === "purchase" || move.ref_type === "purchase_void"
-                      ? "purchase"
-                      : move.ref_type === "sale" || move.ref_type === "sale_void"
-                        ? "sale"
-                        : null;
                   return (
                     <tr key={`movement-${move.id}`} className="border-t">
                       <td className="p-3 text-xs">{arabicDateTime(move.at, dateOf(move.at))}</td>
@@ -652,13 +694,7 @@ export function ProductProfile({ id, onBack }: { id: number; onBack: () => void 
                       {canViewCost && (
                         <td className="p-3">{move.unit_cost ? <Money value={move.unit_cost} /> : "—"}</td>
                       )}
-                      <td className="p-3">
-                        {kind && move.ref_id
-                          ? invoiceCell(kind, move.ref_id, move.invoice_number)
-                          : move.invoice_number
-                            ? <bdi dir="ltr">#{move.invoice_number}</bdi>
-                            : "—"}
-                      </td>
+                      <td className="p-3">{movementInvoiceCell(move)}</td>
                     </tr>
                   );
                 })}

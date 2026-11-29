@@ -30,8 +30,14 @@ export function listIndividualPurchases(
   const items = db
     .prepare(
       `
-    SELECT pi.id, pi.number, pi.invoice_date, pi.total, pi.status,
+    SELECT pi.id, pi.number, pi.kind, pi.invoice_date, pi.total, pi.status,
       pi.seller_name, pi.seller_phone, pi.seller_national_id,
+      COALESCE((SELECT SUM(a.amount) FROM payment_allocations a
+                 WHERE a.doc_type = 'purchase_invoice' AND a.doc_id = pi.id), 0) AS paid,
+      COALESCE((SELECT SUM(pr.total_refund) FROM purchase_returns pr
+                 WHERE pr.purchase_invoice_id = pi.id), 0) AS returned,
+      COALESCE((SELECT SUM(pr.debt_reduction) FROM purchase_returns pr
+                 WHERE pr.purchase_invoice_id = pi.id), 0) AS returned_debt,
       (SELECT GROUP_CONCAT(ph.brand || ' ' || ph.model, '، ')
          FROM purchase_items it JOIN phones ph ON ph.id = it.phone_id
          WHERE it.invoice_id = pi.id) AS devices

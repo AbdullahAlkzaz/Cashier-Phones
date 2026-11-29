@@ -2,7 +2,17 @@ import { useEffect, useState } from "react";
 
 import { api, ApiRequestError } from "../lib/api";
 import { usePermissions } from "../lib/usePermissions";
-import { Button, Card, Field, Input, Table, Money } from "../components/ui";
+import {
+  Button,
+  Card,
+  Field,
+  Input,
+  Table,
+  Money,
+  arabicDate,
+  paymentStatusBadge,
+} from "../components/ui";
+import { MoreHorizontal } from "lucide-react";
 
 type Row = {
   id: number;
@@ -14,6 +24,11 @@ type Row = {
   seller_phone: string | null;
   national_id_masked: string | null;
   devices: string | null;
+  kind?: "products" | "phones";
+  paid?: number;
+  returned?: number;
+  remaining?: number;
+  payment_status?: "paid" | "partial" | "unpaid";
 };
 type Paged<T> = { items: T[]; page: number; page_size: number; total: number };
 type Detail = {
@@ -50,6 +65,7 @@ export function IndividualPurchases() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [detail, setDetail] = useState<Detail | null>(null);
+  const [openMenu, setOpenMenu] = useState<number | null>(null);
 
   useEffect(() => {
     if (!canView) return;
@@ -127,48 +143,92 @@ export function IndividualPurchases() {
               <th className="p-3">رقم الفاتورة</th>
               <th className="p-3">التاريخ</th>
               <th className="p-3">البائع</th>
-              <th className="p-3">التليفون</th>
-              <th className="p-3">الرقم القومي</th>
-              <th className="p-3">الأجهزة</th>
+              <th className="p-3">النوع</th>
               <th className="p-3">الإجمالي</th>
-              <th className="p-3">إجراء</th>
+              <th className="p-3">المدفوع</th>
+              <th className="p-3">الباقي</th>
+              <th className="p-3">السداد</th>
+              <th className="p-3" aria-label="خيارات" />
             </tr>
           </thead>
           <tbody>
             {(!data || data.items.length === 0) && (
               <tr>
-                <td colSpan={8} className="p-6 text-center text-slate-500">
+                <td colSpan={9} className="p-6 text-center text-slate-500">
                   {loading || !data
                     ? "جاري التحميل…"
                     : "لا توجد مشتريات من أفراد"}
                 </td>
               </tr>
             )}
-            {data?.items.map((row) => (
-              <tr key={row.id} className="border-t">
-                <td className="p-3 font-bold">#{row.number}</td>
-                <td className="p-3">{row.invoice_date}</td>
-                <td className="p-3">{row.seller_name}</td>
-                <td className="p-3">
-                  <span dir="ltr">{row.seller_phone ?? "—"}</span>
-                </td>
-                <td className="p-3">
-                  <span dir="ltr">{row.national_id_masked ?? "—"}</span>
-                </td>
-                <td className="p-3">{row.devices ?? "—"}</td>
-                <td className="p-3">{<Money value={row.total} />}</td>
-                <td className="p-3">
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    className="h-9 px-3"
-                    onClick={() => void openDetail(row.id)}
-                  >
-                    التفاصيل
-                  </Button>
-                </td>
-              </tr>
-            ))}
+            {data?.items.map((row) => {
+              const remaining = row.remaining ?? 0;
+              return (
+                <tr
+                  key={row.id}
+                  className="cursor-pointer border-t hover:bg-slate-50"
+                  onClick={() => void openDetail(row.id)}
+                >
+                  <td className="p-3 font-bold">
+                    <bdi dir="ltr">#{row.number}</bdi>
+                    {(row.returned ?? 0) > 0 && (
+                      <span className="mt-1 block w-fit rounded-full bg-violet-50 px-2 py-0.5 text-xs font-semibold text-violet-700">
+                        عليها مرتجع
+                      </span>
+                    )}
+                  </td>
+                  <td className="p-3">{arabicDate(row.invoice_date)}</td>
+                  <td className="p-3">فرد · {row.seller_name}</td>
+                  <td className="p-3">
+                    <span className="rounded-full bg-slate-100 px-2 py-1 text-xs font-semibold text-slate-700">
+                      {row.kind === "products" ? "منتجات" : "هواتف"}
+                    </span>
+                  </td>
+                  <td className="p-3">
+                    <Money value={row.total} />
+                    {(row.returned ?? 0) > 0 && (
+                      <span className="mt-1 block text-xs text-slate-500">
+                        مرتجع −<Money value={row.returned!} tone="inherit" />
+                      </span>
+                    )}
+                  </td>
+                  <td className="p-3"><Money value={row.paid ?? 0} /></td>
+                  <td className="p-3">
+                    <Money value={remaining} tone={remaining > 0 ? "payable" : "default"} />
+                  </td>
+                  <td className="p-3">{paymentStatusBadge(row.payment_status)}</td>
+                  <td className="relative p-3" onClick={(event) => event.stopPropagation()}>
+                    <button
+                      type="button"
+                      aria-label={`خيارات الفاتورة ${row.number}`}
+                      aria-expanded={openMenu === row.id}
+                      className="rounded-lg p-2 text-slate-500 hover:bg-slate-100"
+                      onClick={() => setOpenMenu(openMenu === row.id ? null : row.id)}
+                    >
+                      <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
+                    </button>
+                    {openMenu === row.id && (
+                      <div
+                        role="menu"
+                        className="absolute left-2 top-10 z-10 min-w-[140px] rounded-xl border border-slate-200 bg-white p-1 shadow-lg"
+                      >
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="block w-full rounded-lg px-3 py-2 text-right text-sm hover:bg-slate-50"
+                          onClick={() => {
+                            setOpenMenu(null);
+                            void openDetail(row.id);
+                          }}
+                        >
+                          التفاصيل
+                        </button>
+                      </div>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </Table>
         {data && data.total > PAGE_SIZE && (
@@ -218,7 +278,7 @@ export function IndividualPurchases() {
               <strong dir="ltr">{detail.seller.national_id ?? "—"}</strong>
             </div>
             <div>
-              التاريخ: <strong>{detail.invoice_date}</strong>
+              التاريخ: <strong>{arabicDate(detail.invoice_date)}</strong>
             </div>
           </div>
           <Table>

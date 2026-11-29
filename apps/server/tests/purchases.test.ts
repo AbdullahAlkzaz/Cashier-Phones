@@ -118,6 +118,58 @@ describe("purchase posting", () => {
 });
 
 describe("purchase listing", () => {
+  it("search by supplier name, supplier/kind/status filters and has_unposted", async () => {
+    const headers = await ownerHeaders();
+    db.prepare("INSERT INTO suppliers(id, name) VALUES (2, 'مورد ثانٍ')").run();
+    const product = addProduct("شاحن سريع");
+    await app.inject({ method: "POST", url: "/api/v1/purchases", headers, payload: { supplier_id: 1, kind: "products", invoice_date: date, paid_now: 0, items: [productLine(product, 1, 1000)] } });
+    await app.inject({ method: "POST", url: "/api/v1/purchases", headers, payload: { supplier_id: 2, kind: "products", invoice_date: date, paid_now: 0, items: [productLine(product, 1, 2000)] } });
+    await app.inject({ method: "POST", url: "/api/v1/purchases", headers, payload: { supplier_id: 2, kind: "products", invoice_date: date, paid_now: 300, items: [productLine(product, 1, 500)] } });
+
+    const byName = await app.inject({ url: "/api/v1/purchases?search=ثانٍ" });
+    expect(json(byName).total).toBe(2);
+    const bySupplier = await app.inject({ url: "/api/v1/purchases?supplier_id=2" });
+    expect(json(bySupplier).total).toBe(2);
+    const byKind = await app.inject({ url: "/api/v1/purchases?kind=phones" });
+    expect(json(byKind).total).toBe(0);
+    const byStatus = await app.inject({ url: "/api/v1/purchases?payment_status=partial" });
+    expect(json(byStatus).total).toBe(1);
+    expect(json(byStatus).items[0]).toMatchObject({ paid: 300, remaining: 200, payment_status: "partial" });
+    const unpaid = await app.inject({ url: "/api/v1/purchases?payment_status=unpaid" });
+    expect(json(unpaid).total).toBe(2);
+    expect(json(unpaid).has_unposted).toBe(false);
+
+    db.prepare("UPDATE purchase_invoices SET status = 'draft' WHERE id = 1").run();
+    const draft = await app.inject({ url: "/api/v1/purchases?page=1&page_size=1" });
+    expect(json(draft).has_unposted).toBe(true);
+  });
+
+  it("GET /purchases/summary reports Cairo-month cards without N+1 list reads", async () => {
+    // A fixed Cairo-aware clock keeps month boundaries deterministic.
+    const summaryApp = await buildApp({ db, authClock: () => Date.UTC(2026, 10, 15, 12) });
+    try {
+      await summaryApp.inject({ method: "POST", url: "/api/v1/setup", payload: { password: "supersecret1" } });
+      const unlocked = await summaryApp.inject({ method: "POST", url: "/api/v1/owner/unlock", payload: { password: "supersecret1" } });
+      const headers = { "x-owner-token": json(unlocked).token as string };
+      const product = addProduct("شاحن سريع");
+      await summaryApp.inject({ method: "POST", url: "/api/v1/purchases", headers, payload: { supplier_id: 1, kind: "products", invoice_date: "2026-11-15", paid_now: 0, items: [productLine(product, 1, 1000)] } });
+      await summaryApp.inject({ method: "POST", url: "/api/v1/purchases", headers, payload: { supplier_id: 1, kind: "products", invoice_date: "2026-10-31", paid_now: 0, items: [productLine(product, 1, 500)] } });
+      db.prepare("INSERT INTO supplier_payment_schedule(supplier_id, due_date, original_due_date, amount, status) VALUES (1, '2026-11-01', '2026-10-20', 700, 'scheduled')").run();
+      const summary = await summaryApp.inject({ url: "/api/v1/purchases/summary", headers });
+      expect(summary.statusCode).toBe(200);
+      expect(json(summary)).toMatchObject({
+        month_purchases: 1000,
+        month_invoice_count: 1,
+        month_returns: 0,
+        payable: 1500,
+        overdue_count: 1,
+        overdue_amount: 700,
+      });
+    } finally {
+      await summaryApp.close();
+    }
+  });
+
   it("supports search, date filters, pagination, and details", async () => {
     const headers = await ownerHeaders();
     const product = addProduct("شاحن سريع");

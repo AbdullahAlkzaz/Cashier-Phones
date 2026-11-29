@@ -5,6 +5,7 @@ import * as inventoryRepo from "../repositories/inventoryRepository.js";
 import * as suppliersRepo from "../repositories/suppliersRepository.js";
 import { freshDb } from "../testUtils.js";
 import * as purchasesService from "./purchasesService.js";
+import { getPurchases } from "./purchasesService.js";
 import * as returnsService from "./returnsService.js";
 import {
   paySupplier,
@@ -297,5 +298,73 @@ describe("Part B: supplier debts", () => {
       expect(d.remaining).toBe(100);
       expect(d.oldest_invoice_date).toBeTruthy();
     }
+  });
+});
+
+describe("purchase list read-only money fields", () => {
+  const listFor = (db: Db, id: number) =>
+    getPurchases(db, { search: "", page: 1, page_size: 20 }).items.find(
+      (row) => row.id === id,
+    );
+
+  test("paid, partial and unpaid invoices report paid/remaining/status in one list query", () => {
+    const db = freshDb();
+    const supplier = seedSupplier(db);
+    const product = seedProduct(db, 100, 10);
+    const paid = createPurchase(db, product, supplier, { paid_now: 100 });
+    const partial = createPurchase(db, product, supplier, { paid_now: 40 });
+    const unpaid = createPurchase(db, product, supplier, { paid_now: 0 });
+    expect(listFor(db, paid.id)).toMatchObject({
+      paid: 100,
+      returned: 0,
+      remaining: 0,
+      payment_status: "paid",
+    });
+    expect(listFor(db, partial.id)).toMatchObject({
+      paid: 40,
+      remaining: 60,
+      payment_status: "partial",
+    });
+    expect(listFor(db, unpaid.id)).toMatchObject({
+      paid: 0,
+      remaining: 100,
+      payment_status: "unpaid",
+    });
+  });
+
+  test("cash refund does not reduce the remaining; discount refund does", () => {
+    const db = freshDb();
+    const supplier = seedSupplier(db);
+    const product = seedProduct(db, 100, 20);
+    const cash = createPurchase(db, product, supplier, { qty: 2, unit_cost: 100, paid_now: 100 });
+    const cashItemId = (cash.items[0] as { id: number }).id;
+    returnsService.createPurchaseReturn(db, {
+      purchase_invoice_id: cash.id,
+      return_date: "2026-11-23",
+      items: [{ purchase_item_id: cashItemId, qty: 2 }],
+    });
+    expect(listFor(db, cash.id)).toMatchObject({
+      paid: 100,
+      returned: 200,
+      remaining: 0,
+      payment_status: "paid",
+    });
+
+    const discount = createPurchase(db, product, supplier, { paid_now: 0 });
+    const discountItemId = (discount.items[0] as { id: number }).id;
+    returnsService.createPurchaseReturn(db, {
+      purchase_invoice_id: discount.id,
+      return_date: "2026-11-23",
+      items: [{ purchase_item_id: discountItemId, qty: 1 }],
+    });
+    expect(listFor(db, discount.id)).toMatchObject({
+      paid: 0,
+      returned: 100,
+      remaining: 0,
+      payment_status: "paid",
+    });
+    expect(
+      first(db, "SELECT debt_reduction, total_refund - debt_reduction AS cash FROM purchase_returns WHERE purchase_invoice_id = ?", [discount.id]),
+    ).toMatchObject({ debt_reduction: 100, cash: 0 });
   });
 });

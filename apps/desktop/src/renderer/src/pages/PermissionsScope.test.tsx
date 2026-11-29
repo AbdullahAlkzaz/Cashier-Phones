@@ -257,8 +257,8 @@ describe("المشتريات: الصلاحيات لا كلمة سر المالك
 
     renderPage(<PurchasesPage />, [], true);
     expect(await screen.findByRole("heading", { name: "المشتريات" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "مشتريات الأفراد" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "مرتجعات الشراء" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "مشتريات الأفراد" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "مرتجعات الشراء" })).toBeTruthy();
     expectNoOwnerDialog();
   });
 });

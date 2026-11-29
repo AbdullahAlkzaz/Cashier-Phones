@@ -440,7 +440,8 @@ export function listPurchaseReturns(db: Db, input: ListInput): Page<Row> {
   ).count;
   const items = db
     .prepare(
-      `SELECT pr.id, pr.number, pr.return_date, pr.total_refund, pr.reason, pr.purchase_invoice_id,
+      `SELECT pr.id, pr.number, pr.return_date, pr.total_refund, pr.debt_reduction,
+         pr.total_refund - pr.debt_reduction AS cash_refund, pr.reason, pr.purchase_invoice_id,
          pi.number AS invoice_number, s.name AS supplier_name, pr.created_at
        FROM purchase_returns pr
          LEFT JOIN purchase_invoices pi ON pi.id = pr.purchase_invoice_id

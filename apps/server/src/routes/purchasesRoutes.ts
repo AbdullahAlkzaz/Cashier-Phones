@@ -21,10 +21,17 @@ export function registerPurchasesRoutes(
     db: Db;
     requireOwner: Guard;
     isOwner: (req: FastifyRequest) => boolean;
+    now?: () => number;
   },
 ): void {
   app.get("/api/v1/purchases", async (request) =>
     service.getPurchases(deps.db, purchaseListSchema.parse(request.query)),
+  );
+  // Read-only cards; registered before /:id so "summary" is never parsed as an invoice id.
+  app.get(
+    "/api/v1/purchases/summary",
+    { preHandler: deps.requireOwner },
+    async () => service.getPurchaseOverview(deps.db, deps.now?.()),
   );
   app.get("/api/v1/purchases/:id", async (request) =>
     service.getPurchaseById(deps.db, id(request)),

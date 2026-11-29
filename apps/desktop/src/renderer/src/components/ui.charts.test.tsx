@@ -142,6 +142,53 @@ describe("shared cards and charts", () => {
     warnSpy.mockRestore();
   });
 
+  it("يستخدم محور الساعات في اليوم الواحد، وتواريخ بلا تكرار في الأيام المتعددة", () => {
+    const sameDay = render(
+      <LineAreaChart
+        compact
+        series={[
+          {
+            id: "cost",
+            label: "سعر الشراء",
+            points: [
+              { t: Date.UTC(2024, 0, 1, 9), v: 1000 },
+              { t: Date.UTC(2024, 0, 1, 11), v: 1200 },
+            ],
+          },
+        ]}
+      />,
+    );
+    const svg = sameDay.container.querySelector("svg")!;
+    expect(svg.getAttribute("viewBox")).toBe("0 0 720 220");
+    expect(svg.getAttribute("class")).toContain("w-full");
+    const labels = [...sameDay.container.querySelectorAll("text")].map((n) => n.textContent ?? "");
+    expect(labels.some((text) => /ص|م/.test(text))).toBe(true);
+    expect(labels.some((text) => text.includes("يناير"))).toBe(false);
+    sameDay.unmount();
+
+    const manyDays = render(
+      <LineAreaChart
+        series={[
+          {
+            id: "cost",
+            label: "سعر الشراء",
+            points: [
+              { t: Date.UTC(2024, 0, 1), v: 1000 },
+              { t: Date.UTC(2024, 0, 8), v: 1200 },
+              { t: Date.UTC(2024, 0, 15), v: 1400 },
+            ],
+          },
+        ]}
+      />,
+    );
+    const dateLabels = [...manyDays.container.querySelectorAll("text")]
+      .map((n) => n.textContent ?? "")
+      .filter((text) => text.includes("يناير"));
+    expect(new Set(dateLabels).size).toBe(dateLabels.length);
+    expect(dateLabels).toContain("1 يناير");
+    expect(dateLabels).toContain("15 يناير");
+  });
+
   it("LineAreaChart and BarChart explain an empty dataset", () => {
     const line = render(
       <LineAreaChart

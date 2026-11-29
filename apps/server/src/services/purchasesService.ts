@@ -9,6 +9,7 @@ import { audit } from "./auditService.js";
 import { insertStockLot, lastInsertRowid } from "./fifoService.js";
 import { getSetting } from "./settingsService.js";
 import { postCash, type PaymentSplit } from "./paymentsService.js";
+import { cairoDay } from "./supplierPaymentScheduleService.js";
 
 type ProductItem = {
   kind: "product";
@@ -121,23 +122,59 @@ function detail(db: Db, id: number): Record<string, unknown> {
   return { ...invoice, items: repo.getPurchaseItems(db, id) };
 }
 
+/**
+ * Read-only money view shared by the purchases and individual-purchases lists.
+ * A cash refund lowers `returned` but not `remaining` — only debt reduction does.
+ */
+export function withPurchaseMoney<T extends Record<string, unknown>>(row: T) {
+  const total = Number(row.total ?? 0);
+  const paid = Number(row.paid ?? 0);
+  const returned = Number(row.returned ?? 0);
+  const returnedDebt = Number(row.returned_debt ?? 0);
+  const remaining = Math.max(0, total - paid - returnedDebt);
+  return {
+    ...row,
+    paid,
+    returned,
+    remaining,
+    payment_status: remaining <= 0 ? "paid" : paid > 0 ? "partial" : "unpaid",
+  };
+}
+
 export function getPurchases(
   db: Db,
   input: {
     search: string;
     date_from?: string;
     date_to?: string;
+    supplier_id?: number;
+    kind?: "products" | "phones";
+    payment_status?: "paid" | "partial" | "unpaid";
     page: number;
     page_size: number;
   },
 ) {
-  return repo.listPurchases(db, {
+  const result = repo.listPurchases(db, {
     search: input.search,
     dateFrom: input.date_from,
     dateTo: input.date_to,
+    supplierId: input.supplier_id,
+    kind: input.kind,
+    paymentStatus: input.payment_status,
     page: input.page,
     pageSize: input.page_size,
   });
+  return { ...result, items: result.items.map(withPurchaseMoney) };
+}
+
+/** Cards above the purchases tabs: current Cairo month, payable and overdue plans. */
+export function getPurchaseOverview(db: Db, now: number = Date.now()) {
+  const today = cairoDay(now);
+  const [year, month] = today.split("-").map(Number);
+  const from = `${year}-${String(month).padStart(2, "0")}-01`;
+  const lastDay = new Date(Date.UTC(year!, month!, 0)).getUTCDate();
+  const to = `${year}-${String(month).padStart(2, "0")}-${String(lastDay).padStart(2, "0")}`;
+  return repo.purchaseOverview(db, from, to, today);
 }
 
 export function getPurchaseById(db: Db, id: number) {

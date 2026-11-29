@@ -598,6 +598,9 @@ export const purchaseListSchema = paginationSchema.extend({
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}$/)
     .optional(),
+  supplier_id: z.coerce.number().int().positive().optional(),
+  kind: z.enum(["products", "phones"]).optional(),
+  payment_status: z.enum(["paid", "partial", "unpaid"]).optional(),
 });
 
 export const saleProductItemSchema = z.object({

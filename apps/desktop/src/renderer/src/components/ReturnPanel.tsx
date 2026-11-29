@@ -2,7 +2,17 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 
 import { api, ApiRequestError } from "../lib/api";
 import { usePermissions } from "../lib/usePermissions";
-import { Button, Card, Field, Input, Table, Money, formatAmount } from "./ui";
+import {
+  Button,
+  Card,
+  Field,
+  Input,
+  Table,
+  Money,
+  arabicDate,
+  formatAmount,
+} from "./ui";
+import { MoreHorizontal } from "lucide-react";
 import { useToast } from "./Toast";
 import { ErrorSummary } from "./forms/ErrorSummary";
 import { FormField } from "./forms/FormField";
@@ -337,6 +347,8 @@ type ListRow = {
   reason: string | null;
   invoice_number: number | null;
   supplier_name?: string | null;
+  debt_reduction?: number;
+  cash_refund?: number;
 };
 type ReturnItem = Names & {
   id: number;
@@ -355,6 +367,7 @@ export function ReturnsList({ kind }: { kind: Kind }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [open, setOpen] = useState<number | null>(null);
+  const [menu, setMenu] = useState<number | null>(null);
   const [details, setDetails] = useState<Record<number, ReturnDetail>>({});
   const base = kind === "sale" ? "/sale-returns" : "/purchase-returns";
 
@@ -413,7 +426,7 @@ export function ReturnsList({ kind }: { kind: Kind }) {
     1,
     Math.ceil((data?.total ?? 0) / (data?.page_size ?? 10)),
   );
-  const cols = kind === "purchase" ? 7 : 6;
+  const cols = kind === "purchase" ? 8 : 6;
   return (
     <Card>
       <div className="mb-5 max-w-sm">
@@ -456,8 +469,9 @@ export function ReturnsList({ kind }: { kind: Kind }) {
                 <th className="p-3">
                   {kind === "sale" ? "المردود للعميل" : "المستلم من المورد"}
                 </th>
+                {kind === "purchase" && <th className="p-3">الطريقة</th>}
                 <th className="p-3">السبب</th>
-                <th />
+                <th className="p-3" aria-label="خيارات" />
               </tr>
             </thead>
             <tbody>
@@ -465,26 +479,63 @@ export function ReturnsList({ kind }: { kind: Kind }) {
                 const detail = details[row.id];
                 return (
                   <FragmentRow key={row.id}>
-                    <tr className="border-t">
-                      <td className="p-3 font-bold">#{row.number}</td>
-                      <td className="p-3 ltr-num">{row.return_date}</td>
+                    <tr
+                      className="cursor-pointer border-t hover:bg-slate-50"
+                      onClick={() => void toggle(row.id)}
+                    >
+                      <td className="p-3 font-bold">
+                        <bdi dir="ltr">#{row.number}</bdi>
+                      </td>
+                      <td className="p-3">{arabicDate(row.return_date)}</td>
                       <td className="p-3">
-                        {row.invoice_number ? `#${row.invoice_number}` : "—"}
+                        {row.invoice_number ? (
+                          <bdi dir="ltr">#{row.invoice_number}</bdi>
+                        ) : (
+                          "—"
+                        )}
                       </td>
                       {kind === "purchase" && (
                         <td className="p-3">{row.supplier_name || "—"}</td>
                       )}
-                      <td className="p-3">{<Money value={row.total_refund} />}</td>
+                      <td className="p-3"><Money value={row.total_refund} /></td>
+                      {kind === "purchase" && (
+                        <td className="p-3">
+                          <span className="rounded-full bg-slate-100 px-2 py-1 text-xs font-semibold text-slate-700">
+                            {(row.cash_refund ?? row.total_refund) > 0
+                              ? "استرداد نقدي"
+                              : "خصم من الحساب"}
+                          </span>
+                        </td>
+                      )}
                       <td className="p-3">{row.reason || "—"}</td>
-                      <td className="p-3">
-                        <Button
+                      <td className="relative p-3" onClick={(event) => event.stopPropagation()}>
+                        <button
                           type="button"
-                          variant="ghost"
-                          className="h-9 px-3"
-                          onClick={() => void toggle(row.id)}
+                          aria-label={`خيارات المرتجع ${row.number}`}
+                          aria-expanded={menu === row.id}
+                          className="rounded-lg p-2 text-slate-500 hover:bg-slate-100"
+                          onClick={() => setMenu(menu === row.id ? null : row.id)}
                         >
-                          {open === row.id ? "إخفاء" : "التفاصيل"}
-                        </Button>
+                          <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
+                        </button>
+                        {menu === row.id && (
+                          <div
+                            role="menu"
+                            className="absolute left-2 top-10 z-10 min-w-[150px] rounded-xl border border-slate-200 bg-white p-1 shadow-lg"
+                          >
+                            <button
+                              type="button"
+                              role="menuitem"
+                              className="block w-full rounded-lg px-3 py-2 text-right text-sm hover:bg-slate-50"
+                              onClick={() => {
+                                setMenu(null);
+                                void toggle(row.id);
+                              }}
+                            >
+                              {open === row.id ? "إخفاء التفاصيل" : "التفاصيل"}
+                            </button>
+                          </div>
+                        )}
                       </td>
                     </tr>
                     {open === row.id && (

@@ -109,7 +109,7 @@ export function Shell({
   return (
     <div className="h-full flex">
       {/* RTL: first flex child sits on the right = sidebar on the right */}
-      <aside className="w-64 shrink-0 bg-navy text-slate-200 flex flex-col">
+      <aside className="sticky top-0 h-screen w-64 shrink-0 bg-navy text-slate-200 flex flex-col">
         <div className="px-6 py-6 text-center border-b border-white/10">
           <div className="text-3xl font-bold text-white">{ar.appNameAr}</div>
           <div className="text-sm tracking-widest text-slate-400">

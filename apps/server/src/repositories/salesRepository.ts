@@ -1,5 +1,9 @@
 import type { Db } from "../db/index.js";
-import { numericSearch } from "../search.js";
+import {
+  numericSearchText,
+  numberSearchOrder,
+  numberSearchWhere,
+} from "../search.js";
 import { currentActor } from "../services/actorContext.js";
 import type { Page } from "./inventoryRepository.js";
 
@@ -260,9 +264,16 @@ export function listSales(
   },
 ): Page<Record<string, unknown>> {
   const search = input.search.trim();
-  const number = numericSearch(search);
-  const where: string[] = !search ? [] : number === undefined ? ["0 = 1"] : ["si.number = ?"];
-  const params: Array<string | number> = !search || number === undefined ? [] : [number];
+  const digits = numericSearchText(search);
+  const where: string[] = !search
+    ? []
+    : digits === undefined
+      ? ["0 = 1"]
+      : [numberSearchWhere("si.number")];
+  const params: Array<string | number> =
+    !search || digits === undefined ? [] : [digits, `%${digits}%`];
+  const orderPrefix = digits === undefined ? "" : numberSearchOrder("si.number");
+  const orderParams: string[] = digits === undefined ? [] : [digits];
   if (input.dateFrom !== undefined) {
     where.push("si.invoice_date >= ?");
     params.push(input.dateFrom);
@@ -290,10 +301,10 @@ export function listSales(
     SELECT si.id, si.number, si.kind, si.invoice_date, si.subtotal, si.tax, si.total, si.status, si.created_at,
       ${RETURN_FIELDS_SQL}
     FROM sales_invoices si WHERE ${filter}
-    ORDER BY si.invoice_date DESC, si.id DESC LIMIT ? OFFSET ?
+    ORDER BY ${orderPrefix}si.invoice_date DESC, si.id DESC LIMIT ? OFFSET ?
   `,
     )
-    .all(...params, input.pageSize, offset) as Array<Record<string, unknown>>;
+    .all(...params, ...orderParams, input.pageSize, offset) as Array<Record<string, unknown>>;
   return { items, page: input.page, page_size: input.pageSize, total };
 }
 

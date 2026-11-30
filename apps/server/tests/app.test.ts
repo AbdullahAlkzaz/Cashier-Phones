@@ -51,6 +51,8 @@ describe("migrations", () => {
       "0029_sale_payment_allocations.sql",
       "0030_performance_indexes.sql",
       "0031_cleanup_duplicate_local_devices.sql",
+      "0032_stock_movement_opening_reasons.sql",
+      "0033_import_batches.sql",
     ]);
     expect(migrate(d)).toEqual([]);
     const n = (
@@ -60,7 +62,7 @@ describe("migrations", () => {
         )
         .get() as { c: number }
     ).c;
-    expect(n).toBe(46); // 0019 archives closings; 0020 adds safe_counts and cash_deposits; 0022 adds recurring expenses; 0023 adds users/devices/pairing_codes/user_sessions; 0024 adds user_permissions; 0027 adds supplier_payment_schedule
+    expect(n).toBe(48); // 0019 archives closings; 0020 adds safe_counts and cash_deposits; 0022 adds recurring expenses; 0023 adds users/devices/pairing_codes/user_sessions; 0024 adds user_permissions; 0027 adds supplier_payment_schedule; 0033 adds import_batches and import_batch_items
     expect(
       (
         d

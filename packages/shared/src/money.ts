@@ -7,6 +7,7 @@ export function egpToPiasters(input: string | number): number | null {
   // Arabic-Indic digits and separators -> western
   s = s
     .replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)))
+    .replace(/[۰-۹]/g, (d) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d)))
     .replace(/[٫,]/g, ".")
     .replace(/٬/g, "");
   if (!/^\d+(\.\d{1,2})?$/.test(s)) return null;

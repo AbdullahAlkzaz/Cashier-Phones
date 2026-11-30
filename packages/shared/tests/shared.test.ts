@@ -16,6 +16,7 @@ describe("money", () => {
     expect(egpToPiasters("0.1")).toBe(10);
     expect(egpToPiasters("19.99")).toBe(1999);
     expect(egpToPiasters("١٢٫٥")).toBe(1250);
+    expect(egpToPiasters("۱۲٫۵۰")).toBe(1250);
     expect(egpToPiasters("12,50")).toBe(1250);
     expect(egpToPiasters("abc")).toBeNull();
     expect(egpToPiasters("1.234")).toBeNull();

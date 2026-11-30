@@ -316,4 +316,37 @@ export const Errors = {
       "BACKUP_NEWER_MIGRATION",
       `النسخة أحدث من البرنامج (${backup || "غير معروف"} > ${program || "لا توجد هجرات"})؛ حدّث البرنامج قبل الاسترجاع`,
     ),
+  importFileMissing: () =>
+    new AppError(400, "IMPORT_FILE_MISSING", "اختر ملف Excel أو CSV أولًا"),
+  importFileTooLarge: () =>
+    new AppError(413, "IMPORT_FILE_TOO_LARGE", "الملف أكبر من 10 ميجابايت"),
+  importTemplateInvalid: (message: string) =>
+    new AppError(400, "IMPORT_TEMPLATE_INVALID", message),
+  importNotFound: () =>
+    new AppError(404, "IMPORT_BATCH_NOT_FOUND", "دفعة الاستيراد غير موجودة"),
+  importTokenInvalid: () =>
+    new AppError(400, "IMPORT_TOKEN_INVALID", "انتهت صلاحية المعاينة؛ أعد رفع الملف"),
+  importStale: () =>
+    new AppError(
+      409,
+      "IMPORT_STALE",
+      "تغيّر الملف أو بيانات المحل بعد المعاينة؛ أعد المعاينة قبل التنفيذ",
+    ),
+  importNoValidRows: () =>
+    new AppError(400, "IMPORT_NO_VALID_ROWS", "لا توجد صفوف صالحة للتنفيذ"),
+  importHasErrors: () =>
+    new AppError(
+      400,
+      "IMPORT_HAS_ERRORS",
+      "المعاينة فيها أخطاء؛ نزّل ملف الأخطاء وصحّح الملف ثم أعد المعاينة",
+    ),
+  importCancelBlocked: (products: string[]) =>
+    new AppError(
+      409,
+      "IMPORT_CANCEL_BLOCKED",
+      `لا يمكن إلغاء الدفعة؛ توجد حركة لاحقة على: ${products.join("، ")}`,
+      { products },
+    ),
+  importAlreadyCancelled: () =>
+    new AppError(409, "IMPORT_ALREADY_CANCELLED", "هذه الدفعة ملغاة بالفعل"),
 };

@@ -3,6 +3,10 @@ import {
   categoryCreateSchema,
   categoryListSchema,
   categoryUpdateSchema,
+  importBatchIdSchema,
+  importExecuteSchema,
+  importOptionsSchema,
+  importTokenQuerySchema,
   movementListSchema,
   phoneCreateSchema,
   phoneListSchema,
@@ -15,9 +19,11 @@ import {
   productUpdateSchema,
 } from "@cashier/shared";
 import type { Db } from "../db/index.js";
+import { requestActor } from "../auth/requestContext.js";
 import { Errors } from "../errors.js";
 import * as repo from "../repositories/inventoryRepository.js";
 import * as service from "../services/inventoryService.js";
+import * as importService from "../services/productImportService.js";
 import * as imageService from "../services/productImageService.js";
 
 type Guard = (request: FastifyRequest) => Promise<void>;
@@ -33,6 +39,27 @@ function id(request: FastifyRequest): number {
   if (!Number.isInteger(value) || value < 1) throw Errors.invalidId();
   return value;
 }
+
+type MultipartPart = Awaited<ReturnType<FastifyRequest["file"]>>;
+
+function multipartValue(part: MultipartPart, name: string): string | undefined {
+  const fields = part?.fields as unknown as
+    | Record<string, { value?: string } | undefined>
+    | undefined;
+  const value = fields?.[name]?.value;
+  return typeof value === "string" ? value : undefined;
+}
+
+function fileTooLarge(error: unknown): boolean {
+  const code =
+    typeof error === "object" && error !== null && "code" in error
+      ? String((error as { code: unknown }).code)
+      : "";
+  return code.includes("FILE_TOO_LARGE");
+}
+
+const IMPORT_XLSX_TYPE =
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
 export function registerInventoryRoutes(
   app: FastifyInstance,
@@ -155,6 +182,97 @@ export function registerInventoryRoutes(
   );
   app.get("/api/v1/inventory/summary", async () =>
     service.getInventorySummary(db),
+  );
+  app.get(
+    "/api/v1/inventory/import/template",
+    { preHandler: requireOwner },
+    async (_request, reply) => {
+      const buffer = await importService.buildTemplate();
+      return reply
+        .header("content-disposition", 'attachment; filename="products-import-template.xlsx"')
+        .type(IMPORT_XLSX_TYPE)
+        .send(buffer);
+    },
+  );
+  app.post(
+    "/api/v1/inventory/import/preview",
+    { preHandler: requireOwner },
+    async (request) => {
+      let part: MultipartPart;
+      try {
+        part = await request.file();
+      } catch (error) {
+        if (fileTooLarge(error)) throw Errors.importFileTooLarge();
+        throw error;
+      }
+      if (!part || part.fieldname !== "file") throw Errors.importFileMissing();
+      const buffer = await part.toBuffer();
+      if (part.file.truncated) throw Errors.importFileTooLarge();
+      const createCategories = String(
+        multipartValue(part, "create_categories") ?? "false",
+      )
+        .toLowerCase()
+        .replace(/["']/g, "");
+      const options = importOptionsSchema.parse({
+        mode: multipartValue(part, "mode") ?? "create_only",
+        create_categories: ["1", "true", "on"].includes(createCategories),
+      });
+      return await importService.previewImport(
+        db,
+        buffer,
+        part.filename || "products.xlsx",
+        options,
+      );
+    },
+  );
+  app.get(
+    "/api/v1/inventory/import/errors",
+    { preHandler: requireOwner },
+    async (request, reply) => {
+      const { token } = importTokenQuerySchema.parse(request.query);
+      const buffer = await importService.buildErrorFile(token);
+      return reply
+        .header("content-disposition", 'attachment; filename="import-errors.xlsx"')
+        .type(IMPORT_XLSX_TYPE)
+        .send(buffer);
+    },
+  );
+  app.post(
+    "/api/v1/inventory/import/execute",
+    { preHandler: requireOwner },
+    async (request) => {
+      const body = importExecuteSchema.parse(request.body);
+      return importService.executeImport(
+        db,
+        body.token,
+        body.file_hash,
+        requestActor(request),
+      );
+    },
+  );
+  app.get(
+    "/api/v1/inventory/import/batches",
+    { preHandler: requireOwner },
+    async () => importService.listImportBatches(db),
+  );
+  app.get(
+    "/api/v1/inventory/import/batches/:id",
+    { preHandler: requireOwner },
+    async (request) =>
+      importService.importBatchDetail(
+        db,
+        importBatchIdSchema.parse(request.params).id,
+      ),
+  );
+  app.post(
+    "/api/v1/inventory/import/batches/:id/cancel",
+    { preHandler: requireOwner },
+    async (request) =>
+      importService.cancelImportBatch(
+        db,
+        importBatchIdSchema.parse(request.params).id,
+        requestActor(request),
+      ),
   );
   app.get("/api/v1/phones", async (request) =>
     service.getPhones(db, phoneListSchema.parse(request.query)),

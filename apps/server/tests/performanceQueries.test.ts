@@ -5,6 +5,12 @@ import {
   productHistory,
 } from "../src/repositories/inventoryRepository.js";
 import { listSales } from "../src/repositories/salesRepository.js";
+import { listPurchases } from "../src/repositories/purchasesRepository.js";
+import { listTickets } from "../src/repositories/repairsRepository.js";
+import {
+  listPurchaseReturns,
+  listSaleReturns,
+} from "../src/repositories/returnsRepository.js";
 import { listSalesDashboard } from "../src/repositories/salesDashboardRepository.js";
 
 let db: Db;
@@ -106,8 +112,63 @@ describe("paginated ledger", () => {
   });
 });
 
+function purchase(number: number): void {
+  db.prepare(
+    `INSERT INTO purchase_invoices(number, kind, invoice_date, subtotal, total, status)
+     VALUES (?, 'products', '2026-11-30', 1000, 1000, 'posted')`,
+  ).run(number);
+}
+
+function repair(number: number): void {
+  db.prepare(
+    `INSERT INTO repair_tickets(number, customer_name, customer_phone, device_model, fault, received_at)
+     VALUES (?, 'عميل', '01000000000', 'هاتف', 'عطل', '2026-11-30T10:00:00.000Z')`,
+  ).run(number);
+}
+
+function saleReturn(number: number): void {
+  const saleId = invoice(10_000 + number);
+  db.prepare(
+    `INSERT INTO sales_returns(number, sales_invoice_id, return_date, subtotal, total_refund)
+     VALUES (?, ?, '2026-11-30', 1000, 1000)`,
+  ).run(number, saleId);
+}
+
+function purchaseReturn(number: number): void {
+  db.prepare(
+    `INSERT INTO purchase_returns(number, purchase_invoice_id, return_date, subtotal, total_refund)
+     VALUES (?, NULL, '2026-11-30', 1000, 1000)`,
+  ).run(number);
+}
+
 describe("document number and text search", () => {
-  it("uses exact document numbers with Western or Arabic-Indic digits", () => {
+  it("applies exact-first partial number search to every document list", () => {
+    for (const number of [20, 2, 12]) {
+      invoice(number);
+      purchase(number);
+      repair(number);
+      saleReturn(number);
+      purchaseReturn(number);
+    }
+    const numbers = (rows: Array<Record<string, unknown>>) =>
+      rows.map((row) => row.number);
+    expect(
+      numbers(listPurchases(db, { search: "2", page: 1, pageSize: 10 }).items),
+    ).toEqual([2, 12, 20]);
+    expect(
+      numbers(
+        listTickets(db, { search: "2", status: "all", page: 1, pageSize: 10 }).items,
+      ),
+    ).toEqual([2, 12, 20]);
+    expect(
+      numbers(listSaleReturns(db, { search: "2", page: 1, pageSize: 10 }).items),
+    ).toEqual([2, 12, 20]);
+    expect(
+      numbers(listPurchaseReturns(db, { search: "2", page: 1, pageSize: 10 }).items),
+    ).toEqual([2, 12, 20]);
+  });
+
+  it("puts exact document numbers first and keeps contained numbers after them", () => {
     invoice(12);
     invoice(12345);
     invoice(999);
@@ -120,10 +181,38 @@ describe("document number and text search", () => {
       listSales(db, { search: "١٢", page: 1, pageSize: 10 }).items.map(
         (row) => row.number,
       ),
-    ).toEqual([12]);
+    ).toEqual([12, 12345]);
     expect(listSales(db, { search: "zzz", page: 1, pageSize: 10 }).total).toBe(0);
     expect(listSales(db, { search: "", page: 1, pageSize: 10 }).total).toBe(3);
   });
+
+  it("orders digits-only searches by exact invoice number first, then by containment", () => {
+    for (const number of [20, 21, 22, 12, 2, 120]) invoice(number);
+    const found = listSales(db, { search: "2", page: 1, pageSize: 10 });
+    expect(found.items.map((row) => row.number)).toEqual([2, 120, 12, 22, 21, 20]);
+    expect(
+      listSales(db, { search: "١٢", page: 1, pageSize: 10 }).items.map(
+        (row) => row.number,
+      ),
+    ).toEqual([12, 120]);
+  });
+
+  it("keeps a partial number search under 50 ms on a synthetic ledger", () => {
+    db.transaction(() => {
+      for (let number = 1; number <= 20_000; number += 1) {
+        db.prepare(
+          `INSERT INTO sales_invoices(number, kind, invoice_date, subtotal, total, status)
+           VALUES (?, 'products', '2026-11-30', 1000, 1000, 'posted')`,
+        ).run(number);
+      }
+    })();
+    const started = performance.now();
+    const found = listSales(db, { search: "1999", page: 1, pageSize: 20 });
+    const elapsed = performance.now() - started;
+    console.log(`numeric partial search: ${elapsed.toFixed(1)} ms`);
+    expect(found.items[0]?.number).toBe(1999);
+    expect(elapsed).toBeLessThan(50);
+  }, 60_000);
 
   it("keeps customer-name and numeric IMEI searches on the dashboard", () => {
     const customerId = Number(

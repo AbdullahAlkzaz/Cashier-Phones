@@ -119,6 +119,40 @@ describe("products and categories", () => {
     expect(json(response).sku).toMatch(/^PRD-\d{6}$/);
   });
 
+  it("records a single-product opening quantity as stock truth and a FIFO lot", async () => {
+    const headers = await ownerHeaders();
+    const created = await app.inject({
+      method: "POST",
+      url: "/api/v1/products",
+      headers,
+      payload: product("بطارية افتتاحية", {
+        cost_price: 1500,
+        sale_price: 3000,
+        opening_qty: 7,
+      }),
+    });
+    expect(created.statusCode).toBe(201);
+    const id = json(created).id as number;
+    const movement = db
+      .prepare("SELECT * FROM stock_movements WHERE product_id = ?")
+      .get(id) as Record<string, any>;
+    expect(movement).toMatchObject({
+      qty_change: 7,
+      reason: "opening_balance",
+      unit_cost: null,
+      ref_type: "product",
+      ref_id: id,
+    });
+    const lot = db
+      .prepare("SELECT * FROM stock_lots WHERE product_id = ?")
+      .get(id) as Record<string, any>;
+    expect(lot).toMatchObject({ qty_in: 7, qty_remaining: 7, unit_cost: 1500 });
+    expect(json(created).current_qty ?? 7).toBe(7);
+    expect(
+      (db.prepare("SELECT COUNT(*) AS n FROM transactions").get() as { n: number }).n,
+    ).toBe(0);
+  });
+
   it("uses stock movements as the displayed product balance", async () => {
     const headers = await ownerHeaders();
     const created = await app.inject({

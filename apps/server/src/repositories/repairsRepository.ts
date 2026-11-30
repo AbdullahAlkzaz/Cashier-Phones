@@ -3,7 +3,9 @@ import {
   likePattern,
   LIKE_ESCAPE,
   normalizeSearchDigits,
-  numericSearch,
+  numericSearchText,
+  numberSearchOrder,
+  numberSearchWhere,
 } from "../search.js";
 import { currentActor } from "../services/actorContext.js";
 
@@ -161,19 +163,25 @@ export function listTickets(
   },
 ) {
   const search = input.search.trim();
-  const number = numericSearch(search);
+  const digits = numericSearchText(search);
   const where: string[] = [];
   const params: Array<string | number | null> = [];
-  if (search && number === undefined) {
+  let orderPrefix = "";
+  const orderParams: string[] = [];
+  if (search && digits === undefined) {
     const like = likePattern(search);
     where.push(
       `(t.customer_name LIKE ?${LIKE_ESCAPE} OR t.customer_phone LIKE ?${LIKE_ESCAPE} OR t.device_model LIKE ?${LIKE_ESCAPE})`,
     );
     params.push(like, like, like);
-  } else if (number !== undefined) {
+  } else if (digits !== undefined) {
     // Ticket numbers and customer phone numbers are both entered as digits.
-    where.push(`(t.number = ? OR t.customer_phone LIKE ?${LIKE_ESCAPE})`);
-    params.push(number, likePattern(normalizeSearchDigits(search)));
+    where.push(
+      `(${numberSearchWhere("t.number")} OR t.customer_phone LIKE ?${LIKE_ESCAPE})`,
+    );
+    params.push(digits, `%${digits}%`, likePattern(normalizeSearchDigits(search)));
+    orderPrefix = numberSearchOrder("t.number");
+    orderParams.push(digits);
   }
   if (input.status === "open")
     where.push("t.status IN ('received','in_progress','ready')");
@@ -213,9 +221,9 @@ export function listTickets(
          t.estimated_price, t.final_price, t.received_at, t.ready_at, t.delivered_at, t.cancelled_at,
          COALESCE((SELECT SUM(amount) FROM repair_payments WHERE ticket_id = t.id AND type = 'deposit'), 0) AS deposits_paid
        FROM repair_tickets t WHERE ${filter}
-       ORDER BY t.id DESC LIMIT ? OFFSET ?`,
+       ORDER BY ${orderPrefix}t.id DESC LIMIT ? OFFSET ?`,
     )
-    .all(...params, input.pageSize, offset) as Array<Record<string, unknown>>;
+    .all(...params, ...orderParams, input.pageSize, offset) as Array<Record<string, unknown>>;
   return { items, page: input.page, page_size: input.pageSize, total };
 }
 

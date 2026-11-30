@@ -21,9 +21,13 @@ import { PageHeader } from "../components/PageHeader";
 import { Tabs, type TabItem } from "../components/Tabs";
 import { PhonesPanel } from "./PhonesPanel";
 import { MovementsPanel } from "./MovementsPanel";
+import { ImportBatchesPanel } from "./ImportBatchesPanel";
+import { ProductImportWizard } from "./ProductImportWizard";
 import { useToast } from "../components/Toast";
 import {
   ArrowLeftRight,
+  FileSpreadsheet,
+  History,
   ImagePlus,
   Package,
   Pencil,
@@ -78,6 +82,7 @@ function InventoryPageInner() {
   const { can } = usePermissions();
   const canManageProducts = can("action.product.manage");
   const canManageCategories = can("action.category.manage");
+  const canImport = can("action.inventory.import");
   const canViewCost = can("view.cost");
   const canOpenProfile = can("tab.inventory.products") || canViewCost;
   const listProducts =
@@ -127,6 +132,8 @@ function InventoryPageInner() {
   const [error, setError] = useState("");
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<Product | null>(null);
+  const [importOpen, setImportOpen] = useState(false);
+  const [batchesOpen, setBatchesOpen] = useState(false);
   async function loadCategories() {
     setCategories(await api<Category[]>("/categories"));
   }
@@ -180,31 +187,58 @@ function InventoryPageInner() {
     window.addEventListener("inventory-changed", refresh);
     return () => window.removeEventListener("inventory-changed", refresh);
   });
+  const addProductAction = canManageProducts ? (
+    <Button
+      type="button"
+      onClick={() => {
+        if (formOpen) {
+          closeForm();
+          return;
+        }
+        setEditing(null);
+        setFormOpen(true);
+      }}
+    >
+      {formOpen ? (
+        <>
+          <X className="me-2 inline-block h-4 w-4" aria-hidden="true" />
+          {ar.inventory.closeForm}
+        </>
+      ) : (
+        <>
+          <Plus className="me-2 inline-block h-4 w-4" aria-hidden="true" />
+          {ar.inventory.addProduct}
+        </>
+      )}
+    </Button>
+  ) : null;
   const action =
-    activeTab === "products" && canManageProducts ? (
-      <Button
-        type="button"
-        onClick={() => {
-          if (formOpen) {
-            closeForm();
-            return;
-          }
-          setEditing(null);
-          setFormOpen(true);
-        }}
-      >
-        {formOpen ? (
+    activeTab === "products" ? (
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        {addProductAction}
+        {canImport && (
           <>
-            <X className="me-2 inline-block h-4 w-4" aria-hidden="true" />
-            {ar.inventory.closeForm}
-          </>
-        ) : (
-          <>
-            <Plus className="me-2 inline-block h-4 w-4" aria-hidden="true" />
-            {ar.inventory.addProduct}
+            <Button
+              type="button"
+              variant="ghost"
+              data-testid="open-product-import"
+              onClick={() => setImportOpen(true)}
+            >
+              <FileSpreadsheet className="me-2 inline-block h-4 w-4" aria-hidden="true" />
+              استيراد Excel
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              data-testid="open-import-batches"
+              onClick={() => setBatchesOpen(true)}
+            >
+              <History className="me-2 inline-block h-4 w-4" aria-hidden="true" />
+              دفعات الاستيراد
+            </Button>
           </>
         )}
-      </Button>
+      </div>
     ) : activeTab === "categories" && canManageCategories ? (
       <Button type="button" onClick={() => setFormOpen((open) => !open)}>
         {formOpen ? (
@@ -250,6 +284,8 @@ function InventoryPageInner() {
           setPage(1);
           setFormOpen(false);
           setEditing(null);
+          setImportOpen(false);
+          setBatchesOpen(false);
         }}
       />
       {error && (
@@ -397,6 +433,19 @@ function InventoryPageInner() {
       {activeTab === "movements" && can("tab.inventory.movements") && (
         <MovementsPanel />
       )}
+      {canImport && (
+        <ProductImportWizard
+          open={importOpen}
+          onClose={() => setImportOpen(false)}
+          onImported={async () => {
+            await loadProducts();
+            await loadSummary();
+          }}
+        />
+      )}
+      {canImport && batchesOpen && (
+        <ImportBatchesPanel onClose={() => setBatchesOpen(false)} />
+      )}
     </div>
   );
 }
@@ -419,6 +468,7 @@ export function ProductForm({
     category_id: editing?.category_id ? String(editing.category_id) : "",
     cost_price: editing ? String(editing.cost_price / 100) : "0",
     sale_price: editing ? String(editing.sale_price / 100) : "0",
+    opening_qty: "0",
     min_qty: editing ? String(editing.min_qty) : "0",
   });
   const [imageFile, setImageFile] = useState<File | null>(null);
@@ -461,12 +511,18 @@ export function ProductForm({
     setMessage("");
     const cost = egpToPiasters(form.cost_price);
     const sale = egpToPiasters(form.sale_price);
-    if (cost === null || sale === null) {
-      setMessage("أدخل الأسعار بالجنيه بصورة صحيحة");
+    const openingQty = Number(form.opening_qty);
+    if (
+      cost === null ||
+      sale === null ||
+      !Number.isInteger(openingQty) ||
+      openingQty < 0
+    ) {
+      setMessage("أدخل الأسعار والكمية الافتتاحية بصورة صحيحة");
       toast.toast({
         kind: "warning",
         title: "بيانات غير مكتملة",
-        message: "أدخل الأسعار بالجنيه بصورة صحيحة",
+        message: "أدخل الأسعار والكمية الافتتاحية بصورة صحيحة",
       });
       setSaving(false);
       return;
@@ -480,6 +536,7 @@ export function ProductForm({
         category_id: form.category_id ? Number(form.category_id) : null,
         cost_price: cost,
         sale_price: sale,
+        ...(editing ? {} : { opening_qty: openingQty }),
         min_qty: Number(form.min_qty),
       };
       const saved = editing
@@ -614,6 +671,22 @@ export function ProductForm({
             }
           />
         </Field>
+        {!editing && (
+          <Field label="الكمية الافتتاحية">
+            <Input
+              type="number"
+              min="0"
+              step="1"
+              value={form.opening_qty}
+              onChange={(event) =>
+                setForm({ ...form, opening_qty: event.target.value })
+              }
+            />
+            <p className="mt-1 text-xs text-slate-500">
+              تُسجَّل كرصيد افتتاحي للمنتج الجديد بلا حركة نقدية.
+            </p>
+          </Field>
+        )}
         <Field label="الحد الأدنى">
           <Input
             type="number"

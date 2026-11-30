@@ -1,5 +1,9 @@
 import type { Db } from "../db/index.js";
-import { numericSearch } from "../search.js";
+import {
+  numericSearchText,
+  numberSearchOrder,
+  numberSearchWhere,
+} from "../search.js";
 import { currentActor } from "../services/actorContext.js";
 import type { Page } from "./inventoryRepository.js";
 
@@ -117,13 +121,16 @@ export function transitionPhone(
 
 function filterFor(alias: "sr" | "pr", input: ListInput) {
   const search = input.search.trim();
-  const number = numericSearch(search);
+  const digits = numericSearchText(search);
   const where: string[] = !search
     ? []
-    : number === undefined
+    : digits === undefined
       ? ["0 = 1"]
-      : [`${alias}.number = ?`];
-  const params: Array<string | number> = !search || number === undefined ? [] : [number];
+      : [numberSearchWhere(`${alias}.number`)];
+  const params: Array<string | number> =
+    !search || digits === undefined ? [] : [digits, `%${digits}%`];
+  const orderPrefix = digits === undefined ? "" : numberSearchOrder(`${alias}.number`);
+  const orderParams: string[] = digits === undefined ? [] : [digits];
   if (input.dateFrom !== undefined) {
     where.push(`${alias}.return_date >= ?`);
     params.push(input.dateFrom);
@@ -132,7 +139,12 @@ function filterFor(alias: "sr" | "pr", input: ListInput) {
     where.push(`${alias}.return_date <= ?`);
     params.push(input.dateTo);
   }
-  return { filter: where.length ? where.join(" AND ") : "1 = 1", params };
+  return {
+    filter: where.length ? where.join(" AND ") : "1 = 1",
+    params,
+    orderPrefix,
+    orderParams,
+  };
 }
 
 // ───────── Sales returns ─────────
@@ -258,7 +270,7 @@ export function getSaleReturnItems(db: Db, returnId: number): Row[] {
 }
 
 export function listSaleReturns(db: Db, input: ListInput): Page<Row> {
-  const { filter, params } = filterFor("sr", input);
+  const { filter, params, orderPrefix, orderParams } = filterFor("sr", input);
   const total = (
     db
       .prepare(`SELECT COUNT(*) AS count FROM sales_returns sr WHERE ${filter}`)
@@ -270,9 +282,9 @@ export function listSaleReturns(db: Db, input: ListInput): Page<Row> {
          si.number AS invoice_number, sr.created_at
        FROM sales_returns sr LEFT JOIN sales_invoices si ON si.id = sr.sales_invoice_id
        WHERE ${filter}
-       ORDER BY sr.return_date DESC, sr.id DESC LIMIT ? OFFSET ?`,
+       ORDER BY ${orderPrefix}sr.return_date DESC, sr.id DESC LIMIT ? OFFSET ?`,
     )
-    .all(...params, input.pageSize, (input.page - 1) * input.pageSize) as Row[];
+    .all(...params, ...orderParams, input.pageSize, (input.page - 1) * input.pageSize) as Row[];
   return { items, page: input.page, page_size: input.pageSize, total };
 }
 
@@ -440,7 +452,7 @@ export function getPurchaseReturnItems(db: Db, returnId: number): Row[] {
 }
 
 export function listPurchaseReturns(db: Db, input: ListInput): Page<Row> {
-  const { filter, params } = filterFor("pr", input);
+  const { filter, params, orderPrefix, orderParams } = filterFor("pr", input);
   const total = (
     db
       .prepare(`SELECT COUNT(*) AS count FROM purchase_returns pr WHERE ${filter}`)
@@ -455,9 +467,9 @@ export function listPurchaseReturns(db: Db, input: ListInput): Page<Row> {
          LEFT JOIN purchase_invoices pi ON pi.id = pr.purchase_invoice_id
          LEFT JOIN suppliers s ON s.id = pr.supplier_id
        WHERE ${filter}
-       ORDER BY pr.return_date DESC, pr.id DESC LIMIT ? OFFSET ?`,
+       ORDER BY ${orderPrefix}pr.return_date DESC, pr.id DESC LIMIT ? OFFSET ?`,
     )
-    .all(...params, input.pageSize, (input.page - 1) * input.pageSize) as Row[];
+    .all(...params, ...orderParams, input.pageSize, (input.page - 1) * input.pageSize) as Row[];
   return { items, page: input.page, page_size: input.pageSize, total };
 }
 

@@ -1,5 +1,11 @@
 import type { Db } from "../db/index.js";
-import { likePattern, LIKE_ESCAPE, numericSearch } from "../search.js";
+import {
+  likePattern,
+  LIKE_ESCAPE,
+  numericSearchText,
+  numberSearchOrder,
+  numberSearchWhere,
+} from "../search.js";
 import { currentActor } from "../services/actorContext.js";
 import type { Page } from "./inventoryRepository.js";
 
@@ -241,18 +247,22 @@ export function listPurchases(
   },
 ): Page<Record<string, unknown>> & { has_unposted: boolean } {
   const search = input.search.trim();
-  const number = numericSearch(search);
+  const digits = numericSearchText(search);
   const where: string[] = [];
   const params: Array<string | number> = [];
-  if (search && number === undefined) {
+  let orderPrefix = "";
+  const orderParams: string[] = [];
+  if (search && digits === undefined) {
     const like = likePattern(search);
     where.push(
       `(s.name LIKE ?${LIKE_ESCAPE} OR pi.seller_name LIKE ?${LIKE_ESCAPE})`,
     );
     params.push(like, like);
-  } else if (number !== undefined) {
-    where.push("pi.number = ?");
-    params.push(number);
+  } else if (digits !== undefined) {
+    where.push(numberSearchWhere("pi.number"));
+    params.push(digits, `%${digits}%`);
+    orderPrefix = numberSearchOrder("pi.number");
+    orderParams.push(digits);
   }
   if (input.dateFrom !== undefined) {
     where.push("pi.invoice_date >= ?");
@@ -312,10 +322,10 @@ export function listPurchases(
       COALESCE((SELECT SUM(pr.debt_reduction) FROM purchase_returns pr
                  WHERE pr.purchase_invoice_id = pi.id), 0) AS returned_debt
     FROM purchase_invoices pi LEFT JOIN suppliers s ON s.id = pi.supplier_id
-    WHERE ${filter} ORDER BY pi.invoice_date DESC, pi.id DESC LIMIT ? OFFSET ?
+    WHERE ${filter} ORDER BY ${orderPrefix}pi.invoice_date DESC, pi.id DESC LIMIT ? OFFSET ?
   `,
     )
-    .all(...params, input.pageSize, offset) as Array<Record<string, unknown>>;
+    .all(...params, ...orderParams, input.pageSize, offset) as Array<Record<string, unknown>>;
   return {
     items,
     page: input.page,

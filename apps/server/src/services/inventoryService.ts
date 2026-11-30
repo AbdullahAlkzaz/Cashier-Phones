@@ -118,6 +118,15 @@ export function createProduct(db: Db, input: Record<string, unknown>) {
       const id = repo.insertProduct(db, normalized);
       if (!normalized.sku)
         repo.setProductSku(db, id, `PRD-${String(id).padStart(6, "0")}`);
+      const openingQty = Number(normalized.opening_qty ?? 0);
+      if (openingQty > 0)
+        repo.insertOpeningStock(
+          db,
+          id,
+          openingQty,
+          Number(normalized.cost_price ?? 0),
+          new Date().toISOString(),
+        );
       const created = repo.findProduct(db, id);
       if (
         created &&

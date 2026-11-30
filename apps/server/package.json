@@ -19,6 +19,7 @@
     "@node-rs/argon2": "^2.2.2",
     "@resvg/resvg-js": "^2.6.2",
     "better-sqlite3": "^13.2.0",
+    "exceljs": "^4.4.0",
     "fastify": "^5.12.8",
     "qrcode": "^1.5.4",
     "sharp": "^0.35.5",

@@ -43,6 +43,7 @@ export const PERMISSION_CATALOG = [
   "action.purchase.attachment",
   "action.category.manage",
   "action.product.manage",
+  "action.inventory.import",
   "action.phone.manage",
   "action.repair.intake",
   "action.repair.work",

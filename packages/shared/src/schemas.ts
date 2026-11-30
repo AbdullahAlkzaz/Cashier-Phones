@@ -177,6 +177,13 @@ export const productCreateSchema = z.object({
   category_id: z.number().int().positive().nullable().optional(),
   cost_price: piasters.default(0),
   sale_price: piasters.default(0),
+  /** Used only when creating a product; writes one opening stock movement and FIFO lot. */
+  opening_qty: z
+    .number()
+    .int()
+    .nonnegative()
+    .max(Number.MAX_SAFE_INTEGER)
+    .default(0),
   min_qty: z
     .number()
     .int()
@@ -861,7 +868,9 @@ export function toAsciiDigits(value: string): string {
   let out = "";
   for (const ch of value) {
     const code = ch.codePointAt(0) ?? 0;
-    out += code >= 0x0660 && code <= 0x0669 ? String.fromCharCode(code - 0x0660 + 0x30) : ch;
+    if (code >= 0x0660 && code <= 0x0669) out += String.fromCharCode(code - 0x0660 + 0x30);
+    else if (code >= 0x06f0 && code <= 0x06f9) out += String.fromCharCode(code - 0x06f0 + 0x30);
+    else out += ch;
   }
   return out;
 }

@@ -194,6 +194,29 @@ export function insertProduct(db: Db, input: Record<string, unknown>): number {
   );
 }
 
+/** New-product opening balance: stock truth + FIFO lot, with no cash transaction. */
+export function insertOpeningStock(
+  db: Db,
+  productId: number,
+  qty: number,
+  unitCost: number,
+  at: string,
+): void {
+  db.prepare(
+    `INSERT INTO stock_movements(product_id, qty_change, reason, ref_type, ref_id, unit_cost, at)
+     VALUES (?, ?, 'opening_balance', 'product', ?, NULL, ?)`,
+  ).run(productId, qty, productId, at);
+  db.prepare(
+    `INSERT INTO stock_lots(product_id, purchase_item_id, received_at, qty_in, qty_remaining, unit_cost)
+     VALUES (?, NULL, ?, ?, ?, ?)`,
+  ).run(productId, at, qty, qty, unitCost);
+  db.prepare(
+    `UPDATE products SET qty = (
+       SELECT COALESCE(SUM(qty_change), 0) FROM stock_movements WHERE product_id = ?
+     ) WHERE id = ?`,
+  ).run(productId, productId);
+}
+
 export function setProductSku(db: Db, id: number, sku: string): void {
   db.prepare("UPDATE products SET sku = ? WHERE id = ?").run(sku, id);
 }

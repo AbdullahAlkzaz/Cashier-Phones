@@ -14,10 +14,25 @@ export function normalizeSearchDigits(value: string): string {
  * remains a text search, so names, phone numbers and IMEIs keep working.
  */
 export function numericSearch(value: string): number | undefined {
-  const digits = normalizeSearchDigits(value);
-  if (!/^\d+$/.test(digits)) return undefined;
+  const digits = numericSearchText(value);
+  if (digits === undefined) return undefined;
   const number = Number(digits);
   return Number.isSafeInteger(number) ? number : undefined;
+}
+
+/** Digits-only searches keep the normalized text so leading zeros are never silently dropped. */
+export function numericSearchText(value: string): string | undefined {
+  const digits = normalizeSearchDigits(value);
+  return /^\d+$/.test(digits) ? digits : undefined;
+}
+
+/** Exact number first, then any number containing the digits (2 -> #2, #12, #20…). */
+export function numberSearchWhere(column: string): string {
+  return `(CAST(${column} AS TEXT) = ? OR CAST(${column} AS TEXT) LIKE ?${LIKE_ESCAPE})`;
+}
+
+export function numberSearchOrder(column: string): string {
+  return `CASE WHEN CAST(${column} AS TEXT) = ? THEN 0 ELSE 1 END, `;
 }
 
 /** Escape LIKE wildcards so old exact-substring behaviour is preserved for text. */

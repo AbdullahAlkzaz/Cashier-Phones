@@ -294,8 +294,13 @@ export async function apiBlobPost(
   return res.blob();
 }
 
-export async function apiUploadFile<T>(path: string, file: File): Promise<T> {
+export async function apiUploadFile<T>(
+  path: string,
+  file: File,
+  fields: Record<string, string> = {},
+): Promise<T> {
   const form = new FormData();
+  for (const [name, value] of Object.entries(fields)) form.append(name, value);
   form.append("file", file);
   let res: Response;
   try {
@@ -322,8 +327,15 @@ export async function apiDownload(path: string, fileName: string): Promise<void>
   const res = await fetch(`${cfg.apiBase}/api/v1${path}`, {
     headers: authHeaders(),
   });
-  if (!res.ok)
-    throw new ApiRequestError(res.status, "DOWNLOAD_FAILED", "تعذر تنزيل الملف");
+  if (!res.ok) {
+    if (res.status === 401 || res.status === 403) setOwnerToken(undefined);
+    const data = (await res.json().catch(() => ({}))) as Partial<ApiError>;
+    throw new ApiRequestError(
+      res.status,
+      data.code ?? "DOWNLOAD_FAILED",
+      data.message_ar ?? "تعذر تنزيل الملف",
+    );
+  }
   const url = URL.createObjectURL(await res.blob());
   const a = document.createElement("a");
   a.href = url;

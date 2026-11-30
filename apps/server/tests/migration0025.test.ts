@@ -30,12 +30,14 @@ function counts(db: Db): Record<string, number> {
       .all() as { name: string }[]
   )
     .map((row) => row.name)
-    // 0027 adds supplier_payment_schedule to the same backup copy; this test is about 0025 only.
+    // Later migrations add these tables to the same backup copy; this test is about 0025 only.
     .filter(
       (name) =>
         name !== "settings" &&
         name !== "user_permissions" &&
-        name !== "supplier_payment_schedule",
+        name !== "supplier_payment_schedule" &&
+        name !== "import_batches" &&
+        name !== "import_batch_items",
     );
   return Object.fromEntries(
     tables.map((name) => [

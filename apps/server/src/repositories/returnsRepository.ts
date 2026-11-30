@@ -193,14 +193,15 @@ export function insertSaleReturn(
     subtotal: number;
     tax: number;
     total_refund: number;
+    debt_reduction: number;
     reason: string | null;
   },
 ): number {
   return Number(
     db
       .prepare(
-        `INSERT INTO sales_returns(number, request_id, sales_invoice_id, customer_id, return_date, subtotal, tax, total_refund, reason, created_by)
-         VALUES (@number, @request_id, @sales_invoice_id, @customer_id, @return_date, @subtotal, @tax, @total_refund, @reason, @created_by)`,
+        `INSERT INTO sales_returns(number, request_id, sales_invoice_id, customer_id, return_date, subtotal, tax, total_refund, debt_reduction, reason, created_by)
+         VALUES (@number, @request_id, @sales_invoice_id, @customer_id, @return_date, @subtotal, @tax, @total_refund, @debt_reduction, @reason, @created_by)`,
       )
       .run({ ...input, created_by: currentActor().userId }).lastInsertRowid,
   );

@@ -126,8 +126,8 @@ export class DevicesService {
   }
 
   /**
-   * The Cashier PC is local and needs no pairing code. A valid main-process token
-   * identifies it deterministically; the row is created only on first use.
+   * The Cashier PC is local and needs no pairing code. The device row is reused even when the
+   * main-process token changes (an app restart), so restarts cannot multiply cashier_pc rows.
    */
   ensureLocal(localToken: string): DeviceRow {
     const tokenHash = sha256(`cashier-pc:${localToken}`);
@@ -136,6 +136,14 @@ export class DevicesService {
       if (existing.revoked_at !== null) throw Errors.deviceRevoked();
       repo.touchDevice(this.db, existing.id, iso(this.now()));
       return existing;
+    }
+    const local = repo.findLocalCashierDevice(this.db, "كاشير");
+    if (local) {
+      this.db.transaction(() => {
+        repo.bindDeviceTokenHash(this.db, local.id, tokenHash);
+        repo.touchDevice(this.db, local.id, iso(this.now()));
+      })();
+      return repo.findDeviceById(this.db, local.id)!;
     }
     const id = this.db.transaction(() =>
       repo.insertDevice(this.db, {

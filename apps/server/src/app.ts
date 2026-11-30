@@ -75,6 +75,18 @@ const PUBLIC_PATHS = new Set([
   "/api/v1/setup/status",
   "/api/v1/setup",
 ]);
+/** The LAN key alone opens only pairing and the reads needed before pairing. */
+const LAN_KEY_PRE_PAIR_PATHS = new Set([
+  "/api/v1/health",
+  "/api/v1/setup/status",
+  "/api/v1/auth/me",
+  "/api/v1/auth/users",
+  "/api/v1/devices/pair",
+  "/api/v1/settings/logo",
+  "/api/v1/owner/unlock",
+  "/api/v1/owner/lock",
+  "/api/v1/owner/reset",
+]);
 const deviceName = (req: FastifyRequest): string | undefined => {
   const raw = String(req.headers["x-device-name"] ?? "").slice(0, 120);
   try {
@@ -192,7 +204,25 @@ export async function buildApp({
     if (restoreGate.active && !isRestorePath(req.url)) throw Errors.restoreInProgress();
   });
 
+  /** A paired device token or a live session is what opens ordinary routes on the LAN. */
+  const hasOwnCredential = (req: FastifyRequest): boolean => {
+    const ownerToken = req.headers["x-owner-token"];
+    if (typeof ownerToken === "string" && ownerSessions.check(ownerToken))
+      return true;
+    try {
+      if (context.resolveDevice(req, false)) return true;
+    } catch {
+      // An invalid device token is not a credential.
+    }
+    try {
+      return context.resolve(req) !== undefined;
+    } catch {
+      return false;
+    }
+  };
+
   // LAN access: loopback (the Cashier PC itself) is trusted; other devices need the LAN key.
+  // The shared key alone is only for pairing and the few reads made before a device is paired.
   app.addHook("onRequest", async (req) => {
     const path = req.url.split("?")[0]!;
     if (
@@ -207,6 +237,8 @@ export async function buildApp({
       !auth.lanKeyMatches(db, req.headers["x-access-key"] as string | undefined)
     )
       throw Errors.badLanKey();
+    if (!LAN_KEY_PRE_PAIR_PATHS.has(path) && !hasOwnCredential(req))
+      throw Errors.lanKeyScope();
   });
 
   app.addHook("preHandler", context.preHandler());

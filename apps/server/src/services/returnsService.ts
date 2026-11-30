@@ -133,6 +133,19 @@ export function createSaleReturn(
       const accountId = repo.findShopAccountId(db);
       if (accountId === undefined) throw Errors.shopAccountMissing();
 
+      // A return first clears what the customer still owes. Only the excess is refunded in cash.
+      const debtReduction = Math.max(
+        0,
+        Math.min(totals.total, allocationsRepo.invoiceRemaining(db, "sales_invoice", invoice.id)),
+      );
+      const cashRefund = totals.total - debtReduction;
+      if (cashRefund === 0 && input.payments?.length)
+        throw new AppError(
+          400,
+          "SALE_RETURN_NO_CASH_REFUND",
+          "قيمة المرتجع تُخصم من الدين بالكامل، لا يوجد مبلغ نقدي مستحق",
+        );
+
       const number = repo.nextReturnNumber(db, "sale_return");
       const returnId = repo.insertSaleReturn(db, {
         number,
@@ -143,6 +156,7 @@ export function createSaleReturn(
         subtotal: totals.subtotal,
         tax: totals.tax,
         total_refund: totals.total,
+        debt_reduction: debtReduction,
         reason: cleanReason(input.reason),
       });
 
@@ -177,17 +191,18 @@ export function createSaleReturn(
         }
       }
 
-      postCash(db, {
-        direction: "out",
-        kind: "sale_return",
-        unit: "shop",
-        defaultAccount: "shop",
-        refType: "sales_return",
-        refId: returnId,
-        description: `مرتجع بيع رقم ${number} (فاتورة ${invoice.number})`,
-        total: totals.total,
-        payments: input.payments,
-      });
+      if (cashRefund > 0)
+        postCash(db, {
+          direction: "out",
+          kind: "sale_return",
+          unit: "shop",
+          defaultAccount: "shop",
+          refType: "sales_return",
+          refId: returnId,
+          description: `مرتجع بيع رقم ${number} (فاتورة ${invoice.number})`,
+          total: cashRefund,
+          payments: input.payments,
+        });
       audit(db, {
         action: "sale_return.create",
         entity: "sales_return",
@@ -196,6 +211,8 @@ export function createSaleReturn(
           number,
           sales_invoice_id: invoice.id,
           total_refund: totals.total,
+          debt_reduction: debtReduction,
+          cash_refund: cashRefund,
           item_count: lines.length,
         },
       });

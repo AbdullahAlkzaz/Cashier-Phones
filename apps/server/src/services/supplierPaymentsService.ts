@@ -62,6 +62,34 @@ function sameAllocations(a: PlanRow[], b: PlanRow[]): boolean {
 }
 
 /**
+ * A mixed payment has one transaction row per method. Each allocation must point at the
+ * transaction that actually paid it, otherwise the supplier statement shows the wrong drawer.
+ * Oldest invoices stay in order; a split may cross an invoice boundary.
+ */
+function allocationsForPayments(
+  plan: PlanRow[],
+  payments: Array<{ id: number; amount: number }>,
+): Array<{ docId: number; transactionId: number; amount: number }> {
+  const remaining = plan.map((row) => ({ ...row, left: row.amount }));
+  const result: Array<{ docId: number; transactionId: number; amount: number }> = [];
+  let index = 0;
+  for (const payment of payments) {
+    let left = payment.amount;
+    while (left > 0) {
+      const row = remaining[index];
+      if (!row) throw E.amountInvalid();
+      const take = Math.min(left, row.left);
+      result.push({ docId: row.doc_id, transactionId: payment.id, amount: take });
+      row.left -= take;
+      left -= take;
+      if (row.left === 0) index += 1;
+    }
+  }
+  if (index !== remaining.length) throw E.amountInvalid();
+  return result;
+}
+
+/**
  * Pays a supplier from the shop drawer (or wallets): allocates the amount to the supplier's open
  * invoices, oldest first. `dry_run: true` returns the allocation plan without writing anything;
  * the client calls again without dry_run to commit. At commit the distribution is recomputed
@@ -109,12 +137,13 @@ export function paySupplier(
       allowMainSafe: true,
     });
     const transactionId = posted.payments[0]!.id;
-    for (const row of plan)
+    const assignments = allocationsForPayments(plan, posted.payments);
+    for (const row of assignments)
       allocationsRepo.insertAllocation(db, {
         partyType: "supplier",
         docType: "purchase_invoice",
-        docId: row.doc_id,
-        transactionId,
+        docId: row.docId,
+        transactionId: row.transactionId,
         amount: row.amount,
       });
     if (input.schedule_id !== undefined)

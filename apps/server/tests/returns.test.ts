@@ -39,7 +39,7 @@ describe("sales returns", () => {
 
     const first = await postReturn({ sales_invoice_id: invoice, return_date: date, items: [{ sales_item_id: item, qty: 2 }] });
     expect(first.statusCode).toBe(201);
-    expect(json(first)).toMatchObject({ number: 1, total_refund: 3000, subtotal: 3000, tax: 0 });
+    expect(json(first)).toMatchObject({ number: 1, total_refund: 3000, subtotal: 3000, tax: 0, debt_reduction: 0 });
     expect(one<{ qty: number }>("SELECT qty FROM products WHERE id = ?", product).qty).toBe(4);
     expect(one<{ qty: number }>("SELECT SUM(qty_change) AS qty FROM stock_movements WHERE product_id = ?", product).qty).toBe(4);
     expect(one<Record<string, unknown>>("SELECT qty_change, reason, ref_type FROM stock_movements WHERE reason = 'sale_return'")).toMatchObject({ qty_change: 2, ref_type: "sales_return" });
@@ -80,6 +80,42 @@ describe("sales returns", () => {
     const damaged = await postReturn({ sales_invoice_id: invoice2, return_date: date, items: [{ sales_item_id: saleItemId(invoice2), restock: false }] });
     expect(damaged.statusCode).toBe(201);
     expect(one<{ status: string }>("SELECT status FROM phones WHERE id = ?", broken).status).toBe("damaged");
+  });
+
+  function addUnpaidSale(product: number, total = 1000): { invoiceId: number; itemId: number } {
+    const invoiceId = Number(
+      db.prepare("INSERT INTO sales_invoices(number,kind,invoice_date,subtotal,tax,total,status) VALUES ((SELECT COALESCE(MAX(number),0)+1 FROM sales_invoices),'products',?,?,0,?,'posted')").run(date, total, total).lastInsertRowid,
+    );
+    const itemId = Number(
+      db.prepare("INSERT INTO sales_items(invoice_id,product_id,qty,unit_price,unit_cost,line_total) VALUES (?,?,1,?,?,?)").run(invoiceId, product, total, Math.floor(total / 2), total).lastInsertRowid,
+    );
+    return { invoiceId, itemId };
+  }
+  // Full debt: the whole return clears the invoice, no cash row is posted.
+  it("reduces an unpaid sale's debt before refunding any cash", async () => {
+    const product = addProduct("منتج مسدد", 1000, 2);
+    db.prepare("INSERT INTO stock_lots(product_id,purchase_item_id,received_at,qty_in,qty_remaining,unit_cost) VALUES (?,NULL,?,2,2,500)").run(product, date);
+    const { invoiceId, itemId } = addUnpaidSale(product);
+    const response = await postReturn({ sales_invoice_id: invoiceId, return_date: date, items: [{ sales_item_id: itemId, qty: 1 }] });
+    expect(response.statusCode).toBe(201);
+    expect(json(response)).toMatchObject({ total_refund: 1000, debt_reduction: 1000 });
+    expect(one<{ count: number }>("SELECT COUNT(*) AS count FROM transactions WHERE ref_type = 'sales_return'").count).toBe(0);
+    expect(one<{ remaining: number }>("SELECT 1000 - COALESCE((SELECT SUM(amount) FROM payment_allocations WHERE doc_type='sales_invoice' AND doc_id=?),0) - COALESCE((SELECT SUM(debt_reduction) FROM sales_returns WHERE sales_invoice_id=?),0) AS remaining", invoiceId, invoiceId).remaining).toBe(0);
+  });
+
+  // Partial debt: only the excess over the remaining debt goes out of the drawer.
+  it("refunds only the part of a return above the invoice's remaining debt", async () => {
+    const product = addProduct("منتج باقي", 1000, 2);
+    db.prepare("INSERT INTO stock_lots(product_id,purchase_item_id,received_at,qty_in,qty_remaining,unit_cost) VALUES (?,NULL,?,2,2,500)").run(product, date);
+    const { invoiceId, itemId } = addUnpaidSale(product);
+    const txId = Number(db.prepare("INSERT INTO transactions(account_id,direction,amount,kind,ref_type,ref_id,description,business_unit) VALUES ((SELECT id FROM accounts WHERE code='shop'),'in',400,'sale','sales_invoice',?,'دفعة','shop')").run(invoiceId).lastInsertRowid);
+    db.prepare("INSERT INTO payment_allocations(party_type,doc_type,doc_id,transaction_id,amount) VALUES ('customer','sales_invoice',?,?,400)").run(invoiceId, txId);
+
+    const response = await postReturn({ sales_invoice_id: invoiceId, return_date: date, items: [{ sales_item_id: itemId, qty: 1 }] });
+    expect(response.statusCode).toBe(201);
+    expect(json(response)).toMatchObject({ total_refund: 1000, debt_reduction: 600 });
+    expect(one<{ amount: number }>("SELECT amount FROM transactions WHERE ref_type = 'sales_return'").amount).toBe(400);
+    expect(one<{ remaining: number }>("SELECT 1000 - COALESCE((SELECT SUM(amount) FROM payment_allocations WHERE doc_type='sales_invoice' AND doc_id=?),0) - COALESCE((SELECT SUM(debt_reduction) FROM sales_returns WHERE sales_invoice_id=?),0) AS remaining", invoiceId, invoiceId).remaining).toBe(0);
   });
 
   it("rejects items of another invoice and repeats of the same request id", async () => {

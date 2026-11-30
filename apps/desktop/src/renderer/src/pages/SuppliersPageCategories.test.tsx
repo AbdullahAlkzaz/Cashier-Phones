@@ -124,6 +124,10 @@ describe("supplier categories", () => {
   });
 
   it("shows payable, next due and unpaid-count columns with Western dates and numbers", async () => {
+    const nowSpy = vi
+      .spyOn(Date, "now")
+      .mockReturnValue(Date.parse("2026-11-29T12:00:00Z"));
+    try {
     renderPage(["page.suppliers", "action.supplier.manage", "action.supplier.pay"]);
     expect(await screen.findByText("مورد الهواتف")).toBeTruthy();
     expect(screen.getByText("باقي له")).toBeTruthy();
@@ -151,6 +155,9 @@ describe("supplier categories", () => {
     expect(within(row).getByText("3")).toBeTruthy();
     const card = screen.getByText("إجمالي باقي له").parentElement!.parentElement!;
     expect(card.className).toContain("bg-red-600");
+    } finally {
+      nowSpy.mockRestore();
+    }
   });
 
   it("opens details from a row click", async () => {

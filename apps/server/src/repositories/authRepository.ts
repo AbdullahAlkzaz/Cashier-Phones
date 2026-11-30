@@ -182,6 +182,17 @@ export function findDeviceById(db: Db, id: number): DeviceRow | undefined {
 export function findDeviceByTokenHash(db: Db, hash: string): DeviceRow | undefined {
   return db.prepare("SELECT * FROM devices WHERE token_hash = ?").get(hash) as DeviceRow | undefined;
 }
+/** The embedded Cashier PC has one device row; the main-process token may rotate, the device must not. */
+export function findLocalCashierDevice(db: Db, name: string): DeviceRow | undefined {
+  return db
+    .prepare(
+      "SELECT * FROM devices WHERE kind = 'cashier_pc' AND name = ? AND revoked_at IS NULL ORDER BY paired_at, id LIMIT 1",
+    )
+    .get(name) as DeviceRow | undefined;
+}
+export function bindDeviceTokenHash(db: Db, id: number, hash: string): void {
+  db.prepare("UPDATE devices SET token_hash = ? WHERE id = ?").run(hash, id);
+}
 export function insertDevice(
   db: Db,
   input: { name: string; kind: DeviceKind; tokenHash: string; pairedAt: string },

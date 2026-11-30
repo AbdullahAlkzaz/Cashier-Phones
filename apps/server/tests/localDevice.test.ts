@@ -55,7 +55,7 @@ describe("embedded Cashier PC on a LAN-bound server", () => {
     await app.close();
   });
 
-  it("asks for pairing without a local token or a saved device token", async () => {
+  it("shows the pairing prompt with the LAN key and refuses login until paired", async () => {
     const { app, lanKey } = await setup();
     const remote = { "x-access-key": lanKey };
 
@@ -74,8 +74,8 @@ describe("embedded Cashier PC on a LAN-bound server", () => {
       headers: remote,
       payload: { secret: "1234" },
     });
-    expect(login.statusCode).toBe(401);
-    expect(login.json().code).toBe("DEVICE_TOKEN_INVALID");
+    expect(login.statusCode).toBe(403);
+    expect(login.json().code).toBe("LAN_KEY_SCOPE");
 
     const wrong = await app.inject({
       url: "/api/v1/auth/me",

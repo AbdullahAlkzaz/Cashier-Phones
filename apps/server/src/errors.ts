@@ -15,6 +15,12 @@ export const Errors = {
   alreadySetup: () =>
     new AppError(409, "ALREADY_SETUP", "تم إعداد النظام من قبل"),
   badLanKey: () => new AppError(401, "BAD_ACCESS_KEY", "مفتاح الشبكة غير صحيح"),
+  lanKeyScope: () =>
+    new AppError(
+      403,
+      "LAN_KEY_SCOPE",
+      "مفتاح الشبكة يسمح بالربط فقط. أكمل ربط الجهاز ثم سجّل الدخول",
+    ),
   ownerRequired: () =>
     new AppError(403, "OWNER_REQUIRED", "هذه العملية تتطلب كلمة سر المالك"),
   expenseImageOwnerOnly: () =>

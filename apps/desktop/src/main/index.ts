@@ -1,13 +1,13 @@
 import { app, BrowserWindow, dialog, shell } from "electron";
-import { randomBytes } from "node:crypto";
 import path from "node:path";
 import { startServer, stopServer, type ServerRuntime } from "../../../server/src/runtime.js";
+import { loadOrCreateLocalSetupToken } from "./localToken.js";
 
 let mainWindow: BrowserWindow | undefined;
 let runtime: ServerRuntime | undefined;
 let quitting = false;
 let quitPromise: Promise<void> | undefined;
-const localSetupToken = randomBytes(32).toString("hex");
+let localSetupToken = "";
 
 function createWindow(apiBase = process.env.CASHIER_API ?? "http://127.0.0.1:4800"): void {
   if (mainWindow) return;
@@ -46,6 +46,7 @@ async function boot(): Promise<void> {
   const dataDir = app.isPackaged
     ? path.join(app.getPath("userData"), "data")
     : process.env.CASHIER_DATA_DIR ?? path.resolve("./data");
+  localSetupToken = loadOrCreateLocalSetupToken(app.getPath("userData"));
   runtime = await startServer({ dataDir, localSetupToken });
   process.env.CASHIER_API ??= runtime.address;
   process.env.CASHIER_LOCAL_SETUP_TOKEN = localSetupToken;

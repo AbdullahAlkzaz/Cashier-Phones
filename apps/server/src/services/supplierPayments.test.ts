@@ -142,6 +142,94 @@ describe("Part B: supplier debts", () => {
     expect(allocationsRepo.invoiceRemaining(db, "purchase_invoice", inv2.id)).toBe(50);
   });
 
+  test("mixed payments: each split pays its own allocation and the statement shows its method", () => {
+    const db = freshDb();
+    const supplier = seedSupplier(db);
+    const product = seedProduct(db, 100, 10);
+    db.prepare("INSERT INTO accounts(code,name,type) VALUES ('instapay','إنستاباي','instapay')").run();
+    const inv1 = createPurchase(db, product, supplier, { paid_now: 0 });
+    const inv2 = createPurchase(db, product, supplier, { paid_now: 0 });
+
+    const result = paySupplier(db, supplier, {
+      amount: 150,
+      payments: [
+        { account: "shop", amount: 70 },
+        { account: "instapay", amount: 80 },
+      ],
+    });
+    expect(result.allocations).toEqual([
+      { doc_id: inv1.id, invoice_number: inv1.number, amount: 100 },
+      { doc_id: inv2.id, invoice_number: inv2.number, amount: 50 },
+    ]);
+
+    const txs = db
+      .prepare(
+        `SELECT t.id, t.amount, a.code FROM transactions t
+         JOIN accounts a ON a.id = t.account_id
+         WHERE t.ref_type = 'supplier_payment' ORDER BY t.id`,
+      )
+      .all() as Array<{ id: number; amount: number; code: string }>;
+    expect(txs.map((t) => `${t.code}:${t.amount}`)).toEqual(["shop:70", "instapay:80"]);
+    const allocatedByTx = db
+      .prepare(
+        `SELECT t.id, COALESCE(SUM(a.amount), 0) AS allocated
+         FROM transactions t LEFT JOIN payment_allocations a ON a.transaction_id = t.id
+         WHERE t.ref_type = 'supplier_payment' GROUP BY t.id ORDER BY t.id`,
+      )
+      .all() as Array<{ id: number; allocated: number }>;
+    expect(allocatedByTx).toEqual([
+      { id: txs[0]!.id, allocated: 70 },
+      { id: txs[1]!.id, allocated: 80 },
+    ]);
+    const firstInvoiceAllocations = allocationsRepo
+      .allocationsOf(db, "purchase_invoice", inv1.id)
+      .map((a) => ({ transaction_id: a.transaction_id, amount: a.amount }));
+    expect(firstInvoiceAllocations).toEqual([
+      { transaction_id: txs[0]!.id, amount: 70 },
+      { transaction_id: txs[1]!.id, amount: 30 },
+    ]);
+    const secondInvoiceAllocations = allocationsRepo
+      .allocationsOf(db, "purchase_invoice", inv2.id)
+      .map((a) => ({ transaction_id: a.transaction_id, amount: a.amount }));
+    expect(secondInvoiceAllocations).toEqual([
+      { transaction_id: txs[1]!.id, amount: 50 },
+    ]);
+    expect(allocationsRepo.invoiceRemaining(db, "purchase_invoice", inv1.id)).toBe(0);
+    expect(allocationsRepo.invoiceRemaining(db, "purchase_invoice", inv2.id)).toBe(50);
+
+    const methods = getSupplierStatement(db, supplier)
+      .lines.filter((line) => line.type === "payment")
+      .map((line) => ({ amount: line.amount, method: line.method }));
+    expect(methods).toEqual([
+      { amount: -70, method: "خزنة المحل" },
+      { amount: -30, method: "إنستاباي" },
+      { amount: -50, method: "إنستاباي" },
+    ]);
+    db.close();
+  });
+
+  test("single-method supplier payment keeps every allocation on its one transaction", () => {
+    const db = freshDb();
+    const supplier = seedSupplier(db);
+    const product = seedProduct(db, 100, 10);
+    const inv1 = createPurchase(db, product, supplier, { paid_now: 0 });
+    const inv2 = createPurchase(db, product, supplier, { paid_now: 0 });
+
+    paySupplier(db, supplier, { amount: 150 });
+    const txs = db
+      .prepare("SELECT id, amount FROM transactions WHERE ref_type = 'supplier_payment'")
+      .all() as Array<{ id: number; amount: number }>;
+    expect(txs).toEqual([{ id: expect.any(Number), amount: 150 }]);
+    for (const docId of [inv1.id, inv2.id]) {
+      const rows = allocationsRepo.allocationsOf(db, "purchase_invoice", docId);
+      expect(rows.every((row) => row.transaction_id === txs[0]!.id)).toBe(true);
+      expect(rows.reduce((sum, row) => sum + row.amount, 0)).toBe(
+        docId === inv1.id ? 100 : 50,
+      );
+    }
+    db.close();
+  });
+
   test("payment above remaining rejected", () => {
     const db = freshDb();
     const supplier = seedSupplier(db);

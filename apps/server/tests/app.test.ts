@@ -424,7 +424,7 @@ describe("setup + owner auth", () => {
     expect(row.device_name).toBe("الصيانة");
   });
 
-  it("LAN clients need the access key; the Cashier PC (loopback) does not", async () => {
+  it("LAN clients need the access key, but the key alone does not open ordinary routes; the Cashier PC (loopback) does not need it", async () => {
     const { lan_access_key } = await setup();
     expect(
       (await app.inject({ url: "/api/v1/settings", remoteAddress: LAN }))
@@ -439,15 +439,13 @@ describe("setup + owner auth", () => {
         })
       ).statusCode,
     ).toBe(401);
-    expect(
-      (
-        await app.inject({
-          url: "/api/v1/settings",
-          remoteAddress: LAN,
-          headers: { "x-access-key": lan_access_key },
-        })
-      ).statusCode,
-    ).toBe(200);
+    const keyOnly = await app.inject({
+      url: "/api/v1/settings",
+      remoteAddress: LAN,
+      headers: { "x-access-key": lan_access_key },
+    });
+    expect(keyOnly.statusCode).toBe(403);
+    expect(keyOnly.json().code).toBe("LAN_KEY_SCOPE");
     expect((await app.inject({ url: "/api/v1/settings" })).statusCode).toBe(
       200,
     );

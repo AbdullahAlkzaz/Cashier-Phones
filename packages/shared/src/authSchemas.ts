@@ -69,6 +69,10 @@ export const permissionsUpdateSchema = z.object({
 
 export const pairingCodeCreateSchema = z.object({ kind: deviceKindSchema });
 
+export const deviceRenameSchema = z.object({
+  name: z.string().trim().min(1, "اسم الجهاز مطلوب").max(80, "اسم الجهاز طويل جدًا"),
+});
+
 export const authEnforcedUpdateSchema = z.object({
   enabled: z.boolean(),
 });

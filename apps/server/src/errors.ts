@@ -252,6 +252,12 @@ export const Errors = {
   pairingCodeExpired: () =>
     new AppError(400, "PAIRING_CODE_EXPIRED", "انتهت صلاحية كود الربط"),
   deviceNotFound: () => new AppError(404, "DEVICE_NOT_FOUND", "الجهاز غير موجود"),
+  currentDevice: () =>
+    new AppError(
+      409,
+      "DEVICE_CURRENT",
+      "لا يمكن إلغاء الجهاز الحالي؛ استخدم جهازًا آخر لإلغائه",
+    ),
   deviceTokenInvalid: () =>
     new AppError(401, "DEVICE_TOKEN_INVALID", "الجهاز غير مؤهل أو token الجهاز غير صحيح"),
   deviceRevoked: () => new AppError(401, "DEVICE_REVOKED", "تم إلغاء ربط هذا الجهاز"),

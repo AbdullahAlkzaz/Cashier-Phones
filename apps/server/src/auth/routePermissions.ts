@@ -181,6 +181,7 @@ const ROUTE_PERMISSIONS: Record<string, RoutePermission> = {
   [`GET /api/v1/auth/me`]: PUBLIC,
   [`POST /api/v1/devices/pair`]: PUBLIC,
   [`GET /api/v1/devices`]: "action.device.manage",
+  [`PATCH /api/v1/devices/:id`]: "action.device.manage",
   [`POST /api/v1/devices/:id/revoke`]: "action.device.manage",
   [`GET /api/v1/users`]: "action.user.manage",
   [`POST /api/v1/users`]: "action.user.manage",

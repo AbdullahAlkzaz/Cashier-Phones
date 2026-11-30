@@ -25,7 +25,7 @@ export function Button({
   className = "",
   ...p
 }: ButtonHTMLAttributes<HTMLButtonElement> & {
-  variant?: "primary" | "success" | "ghost" | "warning";
+  variant?: "primary" | "success" | "ghost" | "warning" | "danger";
 }) {
   const v = {
     primary:
@@ -34,6 +34,7 @@ export function Button({
     ghost: "bg-transparent text-slate-600 border border-line hover:bg-white",
     warning:
       "border border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100",
+    danger: "border border-red-200 bg-white text-red-700 hover:bg-red-50",
   }[variant];
   return (
     <button

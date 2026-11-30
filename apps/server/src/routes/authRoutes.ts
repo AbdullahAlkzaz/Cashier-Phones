@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import {
+  deviceRenameSchema,
   idParamSchema,
   loginSchema,
   ownerLoginSchema,
@@ -367,8 +368,18 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): v
 
   app.get(`${P}/devices`, { preHandler: requireOwner }, async (req) => {
     audit(db, { action: "devices.list", deviceName: deviceName(req) });
-    return devices.list();
+    return devices.list(requestActor(req).deviceId);
   });
+
+  app.patch(
+    `${P}/devices/:id`,
+    { preHandler: requireOwner },
+    async (req) => {
+      const { id } = idParamSchema.parse(req.params);
+      const { name } = deviceRenameSchema.parse(req.body);
+      return devices.rename(id, name, meta(req));
+    },
+  );
 
   app.post(
     `${P}/devices/:id/revoke`,

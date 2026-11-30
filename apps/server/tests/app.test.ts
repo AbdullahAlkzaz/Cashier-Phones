@@ -50,6 +50,7 @@ describe("migrations", () => {
       "0028_owner_identity.sql",
       "0029_sale_payment_allocations.sql",
       "0030_performance_indexes.sql",
+      "0031_cleanup_duplicate_local_devices.sql",
     ]);
     expect(migrate(d)).toEqual([]);
     const n = (

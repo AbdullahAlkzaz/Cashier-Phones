@@ -16,6 +16,7 @@ export interface SafeDevice {
   paired_at: string;
   last_seen_at: string | null;
   revoked_at: string | null;
+  is_current: boolean;
 }
 
 /** Pairing codes and device tokens. Raw code/token are returned once; only hashes are stored. */
@@ -156,7 +157,7 @@ export class DevicesService {
     return repo.findDeviceById(this.db, id)!;
   }
 
-  list(): SafeDevice[] {
+  list(currentDeviceId?: number | null): SafeDevice[] {
     return repo.listDevices(this.db).map((row) => ({
       id: row.id,
       name: row.name,
@@ -164,12 +165,39 @@ export class DevicesService {
       paired_at: row.paired_at,
       last_seen_at: row.last_seen_at,
       revoked_at: row.revoked_at,
+      is_current: currentDeviceId === row.id,
     }));
+  }
+
+  rename(id: number, name: string, meta: AuthMeta): SafeDevice {
+    const row = repo.findDeviceById(this.db, id);
+    if (!row) throw Errors.deviceNotFound();
+    this.db.transaction(() => {
+      this.db.prepare("UPDATE devices SET name = ? WHERE id = ?").run(name, id);
+      audit(this.db, {
+        action: "device.renamed",
+        entity: "device",
+        entityId: id,
+        before: { name: row.name },
+        after: { name },
+        ...meta,
+      });
+    })();
+    return {
+      id,
+      name,
+      kind: row.kind,
+      paired_at: row.paired_at,
+      last_seen_at: row.last_seen_at,
+      revoked_at: row.revoked_at,
+      is_current: meta.deviceId === id,
+    };
   }
 
   revoke(id: number, meta: AuthMeta): { ok: true } {
     const row = repo.findDeviceById(this.db, id);
     if (!row) throw Errors.deviceNotFound();
+    if (meta.deviceId === id) throw Errors.currentDevice();
     this.db.transaction(() => {
       repo.revokeDevice(this.db, id, iso(this.now()));
       repo.endSessionsForDevice(this.db, id, iso(this.now()));

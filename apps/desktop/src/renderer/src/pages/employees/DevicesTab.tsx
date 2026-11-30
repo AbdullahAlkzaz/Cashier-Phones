@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
 import { KeyRound, MonitorSmartphone, RefreshCw } from "lucide-react";
-import { pairingCodeCreateSchema } from "@cashier/shared";
+import { deviceRenameSchema, pairingCodeCreateSchema } from "@cashier/shared";
 import { api, ApiRequestError } from "../../lib/api";
 import { useOwner } from "../../lib/useOwner";
 import { useToast } from "../../components/Toast";
-import { Button, Card, Select, Table } from "../../components/ui";
+import { Button, Card, Input, Modal, Select, Table } from "../../components/ui";
 import { ErrorSummary } from "../../components/forms/ErrorSummary";
 import { FormField } from "../../components/forms/FormField";
 import {
@@ -19,6 +19,7 @@ interface Device {
   paired_at: string | null;
   last_seen_at: string | null;
   revoked_at: string | null;
+  is_current: boolean;
 }
 
 interface PairingCode {
@@ -35,8 +36,12 @@ const PAIR_SPECS: FieldSpec[] = [
   { id: "pair-kind", label: "نوع الجهاز", path: "kind" },
 ];
 
+const RENAME_SPECS: FieldSpec[] = [
+  { id: "device-name", label: "اسم الجهاز", path: "name" },
+];
+
 const KIND_LABEL: Record<string, string> = {
-  cashier_pc: "جهاز الكاشير",
+  cashier_pc: "جهاز بيع (كاونتر)",
   repair_pc: "جهاز الصيانة",
   mobile: "جوال المالك",
 };
@@ -60,6 +65,7 @@ export function DevicesTab() {
   const owner = useOwner();
   const toast = useToast();
   const form = useFormValidation();
+  const renameForm = useFormValidation();
   const [devices, setDevices] = useState<Device[]>([]);
   const [kind, setKind] = useState<DeviceKind>("cashier_pc");
   const [loading, setLoading] = useState(true);
@@ -68,6 +74,13 @@ export function DevicesTab() {
   const [pairCode, setPairCode] = useState("");
   const [expiresAt, setExpiresAt] = useState<number | null>(null);
   const [remaining, setRemaining] = useState(0);
+  const [showRevoked, setShowRevoked] = useState(false);
+  const [renaming, setRenaming] = useState<Device | null>(null);
+  const [renameName, setRenameName] = useState("");
+
+  const visibleDevices = devices.filter(
+    (device) => showRevoked || !device.revoked_at,
+  );
 
   async function load() {
     setLoading(true);
@@ -128,8 +141,42 @@ export function DevicesTab() {
     }
   }
 
+  function startRename(device: Device) {
+    setRenaming(device);
+    setRenameName(device.name);
+    renameForm.setErrors([]);
+  }
+
+  async function saveRename() {
+    if (!renaming || busy) return;
+    const payload = { name: renameName };
+    if (renameForm.validate(RENAME_SPECS, deviceRenameSchema, payload).length) {
+      renameForm.focusFirst();
+      return;
+    }
+    setBusy(true);
+    try {
+      await owner.run(() =>
+        api(`/devices/${renaming.id}`, { method: "PATCH", body: payload }),
+      );
+      setRenaming(null);
+      await load();
+      toast.toast({ kind: "success", title: "تم تعديل اسم الجهاز", message: "" });
+    } catch (e) {
+      toast.toast({
+        kind: "error",
+        title: "تعذر تعديل اسم الجهاز",
+        message: ERROR_TEXT(e, "حدث خطأ"),
+        persistent: true,
+      });
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function revoke(device: Device) {
-    if (busy || !window.confirm(`إلغاء جهاز ${device.name}؟`)) return;
+    if (busy || device.is_current) return;
+    if (!window.confirm(`إلغاء جهاز ${device.name}؟`)) return;
     setBusy(true);
     try {
       await owner.run(() =>
@@ -153,6 +200,19 @@ export function DevicesTab() {
     <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
       <div className="space-y-4">
         <Card>
+          <div className="mb-3 flex items-center justify-between gap-3">
+            <label className="flex items-center gap-2 text-sm text-slate-600">
+              <input
+                type="checkbox"
+                checked={showRevoked}
+                onChange={(event) => setShowRevoked(event.target.checked)}
+              />
+              عرض الملغاة
+            </label>
+            <span className="text-xs text-slate-500">
+              {visibleDevices.length} من {devices.length} جهاز
+            </span>
+          </div>
           {error ? (
             <div className="space-y-3" role="alert">
               <div className="text-red-700">{error}</div>
@@ -173,16 +233,27 @@ export function DevicesTab() {
                 </tr>
               </thead>
               <tbody>
-                {devices.length === 0 ? (
+                {visibleDevices.length === 0 ? (
                   <tr>
                     <td colSpan={6} className="text-center text-slate-500">
-                      لا توجد أجهزة مرتبطة
+                      {showRevoked
+                        ? "لا توجد أجهزة مرتبطة"
+                        : "لا توجد أجهزة نشطة. فعّل «عرض الملغاة» إن لزم."}
                     </td>
                   </tr>
                 ) : (
-                  devices.map((device) => (
+                  visibleDevices.map((device) => (
                     <tr key={device.id}>
-                      <td className="font-semibold">{device.name}</td>
+                      <td className="font-semibold">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span>{device.name}</span>
+                          {device.is_current && (
+                            <span className="rounded-full bg-brand/10 px-2 py-1 text-xs font-bold text-brand">
+                              هذا الجهاز
+                            </span>
+                          )}
+                        </div>
+                      </td>
                       <td>{KIND_LABEL[device.kind] ?? device.kind}</td>
                       <td>{formatDate(device.paired_at)}</td>
                       <td>{formatDate(device.last_seen_at)}</td>
@@ -198,13 +269,36 @@ export function DevicesTab() {
                         </span>
                       </td>
                       <td>
-                        <Button
-                          className="h-9 px-3 text-xs"
-                          disabled={busy || Boolean(device.revoked_at)}
-                          onClick={() => void revoke(device)}
-                        >
-                          إلغاء الجهاز
-                        </Button>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Button
+                            variant="ghost"
+                            className="h-9 px-3 text-xs"
+                            disabled={busy || Boolean(device.revoked_at)}
+                            onClick={() => startRename(device)}
+                          >
+                            تعديل الاسم
+                          </Button>
+                          <Button
+                            variant="danger"
+                            className="h-9 px-3 text-xs"
+                            disabled={
+                              busy || Boolean(device.revoked_at) || device.is_current
+                            }
+                            title={
+                              device.is_current
+                                ? "لا يمكن إلغاء الجهاز الذي تستخدمه الآن"
+                                : undefined
+                            }
+                            onClick={() => void revoke(device)}
+                          >
+                            إلغاء الجهاز
+                          </Button>
+                          {device.is_current && (
+                            <span className="w-full text-[11px] text-slate-500">
+                              لا يمكن إلغاء الجهاز المستخدم حاليًا؛ أكمل العمل من جهاز آخر.
+                            </span>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   ))
@@ -226,7 +320,7 @@ export function DevicesTab() {
         <ErrorSummary form={form} />
         <FormField id="pair-kind" label="نوع الجهاز" form={form}>
           <Select value={kind} onChange={(event) => setKind(event.target.value as DeviceKind)}>
-            <option value="cashier_pc">جهاز الكاشير</option>
+            <option value="cashier_pc">جهاز بيع (كاونتر)</option>
             <option value="repair_pc">جهاز الصيانة</option>
             <option value="mobile">جوال المالك</option>
           </Select>
@@ -264,6 +358,36 @@ export function DevicesTab() {
           تحديث القائمة
         </Button>
       </Card>
+
+      <Modal
+        open={renaming !== null}
+        mode="form"
+        title="تعديل اسم الجهاز"
+        subtitle="اكتب اسمًا يوضح مكان الجهاز، مثل: كاشير المحل الرئيسي."
+        onClose={() => setRenaming(null)}
+        footer={
+          <>
+            <Button variant="success" disabled={busy} onClick={() => void saveRename()}>
+              {busy ? "جاري الحفظ…" : "حفظ الاسم"}
+            </Button>
+            <Button variant="ghost" onClick={() => setRenaming(null)}>
+              إلغاء
+            </Button>
+          </>
+        }
+      >
+        <ErrorSummary form={renameForm} />
+        <FormField id="device-name" label="اسم الجهاز" form={renameForm}>
+          <Input
+            id="device-name"
+            value={renameName}
+            onChange={(event) => {
+              setRenameName(event.target.value);
+              renameForm.clear("device-name");
+            }}
+          />
+        </FormField>
+      </Modal>
     </div>
   );
 }

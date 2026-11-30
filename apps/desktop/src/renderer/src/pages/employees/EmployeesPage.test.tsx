@@ -22,6 +22,16 @@ interface TestUser {
   is_active: boolean;
 }
 
+interface TestDevice {
+  id: number;
+  name: string;
+  kind: string;
+  paired_at: string;
+  last_seen_at: string;
+  revoked_at: string | null;
+  is_current: boolean;
+}
+
 const apiMock = vi.hoisted(() => vi.fn());
 const toastMock = vi.hoisted(() => vi.fn());
 const ownerState = vi.hoisted(() => ({ active: true }));
@@ -72,6 +82,7 @@ vi.mock("../../components/Toast", () => ({
 }));
 
 let users: TestUser[] = [];
+let devices: TestDevice[] = [];
 
 function calls(method: string, path: string) {
   return apiMock.mock.calls.filter(
@@ -90,6 +101,35 @@ beforeEach(() => {
   HTMLElement.prototype.scrollTo = vi.fn();
   ownerState.active = true;
   users = [{ id: 1, name: "أحمد", role: "cashier", is_active: true }];
+  devices = [
+    {
+      id: 1,
+      name: "كاشير المحل الرئيسي",
+      kind: "cashier_pc",
+      paired_at: "2026-01-01T00:00:00.000Z",
+      last_seen_at: "2026-01-02T00:00:00.000Z",
+      revoked_at: null,
+      is_current: true,
+    },
+    {
+      id: 2,
+      name: "الصيانة",
+      kind: "repair_pc",
+      paired_at: "2026-01-01T00:00:00.000Z",
+      last_seen_at: "2026-01-02T00:00:00.000Z",
+      revoked_at: null,
+      is_current: false,
+    },
+    {
+      id: 3,
+      name: "جهاز قديم",
+      kind: "cashier_pc",
+      paired_at: "2025-01-01T00:00:00.000Z",
+      last_seen_at: "2025-01-02T00:00:00.000Z",
+      revoked_at: "2025-02-01T00:00:00.000Z",
+      is_current: false,
+    },
+  ];
   window.confirm = vi.fn(() => true);
   apiMock.mockImplementation(
     async (url: string, options?: { method?: string; body?: unknown }) => {
@@ -111,7 +151,25 @@ beforeEach(() => {
         return { user_id: 1, permissions: [] };
       if (url === "/users/1/permissions" && method === "PUT") return options?.body;
       if (url === "/users/1/apply-template") return { user_id: 1, permissions: [] };
-      if (url === "/devices" && method === "GET") return [];
+      if (url === "/devices" && method === "GET")
+        return devices.map((device) => ({ ...device }));
+      if (/^\/devices\/\d+$/.test(url) && method === "PATCH") {
+        const id = Number(url.split("/")[2]);
+        const body = options?.body as { name: string };
+        devices = devices.map((device) =>
+          device.id === id ? { ...device, name: body.name } : device,
+        );
+        return devices.find((device) => device.id === id);
+      }
+      if (/^\/devices\/\d+\/revoke$/.test(url) && method === "POST") {
+        const id = Number(url.split("/")[2]);
+        devices = devices.map((device) =>
+          device.id === id
+            ? { ...device, revoked_at: "2026-01-03T00:00:00.000Z" }
+            : device,
+        );
+        return { ok: true };
+      }
       if (url === "/pairing-codes" && method === "POST")
         return { code: "123456", expires_in: 300 };
       return {};
@@ -223,6 +281,68 @@ describe("employees page", () => {
 
     expect(await screen.findByText("123456")).toBeTruthy();
     expect(screen.getByRole("timer").textContent).toMatch(/05:00/);
+  });
+
+  it("يمنع إلغاء الجهاز الحالي ويوضح السبب ويشرح معنى النوع", async () => {
+    const user = userEvent.setup();
+    render(<EmployeesPage />);
+    await screen.findByText("أحمد");
+    await user.click(screen.getByRole("tab", { name: "الأجهزة" }));
+    expect(await screen.findByText("هذا الجهاز")).toBeTruthy();
+
+    const row = screen.getByText("كاشير المحل الرئيسي").closest("tr") as HTMLElement;
+    expect(within(row).getByText("جهاز بيع (كاونتر)")).toBeTruthy();
+    const revoke = within(row).getByRole("button", { name: "إلغاء الجهاز" });
+    expect((revoke as HTMLButtonElement).disabled).toBe(true);
+    expect(revoke.getAttribute("title")).toContain("الجهاز الذي تستخدمه الآن");
+    expect(within(row).getByText(/لا يمكن إلغاء الجهاز المستخدم حاليًا/)).toBeTruthy();
+    await user.click(revoke);
+    expect(calls("POST", "/devices/1/revoke")).toHaveLength(0);
+  });
+
+  it("يخفي الأجهزة الملغاة حتى يُطلب عرضها", async () => {
+    const user = userEvent.setup();
+    render(<EmployeesPage />);
+    await screen.findByText("أحمد");
+    await user.click(screen.getByRole("tab", { name: "الأجهزة" }));
+    await screen.findByText("الصيانة");
+    expect(screen.queryByText("جهاز قديم")).toBeNull();
+    await user.click(screen.getByLabelText("عرض الملغاة"));
+    expect(screen.getByText("جهاز قديم")).toBeTruthy();
+  });
+
+  it("يعيد تسمية الجهاز الحالي من نافذة تعديل", async () => {
+    const user = userEvent.setup();
+    render(<EmployeesPage />);
+    await screen.findByText("أحمد");
+    await user.click(screen.getByRole("tab", { name: "الأجهزة" }));
+    const row = await screen.findByText("كاشير المحل الرئيسي");
+    const actions = row.closest("tr") as HTMLElement;
+    await user.click(within(actions).getByRole("button", { name: "تعديل الاسم" }));
+
+    expect(screen.getByRole("dialog", { name: "تعديل اسم الجهاز" })).toBeTruthy();
+    const input = screen.getByLabelText("اسم الجهاز");
+    await user.clear(input);
+    await user.type(input, "كاشير الواجهة");
+    await user.click(screen.getByRole("button", { name: "حفظ الاسم" }));
+
+    await waitFor(() =>
+      expect(bodyOf(calls("PATCH", "/devices/1")[0]!)).toMatchObject({
+        name: "كاشير الواجهة",
+      }),
+    );
+    expect(await screen.findByText("كاشير الواجهة")).toBeTruthy();
+  });
+
+  it("يطلب تأكيدًا قبل إلغاء جهاز غير حالي", async () => {
+    const user = userEvent.setup();
+    render(<EmployeesPage />);
+    await screen.findByText("أحمد");
+    await user.click(screen.getByRole("tab", { name: "الأجهزة" }));
+    const row = (await screen.findByText("الصيانة")).closest("tr") as HTMLElement;
+    await user.click(within(row).getByRole("button", { name: "إلغاء الجهاز" }));
+    expect(window.confirm).toHaveBeenCalledWith("إلغاء جهاز الصيانة؟");
+    await waitFor(() => expect(calls("POST", "/devices/2/revoke")).toHaveLength(1));
   });
 
   it("يفتح نافذة جانبية واحدة للإضافة والتعديل وإعادة PIN مع بقاء الجدول هو المحتوى الأساسي", async () => {

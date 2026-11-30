@@ -33,6 +33,20 @@ export default defineConfig({
         include: ["better-sqlite3", "@node-rs/argon2", "sharp", "@resvg/resvg-js"],
       }),
     ],
+    build: {
+      // The server runs in an Electron utilityProcess. Keep both entry points
+      // in out/main so migrations remain at out/main/migrations for both.
+      rolldownOptions: {
+        input: {
+          index: path.resolve(__dirname, "src/main/index.ts"),
+          server: path.resolve(__dirname, "src/main/serverProcess.ts"),
+        },
+        output: {
+          entryFileNames: "[name].js",
+          chunkFileNames: "chunks/[name]-[hash].js",
+        },
+      },
+    },
   },
   preload: { plugins: [externalizeDepsPlugin()] },
   renderer: {

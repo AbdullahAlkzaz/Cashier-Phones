@@ -1,4 +1,5 @@
 import type { Db } from "../db/index.js";
+import { likePattern, LIKE_ESCAPE } from "../search.js";
 
 export interface Page<T> {
   items: T[];
@@ -291,13 +292,17 @@ export function listPhones(
 
 /** Read-only dashboard figures. Product balances come from movements, never products.qty. */
 export function inventorySummary(db: Db, month: string) {
-  const qty = `COALESCE((SELECT SUM(sm.qty_change) FROM stock_movements sm WHERE sm.product_id = p.id), 0)`;
+  // One grouped pass instead of four correlated SUMs per product. The covering
+  // index keeps all movement reads inside the index.
   const products = db
     .prepare(
       `
     WITH balances AS (
-      SELECT p.cost_price, p.min_qty, ${qty} AS qty
-      FROM products p WHERE p.is_active = 1
+      SELECT p.cost_price, p.min_qty, COALESCE(SUM(sm.qty_change), 0) AS qty
+      FROM products p
+      LEFT JOIN stock_movements sm INDEXED BY idx_stockmov_product_qty ON sm.product_id = p.id
+      WHERE p.is_active = 1
+      GROUP BY p.id
     )
     SELECT COUNT(*) AS active_products,
       COALESCE(SUM(CASE WHEN qty > 0 AND qty <= min_qty THEN 1 ELSE 0 END), 0) AS low_stock_products,
@@ -475,74 +480,121 @@ export function listLedger(
     pageSize: number;
   },
 ): Page<LedgerRow> {
-  const productRows = db
-    .prepare(
-      `
-    SELECT sm.id, sm.product_id, p.name AS product_name, NULL AS phone_id, NULL AS imei,
-           p.name AS name, sm.qty_change AS qty, sm.unit_cost, NULL AS unit_price,
-           sm.reason, sm.at AS at, sm.ref_type, sm.ref_id, NULL AS invoice_number, NULL AS invoice_date
-    FROM stock_movements sm JOIN products p ON p.id = sm.product_id
-  `,
-    )
-    .all() as LedgerRow[];
-  const phoneRows = db
-    .prepare(
-      `
-    SELECT si.id, NULL AS product_id, NULL AS product_name, si.phone_id, ph.imei,
-           ph.brand || ' ' || ph.model AS name, si.qty, si.unit_cost, si.unit_price,
-           'sale' AS reason, s.number AS invoice_number, s.invoice_date AS at, 'sales_invoice' AS ref_type, si.invoice_id AS ref_id, ph.condition
-    FROM sales_items si
-    JOIN phones ph ON ph.id = si.phone_id
-    JOIN sales_invoices s ON s.id = si.invoice_id
-    WHERE si.phone_id IS NOT NULL
-  `,
-    )
-    .all() as Array<LedgerRow & { condition: string | null }>;
-  const merged: LedgerRow[] = [];
-  for (const row of productRows)
-    merged.push({ ...row, source: "product", id: row.id });
-  for (const row of phoneRows)
-    merged.push({
-      ...row,
-      source: "phone",
-      product_id: null,
-      unit_price: row.unit_price ?? row.unit_cost,
-    });
-  const matches = (
-    row: LedgerRow,
-    row2: LedgerRow & { condition?: string | null },
-  ): boolean => {
-    if (
-      input.productId !== undefined &&
-      row2.product_id !== input.productId &&
-      row2.phone_id === null
-    )
-      return false;
-    if (input.reason && row2.reason !== input.reason) return false;
-    if (input.phoneCondition && row2.condition !== input.phoneCondition)
-      return false;
-    if (input.q) {
-      const haystack =
-        String(row2.product_name ?? "").toLowerCase() +
-        " " +
-        String(row2.name ?? "").toLowerCase() +
-        " " +
-        String(row2.imei ?? "").toLowerCase();
-      if (!haystack.includes(input.q.toLowerCase())) return false;
-    }
-    if (input.from && row2.at && row2.at < input.from) return false;
-    if (input.to && row2.at && row2.at > input.to) return false;
-    return true;
-  };
-  const filtered = merged.filter((row) => matches(row, row));
-  filtered.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : a.id - b.id));
+  // Filtering and paging happen in SQL. The two branches share the existing
+  // merge-friendly column order so LIMIT can stop after the first page.
+  const productWhere: string[] = [];
+  const phoneWhere: string[] = ["si.phone_id IS NOT NULL"];
+  const productParams: Array<string | number> = [];
+  const phoneParams: Array<string | number> = [];
+  const stockIndex =
+    input.productId !== undefined
+      ? "idx_stockmov_product_at_id"
+      : input.reason
+        ? "idx_stockmov_reason_at_id"
+        : "idx_stockmov_at_id";
+
+  if (input.productId !== undefined) {
+    // Phone sale rows have no product_id; the old filter kept them too.
+    productWhere.push("sm.product_id = ?");
+    productParams.push(input.productId);
+  }
+  if (input.reason) {
+    productWhere.push("sm.reason = ?");
+    phoneWhere.push("'sale' = ?");
+    productParams.push(input.reason);
+    phoneParams.push(input.reason);
+  }
+  if (input.phoneCondition) {
+    productWhere.push("0 = 1");
+    phoneWhere.push("ph.condition = ?");
+    phoneParams.push(input.phoneCondition);
+  }
+  if (input.q) {
+    const like = likePattern(input.q);
+    productWhere.push(`p.name LIKE ?${LIKE_ESCAPE}`);
+    phoneWhere.push(
+      `(ph.brand || ' ' || ph.model LIKE ?${LIKE_ESCAPE} OR ph.imei LIKE ?${LIKE_ESCAPE})`,
+    );
+    productParams.push(like);
+    phoneParams.push(like, like);
+  }
+  if (input.from) {
+    productWhere.push("sm.at >= ?");
+    phoneWhere.push("s.invoice_date >= ?");
+    productParams.push(input.from);
+    phoneParams.push(input.from);
+  }
+  if (input.to) {
+    productWhere.push("sm.at <= ?");
+    phoneWhere.push("s.invoice_date <= ?");
+    productParams.push(input.to);
+    phoneParams.push(input.to);
+  }
+
+  // Count each branch directly: the pager needs a total, but it must not read
+  // every joined row just to count them. Only text search needs the joins.
+  const productCount = (
+    db
+      .prepare(
+        `SELECT COUNT(*) AS count FROM stock_movements sm INDEXED BY ${stockIndex}
+          ${input.q ? "JOIN products p ON p.id = sm.product_id" : ""}
+         WHERE ${productWhere.length ? productWhere.join(" AND ") : "1 = 1"}`,
+      )
+      .get(...productParams) as { count: number }
+  ).count;
+  const phoneCount = (
+    db
+      .prepare(
+        `SELECT COUNT(*) AS count FROM sales_items si INDEXED BY idx_sitems_phone
+          ${input.q || input.phoneCondition ? "JOIN phones ph ON ph.id = si.phone_id" : ""}
+          ${input.from || input.to ? "JOIN sales_invoices s ON s.id = si.invoice_id" : ""}
+         WHERE ${phoneWhere.join(" AND ")}`,
+      )
+      .get(...phoneParams) as { count: number }
+  ).count;
+  const total = productCount + phoneCount;
   const offset = (input.page - 1) * input.pageSize;
-  return {
-    items: filtered.slice(offset, offset + input.pageSize),
-    page: input.page,
-    page_size: input.pageSize,
-    total: filtered.length,
-  };
+  const take = offset + input.pageSize;
+  type OrderedRow = LedgerRow & { source_order: number };
+  // Each branch reads only the rows needed for the requested page. SQLite can
+  // walk its index in order; the small two-way merge below keeps the old sort.
+  const productItems = db
+    .prepare(
+      `SELECT 0 AS source_order, 'product' AS source, sm.id, sm.product_id,
+              p.name AS product_name, NULL AS phone_id, NULL AS imei, p.name AS name,
+              sm.qty_change AS qty, sm.unit_cost, NULL AS unit_price, sm.reason,
+              sm.at AS at, sm.ref_type, sm.ref_id, NULL AS invoice_number, NULL AS invoice_date
+         FROM stock_movements sm INDEXED BY ${stockIndex}
+         JOIN products p ON p.id = sm.product_id
+        WHERE ${productWhere.length ? productWhere.join(" AND ") : "1 = 1"}
+        ORDER BY sm.at DESC, sm.id ASC
+        LIMIT ?`,
+    )
+    .all(...productParams, take) as OrderedRow[];
+  const phoneItems = db
+    .prepare(
+      `SELECT 1 AS source_order, 'phone' AS source, si.id, NULL AS product_id,
+              NULL AS product_name, si.phone_id, ph.imei, ph.brand || ' ' || ph.model AS name,
+              si.qty, si.unit_cost, COALESCE(si.unit_price, si.unit_cost) AS unit_price,
+              'sale' AS reason, s.invoice_date AS at, 'sales_invoice' AS ref_type,
+              si.invoice_id AS ref_id, s.number AS invoice_number, s.invoice_date AS invoice_date
+         FROM sales_items si INDEXED BY idx_sitems_phone
+         CROSS JOIN sales_invoices s ON s.id = si.invoice_id
+         CROSS JOIN phones ph ON ph.id = si.phone_id
+        WHERE ${phoneWhere.join(" AND ")}
+        ORDER BY s.invoice_date DESC, si.id ASC
+        LIMIT ?`,
+    )
+    .all(...phoneParams, take) as OrderedRow[];
+  const items = [...productItems, ...phoneItems]
+    .sort((a, b) => {
+      if (a.at !== b.at) return a.at < b.at ? 1 : -1;
+      if (a.id !== b.id) return a.id - b.id;
+      return a.source_order - b.source_order;
+    })
+    .slice(offset, offset + input.pageSize)
+    .map(({ source_order: _sourceOrder, ...row }) => row as LedgerRow);
+  return { items, page: input.page, page_size: input.pageSize, total };
 }
 
 export function updatePhone(
@@ -606,10 +658,14 @@ export interface ProductHistory {
     ref_id: number | null;
     unit_cost: number | null;
     at: string;
+    balance_after: number;
     invoice_number: number | null;
     /** For a return, the original invoice number it came from. */
     original_invoice_number: number | null;
   }>;
+  movements_total: number;
+  movements_page: number;
+  movements_page_size: number;
   purchases: Array<Record<string, unknown>>;
   sales: Array<Record<string, unknown>>;
   audit: Array<{
@@ -621,25 +677,49 @@ export interface ProductHistory {
   }>;
 }
 
-export function productHistory(db: Db, productId: number): ProductHistory {
+export function productHistory(
+  db: Db,
+  productId: number,
+  page = 1,
+  pageSize = 20,
+): ProductHistory {
+  const movementsTotal = (
+    db
+      .prepare(
+        `SELECT COUNT(*) AS count FROM stock_movements INDEXED BY idx_stockmov_product_at_id
+          WHERE product_id = ?`,
+      )
+      .get(productId) as { count: number }
+  ).count;
+  // The running balance is calculated over the whole history in SQL; only the
+  // requested page is sent to the renderer.
   const movements = db
     .prepare(
-      `SELECT sm.id, sm.qty_change, sm.reason, sm.ref_type, sm.ref_id, sm.unit_cost, sm.at,
-        CASE WHEN sm.reason IN ('purchase','purchase_void') THEN pi.number
-             WHEN sm.reason IN ('sale','sale_void') THEN si.number
-             WHEN sm.reason = 'purchase_return' THEN pr.number
-             WHEN sm.reason = 'sale_return' THEN sr.number END AS invoice_number,
-        CASE WHEN sm.reason = 'purchase_return' THEN pi.number
-             WHEN sm.reason = 'sale_return' THEN si.number END AS original_invoice_number
-      FROM stock_movements sm
-      LEFT JOIN purchase_invoices pi ON sm.reason IN ('purchase','purchase_void') AND pi.id = sm.ref_id
-      LEFT JOIN sales_invoices si ON sm.reason IN ('sale','sale_void') AND si.id = sm.ref_id
-      LEFT JOIN purchase_returns pr ON sm.reason = 'purchase_return' AND pr.id = sm.ref_id
-      LEFT JOIN sales_returns sr ON sm.reason = 'sale_return' AND sr.id = sm.ref_id
-      WHERE sm.product_id = ?
-      ORDER BY sm.at ASC, sm.id ASC`,
+      `WITH ordered AS (
+        SELECT sm.id, sm.qty_change, sm.reason, sm.ref_type, sm.ref_id, sm.unit_cost, sm.at,
+          SUM(sm.qty_change) OVER (
+            ORDER BY sm.at ASC, sm.id ASC ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
+          ) AS balance_after,
+          CASE WHEN sm.reason IN ('purchase','purchase_void') THEN pi.number
+               WHEN sm.reason IN ('sale','sale_void') THEN si.number
+               WHEN sm.reason = 'purchase_return' THEN pr.number
+               WHEN sm.reason = 'sale_return' THEN sr.number END AS invoice_number,
+          CASE WHEN sm.reason = 'purchase_return' THEN pi.number
+               WHEN sm.reason = 'sale_return' THEN si.number END AS original_invoice_number
+        FROM stock_movements sm INDEXED BY idx_stockmov_product_at_id
+        LEFT JOIN purchase_invoices pi ON sm.reason IN ('purchase','purchase_void') AND pi.id = sm.ref_id
+        LEFT JOIN sales_invoices si ON sm.reason IN ('sale','sale_void') AND si.id = sm.ref_id
+        LEFT JOIN purchase_returns pr ON sm.reason = 'purchase_return' AND pr.id = sm.ref_id
+        LEFT JOIN sales_returns sr ON sm.reason = 'sale_return' AND sr.id = sm.ref_id
+        WHERE sm.product_id = ?
+      )
+      SELECT id, qty_change, reason, ref_type, ref_id, unit_cost, at, balance_after,
+             invoice_number, original_invoice_number
+      FROM ordered
+      ORDER BY at DESC, id DESC
+      LIMIT ? OFFSET ?`,
     )
-    .all(productId) as ProductHistory["movements"];
+    .all(productId, pageSize, (page - 1) * pageSize) as ProductHistory["movements"];
   const purchases = db
     .prepare(
       `SELECT pit.id, pi.number, pi.invoice_date, pi.status, pit.qty, pit.unit_cost, s.name AS supplier_name
@@ -666,7 +746,15 @@ export function productHistory(db: Db, productId: number): ProductHistory {
       ORDER BY id ASC`,
     )
     .all(productId) as ProductHistory["audit"];
-  return { movements, purchases, sales, audit };
+  return {
+    movements,
+    movements_total: movementsTotal,
+    movements_page: page,
+    movements_page_size: pageSize,
+    purchases,
+    sales,
+    audit,
+  };
 }
 
 export function productFull(

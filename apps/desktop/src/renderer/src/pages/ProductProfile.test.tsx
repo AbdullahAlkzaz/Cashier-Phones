@@ -41,6 +41,9 @@ const fullProfile = {
       balance_after: 5,
     },
   ],
+  movements_total: 1,
+  movements_page: 1,
+  movements_page_size: 20,
   purchases: [
     {
       id: 1,
@@ -96,7 +99,7 @@ function renderPage(permissions: string[]) {
 beforeEach(() => {
   apiMock.mockReset();
   apiMock.mockImplementation(async (url: string) => {
-    if (url === "/products/7/profile") return profileForTest;
+    if (url.startsWith("/products/7/profile")) return profileForTest;
     if (url === "/categories") return [];
     return {};
   });

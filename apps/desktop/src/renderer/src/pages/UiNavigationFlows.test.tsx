@@ -106,7 +106,7 @@ beforeEach(() => {
     if (u === "/categories") return [];
     if (u === "/inventory/summary") return { products: 1, phones: 0, low_stock: 0 };
     if (u.startsWith("/products?")) return { items: [product], page: 1, page_size: 12, total: 1 };
-    if (u === "/products/3/profile") return profile;
+    if (u.startsWith("/products/3/profile")) return profile;
     if (u.startsWith("/phones?")) return { items: [], page: 1, page_size: 12, total: 0 };
     if (u.startsWith("/inventory/ledger")) return { items: [] };
     return {};

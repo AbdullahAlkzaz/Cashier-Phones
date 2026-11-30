@@ -192,6 +192,11 @@ CREATE TABLE stock_movements (               -- every qty change for products
   at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX idx_stockmov_product ON stock_movements(product_id);
+-- 0030: read-only indexes for the dashboard, ledger and payment lookups.
+CREATE INDEX idx_stockmov_product_qty ON stock_movements(product_id, qty_change);
+CREATE INDEX idx_stockmov_at_id ON stock_movements(at, id);
+CREATE INDEX idx_stockmov_reason_at_id ON stock_movements(reason, at, id);
+CREATE INDEX idx_stockmov_product_at_id ON stock_movements(product_id, at, id);
 
 -- ───────── Stocktake (جرد) ─────────
 -- Flow: open session -> scan/count -> review differences -> owner confirms -> adjustments posted.
@@ -397,6 +402,8 @@ CREATE TABLE sales_invoices (
   created_at TEXT NOT NULL DEFAULT (datetime('now')), voided_at TEXT
 );
 CREATE INDEX idx_si_date ON sales_invoices(invoice_date);
+CREATE INDEX idx_si_date_status_total ON sales_invoices(invoice_date, status, total);
+CREATE INDEX idx_si_customer_status_total ON sales_invoices(customer_id, status, total);
 
 CREATE TABLE sales_items (
   id INTEGER PRIMARY KEY,
@@ -410,6 +417,7 @@ CREATE TABLE sales_items (
   CHECK ((product_id IS NOT NULL) <> (phone_id IS NOT NULL))
 );
 CREATE INDEX idx_sitems_invoice ON sales_items(invoice_id);
+CREATE INDEX idx_sitems_invoice_cost ON sales_items(invoice_id, cost_total, qty, unit_cost);
 CREATE INDEX idx_sitems_phone ON sales_items(phone_id);  -- double-sale prevented via phones.status in a transaction (allows return + resale)
 
 
@@ -545,6 +553,7 @@ CREATE INDEX idx_alloc_tx  ON payment_allocations(transaction_id);
 -- 0015: a return first reduces the invoice's remaining debt; the rest is cash.
 ALTER TABLE purchase_returns ADD COLUMN debt_reduction INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE sales_returns    ADD COLUMN debt_reduction INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX idx_returns_invoice_reduction ON sales_returns(sales_invoice_id, debt_reduction);
 
 -- 0023: nullable actor columns. Old rows are never backfilled (the UI shows "—").
 -- closed_by_owner / counted_by_owner remain the old boolean flags; closed_by is the actor.

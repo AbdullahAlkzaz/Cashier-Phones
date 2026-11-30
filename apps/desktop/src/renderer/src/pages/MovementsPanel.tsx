@@ -28,18 +28,23 @@ export function MovementsPanel() {
   const { can } = usePermissions();
   const canViewCost = can("view.cost");
   const [filters, setFilters] = useState<Record<string, string>>({});
+  const [page, setPage] = useState(1);
+  const [total, setTotal] = useState(0);
   const [items, setItems] = useState<LedgerRow[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const pageSize = 60;
   async function load() {
     setLoading(true);
     setError("");
-    const q = new URLSearchParams({ page: "1", page_size: "60" });
+    const q = new URLSearchParams({ page: String(page), page_size: String(pageSize) });
     for (const [k, v] of Object.entries(filters)) if (v) q.set(k, v);
     try {
-      setItems(
-        (await api<{ items: LedgerRow[] }>(`/inventory/ledger?${q}`)).items,
+      const result = await api<{ items: LedgerRow[]; total: number }>(
+        `/inventory/ledger?${q}`,
       );
+      setItems(result.items);
+      setTotal(result.total);
     } catch (e) {
       setError(
         e instanceof ApiRequestError ? e.messageAr : ar.movementLog.noMovements,
@@ -50,12 +55,16 @@ export function MovementsPanel() {
   }
   useEffect(() => {
     void load();
-  }, [filters]);
-  const set = (key: string) => (e: { target: { value: string } }) =>
+  }, [filters, page]);
+  const set = (key: string) => (e: { target: { value: string } }) => {
     setFilters((f) => ({ ...f, [key]: e.target.value }));
+    setPage(1);
+  };
   const clear = () => {
     setFilters({});
+    setPage(1);
   };
+  const pages = Math.max(1, Math.ceil(total / pageSize));
   return (
     <div className="space-y-4" data-testid="movements-panel">
       <div className="flex flex-wrap items-end gap-3.5">
@@ -185,6 +194,31 @@ export function MovementsPanel() {
               ))}
             </tbody>
           </Table>
+          {pages > 1 && (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t p-3 text-sm text-slate-600">
+              <span>
+                {ar.accounts.pager.page} {page} {ar.accounts.pager.of} {pages} ({ar.accounts.pager.total}: {total})
+              </span>
+              <div className="flex gap-2">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  disabled={page <= 1}
+                  onClick={() => setPage((value) => Math.max(1, value - 1))}
+                >
+                  {ar.accounts.pager.prev}
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  disabled={page >= pages}
+                  onClick={() => setPage((value) => value + 1)}
+                >
+                  {ar.accounts.pager.next}
+                </Button>
+              </div>
+            </div>
+          )}
         </Card>
       )}
     </div>

@@ -1,4 +1,5 @@
 import type { Db } from "../db/index.js";
+import { numericSearch } from "../search.js";
 import { currentActor } from "../services/actorContext.js";
 import type { Page } from "./inventoryRepository.js";
 
@@ -258,8 +259,10 @@ export function listSales(
     pageSize: number;
   },
 ): Page<Record<string, unknown>> {
-  const where: string[] = ["CAST(si.number AS TEXT) LIKE ?"];
-  const params: Array<string | number> = [`%${input.search}%`];
+  const search = input.search.trim();
+  const number = numericSearch(search);
+  const where: string[] = !search ? [] : number === undefined ? ["0 = 1"] : ["si.number = ?"];
+  const params: Array<string | number> = !search || number === undefined ? [] : [number];
   if (input.dateFrom !== undefined) {
     where.push("si.invoice_date >= ?");
     params.push(input.dateFrom);
@@ -272,7 +275,7 @@ export function listSales(
     where.push(`${RETURNED_QTY_SQL} > 0`);
   if (input.returnFilter === "none")
     where.push(`${RETURNED_QTY_SQL} = 0`);
-  const filter = where.join(" AND ");
+  const filter = where.length ? where.join(" AND ") : "1 = 1";
   const total = (
     db
       .prepare(

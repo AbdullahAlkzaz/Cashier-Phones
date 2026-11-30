@@ -9,6 +9,7 @@ import {
   Tag,
 } from "lucide-react";
 import { api, ApiRequestError } from "../lib/api";
+import { ar } from "../lib/ar";
 import { usePermissions } from "../lib/usePermissions";
 import { Tabs, type TabItem } from "../components/Tabs";
 import {
@@ -85,6 +86,9 @@ type Profile = {
   product: ProductView;
   balance: number;
   movements: Movement[];
+  movements_total: number;
+  movements_page: number;
+  movements_page_size: number;
   purchases: Purchase[];
   sales: Sale[];
   price_changes: PriceChange[];
@@ -159,6 +163,7 @@ export function ProductProfile({ id, onBack }: { id: number; onBack: () => void 
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [tab, setTab] = useState("movements");
+  const [movementPage, setMovementPage] = useState(1);
   const [rev, setRev] = useState(0);
   const [period, setPeriod] = useState<Period>("all");
   const [editing, setEditing] = useState(false);
@@ -175,7 +180,7 @@ export function ProductProfile({ id, onBack }: { id: number; onBack: () => void 
     let active = true;
     setLoading(true);
     setError("");
-    api<Profile>(`/products/${id}/profile`)
+    api<Profile>(`/products/${id}/profile?page=${movementPage}&page_size=20`)
       .then((result) => {
         if (active) setData(result);
       })
@@ -188,7 +193,7 @@ export function ProductProfile({ id, onBack }: { id: number; onBack: () => void 
     return () => {
       active = false;
     };
-  }, [id, rev]);
+  }, [id, rev, movementPage]);
 
   useEffect(() => {
     void api<Category[]>("/categories")
@@ -693,6 +698,36 @@ export function ProductProfile({ id, onBack }: { id: number; onBack: () => void 
                 })}
               </tbody>
             </Table>
+          )}
+          {Math.ceil(data.movements_total / data.movements_page_size) > 1 && (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t p-3 text-sm text-slate-600">
+              <span>
+                {ar.accounts.pager.page} {data.movements_page} {ar.accounts.pager.of}{" "}
+                {Math.ceil(data.movements_total / data.movements_page_size)} (
+                {ar.accounts.pager.total}: {data.movements_total})
+              </span>
+              <div className="flex gap-2">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  disabled={movementPage <= 1}
+                  onClick={() => setMovementPage((page) => Math.max(1, page - 1))}
+                >
+                  {ar.accounts.pager.prev}
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  disabled={
+                    movementPage >=
+                    Math.ceil(data.movements_total / data.movements_page_size)
+                  }
+                  onClick={() => setMovementPage((page) => page + 1)}
+                >
+                  {ar.accounts.pager.next}
+                </Button>
+              </div>
+            </div>
           )}
         </Card>
       )}

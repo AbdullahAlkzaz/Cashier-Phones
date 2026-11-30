@@ -9,6 +9,7 @@ import {
   phoneNewBatchSchema,
   phoneUpdateSchema,
   phoneUsedCreateSchema,
+  paginationSchema,
   productCreateSchema,
   productListSchema,
   productUpdateSchema,
@@ -150,7 +151,7 @@ export function registerInventoryRoutes(
   });
 
   app.get("/api/v1/products/:id/profile", async (request) =>
-    service.getProductProfile(db, id(request)),
+    service.getProductProfile(db, id(request), paginationSchema.parse(request.query)),
   );
   app.get("/api/v1/inventory/summary", async () =>
     service.getInventorySummary(db),

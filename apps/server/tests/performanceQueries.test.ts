@@ -1,0 +1,171 @@
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { migrate, openDb, type Db } from "../src/db/index.js";
+import {
+  listLedger,
+  productHistory,
+} from "../src/repositories/inventoryRepository.js";
+import { listSales } from "../src/repositories/salesRepository.js";
+import { listSalesDashboard } from "../src/repositories/salesDashboardRepository.js";
+
+let db: Db;
+beforeEach(() => {
+  db = openDb(":memory:");
+  migrate(db);
+});
+afterEach(() => db.close());
+
+function product(name: string): number {
+  return Number(
+    db
+      .prepare(
+        "INSERT INTO products(name, type, cost_price, sale_price, qty) VALUES (?, 'accessory', 1000, 2000, 0)",
+      )
+      .run(name).lastInsertRowid,
+  );
+}
+
+function movement(productId: number, reason: string, at: string): number {
+  const qty = reason === "purchase" ? 5 : -1;
+  return Number(
+    db
+      .prepare(
+        "INSERT INTO stock_movements(product_id, qty_change, reason, unit_cost, at) VALUES (?, ?, ?, 1000, ?)",
+      )
+      .run(productId, qty, reason, at).lastInsertRowid,
+  );
+}
+
+function invoice(number: number, customerId?: number): number {
+  return Number(
+    db
+      .prepare(
+        `INSERT INTO sales_invoices(number, kind, customer_id, invoice_date, subtotal, total, status)
+         VALUES (?, 'products', ?, '2026-11-29', 2000, 2000, 'posted')`,
+      )
+      .run(number, customerId ?? null).lastInsertRowid,
+  );
+}
+
+describe("paginated ledger", () => {
+  it("pages and filters in SQL with the same newest-first order", () => {
+    const battery = product("بطارية");
+    const cable = product("كابل");
+    const ids = [
+      movement(battery, "purchase", "2026-11-01 10:00:00"),
+      movement(cable, "purchase", "2026-11-02 10:00:00"),
+      movement(battery, "sale", "2026-11-03 10:00:00"),
+      movement(cable, "sale", "2026-11-04 10:00:00"),
+      movement(battery, "adjustment", "2026-11-05 10:00:00"),
+    ];
+    const first = listLedger(db, { page: 1, pageSize: 2 });
+    expect(first.total).toBe(5);
+    expect(first.items.map((row) => row.id)).toEqual([ids[4], ids[3]]);
+    const second = listLedger(db, { page: 2, pageSize: 2 });
+    expect(second.items.map((row) => row.id)).toEqual([ids[2], ids[1]]);
+    const third = listLedger(db, { page: 3, pageSize: 2 });
+    expect(third.items.map((row) => row.id)).toEqual([ids[0]]);
+
+    const sales = listLedger(db, { reason: "sale", page: 1, pageSize: 10 });
+    expect(sales.total).toBe(2);
+    expect(sales.items.map((row) => row.id)).toEqual([ids[3], ids[2]]);
+    const batteryOnly = listLedger(db, {
+      productId: battery,
+      page: 1,
+      pageSize: 10,
+    });
+    expect(batteryOnly.items.map((row) => row.id)).toEqual([
+      ids[4],
+      ids[2],
+      ids[0],
+    ]);
+    const text = listLedger(db, { q: "بطارية", page: 1, pageSize: 10 });
+    expect(text.total).toBe(3);
+    const ranged = listLedger(db, {
+      from: "2026-11-03",
+      to: "2026-11-04 23:59:59",
+      page: 1,
+      pageSize: 10,
+    });
+    expect(ranged.items.map((row) => row.id)).toEqual([ids[3], ids[2]]);
+  });
+
+  it("pages a product history with a SQL running balance", () => {
+    const id = product("شاحن");
+    const ids = [
+      movement(id, "purchase", "2026-11-01 10:00:00"),
+      movement(id, "sale", "2026-11-02 10:00:00"),
+      movement(id, "sale", "2026-11-03 10:00:00"),
+    ];
+    const first = productHistory(db, id, 1, 2);
+    expect(first.movements_total).toBe(3);
+    expect(first.movements.map((row) => row.id)).toEqual([ids[2], ids[1]]);
+    expect(first.movements.map((row) => row.balance_after)).toEqual([3, 4]);
+    const second = productHistory(db, id, 2, 2);
+    expect(second.movements.map((row) => row.id)).toEqual([ids[0]]);
+    expect(second.movements[0]?.balance_after).toBe(5);
+  });
+});
+
+describe("document number and text search", () => {
+  it("uses exact document numbers with Western or Arabic-Indic digits", () => {
+    invoice(12);
+    invoice(12345);
+    invoice(999);
+    expect(
+      listSales(db, { search: "12345", page: 1, pageSize: 10 }).items.map(
+        (row) => row.number,
+      ),
+    ).toEqual([12345]);
+    expect(
+      listSales(db, { search: "١٢", page: 1, pageSize: 10 }).items.map(
+        (row) => row.number,
+      ),
+    ).toEqual([12]);
+    expect(listSales(db, { search: "zzz", page: 1, pageSize: 10 }).total).toBe(0);
+    expect(listSales(db, { search: "", page: 1, pageSize: 10 }).total).toBe(3);
+  });
+
+  it("keeps customer-name and numeric IMEI searches on the dashboard", () => {
+    const customerId = Number(
+      db
+        .prepare("INSERT INTO customers(name, phone) VALUES (?, ?)")
+        .run("أحمد", "01001234567").lastInsertRowid,
+    );
+    invoice(77, customerId);
+    const phoneId = Number(
+      db
+        .prepare(
+          `INSERT INTO phones(brand, model, imei, condition, cost_price, sale_price, status)
+           VALUES ('Apple', 'iPhone', ?, 'new', 100000, 200000, 'sold')`,
+        )
+        .run("490154203237518").lastInsertRowid,
+    );
+    const phoneInvoice = invoice(88);
+    db.prepare(
+      `INSERT INTO sales_items(invoice_id, phone_id, qty, unit_price, unit_cost, cost_total, line_total)
+       VALUES (?, ?, 1, 200000, 100000, 100000, 200000)`,
+    ).run(phoneInvoice, phoneId);
+
+    const byName = listSalesDashboard(db, {
+      search: "أحمد",
+      page: 1,
+      pageSize: 10,
+    });
+    expect(byName.items.map((row) => row.number)).toEqual([77]);
+    const byImei = listSalesDashboard(db, {
+      search: "490154203237518",
+      page: 1,
+      pageSize: 10,
+    });
+    expect(byImei.items.map((row) => row.number)).toEqual([88]);
+    const byNumber = listSalesDashboard(db, {
+      search: "٧٧",
+      page: 1,
+      pageSize: 10,
+    });
+    expect(byNumber.items.map((row) => row.number)).toEqual([77]);
+    expect(
+      listSalesDashboard(db, { search: "", page: 1, pageSize: 10 }).total,
+    ).toBe(2);
+  });
+});

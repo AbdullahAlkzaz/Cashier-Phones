@@ -1,4 +1,5 @@
 import type { Db } from "../db/index.js";
+import { likePattern, LIKE_ESCAPE, numericSearch } from "../search.js";
 import type { Page } from "./inventoryRepository.js";
 
 export interface DashboardScope {
@@ -70,15 +71,24 @@ const PHONE_COST = `(SELECT COALESCE(SUM(${LINE_COST}), 0) FROM sales_items item
 const RETURNED_COST = `(SELECT COALESCE(SUM(sri.qty * sri.unit_cost), 0) FROM sales_return_items sri
   JOIN sales_items ri ON ri.id = sri.sales_item_id WHERE ri.invoice_id = si.id)`;
 
-function listFilter(input: SalesListInput): { where: string; params: Array<string | number> } {
+function listFilter(
+  input: SalesListInput,
+  searchMode: "auto" | "number" = "auto",
+): { where: string; params: Array<string | number> } {
   const clauses: string[] = [];
   const params: Array<string | number> = [];
-  const like = `%${input.search}%`;
-  clauses.push(`(CAST(si.number AS TEXT) LIKE ?
-    OR c.name LIKE ? OR c.phone LIKE ?
-    OR EXISTS (SELECT 1 FROM sales_items li JOIN phones ph ON ph.id = li.phone_id
-               WHERE li.invoice_id = si.id AND ph.imei LIKE ?))`);
-  params.push(like, like, like, like);
+  const search = input.search.trim();
+  const number = numericSearch(search);
+  if (search && number !== undefined && searchMode === "number") {
+    clauses.push("si.number = ?");
+    params.push(number);
+  } else if (search) {
+    const like = likePattern(search);
+    clauses.push(`(c.name LIKE ?${LIKE_ESCAPE} OR c.phone LIKE ?${LIKE_ESCAPE}
+      OR EXISTS (SELECT 1 FROM sales_items li JOIN phones ph ON ph.id = li.phone_id
+                 WHERE li.invoice_id = si.id AND ph.imei LIKE ?${LIKE_ESCAPE}))`);
+    params.push(like, like, like);
+  }
   if (input.dateFrom !== undefined) {
     clauses.push("si.invoice_date >= ?");
     params.push(input.dateFrom);
@@ -124,7 +134,7 @@ function listFilter(input: SalesListInput): { where: string; params: Array<strin
     clauses.push("si.created_by = ?", "si.invoice_date = ?");
     params.push(input.staffUserId, input.today ?? "");
   }
-  return { where: clauses.join(" AND "), params };
+  return { where: clauses.length ? clauses.join(" AND ") : "1 = 1", params };
 }
 
 /** All displayed fields — money, payments, seller, items and profit — come from this one query. */
@@ -132,7 +142,21 @@ export function listSalesDashboard(
   db: Db,
   input: SalesListInput,
 ): Page<Row> {
-  const { where, params } = listFilter(input);
+  const search = input.search.trim();
+  const number = numericSearch(search);
+  let filter = listFilter(input);
+  if (search && number !== undefined) {
+    // Exact number lookup stays indexed. If the digits are an IMEI or a
+    // customer phone instead, fall back to the original text search.
+    const exact = listFilter(input, "number");
+    const found = db
+      .prepare(`SELECT 1 AS found FROM sales_invoices si
+        LEFT JOIN customers c ON c.id = si.customer_id
+        WHERE ${exact.where} LIMIT 1`)
+      .get(...exact.params);
+    if (found) filter = exact;
+  }
+  const { where, params } = filter;
   const total = (
     db
       .prepare(`SELECT COUNT(*) AS count FROM sales_invoices si
@@ -171,8 +195,14 @@ export function listSaleReturnsDashboard(
   db: Db,
   input: { search: string; dateFrom?: string; dateTo?: string; page: number; pageSize: number } & DashboardScope,
 ): Page<Row> {
-  const where: string[] = [`CAST(sr.number AS TEXT) LIKE ?`];
-  const params: Array<string | number> = [`%${input.search}%`];
+  const search = input.search.trim();
+  const number = numericSearch(search);
+  const where: string[] = !search
+    ? []
+    : number === undefined
+      ? ["0 = 1"]
+      : ["sr.number = ?"];
+  const params: Array<string | number> = !search || number === undefined ? [] : [number];
   if (input.dateFrom !== undefined) {
     where.push("sr.return_date >= ?");
     params.push(input.dateFrom);
@@ -185,7 +215,7 @@ export function listSaleReturnsDashboard(
     where.push("sr.created_by = ?", "sr.return_date = ?");
     params.push(input.staffUserId, input.today ?? "");
   }
-  const filter = where.join(" AND ");
+  const filter = where.length ? where.join(" AND ") : "1 = 1";
   const total = (
     db.prepare(`SELECT COUNT(*) AS count FROM sales_returns sr WHERE ${filter}`).get(...params) as {
       count: number;
@@ -260,17 +290,17 @@ export function salesOverview(
 ): Record<string, number> {
   const params = { from, to, today, staffId: scope.staffUserId ?? null };
   // "Today" is one Cairo calendar day for everyone; the month is a separate range.
-  const dayWhere = "si.invoice_date = @today";
-  const monthWhere = "si.invoice_date >= @from AND si.invoice_date <= @to";
+  const staffFilter = "AND (@staffId IS NULL OR si.created_by = @staffId)";
   return db
     .prepare(
       `SELECT
-        (SELECT COALESCE(SUM(si.total), 0) FROM sales_invoices si
-          WHERE ${dayWhere} AND si.status = 'posted' AND (@staffId IS NULL OR si.created_by = @staffId)) AS day_sales,
-        (SELECT COUNT(*) FROM sales_invoices si
-          WHERE ${dayWhere} AND si.status = 'posted' AND (@staffId IS NULL OR si.created_by = @staffId)) AS day_count,
-        (SELECT COALESCE(SUM(si.total), 0) FROM sales_invoices si
-          WHERE ${monthWhere} AND si.status = 'posted' AND (@staffId IS NULL OR si.created_by = @staffId)) AS month_sales,
+        (SELECT COALESCE(SUM(si.total), 0) FROM sales_invoices si INDEXED BY idx_si_date_status_total
+          WHERE si.invoice_date = @today AND si.status = 'posted' ${staffFilter}) AS day_sales,
+        (SELECT COUNT(*) FROM sales_invoices si INDEXED BY idx_si_date_status_total
+          WHERE si.invoice_date = @today AND si.status = 'posted' ${staffFilter}) AS day_count,
+        (SELECT COALESCE(SUM(si.total), 0) FROM sales_invoices si INDEXED BY idx_si_date_status_total
+          WHERE si.invoice_date >= @from AND si.invoice_date <= @to
+            AND si.status = 'posted' ${staffFilter}) AS month_sales,
         (SELECT COALESCE(SUM(sr.total_refund), 0) FROM sales_returns sr
           WHERE sr.return_date >= @from AND sr.return_date <= @to
             AND (@staffId IS NULL OR sr.created_by = @staffId)) AS month_returns,
@@ -281,16 +311,15 @@ export function salesOverview(
         (SELECT COALESCE(SUM(si.total
                 - (SELECT COALESCE(SUM(amount), 0) FROM ${PAYMENT_ROWS})
                 - (SELECT COALESCE(SUM(r.debt_reduction), 0) FROM sales_returns r
+                    INDEXED BY idx_returns_invoice_reduction
                    WHERE r.sales_invoice_id = si.id)), 0)
-           FROM sales_invoices si
-          WHERE si.status <> 'void' AND si.customer_id IS NOT NULL
-            AND (@staffId IS NULL OR si.created_by = @staffId)) AS customer_due,
-        (SELECT COALESCE(SUM(
-            (SELECT COALESCE(SUM(COALESCE(item.cost_total, item.qty * item.unit_cost)), 0)
-               FROM sales_items item WHERE item.invoice_id = si.id)
-          ), 0) FROM sales_invoices si
-          WHERE ${monthWhere} AND si.status = 'posted'
-            AND (@staffId IS NULL OR si.created_by = @staffId)) AS month_cost
+           FROM sales_invoices si INDEXED BY idx_si_customer_status_total
+          WHERE si.status <> 'void' AND si.customer_id IS NOT NULL ${staffFilter}) AS customer_due,
+        (SELECT COALESCE(SUM(COALESCE(item.cost_total, item.qty * item.unit_cost)), 0)
+           FROM sales_invoices si INDEXED BY idx_si_date_status_total
+           LEFT JOIN sales_items item INDEXED BY idx_sitems_invoice_cost ON item.invoice_id = si.id
+          WHERE si.invoice_date >= @from AND si.invoice_date <= @to
+            AND si.status = 'posted' ${staffFilter}) AS month_cost
       `,
     )
     .get(params) as Record<string, number>;

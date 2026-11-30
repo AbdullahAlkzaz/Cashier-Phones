@@ -1,4 +1,5 @@
 import type { Db } from "../db/index.js";
+import { likePattern, LIKE_ESCAPE, numericSearch } from "../search.js";
 import { currentActor } from "../services/actorContext.js";
 import type { Page } from "./inventoryRepository.js";
 
@@ -239,11 +240,20 @@ export function listPurchases(
     pageSize: number;
   },
 ): Page<Record<string, unknown>> & { has_unposted: boolean } {
-  const where: string[] = [
-    "(CAST(pi.number AS TEXT) LIKE ? OR s.name LIKE ? OR pi.seller_name LIKE ?)",
-  ];
-  const like = `%${input.search}%`;
-  const params: Array<string | number> = [like, like, like];
+  const search = input.search.trim();
+  const number = numericSearch(search);
+  const where: string[] = [];
+  const params: Array<string | number> = [];
+  if (search && number === undefined) {
+    const like = likePattern(search);
+    where.push(
+      `(s.name LIKE ?${LIKE_ESCAPE} OR pi.seller_name LIKE ?${LIKE_ESCAPE})`,
+    );
+    params.push(like, like);
+  } else if (number !== undefined) {
+    where.push("pi.number = ?");
+    params.push(number);
+  }
   if (input.dateFrom !== undefined) {
     where.push("pi.invoice_date >= ?");
     params.push(input.dateFrom);
@@ -270,7 +280,7 @@ export function listPurchases(
     where.push(`${statusSql} = ?`);
     params.push(input.paymentStatus);
   }
-  const filter = where.join(" AND ");
+  const filter = where.length ? where.join(" AND ") : "1 = 1";
   const total = (
     db
       .prepare(

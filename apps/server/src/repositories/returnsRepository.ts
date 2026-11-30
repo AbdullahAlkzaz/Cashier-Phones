@@ -1,4 +1,5 @@
 import type { Db } from "../db/index.js";
+import { numericSearch } from "../search.js";
 import { currentActor } from "../services/actorContext.js";
 import type { Page } from "./inventoryRepository.js";
 
@@ -115,8 +116,14 @@ export function transitionPhone(
 }
 
 function filterFor(alias: "sr" | "pr", input: ListInput) {
-  const where = [`CAST(${alias}.number AS TEXT) LIKE ?`];
-  const params: Array<string | number> = [`%${input.search}%`];
+  const search = input.search.trim();
+  const number = numericSearch(search);
+  const where: string[] = !search
+    ? []
+    : number === undefined
+      ? ["0 = 1"]
+      : [`${alias}.number = ?`];
+  const params: Array<string | number> = !search || number === undefined ? [] : [number];
   if (input.dateFrom !== undefined) {
     where.push(`${alias}.return_date >= ?`);
     params.push(input.dateFrom);
@@ -125,7 +132,7 @@ function filterFor(alias: "sr" | "pr", input: ListInput) {
     where.push(`${alias}.return_date <= ?`);
     params.push(input.dateTo);
   }
-  return { filter: where.join(" AND "), params };
+  return { filter: where.length ? where.join(" AND ") : "1 = 1", params };
 }
 
 // ───────── Sales returns ─────────

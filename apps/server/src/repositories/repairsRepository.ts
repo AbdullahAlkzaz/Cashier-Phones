@@ -1,4 +1,10 @@
 import type { Db } from "../db/index.js";
+import {
+  likePattern,
+  LIKE_ESCAPE,
+  normalizeSearchDigits,
+  numericSearch,
+} from "../search.js";
 import { currentActor } from "../services/actorContext.js";
 
 export type RepairStatus =
@@ -154,11 +160,21 @@ export function listTickets(
     technicianScope?: { userId: number | null };
   },
 ) {
-  const where: string[] = [
-    "(CAST(t.number AS TEXT) LIKE ? OR t.customer_name LIKE ? OR t.customer_phone LIKE ? OR t.device_model LIKE ?)",
-  ];
-  const like = `%${input.search}%`;
-  const params: Array<string | number | null> = [like, like, like, like];
+  const search = input.search.trim();
+  const number = numericSearch(search);
+  const where: string[] = [];
+  const params: Array<string | number | null> = [];
+  if (search && number === undefined) {
+    const like = likePattern(search);
+    where.push(
+      `(t.customer_name LIKE ?${LIKE_ESCAPE} OR t.customer_phone LIKE ?${LIKE_ESCAPE} OR t.device_model LIKE ?${LIKE_ESCAPE})`,
+    );
+    params.push(like, like, like);
+  } else if (number !== undefined) {
+    // Ticket numbers and customer phone numbers are both entered as digits.
+    where.push(`(t.number = ? OR t.customer_phone LIKE ?${LIKE_ESCAPE})`);
+    params.push(number, likePattern(normalizeSearchDigits(search)));
+  }
   if (input.status === "open")
     where.push("t.status IN ('received','in_progress','ready')");
   else if (input.status === "work")
@@ -184,7 +200,7 @@ export function listTickets(
       params.push(input.technicianScope.userId);
     }
   }
-  const filter = where.join(" AND ");
+  const filter = where.length ? where.join(" AND ") : "1 = 1";
   const total = (
     db
       .prepare(`SELECT COUNT(*) AS count FROM repair_tickets t WHERE ${filter}`)

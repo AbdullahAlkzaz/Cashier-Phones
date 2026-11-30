@@ -422,17 +422,15 @@ export async function deletePhoneImage(
   await imageService.deletePhoneImage(db, phoneId, imageId, imageDir);
 }
 
-export function getProductProfile(db: Db, id: number) {
+export function getProductProfile(
+  db: Db,
+  id: number,
+  pagination: { page: number; page_size: number },
+) {
   const product = repo.findProduct(db, id);
   if (!product) throw Errors.productNotFound();
-  const history = repo.productHistory(db, id);
-  let running = 0;
-  const movements = history.movements
-    .map((m) => {
-      running += m.qty_change;
-      return { ...m, balance_after: running };
-    })
-    .reverse();
+  const full = repo.productFull(db, id) ?? product;
+  const history = repo.productHistory(db, id, pagination.page, pagination.page_size);
   const parse = (json: string | null): Record<string, unknown> | null => {
     if (!json) return null;
     try {
@@ -449,9 +447,12 @@ export function getProductProfile(db: Db, id: number) {
     after: parse(a.after_json),
   }));
   return {
-    product: repo.productFull(db, id) ?? product,
-    balance: running,
-    movements,
+    product: full,
+    balance: Number(full.current_qty ?? 0),
+    movements: history.movements,
+    movements_total: history.movements_total,
+    movements_page: history.movements_page,
+    movements_page_size: history.movements_page_size,
     purchases: history.purchases,
     sales: history.sales,
     price_changes,

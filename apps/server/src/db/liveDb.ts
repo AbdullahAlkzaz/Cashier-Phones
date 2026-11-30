@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import { randomUUID } from "node:crypto";
 import { openDb, type Db } from "./index.js";
+import { assertNotAppDataPath } from "./pathGuard.js";
 
 export interface LiveDb {
   /** Stable proxy: callers keep using it even after a restore replaces the file. */
@@ -14,6 +15,7 @@ export interface LiveDb {
  * that forwards to the currently open connection. Restore can then close, swap, reopen.
  */
 export function createLiveDb(file: string): LiveDb {
+  assertNotAppDataPath(file, "قاعدة البيانات الحية");
   let current = openDb(file);
   const db = new Proxy({} as Db, {
     get(_target, prop) {
@@ -38,6 +40,8 @@ export function createLiveDb(file: string): LiveDb {
   return {
     db,
     replaceFromFile(sourceFile: string) {
+      assertNotAppDataPath(sourceFile, "ملف النسخة المسترجعة");
+      assertNotAppDataPath(file, "قاعدة البيانات الحية");
       const suffix = `${process.pid}-${randomUUID()}`;
       const staged = `${file}.restore-${suffix}`;
       const original = `${file}.restore-original-${suffix}`;

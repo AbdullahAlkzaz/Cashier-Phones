@@ -2,10 +2,12 @@ import Database from "better-sqlite3";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { assertNotAppDataPath } from "./pathGuard.js";
 
 export type Db = Database.Database;
 
 export function openDb(file: string): Db {
+  assertNotAppDataPath(file, "قاعدة البيانات");
   if (file !== ":memory:")
     fs.mkdirSync(path.dirname(file), { recursive: true });
   const db = new Database(file);

@@ -4,6 +4,7 @@ import { buildApp } from "./app.js";
 import { loadConfig, type Config } from "./config.js";
 import { migrate, type Db } from "./db/index.js";
 import { createLiveDb } from "./db/liveDb.js";
+import { vitestDataDir } from "./db/pathGuard.js";
 import { startBackupScheduler } from "./services/backupService.js";
 
 export interface ServerRuntime {
@@ -55,7 +56,10 @@ async function createRuntime(
       reloadDatabase: live.replaceFromFile,
       imageDir:
         config.dataDir === ":memory:"
-          ? path.resolve("data/images")
+          ? path.join(
+              process.env.VITEST ? vitestDataDir() : path.resolve("data"),
+              "images",
+            )
           : path.join(config.dataDir, "images"),
     });
     await listen(app, config);

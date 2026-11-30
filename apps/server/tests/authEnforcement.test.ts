@@ -1,3 +1,6 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { OWNER_ONLY_SET, PERMISSION_CATALOG } from "@cashier/shared";
 import { buildApp } from "../src/app.js";
@@ -16,6 +19,9 @@ const PIN = "1234";
 const DATE = "2026-11-28";
 let now = 1_700_000_000_000;
 const clock = () => now;
+const TEST_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "cashier-auth-enforcement-"));
+const TEST_IMAGE_DIR = path.join(TEST_DATA_DIR, "images");
+fs.mkdirSync(TEST_IMAGE_DIR, { recursive: true });
 
 type Headers = Record<string, string>;
 
@@ -27,6 +33,8 @@ async function make(opts: { localToken?: string } = {}) {
     sessions,
     authClock: clock,
     localSetupToken: opts.localToken,
+    dataDir: TEST_DATA_DIR,
+    imageDir: TEST_IMAGE_DIR,
   });
   const { lanKey, recoveryCode } = await authService.setupOwner(db, PASSWORD);
   const users = new UsersService(db, clock);

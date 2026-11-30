@@ -14,6 +14,7 @@ import {
 } from "@cashier/shared";
 import { arabicZodMessage } from "./validationMessages.js";
 import type { Db } from "./db/index.js";
+import { assertNotAppDataPath, vitestDataDir } from "./db/pathGuard.js";
 import { AppError, Errors } from "./errors.js";
 import { OwnerSessions } from "./auth/ownerSession.js";
 import {
@@ -117,7 +118,16 @@ export async function buildApp({
   reloadDatabase,
   authClock = Date.now,
 }: AppDeps): Promise<FastifyInstance> {
-  const backupDataDir = dataDir ?? (imageDir ? path.dirname(imageDir) : path.resolve("data"));
+  if (dataDir) assertNotAppDataPath(dataDir, "مجلد البيانات");
+  if (imageDir) assertNotAppDataPath(imageDir, "مجلد الصور");
+  const backupDataDir =
+    dataDir ??
+    (imageDir
+      ? path.dirname(imageDir)
+      : process.env.VITEST
+        ? vitestDataDir()
+        : path.resolve("data"));
+  assertNotAppDataPath(backupDataDir, "مجلد النسخ الاحتياطي");
   // An injected session keeps tests deterministic; production reads auto_lock_minutes live.
   const ownerSessions = sessions ?? new OwnerSessions(authClock, () => auth.autoLockMs(db));
   const staffSessions = new UserSessions(db, authClock);

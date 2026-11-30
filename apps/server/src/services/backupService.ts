@@ -12,6 +12,7 @@ import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import Database from "better-sqlite3";
 import { migrationsDir, type Db } from "../db/index.js";
+import { assertNotAppDataPath } from "../db/pathGuard.js";
 import { AppError, Errors } from "../errors.js";
 import { audit } from "./auditService.js";
 
@@ -39,6 +40,7 @@ export interface BackupDeps {
 }
 
 export function backupRoot(dataDir: string): string {
+  assertNotAppDataPath(dataDir, "مجلد النسخ الاحتياطي");
   return path.join(dataDir, "backups");
 }
 

@@ -1,6 +1,7 @@
 import path from "node:path";
 import os from "node:os";
 import net from "node:net";
+import { assertNotAppDataPath } from "./db/pathGuard.js";
 
 export interface Config {
   port: number;
@@ -54,13 +55,15 @@ export function loadConfig(
       "LAN address is required; CASHIER_HOST must be a specific non-wildcard address",
     );
   }
+  const dataDir =
+    (overrides.dataDir ?? env.CASHIER_DATA_DIR) === ":memory:"
+      ? ":memory:"
+      : path.resolve(overrides.dataDir ?? env.CASHIER_DATA_DIR ?? "./data");
+  assertNotAppDataPath(dataDir, "مجلد البيانات");
   return {
     port: overrides.port ?? Number(env.CASHIER_PORT ?? 4800),
     host,
-    dataDir:
-      (overrides.dataDir ?? env.CASHIER_DATA_DIR) === ":memory:"
-        ? ":memory:"
-        : path.resolve(overrides.dataDir ?? env.CASHIER_DATA_DIR ?? "./data"),
+    dataDir,
     localSetupToken: overrides.localSetupToken ?? env.CASHIER_LOCAL_SETUP_TOKEN,
   };
 }

@@ -141,3 +141,8 @@ Accounting invariants that must have tests: (a) balance of each account == sum o
 
 ## 12. Definition of Done
 Typed, validated, transactional, tested, Arabic strings, RTL checked, audit-logged if sensitive, no TODOs left silently, DB backed up before migrating.
+
+## ممنوع على الإيجنت
+- ممنوع تشغيل pnpm dev أو electron-vite dev أو التطبيق بأي شكل. التشغيل يفتح apps/desktop/data/cashier.db ويطبّق الـ migrations على بيانات المستخدم.
+- التحقق يكون بـ pnpm lint وtypecheck وtest وقواعد مؤقتة خارج المستودع فقط.
+- قراءة apps/*/data مسموحة فقط بـ sqlite3 -readonly.

@@ -37,7 +37,8 @@ function counts(db: Db): Record<string, number> {
         name !== "user_permissions" &&
         name !== "supplier_payment_schedule" &&
         name !== "import_batches" &&
-        name !== "import_batch_items",
+        name !== "import_batch_items" &&
+        name !== "customer_openings",
     );
   return Object.fromEntries(
     tables.map((name) => [

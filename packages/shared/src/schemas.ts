@@ -454,6 +454,8 @@ export const paymentSplitSchema = z.object({
     .max(Number.MAX_SAFE_INTEGER),
 });
 export const paymentsSchema = z.array(paymentSplitSchema).min(1).max(5).optional();
+/** Sales allow an explicit empty list to mean "fully on credit"; omitted means full cash. */
+export const salePaymentsSchema = z.array(paymentSplitSchema).max(5).optional();
 // Part B: paying a supplier debt from the shop drawer (or wallets).
 export const supplierPaymentCreateSchema = z.object({
   amount: z
@@ -467,6 +469,152 @@ export const supplierPaymentCreateSchema = z.object({
   /** When set (on commit), the paid schedule row is linked to this real payment. */
   schedule_id: z.number().int().positive().optional(),
 });
+
+/* ── Customer debts ───────────────────────────────────────────────────────────
+ * 0034: an opening is a debt document with no cash row. Collections allocate to the
+ * oldest open sale invoice or opening, exactly like supplier payments.
+ */
+export const customerCreateSchema = z.object({
+  name: z.string().trim().min(1, "اسم العميل مطلوب").max(160),
+  phone: optionalText(40),
+  notes: optionalText(500),
+  credit_limit: piasters.default(0),
+});
+export const customerListSchema = z.object({
+  search: z.string().trim().max(120).default(""),
+  status: z.enum(["active", "inactive", "all"]).default("active"),
+  due_only: z
+    .enum(["0", "1"])
+    .default("0")
+    .transform((value) => value === "1"),
+});
+export const customerUpdateSchema = z
+  .object({
+    name: z.string().trim().min(1, "اسم العميل مطلوب").max(160).optional(),
+    phone: clearableText(40).optional(),
+    notes: clearableText(500).optional(),
+    credit_limit: piasters.optional(),
+  })
+  .strict();
+export const customerStatusSchema = z
+  .object({
+    is_active: z.boolean(),
+    reason: z.string().trim().max(300).optional(),
+  })
+  .strict();
+export const customerOpeningCreateSchema = z
+  .object({
+    opening_date: isoDate.refine((value) => {
+      const date = new Date(`${value}T00:00:00Z`);
+      return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+    }, "التاريخ غير صحيح"),
+    total: z
+      .number()
+      .int("المبلغ غير صحيح")
+      .positive("المبلغ يجب أن يكون أكبر من صفر")
+      .max(Number.MAX_SAFE_INTEGER),
+    notes: optionalText(300),
+  })
+  .strict();
+export const customerPaymentCreateSchema = z
+  .object({
+    amount: z
+      .number()
+      .int("المبلغ غير صحيح")
+      .positive("المبلغ يجب أن يكون أكبر من صفر")
+      .max(Number.MAX_SAFE_INTEGER),
+    payments: paymentsSchema,
+    note: optionalText(300),
+    dry_run: z.boolean().optional(),
+  })
+  .strict();
+export const customerStatementQuerySchema = supplierReportRangeSchema.extend({
+  status: z.enum(["all", "paid", "unpaid"]).default("all"),
+});
+
+const customerStatementLineSchema = z.object({
+  key: z.string(),
+  date: isoDate,
+  type: z.enum(["sale", "opening", "payment", "return"]),
+  number: z.number().int().nullable(),
+  doc_type: z.enum(["sales_invoice", "customer_opening"]).nullable().optional(),
+  doc_id: z.number().int().nullable().optional(),
+  amount: moneyField,
+  balance_after: moneyField,
+  at: z.string().optional(),
+  created_at: z.string().nullable().optional(),
+  refund_amount: moneyField.optional(),
+  debt_reduction: moneyField.optional(),
+  origin: z.string().nullable().optional(),
+  method: z.string().nullable(),
+  method_code: z.string().nullable().optional(),
+  status: z.enum(["paid", "unpaid"]),
+  recorder: z.string().nullable(),
+  note: z.string().nullable(),
+});
+export const customerStatementSchema = z.object({
+  customer: z.object({ id: z.number().int(), name: z.string(), phone: z.string().nullable() }).passthrough(),
+  documents: z.array(
+    z.object({
+      id: z.number().int(),
+      doc_type: z.enum(["sales_invoice", "customer_opening"]),
+      number: z.number().int(),
+      date: isoDate,
+      total: moneyField,
+      paid: moneyField,
+      returned: moneyField,
+      remaining: moneyField,
+    }),
+  ),
+  total_remaining: moneyField,
+  lines: z.array(customerStatementLineSchema),
+  cards: z.object({
+    sales: moneyField,
+    openings: moneyField,
+    returns: moneyField,
+    collected: moneyField,
+    remaining: moneyField,
+  }),
+});
+export const customerSummarySchema = z.object({
+  customer: z.object({ id: z.number().int(), name: z.string() }).passthrough(),
+  stats: z.object({
+    invoice_count: z.number().int(),
+    opening_count: z.number().int(),
+    sales_total: moneyField,
+    openings_total: moneyField,
+    collected: moneyField,
+    returned: moneyField,
+    remaining: moneyField,
+    credit_limit: moneyField,
+  }),
+});
+export const customerDebtsSchema = z.array(
+  z.object({
+    id: z.number().int(),
+    name: z.string(),
+    phone: z.string().nullable(),
+    remaining: moneyField,
+    credit_limit: moneyField,
+    oldest_doc_date: isoDate.nullable(),
+  }),
+);
+export const customerPaymentResultSchema = z.object({
+  dry_run: z.boolean(),
+  allocations: z.array(
+    z.object({
+      doc_id: z.number().int(),
+      doc_type: z.enum(["sales_invoice", "customer_opening"]),
+      number: z.number().int(),
+      date: isoDate,
+      amount: moneyField,
+    }),
+  ),
+  transaction_id: z.number().int().optional(),
+});
+export type CustomerStatement = z.infer<typeof customerStatementSchema>;
+export type CustomerStatementLine = z.infer<typeof customerStatementLineSchema>;
+export type CustomerPaymentResult = z.infer<typeof customerPaymentResultSchema>;
 
 /** Calendar day only. Invalid dates such as 2026-99-99 are rejected at the edge. */
 const scheduleDateSchema = z
@@ -626,6 +774,8 @@ export const salePhoneItemSchema = z.object({
 export const saleCreateSchema = z.object({
   request_id: z.string().trim().min(1).max(100).optional(),
   kind: z.enum(["products", "phones"]),
+  /** Named party is required when the invoice is not paid in full. */
+  customer_id: z.number().int().positive().optional(),
   invoice_date: z
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}$/, "تاريخ الفاتورة غير صحيح"),
@@ -633,7 +783,7 @@ export const saleCreateSchema = z.object({
     .array(z.union([saleProductItemSchema, salePhoneItemSchema]))
     .min(1)
     .max(100),
-  payments: paymentsSchema,
+  payments: salePaymentsSchema,
 });
 export const saleListSchema = paginationSchema.extend({
   search: z.string().trim().max(40).default(""),

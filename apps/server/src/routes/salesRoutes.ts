@@ -4,22 +4,36 @@ import type { Db } from "../db/index.js";
 import { Errors } from "../errors.js";
 import * as service from "../services/salesService.js";
 
+type Guard = (request: FastifyRequest) => Promise<void>;
+
 function id(request: FastifyRequest): number {
   const value = Number((request.params as { id: string }).id);
   if (!Number.isInteger(value) || value < 1) throw Errors.invalidId();
   return value;
 }
 
-export function registerSalesRoutes(app: FastifyInstance, db: Db): void {
+export function registerSalesRoutes(
+  app: FastifyInstance,
+  deps: { db: Db; requireOwner: Guard; requireCredit: Guard },
+): void {
+  const { db } = deps;
   app.get("/api/v1/sales", async (request) =>
     service.getSales(db, saleListSchema.parse(request.query)),
   );
   app.get("/api/v1/sales/:id", async (request) =>
     service.getSaleById(db, id(request)),
   );
-  app.post("/api/v1/sales", async (request, reply) =>
-    reply
-      .status(201)
-      .send(service.createSale(db, saleCreateSchema.parse(request.body))),
+  app.post(
+    "/api/v1/sales",
+    { preHandler: deps.requireCredit },
+    async (request, reply) =>
+      reply
+        .status(201)
+        .send(service.createSale(db, saleCreateSchema.parse(request.body))),
+  );
+  app.post(
+    "/api/v1/sales/:id/void",
+    { preHandler: deps.requireOwner },
+    async (request) => service.voidSale(db, id(request)),
   );
 }

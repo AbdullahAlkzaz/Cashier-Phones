@@ -233,6 +233,35 @@ export const Errors = {
     new AppError(409, "PURCHASE_HAS_PAYMENTS", "الفاتورة له دفعات بعد الاستلام — لا يمكن إلغاؤها"),
   supplierDebtExceeded: () =>
     new AppError(400, "SUPPLIER_DEBT_EXCEEDED", "المبلغ أكبر من دين المورد المتبقي", undefined, "payAmount"),
+  // ── Customer debts ──
+  customerNotFound: () =>
+    new AppError(404, "CUSTOMER_NOT_FOUND", "العميل غير موجود"),
+  duplicateCustomer: () =>
+    new AppError(409, "DUPLICATE_CUSTOMER", "يوجد عميل بنفس الاسم"),
+  customerNoChange: () =>
+    new AppError(400, "CUSTOMER_NO_CHANGE", "لم يتم تغيير بيانات العميل"),
+  customerInactive: () =>
+    new AppError(409, "CUSTOMER_INACTIVE", "العميل غير نشط"),
+  customerOpeningExists: () =>
+    new AppError(409, "CUSTOMER_OPENING_EXISTS", "تم تسجيل رصيد افتتاحي لهذا العميل من قبل"),
+  customerOpeningInvalid: () =>
+    new AppError(400, "CUSTOMER_OPENING_INVALID", "رصيد الافتتاح غير صحيح", undefined, "openingAmount"),
+  customerDebtExceeded: () =>
+    new AppError(400, "CUSTOMER_DEBT_EXCEEDED", "المبلغ أكبر من باقي العميل", undefined, "payAmount"),
+  customerPaymentPlanMismatch: () =>
+    new AppError(409, "CUSTOMER_PAYMENT_PLAN_MISMATCH", "تغيّرت توزيعات التحصيل — أعد المحاولة"),
+  customerCreditLimitExceeded: () =>
+    new AppError(409, "CUSTOMER_CREDIT_LIMIT_EXCEEDED", "باقي العميل سيتجاوز حد الائتمان المسموح", undefined, "customer_id"),
+  saleCreditRequiresCustomer: () =>
+    new AppError(400, "SALE_CREDIT_REQUIRES_CUSTOMER", "البيع الآجل يحتاج اسم عميل", undefined, "customer_id"),
+  saleVoided: () =>
+    new AppError(409, "SALE_VOIDED", "فاتورة البيع ملغاة بالفعل"),
+  saleHasPayments: () =>
+    new AppError(409, "SALE_HAS_PAYMENTS", "الفاتورة لها تحصيلات بعد البيع — لا يمكن إلغاؤها"),
+  saleHasReturns: () =>
+    new AppError(409, "SALE_HAS_RETURNS", "الفاتورة لها مرتجع — لا يمكن إلغاؤها"),
+  salePhoneNotVoidable: () =>
+    new AppError(409, "SALE_PHONE_NOT_VOIDABLE", "أحد الهواتف مباع في فاتورة أحدث — لا يمكن إلغاء هذه الفاتورة"),
   // ── Task 004 staff auth (new routes only) ──
   userNotFound: () => new AppError(404, "USER_NOT_FOUND", "المستخدم غير موجود"),
   userInactive: () => new AppError(403, "USER_INACTIVE", "المستخدم معطل"),

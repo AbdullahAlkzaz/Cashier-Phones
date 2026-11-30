@@ -91,8 +91,8 @@ export function insertInvoice(db: Db, input: Record<string, unknown>): number {
     db
       .prepare(
         `
-    INSERT INTO sales_invoices(number, request_id, kind, invoice_date, subtotal, discount, tax_rate_bp, tax, total, status, created_by)
-    VALUES (@number, @request_id, @kind, @invoice_date, @subtotal, 0, @tax_rate_bp, @tax, @total, 'posted', @created_by)
+    INSERT INTO sales_invoices(number, request_id, kind, customer_id, invoice_date, subtotal, discount, tax_rate_bp, tax, total, status, created_by)
+    VALUES (@number, @request_id, @kind, @customer_id, @invoice_date, @subtotal, 0, @tax_rate_bp, @tax, @total, 'posted', @created_by)
   `,
       )
       .run({ ...input, created_by: currentActor().userId }).lastInsertRowid,
@@ -298,9 +298,10 @@ export function listSales(
   const items = db
     .prepare(
       `
-    SELECT si.id, si.number, si.kind, si.invoice_date, si.subtotal, si.tax, si.total, si.status, si.created_at,
+    SELECT si.id, si.number, si.kind, si.customer_id, c.name AS customer_name, c.phone AS customer_phone,
+      si.invoice_date, si.subtotal, si.tax, si.total, si.status, si.created_at,
       ${RETURN_FIELDS_SQL}
-    FROM sales_invoices si WHERE ${filter}
+    FROM sales_invoices si LEFT JOIN customers c ON c.id = si.customer_id WHERE ${filter}
     ORDER BY ${orderPrefix}si.invoice_date DESC, si.id DESC LIMIT ? OFFSET ?
   `,
     )
@@ -315,9 +316,10 @@ export function getSale(
   return db
     .prepare(
       `
-    SELECT si.id, si.number, si.request_id, si.kind, si.invoice_date, si.subtotal, si.discount, si.tax_rate_bp, si.tax, si.total, si.status, si.created_at,
+    SELECT si.id, si.number, si.request_id, si.kind, si.customer_id, c.name AS customer_name, c.phone AS customer_phone,
+      si.invoice_date, si.subtotal, si.discount, si.tax_rate_bp, si.tax, si.total, si.status, si.created_at,
       ${RETURN_FIELDS_SQL}
-    FROM sales_invoices si WHERE si.id = ?
+    FROM sales_invoices si LEFT JOIN customers c ON c.id = si.customer_id WHERE si.id = ?
   `,
     )
     .get(id) as Record<string, unknown> | undefined;
@@ -339,4 +341,110 @@ export function getSaleItems(
   `,
     )
     .all(invoiceId) as Array<Record<string, unknown>>;
+}
+
+export function originalSaleTxs(
+  db: Db,
+  invoiceId: number,
+): Array<{ id: number; account_id: number; amount: number }> {
+  return db
+    .prepare(
+      `SELECT id, account_id, amount FROM transactions
+        WHERE ref_type = 'sales_invoice' AND ref_id = ? AND kind = 'sale'
+          AND direction = 'in' AND reverses_id IS NULL`,
+    )
+    .all(invoiceId) as Array<{ id: number; account_id: number; amount: number }>;
+}
+
+export function insertSaleReversal(
+  db: Db,
+  input: {
+    accountId: number;
+    amount: number;
+    invoiceId: number;
+    reversesId: number;
+    description: string;
+  },
+): void {
+  db.prepare(
+    `INSERT INTO transactions(account_id, direction, amount, kind, ref_type, ref_id, description, business_unit, reverses_id, user_id)
+     VALUES (?, 'out', ?, 'sale', 'sales_invoice', ?, ?, 'shop', ?, ?)`,
+  ).run(
+    input.accountId,
+    input.amount,
+    input.invoiceId,
+    input.description,
+    input.reversesId,
+    currentActor().userId,
+  );
+}
+
+export function saleStockItemsForVoid(
+  db: Db,
+  invoiceId: number,
+): Array<{ product_id: number; qty: number; unit_cost: number }> {
+  return db
+    .prepare(
+      "SELECT product_id, qty, unit_cost FROM sales_items WHERE invoice_id = ? AND product_id IS NOT NULL",
+    )
+    .all(invoiceId) as Array<{ product_id: number; qty: number; unit_cost: number }>;
+}
+
+export function salePhoneIdsForVoid(db: Db, invoiceId: number): number[] {
+  return (
+    db
+      .prepare(
+        "SELECT phone_id FROM sales_items WHERE invoice_id = ? AND phone_id IS NOT NULL",
+      )
+      .all(invoiceId) as Array<{ phone_id: number }>
+  ).map((row) => row.phone_id);
+}
+
+export function isLatestSaleForPhone(
+  db: Db,
+  phoneId: number,
+  invoiceId: number,
+): boolean {
+  const row = db
+    .prepare(
+      "SELECT invoice_id FROM sales_items WHERE phone_id = ? ORDER BY id DESC LIMIT 1",
+    )
+    .get(phoneId) as { invoice_id: number } | undefined;
+  return row?.invoice_id === invoiceId;
+}
+
+export function insertVoidStockMovement(
+  db: Db,
+  input: { productId: number; qty: number; unitCost: number; invoiceId: number },
+): void {
+  db.prepare(
+    `INSERT INTO stock_movements(product_id, qty_change, reason, ref_type, ref_id, unit_cost)
+     VALUES (?, ?, 'sale_void', 'sales_invoice', ?, ?)`,
+  ).run(input.productId, input.qty, input.invoiceId, input.unitCost);
+}
+
+export function restorePhoneToStock(db: Db, phoneId: number): void {
+  db.prepare("UPDATE phones SET status = 'in_stock' WHERE id = ?").run(phoneId);
+}
+
+export function incrementProductQty(
+  db: Db,
+  productId: number,
+  qty: number,
+): void {
+  db.prepare("UPDATE products SET qty = qty + ? WHERE id = ?").run(qty, productId);
+}
+
+export function saleReturnCount(db: Db, invoiceId: number): number {
+  return (
+    db
+      .prepare("SELECT COUNT(*) AS n FROM sales_returns WHERE sales_invoice_id = ?")
+      .get(invoiceId) as { n: number }
+  ).n;
+}
+
+export function markSaleVoid(db: Db, invoiceId: number): void {
+  db.prepare(
+    "UPDATE sales_invoices SET status = 'void', voided_at = ? WHERE id = ?",
+  ).run(new Date().toISOString(), invoiceId);
 }

@@ -60,11 +60,19 @@ export function usePaymentMethods(unit: "shop" | "repair") {
   return { methods, loading, error };
 }
 
-/** One row = the whole total (no typing). Several rows = amounts must add up to the total exactly. */
-export function evaluatePayments(rows: PayRow[], total: number): PaymentEvaluation {
+/**
+ * One row = the whole total (no typing). Several rows = amounts must add up to the total exactly.
+ * `allowPartial` is only for a named customer: the paid amount must be > 0 and < total, and the
+ * rest is recorded as debt. Full cash never uses it, so the cash contract is unchanged.
+ */
+export function evaluatePayments(
+  rows: PayRow[],
+  total: number,
+  allowPartial = false,
+): PaymentEvaluation {
   if (!rows.length || total <= 0) return { splits: [], paid: 0, remaining: total, valid: false, error: "" };
   const first = rows[0]!;
-  if (rows.length === 1)
+  if (rows.length === 1 && !allowPartial)
     return {
       splits: [{ account: first.account, amount: total }],
       paid: total,
@@ -72,6 +80,24 @@ export function evaluatePayments(rows: PayRow[], total: number): PaymentEvaluati
       valid: Boolean(first.account),
       error: "",
     };
+  if (rows.length === 1) {
+    const amount = egpToPiasters(first.text);
+    const error =
+      amount === null || amount <= 0
+        ? "اكتب المبلغ المدفوع الآن"
+        : amount >= total
+          ? "المدفوع يجب أن يكون أقل من الإجمالي؛ الباقي يُسجّل دينًا"
+          : !first.account
+            ? "اختر طريقة الدفع"
+            : "";
+    return {
+      splits: amount && amount > 0 ? [{ account: first.account, amount }] : [],
+      paid: amount && amount > 0 ? amount : 0,
+      remaining: amount && amount > 0 ? total - amount : total,
+      valid: !error,
+      error,
+    };
+  }
   const splits: PaymentSplit[] = [];
   const seen = new Set<string>();
   let paid = 0;
@@ -88,7 +114,10 @@ export function evaluatePayments(rows: PayRow[], total: number): PaymentEvaluati
     paid += amount;
   }
   const remaining = total - paid;
-  return { splits, paid, remaining, valid: !error && remaining === 0, error };
+  if (allowPartial && !error && paid >= total)
+    error = "المدفوع يجب أن يكون أقل من الإجمالي؛ الباقي يُسجّل دينًا";
+  const valid = !error && (allowPartial ? paid > 0 && paid < total : remaining === 0);
+  return { splits, paid, remaining, valid, error };
 }
 
 /**
@@ -157,6 +186,7 @@ export function PaymentPanel({
   methodsLoading = false,
   methodsError = "",
   context = "general",
+  allowPartial = false,
 }: {
   total: number;
   methods: PaymentMethod[];
@@ -170,15 +200,19 @@ export function PaymentPanel({
   methodsLoading?: boolean;
   methodsError?: string;
   context?: PaymentAccountContext;
+  /** Credit sales with a named customer may leave a remaining balance. */
+  allowPartial?: boolean;
 }) {
-  const ev = evaluatePayments(rows, total);
+  const ev = evaluatePayments(rows, total, allowPartial);
   const multi = rows.length > 1;
-  const showAmounts = multi || (normal && rows.length > 1);
+  const showAmounts = multi || allowPartial || (normal && rows.length > 1);
   const showRemove = multi || normal;
   const used = new Set(rows.map((r) => r.account));
   const free = methods.find((m) => !used.has(m.code));
   const rowsSum = rows.reduce((s, r) => s + (egpToPiasters(r.text) ?? 0), 0);
   const equal = rowsSum === total;
+  const partialOk = allowPartial && rowsSum > 0 && rowsSum < total;
+  const accepted = allowPartial ? partialOk : equal;
 
   function patch(id: string, change: Partial<PayRow>) {
     setRows(rows.map((r) => (r.id === id ? { ...r, ...change } : r)));
@@ -211,7 +245,10 @@ export function PaymentPanel({
       const remainder = total - sumOthers;
       setRows([...rows, newPayRow(free.code, remainder > 0 ? plain(remainder) : "")]);
     } else {
-      const base = rows.length === 1 ? [{ ...rows[0]!, text: plain(total) }] : rows;
+      const base =
+        !allowPartial && rows.length === 1
+          ? [{ ...rows[0]!, text: plain(total) }]
+          : rows;
       setRows([...base, newPayRow(free.code)]);
     }
   }
@@ -305,8 +342,14 @@ export function PaymentPanel({
           <span>
             موزّع {<Money value={rowsSum} />} من {<Money value={total} />}
           </span>
-          <span className={equal ? "text-emerald-700 font-semibold" : "text-red-600"}>
-            {equal ? "✓" : ""}
+          <span className={accepted ? "text-emerald-700 font-semibold" : "text-red-600"}>
+            {allowPartial
+              ? partialOk
+                ? `باقي عليه ${plain(Math.max(0, total - rowsSum))} ج.م`
+                : ""
+              : equal
+                ? "✓"
+                : ""}
           </span>
         </div>
       )}
@@ -324,8 +367,14 @@ export function PaymentPanel({
             <span>المدفوع</span>
             <strong>{<Money value={ev.paid} />}</strong>
           </div>
-          <div className={`flex justify-between ${ev.remaining === 0 ? "text-emerald-700" : "text-red-600"}`}>
-            <span>{ev.remaining < 0 ? "زيادة عن المطلوب" : "المتبقي"}</span>
+          <div className={`flex justify-between ${ev.valid ? "text-emerald-700" : ev.remaining === 0 ? "text-emerald-700" : "text-red-600"}`}>
+            <span>
+              {ev.remaining < 0
+                ? "زيادة عن المطلوب"
+                : allowPartial && ev.remaining > 0
+                  ? "باقي عليه"
+                  : "المتبقي"}
+            </span>
             <strong>{<Money value={Math.abs(ev.remaining)} />}</strong>
           </div>
           {ev.error && <div className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{ev.error}</div>}

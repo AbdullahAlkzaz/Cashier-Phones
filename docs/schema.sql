@@ -127,10 +127,25 @@ CREATE INDEX idx_suppliers_name ON suppliers(name);
 
 CREATE TABLE customers (
   id INTEGER PRIMARY KEY, name TEXT NOT NULL, phone TEXT, notes TEXT,
+  is_active INTEGER NOT NULL DEFAULT 1,
+  credit_limit INTEGER NOT NULL DEFAULT 0 CHECK (credit_limit >= 0),  -- 0034: 0 = no credit; otherwise max remaining debt
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX idx_customers_phone ON customers(phone);
 CREATE INDEX idx_customers_name  ON customers(name);
+CREATE INDEX idx_customers_active_name ON customers(is_active, name);
+
+-- 0034: opening debt is a document, never a cash transaction. Immutable.
+CREATE TABLE customer_openings (
+  id INTEGER PRIMARY KEY,
+  customer_id INTEGER NOT NULL REFERENCES customers(id),
+  opening_date TEXT NOT NULL,
+  total INTEGER NOT NULL CHECK (total > 0),
+  notes TEXT,
+  created_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX idx_customer_openings_customer ON customer_openings(customer_id, opening_date, id);
 
 -- ───────── Inventory ─────────
 -- Regular items: accessories + spare parts (quantity based)
@@ -572,7 +587,7 @@ CREATE INDEX idx_sale_item_lots_item ON sale_item_lots(sales_item_id);
 CREATE TABLE payment_allocations (
   id INTEGER PRIMARY KEY,
   party_type TEXT NOT NULL CHECK (party_type IN ('supplier','customer')),
-  doc_type TEXT NOT NULL CHECK (doc_type IN ('purchase_invoice','sales_invoice')),
+  doc_type TEXT NOT NULL CHECK (doc_type IN ('purchase_invoice','sales_invoice','customer_opening')),  -- 0034
   doc_id INTEGER NOT NULL,
   transaction_id INTEGER NOT NULL REFERENCES transactions(id),
   amount INTEGER NOT NULL CHECK (amount > 0),
@@ -580,6 +595,7 @@ CREATE TABLE payment_allocations (
 );
 CREATE INDEX idx_alloc_doc ON payment_allocations(doc_type, doc_id);
 CREATE INDEX idx_alloc_tx  ON payment_allocations(transaction_id);
+CREATE INDEX idx_alloc_party_doc ON payment_allocations(party_type, doc_type, doc_id);
 -- 0029: createSale allocates every posted payment in the same transaction; the backfill adds
 -- one allocation per old original sale transaction that had none. Sales dashboard keeps its
 -- transactions+allocations dedup for legacy rows.

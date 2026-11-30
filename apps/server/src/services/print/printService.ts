@@ -5,9 +5,11 @@ import { AppError } from "../../errors.js";
 import { getPublicSettings } from "../settingsService.js";
 import { getSaleById } from "../salesService.js";
 import { getRepairById } from "../repairsService.js";
+import { customerRemaining } from "../customersService.js";
+import { findCollection } from "../../repositories/customersRepository.js";
 import { receiptJob } from "./escpos.js";
 import { renderReceipt } from "./receiptRenderer.js";
-import { buildTestSale, paperDots, prepareLogo, str, toReceiptData, toRepairReceiptData, type Row } from "./receiptData.js";
+import { buildTestSale, paperDots, prepareLogo, str, toCustomerCollectionReceiptData, toReceiptData, toRepairReceiptData, type Row } from "./receiptData.js";
 import { PrintErrors, defaultSender, resolvePrinter, type Sender } from "./transport.js";
 import { calibrationJob, labelJob, labelSpec, mmToDots } from "./tspl.js";
 import { renderSticker, stickerLogoPaperWidth } from "./stickerRenderer.js";
@@ -96,6 +98,47 @@ export async function printRepairReceipt(db: Db, ticketId: number, deps: PrintDe
   dumpJob(`repair-${ticketId}`, payload, png);
   const target = resolvePrinter(settings, "receipt_printer");
   await (deps.send ?? defaultSender)(target, payload);
+  return { ok: true as const, bytes: payload.length };
+}
+
+export async function buildCustomerCollectionReceiptJob(
+  db: Db,
+  customerId: number,
+  transactionId: number,
+  deps: PrintDeps = {},
+) {
+  const collection = findCollection(db, customerId, transactionId);
+  if (!collection)
+    throw new AppError(404, "COLLECTION_NOT_FOUND", "إيصال التحصيل غير موجود");
+  const settings = getPublicSettings(db);
+  const width = paperDots(settings);
+  const data = toCustomerCollectionReceiptData(
+    settings,
+    collection,
+    customerRemaining(db, customerId),
+  );
+  Object.assign(data, await prepareLogo(str(settings.logo_path), deps.imageDir, width));
+  const { bitmap, png } = renderReceipt(data, width);
+  return { settings, payload: receiptJob(bitmap), png, width, height: bitmap.height };
+}
+
+export async function printCustomerCollectionReceipt(
+  db: Db,
+  customerId: number,
+  transactionId: number,
+  deps: PrintDeps = {},
+) {
+  const { settings, payload, png } = await buildCustomerCollectionReceiptJob(
+    db,
+    customerId,
+    transactionId,
+    deps,
+  );
+  dumpJob(`customer-collection-${transactionId}`, payload, png);
+  await (deps.send ?? defaultSender)(
+    resolvePrinter(settings, "receipt_printer"),
+    payload,
+  );
   return { ok: true as const, bytes: payload.length };
 }
 

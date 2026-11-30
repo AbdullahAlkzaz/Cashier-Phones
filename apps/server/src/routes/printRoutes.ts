@@ -3,10 +3,15 @@ import { updateSettingsSchema } from "@cashier/shared";
 import type { Db } from "../db/index.js";
 import { Errors } from "../errors.js";
 import { getSetting } from "../services/settingsService.js";
-import { calibrateLabelPaper, previewTestReceipt, previewTestSticker, printRepairReceipt, printRepairSticker, printSaleReceipt, printTestReceipt, printTestSticker } from "../services/print/printService.js";
+import { calibrateLabelPaper, previewTestReceipt, previewTestSticker, printCustomerCollectionReceipt, printRepairReceipt, printRepairSticker, printSaleReceipt, printTestReceipt, printTestSticker } from "../services/print/printService.js";
 
 function id(request: FastifyRequest): number {
   const value = Number((request.params as { id: string }).id);
+  if (!Number.isInteger(value) || value < 1) throw Errors.invalidId();
+  return value;
+}
+function transactionId(request: FastifyRequest): number {
+  const value = Number((request.params as { transactionId: string }).transactionId);
   if (!Number.isInteger(value) || value < 1) throw Errors.invalidId();
   return value;
 }
@@ -30,6 +35,16 @@ export function registerPrintRoutes(
   );
   app.post("/api/v1/print/repairs/:id", async (request) =>
     printRepairReceipt(deps.db, id(request), { imageDir: deps.imageDir }),
+  );
+  app.post(
+    "/api/v1/print/customers/:id/collections/:transactionId",
+    async (request) =>
+      printCustomerCollectionReceipt(
+        deps.db,
+        id(request),
+        transactionId(request),
+        { imageDir: deps.imageDir },
+      ),
   );
   app.post("/api/v1/print/repairs/:id/sticker", async (request) =>
     printRepairSticker(deps.db, id(request), { imageDir: deps.imageDir }),

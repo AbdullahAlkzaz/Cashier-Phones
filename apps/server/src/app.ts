@@ -41,6 +41,7 @@ import { DevicesService } from "./services/devicesService.js";
 import { registerInventoryRoutes } from "./routes/inventoryRoutes.js";
 import { registerPurchasesRoutes } from "./routes/purchasesRoutes.js";
 import { registerSuppliersRoutes } from "./routes/suppliersRoutes.js";
+import { registerCustomersRoutes } from "./routes/customersRoutes.js";
 import { registerSalesRoutes } from "./routes/salesRoutes.js";
 import { registerSalesDashboardRoutes } from "./routes/salesDashboardRoutes.js";
 import { registerReturnsRoutes } from "./routes/returnsRoutes.js";
@@ -381,6 +382,10 @@ export async function buildApp({
     "tab.suppliers.purchases",
     "tab.suppliers.products",
     "tab.suppliers.phones",
+    "page.customers",
+    "action.customer.manage",
+    "action.customer.collect",
+    "action.sale.credit",
     "action.settings.manage",
     "action.settings.logo",
     "page.repairs",
@@ -409,6 +414,48 @@ export async function buildApp({
     if (!ctx) return legacyRequireOwner(req);
     if (ctx.isOwnerSession || ctx.elevated) return;
     if (!canWithContext(ctx, permission)) throw Errors.permissionRequired();
+  };
+  /**
+   * A partial sale is only possible with a named customer. The UI sends `payments: []` for a full
+   * credit sale and a shorter split list for a partial one; a full cash sale omits it. Owner tokens keep working
+   * while auth_enforced=0; with enforcement on, only a session with action.sale.credit passes.
+   */
+  const requireSaleCredit = async (req: FastifyRequest) => {
+    const body = req.body as
+      | { customer_id?: unknown; payments?: unknown }
+      | undefined;
+    if (
+      !body ||
+      body.customer_id === undefined ||
+      !Array.isArray(body.payments)
+    )
+      return;
+    if (isAuthEnforced(db)) {
+      let ctx: ReturnType<typeof requestAuth>;
+      try {
+        ctx = requestAuth(req) ?? context.resolve(req);
+      } catch {
+        throw Errors.sessionInvalid();
+      }
+      if (!ctx) throw Errors.sessionInvalid();
+      if (
+        ctx.isOwnerSession ||
+        ctx.elevated ||
+        canWithContext(ctx, "action.sale.credit")
+      )
+        return;
+      throw Errors.permissionRequired();
+    }
+    let ctx: ReturnType<typeof requestAuth>;
+    try {
+      ctx = requestAuth(req) ?? context.resolve(req);
+    } catch {
+      return legacyRequireOwner(req);
+    }
+    if (!ctx) return legacyRequireOwner(req);
+    if (ctx.isOwnerSession || ctx.elevated) return;
+    if (!canWithContext(ctx, "action.sale.credit"))
+      throw Errors.permissionRequired();
   };
   const requireOwnerIfPriceChange = async (req: FastifyRequest) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
@@ -580,7 +627,15 @@ export async function buildApp({
     scheduleNow: authClock,
   });
   registerPurchaseAttachmentRoutes(app, { db, requireOwner: legacyFlexibleRequireOwner, imageDir });
-  registerSalesRoutes(app, db);
+  registerCustomersRoutes(app, {
+    db,
+    requireOwner: legacyFlexibleRequireOwner,
+  });
+  registerSalesRoutes(app, {
+    db,
+    requireOwner,
+    requireCredit: requireSaleCredit,
+  });
   registerSalesDashboardRoutes(app, {
     db,
     requireOwner: legacyFlexibleRequireOwner,

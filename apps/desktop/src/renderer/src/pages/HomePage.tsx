@@ -23,6 +23,7 @@ export function HomePage({
   const icons = {
     dashboard: BarChart3,
     suppliers: ClipboardList,
+    customers: Users,
     repairs: Wrench,
     stocktake: CreditCard,
     accounts: CreditCard,
@@ -39,7 +40,13 @@ export function HomePage({
       <PageHeader
         icon={Icon}
         title={ar.nav[page]}
-        subtitle={page === "suppliers" ? "إدارة الموردين" : undefined}
+        subtitle={
+          page === "suppliers"
+            ? "إدارة الموردين"
+            : page === "customers"
+              ? "إدارة العملاء وباقيهم"
+              : undefined
+        }
       />
       <Card>
         {page === "settings" ? (

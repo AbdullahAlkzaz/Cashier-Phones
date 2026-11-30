@@ -7,6 +7,7 @@ export const ar = {
     inventory: "المخزون",
     purchases: "المشتريات",
     suppliers: "الموردون",
+    customers: "العملاء",
     sales: "المبيعات",
     repairs: "الصيانة",
     stocktake: "الجرد",

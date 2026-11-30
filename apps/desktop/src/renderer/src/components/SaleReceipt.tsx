@@ -14,6 +14,9 @@ export type ReceiptSale = {
   tax_rate_bp: number;
   tax: number;
   total: number;
+  paid?: number;
+  remaining?: number;
+  customer_name?: string | null;
   items: Array<{
     id: number;
     product_name?: string;
@@ -83,7 +86,11 @@ export function SaleReceipt({ sale, onNew }: { sale: ReceiptSale; onNew: () => v
         <CheckCircle2 className="h-8 w-8 shrink-0" aria-hidden="true" />
         <div>
           <div className="text-lg font-bold">تم اعتماد الفاتورة رقم {sale.number}</div>
-          <div className="text-sm">تم خصم المخزون وتسجيل المقبوضات. شكرًا لتعاملكم معنا.</div>
+          <div className="text-sm">
+            {(sale.remaining ?? 0) > 0
+              ? "تم خصم المخزون وتسجيل الباقي على العميل. شكرًا لتعاملكم معنا."
+              : "تم خصم المخزون وتسجيل المقبوضات. شكرًا لتعاملكم معنا."}
+          </div>
         </div>
       </div>
       <Card className="space-y-3 text-sm">
@@ -121,6 +128,18 @@ export function SaleReceipt({ sale, onNew }: { sale: ReceiptSale; onNew: () => v
             <span>الإجمالي</span>
             <span>{<Money value={sale.total} />}</span>
           </div>
+          {(sale.remaining ?? 0) > 0 && (
+            <>
+              <div className="flex justify-between">
+                <span>المدفوع</span>
+                <span>{<Money value={sale.paid ?? 0} tone="success" />}</span>
+              </div>
+              <div className="flex justify-between font-bold text-red-700">
+                <span>الباقي{sale.customer_name ? ` على ${sale.customer_name}` : ""}</span>
+                <span>{<Money value={sale.remaining!} tone="payable" />}</span>
+              </div>
+            </>
+          )}
         </div>
         <div className="space-y-1 rounded-xl bg-slate-50 p-3">
           <div className="font-semibold text-slate-600">طريقة الدفع</div>
@@ -131,6 +150,8 @@ export function SaleReceipt({ sale, onNew }: { sale: ReceiptSale; onNew: () => v
                 <span>{<Money value={p.amount} />}</span>
               </div>
             ))
+          ) : (sale.remaining ?? 0) > 0 ? (
+            <div>آجل</div>
           ) : (
             <div>نقدي</div>
           )}

@@ -55,6 +55,16 @@ export function toReceiptData(settings: Settings, sale: Row): ReceiptData {
       amount: int(p.amount),
     }))
     .filter((p) => p.amount > 0);
+  const paid = payments.reduce((sum, p) => sum + p.amount, 0);
+  const remaining = Math.max(0, int(sale.total) - paid);
+  const summaryLines = remaining > 0
+    ? [
+        { label: "الإجمالي", value: egp(int(sale.total)), bold: true },
+        ...payments.map((p) => ({ label: p.label, value: egp(p.amount) })),
+        { label: "المدفوع", value: egp(paid), bold: true },
+        { label: "الباقي", value: egp(remaining), bold: true },
+      ]
+    : undefined;
   return {
     shop: {
       name: str(settings.shop_name),
@@ -78,6 +88,7 @@ export function toReceiptData(settings: Settings, sale: Row): ReceiptData {
     total: int(sale.total),
     warrantyDays: int(sale.warranty_days),
     payments: payments.length ? payments : undefined,
+    summaryLines,
   };
 }
 
@@ -203,6 +214,50 @@ export function toRepairReceiptData(settings: Settings, ticket: Row): ReceiptDat
     items: partItems,
     itemsMode: "qty-only",
     itemsTitle: "القطع المستخدمة",
+    subtotal: 0,
+    discount: 0,
+    taxRateBp: 0,
+    tax: 0,
+    total: 0,
+    warrantyDays: 0,
+    infoLines,
+    summaryLines,
+  };
+}
+
+/** Collection receipt: no QR, no warranty, no item prices — just who paid and what is left. */
+export function toCustomerCollectionReceiptData(
+  settings: Settings,
+  collection: Row,
+  remainingAfter: number,
+): ReceiptData {
+  const infoLines = [
+    { label: "العميل", value: str(collection.customer_name) },
+    { label: "التليفون", value: str(collection.customer_phone) },
+    { label: "الوسيلة", value: str(collection.account_name) || "نقدي" },
+  ];
+  const summaryLines = [
+    { label: "المبلغ المحصّل", value: egp(int(collection.amount)), bold: true },
+    { label: "باقي العميل", value: egp(Math.max(0, int(remainingAfter))) },
+  ];
+  return {
+    shop: {
+      name: str(settings.shop_name),
+      phone: str(settings.shop_phone),
+      phone2: str(settings.shop_phone2),
+      address: str(settings.shop_address),
+      footer: str(settings.receipt_footer),
+      warrantyText: "",
+      qrEnabled: false,
+      qrValue: "",
+      qrCaption: "",
+    },
+    title: "إيصال تحصيل",
+    numberLabel: "رقم الإيصال",
+    number: int(collection.id),
+    dateText: formatCairoDateTime(str(collection.at)),
+    items: [],
+    itemsMode: "qty-only",
     subtotal: 0,
     discount: 0,
     taxRateBp: 0,

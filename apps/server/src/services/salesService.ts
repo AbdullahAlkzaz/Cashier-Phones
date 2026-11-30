@@ -8,6 +8,10 @@ import { audit } from "./auditService.js";
 import { consumeFifo, lastInsertRowid, recordSaleLots } from "./fifoService.js";
 import { postCash, type PaymentSplit } from "./paymentsService.js";
 import { getSetting } from "./settingsService.js";
+import {
+  assertActiveCustomer,
+  customerRemaining,
+} from "./customersService.js";
 
 type ProductItem = {
   kind: "product";
@@ -19,6 +23,7 @@ type PhoneItem = { kind: "phone"; phone_id: number; unit_price: number };
 type SaleInput = {
   request_id?: string;
   kind: "products" | "phones";
+  customer_id?: number;
   invoice_date: string;
   items: Array<ProductItem | PhoneItem>;
   payments?: PaymentSplit[] | undefined;
@@ -144,11 +149,35 @@ export function createSale(db: Db, input: SaleInput): Record<string, unknown> {
       if (!Number.isSafeInteger(totals.total) || totals.total <= 0)
         throw Errors.saleTotalInvalid();
 
+      // Omitted payments = full cash; an explicit [] = fully on credit.
+      const paidNow =
+        input.payments === undefined
+          ? totals.total
+          : input.payments.reduce((sum, payment) => sum + payment.amount, 0);
+      if (!Number.isSafeInteger(paidNow) || paidNow < 0)
+        throw Errors.paidNowInvalid();
+      // Overpayment keeps the legacy error code; a smaller sum is now a deliberate credit sale.
+      if (paidNow > totals.total)
+        throw new AppError(
+          400,
+          "PAYMENT_MISMATCH",
+          "مجموع طرق الدفع لا يساوي إجمالي الفاتورة",
+        );
+      const isCredit = paidNow < totals.total;
+      if (isCredit && input.customer_id === undefined)
+        throw Errors.saleCreditRequiresCustomer();
+      if (input.customer_id !== undefined) {
+        const customer = assertActiveCustomer(db, input.customer_id);
+        if (isCredit && customerRemaining(db, input.customer_id) + (totals.total - paidNow) > customer.credit_limit)
+          throw Errors.customerCreditLimitExceeded();
+      }
+
       const number = repo.nextSaleNumber(db);
       const invoiceId = repo.insertInvoice(db, {
         number,
         request_id: input.request_id ?? null,
         kind: input.kind,
+        customer_id: input.customer_id ?? null,
         invoice_date: input.invoice_date,
         subtotal: totals.subtotal,
         tax_rate_bp: totals.taxRateBp,
@@ -200,17 +229,20 @@ export function createSale(db: Db, input: SaleInput): Record<string, unknown> {
       }
       const accountId = repo.findShopAccountId(db);
       if (accountId === undefined) throw Errors.shopAccountMissing();
-      const posted = postCash(db, {
-        direction: "in",
-        kind: "sale",
-        unit: "shop",
-        defaultAccount: "shop",
-        refType: "sales_invoice",
-        refId: invoiceId,
-        description: `بيع فاتورة رقم ${number}`,
-        total: totals.total,
-        payments: input.payments,
-      });
+      // A fully-credit sale has no cash movement at all; postCash rejects a zero total.
+      const posted = paidNow > 0
+        ? postCash(db, {
+            direction: "in",
+            kind: "sale",
+            unit: "shop",
+            defaultAccount: "shop",
+            refType: "sales_invoice",
+            refId: invoiceId,
+            description: `بيع فاتورة رقم ${number}${isCredit ? " — آجل" : ""}`,
+            total: paidNow,
+            payments: input.payments,
+          })
+        : { payments: [] as Array<{ id: number; account: string; amount: number }> };
       // Same-transaction allocation as purchases; mixed payments give one row per split.
       for (const p of posted.payments)
         allocationsRepo.insertAllocation(db, {
@@ -227,7 +259,10 @@ export function createSale(db: Db, input: SaleInput): Record<string, unknown> {
         after: {
           number,
           kind: input.kind,
+          customer_id: input.customer_id ?? null,
           total: totals.total,
+          paid_now: paidNow,
+          remaining: totals.total - paidNow,
           item_count: input.items.length,
           payments: posted.payments.map((p) => ({ account: p.account, amount: p.amount })),
         },
@@ -237,4 +272,53 @@ export function createSale(db: Db, input: SaleInput): Record<string, unknown> {
   } catch (error) {
     constraintError(error);
   }
+}
+
+/**
+ * Owner-only sale cancellation. A void is a new reversing entry set: no invoice row is edited
+ * except its status, allocations stay in history, and stock/cash are reversed in one transaction.
+ * A sale with later collections or a return cannot be voided until those are reversed separately.
+ */
+export function voidSale(db: Db, id: number): Record<string, unknown> {
+  return db.transaction(() => {
+    const invoice = repo.getSale(db, id);
+    if (!invoice) throw Errors.saleNotFound();
+    if (invoice.status !== "posted") throw Errors.saleVoided();
+    if (repo.saleReturnCount(db, id) > 0) throw Errors.saleHasReturns();
+    if (allocationsRepo.hasLaterAllocations(db, "sales_invoice", id))
+      throw Errors.saleHasPayments();
+
+    const phoneIds = repo.salePhoneIdsForVoid(db, id);
+    for (const phoneId of phoneIds)
+      if (!repo.isLatestSaleForPhone(db, phoneId, id))
+        throw Errors.salePhoneNotVoidable();
+
+    for (const tx of repo.originalSaleTxs(db, id))
+      repo.insertSaleReversal(db, {
+        accountId: tx.account_id,
+        amount: tx.amount,
+        invoiceId: id,
+        reversesId: tx.id,
+        description: `عكس بيع فاتورة رقم ${invoice.number}`,
+      });
+    for (const item of repo.saleStockItemsForVoid(db, id)) {
+      repo.insertVoidStockMovement(db, {
+        productId: item.product_id,
+        qty: item.qty,
+        unitCost: item.unit_cost,
+        invoiceId: id,
+      });
+      repo.incrementProductQty(db, item.product_id, item.qty);
+    }
+    for (const phoneId of phoneIds) repo.restorePhoneToStock(db, phoneId);
+    repo.markSaleVoid(db, id);
+    audit(db, {
+      action: "sale.void",
+      entity: "sales_invoice",
+      entityId: id,
+      before: { status: invoice.status, total: invoice.total },
+      after: { status: "void" },
+    });
+    return repo.getSale(db, id)!;
+  })();
 }

@@ -23,6 +23,7 @@ import {
 } from "../components/ui";
 import { Tabs, type TabItem } from "../components/Tabs";
 import { useToast } from "../components/Toast";
+import type { SaleCustomer } from "../lib/customers";
 
 type Page<T> = { items: T[]; page: number; page_size: number; total: number };
 type Summary = {
@@ -113,7 +114,13 @@ function returnBadge(status: Sale["return_status"]) {
   return null;
 }
 
-export function SalesDashboard() {
+export function SalesDashboard({
+  prefillCustomer = null,
+  onPrefillUsed,
+}: {
+  prefillCustomer?: SaleCustomer | null;
+  onPrefillUsed?: () => void;
+} = {}) {
   const { can, isOwner } = usePermissions();
   const toast = useToast();
   const [active, setActive] = useState("invoices");
@@ -141,7 +148,12 @@ export function SalesDashboard() {
   const closeCreate = useCallback(() => {
     setCreateOpen(false);
     setCreateDirty(false);
-  }, []);
+    onPrefillUsed?.();
+  }, [onPrefillUsed]);
+
+  useEffect(() => {
+    if (prefillCustomer) setCreateOpen(true);
+  }, [prefillCustomer]);
 
   const tabs: TabItem[] = useMemo(
     () => [
@@ -448,7 +460,12 @@ export function SalesDashboard() {
         testId="sale-create"
         onClose={closeCreate}
       >
-        <SaleCreatePage onBack={closeCreate} onDirtyChange={setCreateDirty} />
+        <SaleCreatePage
+          initialCustomer={prefillCustomer}
+          onCustomerUsed={onPrefillUsed}
+          onBack={closeCreate}
+          onDirtyChange={setCreateDirty}
+        />
       </Modal>
       <Modal
         open={returnInvoice !== null}

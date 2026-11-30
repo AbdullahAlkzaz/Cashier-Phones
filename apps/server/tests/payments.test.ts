@@ -67,15 +67,26 @@ describe("split payment on a sale", () => {
     expect(sale.payments).toMatchObject([{ account: "shop", amount: 1200 }]);
   });
 
-  it("rejects a total that does not match and saves nothing", async () => {
+  it("rejects a partial payment without a named customer and saves nothing", async () => {
     addWallet("w1");
     const product = addProduct("جراب", 1200, 3);
     const response = await sell({ items: [line(product, 1, 1200)], payments: [{ account: "w1", amount: 1000 }] });
     expect(response.statusCode).toBe(400);
-    expect(json(response).code).toBe("PAYMENT_MISMATCH");
+    // Credit sales are now allowed, but only with a named customer.
+    expect(json(response).code).toBe("SALE_CREDIT_REQUIRES_CUSTOMER");
     expect(count("sales_invoices")).toBe(0);
     expect(count("transactions")).toBe(0);
     expect((db.prepare("SELECT qty FROM products WHERE id = ?").get(product) as { qty: number }).qty).toBe(3);
+  });
+
+  it("rejects a payment total above the invoice and saves nothing", async () => {
+    addWallet("w1");
+    const product = addProduct("جراب", 1200, 3);
+    const response = await sell({ items: [line(product, 1, 1200)], payments: [{ account: "w1", amount: 1300 }] });
+    expect(response.statusCode).toBe(400);
+    expect(json(response).code).toBe("PAYMENT_MISMATCH");
+    expect(count("sales_invoices")).toBe(0);
+    expect(count("transactions")).toBe(0);
   });
 
   it("rejects the main safe, the repair drawer, service wallets, inactive wallets and unknown accounts", async () => {

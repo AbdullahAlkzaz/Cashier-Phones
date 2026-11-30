@@ -1,6 +1,6 @@
 import type { Db } from "../db/index.js";
 
-export type DocType = "purchase_invoice" | "sales_invoice";
+export type DocType = "purchase_invoice" | "sales_invoice" | "customer_opening";
 
 export type PaymentAllocationRow = {
   id: number;
@@ -65,7 +65,9 @@ export function invoiceRemaining(db: Db, docType: DocType, docId: number): numbe
   const doc = (
     docType === "purchase_invoice"
       ? db.prepare("SELECT total, status FROM purchase_invoices WHERE id = ?").get(docId)
-      : db.prepare("SELECT total, status FROM sales_invoices WHERE id = ?").get(docId)
+      : docType === "sales_invoice"
+        ? db.prepare("SELECT total, status FROM sales_invoices WHERE id = ?").get(docId)
+        : db.prepare("SELECT total, 'posted' AS status FROM customer_openings WHERE id = ?").get(docId)
   ) as { total: number; status: string } | undefined;
   if (!doc) return 0;
   if (doc.status === "void") return 0;
@@ -81,9 +83,11 @@ export function invoiceRemaining(db: Db, docType: DocType, docId: number): numbe
       .prepare(
         docType === "purchase_invoice"
           ? "SELECT COALESCE(SUM(debt_reduction), 0) AS n FROM purchase_returns WHERE purchase_invoice_id = ?"
-          : "SELECT COALESCE(SUM(debt_reduction), 0) AS n FROM sales_returns WHERE sales_invoice_id = ?",
+          : docType === "sales_invoice"
+            ? "SELECT COALESCE(SUM(debt_reduction), 0) AS n FROM sales_returns WHERE sales_invoice_id = ?"
+            : "SELECT 0 AS n",
       )
-      .get(docId) as { n: number }
+      .get(...(docType === "customer_opening" ? [] : [docId])) as { n: number }
   ).n;
   return doc.total - allocated - reduced;
 }
@@ -309,6 +313,210 @@ export function supplierDebts(db: Db): Array<{
        ORDER BY remaining DESC, oldest_invoice_date, id`,
     )
     .all() as Array<{ id: number; name: string; remaining: number; oldest_invoice_date: string | null }>;
+}
+
+export type CustomerOpenDoc = {
+  docType: "sales_invoice" | "customer_opening";
+  id: number;
+  number: number;
+  date: string;
+  total: number;
+  paid: number;
+  returned: number;
+  remaining: number;
+};
+
+/** Open sale invoices and openings for a customer, oldest first. `number` is the display number. */
+export function openDocumentsByCustomer(
+  db: Db,
+  customerId: number,
+): CustomerOpenDoc[] {
+  return db
+    .prepare(
+      `WITH docs AS (
+         SELECT 'sales_invoice' AS doc_type, si.id, si.number, si.invoice_date AS date,
+                si.total,
+                COALESCE((SELECT SUM(a.amount) FROM payment_allocations a
+                          WHERE a.doc_type = 'sales_invoice' AND a.doc_id = si.id), 0) AS paid,
+                COALESCE((SELECT SUM(sr.debt_reduction) FROM sales_returns sr
+                          WHERE sr.sales_invoice_id = si.id), 0) AS returned
+         FROM sales_invoices si
+         WHERE si.customer_id = @cid AND si.status = 'posted'
+         UNION ALL
+         SELECT 'customer_opening', co.id, co.id, co.opening_date, co.total,
+                COALESCE((SELECT SUM(a.amount) FROM payment_allocations a
+                          WHERE a.doc_type = 'customer_opening' AND a.doc_id = co.id), 0), 0
+         FROM customer_openings co WHERE co.customer_id = @cid
+       )
+       SELECT doc_type AS docType, id, number, date, total, paid, returned,
+              total - paid - returned AS remaining
+       FROM docs WHERE total - paid - returned > 0
+       ORDER BY date ASC, CASE doc_type WHEN 'customer_opening' THEN 0 ELSE 1 END, id ASC`,
+    )
+    .all({ cid: customerId }) as CustomerOpenDoc[];
+}
+
+/** Customer debt = sale invoices + openings − allocations − return debt reductions. */
+export function customerRemaining(db: Db, customerId: number): number {
+  return (
+    db
+      .prepare(
+        `SELECT COALESCE(SUM(total - paid - returned), 0) AS n FROM (
+           SELECT si.total,
+                  COALESCE((SELECT SUM(a.amount) FROM payment_allocations a
+                            WHERE a.doc_type = 'sales_invoice' AND a.doc_id = si.id), 0) AS paid,
+                  COALESCE((SELECT SUM(sr.debt_reduction) FROM sales_returns sr
+                            WHERE sr.sales_invoice_id = si.id), 0) AS returned
+           FROM sales_invoices si
+           WHERE si.customer_id = @cid AND si.status <> 'void'
+           UNION ALL
+           SELECT co.total,
+                  COALESCE((SELECT SUM(a.amount) FROM payment_allocations a
+                            WHERE a.doc_type = 'customer_opening' AND a.doc_id = co.id), 0), 0
+           FROM customer_openings co WHERE co.customer_id = @cid
+         )`,
+      )
+      .get({ cid: customerId }) as { n: number }
+  ).n;
+}
+
+export type CustomerStatementEvent = {
+  key: string;
+  at: string;
+  type: "sale" | "opening" | "payment" | "return";
+  number: number;
+  doc_type: "sales_invoice" | "customer_opening" | null;
+  doc_id: number | null;
+  amount: number;
+  created_at: string | null;
+  refund_amount: number | null;
+  debt_reduction: number | null;
+  origin: string | null;
+  account_name: string | null;
+  account_code: string | null;
+  recorder: string | null;
+  doc_remaining: number | null;
+  notes: string | null;
+};
+
+/** One chronological timeline: sales and openings raise what owes us; payments and debt-reducing returns lower it. */
+export function customerStatementEvents(
+  db: Db,
+  customerId: number,
+): CustomerStatementEvent[] {
+  return db
+    .prepare(
+      `WITH doc AS (
+         SELECT 'sales_invoice' AS doc_type, si.id, si.number, si.invoice_date, si.total,
+                si.created_by, si.created_at, si.notes,
+                si.total
+                - COALESCE((SELECT SUM(a.amount) FROM payment_allocations a
+                            WHERE a.doc_type = 'sales_invoice' AND a.doc_id = si.id), 0)
+                - COALESCE((SELECT SUM(sr.debt_reduction) FROM sales_returns sr
+                            WHERE sr.sales_invoice_id = si.id), 0) AS remaining
+         FROM sales_invoices si
+         WHERE si.customer_id = @cid AND si.status <> 'void'
+         UNION ALL
+         SELECT 'customer_opening', co.id, co.id, co.opening_date, co.total,
+                co.created_by, co.created_at, co.notes,
+                co.total
+                - COALESCE((SELECT SUM(a.amount) FROM payment_allocations a
+                            WHERE a.doc_type = 'customer_opening' AND a.doc_id = co.id), 0)
+         FROM customer_openings co WHERE co.customer_id = @cid
+       ),
+       events AS (
+         SELECT 'sale' AS type, 's' || d.id AS key, d.invoice_date AS at, d.number,
+                d.doc_type, d.id AS doc_id, d.total AS amount, d.created_at,
+                NULL AS refund_amount, NULL AS debt_reduction, NULL AS origin,
+                NULL AS account_name, NULL AS account_code, u.name AS recorder,
+                d.remaining AS doc_remaining, NULL AS notes, 0 AS sort
+         FROM doc d LEFT JOIN users u ON u.id = d.created_by
+         WHERE d.doc_type = 'sales_invoice'
+         UNION ALL
+         SELECT 'opening', 'o' || d.id, d.invoice_date, d.number, d.doc_type, d.id,
+                d.total, d.created_at, NULL, NULL, NULL, NULL, NULL,
+                u.name, d.remaining, d.notes, 0
+         FROM doc d LEFT JOIN users u ON u.id = d.created_by
+         WHERE d.doc_type = 'customer_opening'
+         UNION ALL
+         SELECT 'return', 'r' || sr.id, sr.return_date, sr.number, NULL, sr.sales_invoice_id,
+                -sr.debt_reduction, NULL, sr.total_refund, sr.debt_reduction, NULL,
+                (SELECT acc.name FROM transactions t LEFT JOIN accounts acc ON acc.id = t.account_id
+                  WHERE t.ref_type = 'sales_return' AND t.ref_id = sr.id
+                    AND t.direction = 'out' AND t.reverses_id IS NULL LIMIT 1),
+                (SELECT acc.code FROM transactions t LEFT JOIN accounts acc ON acc.id = t.account_id
+                  WHERE t.ref_type = 'sales_return' AND t.ref_id = sr.id
+                    AND t.direction = 'out' AND t.reverses_id IS NULL LIMIT 1),
+                ru.name, NULL, sr.reason, 1
+         FROM sales_returns sr
+         JOIN doc d ON d.doc_type = 'sales_invoice' AND d.id = sr.sales_invoice_id
+         LEFT JOIN users ru ON ru.id = sr.created_by
+         WHERE sr.debt_reduction > 0
+         UNION ALL
+         SELECT 'payment', 'a' || a.id, t.at, d.number, d.doc_type, d.id, -a.amount,
+                NULL, NULL, NULL, t.ref_type, acc.name, acc.code, tu.name,
+                d.remaining, t.description, 2
+         FROM payment_allocations a
+         JOIN doc d ON d.doc_type = a.doc_type AND d.id = a.doc_id
+         JOIN transactions t ON t.id = a.transaction_id
+         LEFT JOIN accounts acc ON acc.id = t.account_id
+         LEFT JOIN users tu ON tu.id = t.user_id
+         WHERE a.party_type = 'customer'
+       )
+       SELECT key, at, type, number, doc_type, doc_id, amount, created_at,
+              refund_amount, debt_reduction, origin, account_name, account_code,
+              recorder, doc_remaining, notes
+       FROM events
+       ORDER BY substr(at, 1, 10), sort, CAST(substr(key, 2) AS INTEGER)`,
+    )
+    .all({ cid: customerId }) as CustomerStatementEvent[];
+}
+
+/** Customers with debt, largest first, with the oldest open document date. */
+export function customerDebts(db: Db): Array<{
+  id: number;
+  name: string;
+  phone: string | null;
+  remaining: number;
+  credit_limit: number;
+  oldest_doc_date: string | null;
+}> {
+  return db
+    .prepare(
+      `SELECT c.id, c.name, c.phone, c.credit_limit,
+              MAX(0,
+                COALESCE((SELECT SUM(si.total) FROM sales_invoices si
+                          WHERE si.customer_id = c.id AND si.status <> 'void'), 0)
+              + COALESCE((SELECT SUM(co.total) FROM customer_openings co WHERE co.customer_id = c.id), 0)
+              - COALESCE((SELECT SUM(a.amount) FROM payment_allocations a
+                          JOIN sales_invoices si ON si.id = a.doc_id
+                          WHERE a.doc_type = 'sales_invoice' AND si.customer_id = c.id), 0)
+              - COALESCE((SELECT SUM(a.amount) FROM payment_allocations a
+                          JOIN customer_openings co ON co.id = a.doc_id
+                          WHERE a.doc_type = 'customer_opening' AND co.customer_id = c.id), 0)
+              - COALESCE((SELECT SUM(sr.debt_reduction) FROM sales_returns sr
+                          WHERE sr.customer_id = c.id
+                             OR sr.sales_invoice_id IN
+                                  (SELECT id FROM sales_invoices WHERE customer_id = c.id)), 0)
+              ) AS remaining,
+              (SELECT MIN(day) FROM (
+                 SELECT invoice_date AS day FROM sales_invoices
+                 WHERE customer_id = c.id AND status <> 'void'
+                 UNION ALL
+                 SELECT opening_date AS day FROM customer_openings WHERE customer_id = c.id
+               )) AS oldest_doc_date
+       FROM customers c
+       WHERE c.is_active = 1
+       ORDER BY remaining DESC, oldest_doc_date, c.id`,
+    )
+    .all() as Array<{
+    id: number;
+    name: string;
+    phone: string | null;
+    remaining: number;
+    credit_limit: number;
+    oldest_doc_date: string | null;
+  }>;
 }
 
 /**

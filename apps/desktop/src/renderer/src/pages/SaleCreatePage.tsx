@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 
 import { api, ApiRequestError } from "../lib/api";
-import { Button, Card, Field, Input, Select, Table, Money } from "../components/ui";
+import type { SaleCustomer } from "../lib/customers";
+import { usePermissions } from "../lib/usePermissions";
+import { useOptionalOwner } from "../lib/useOwner";
+import { Button, Card, Field, Input, Select, Table, Money, formatAmount } from "../components/ui";
 import { useToast } from "../components/Toast";
 import {
   PaymentPanel,
@@ -9,6 +12,7 @@ import {
   newPayRow,
   usePaymentMethods,
   type PayRow,
+  type PaymentSplit,
 } from "../components/PaymentPanel";
 import { SaleReceipt } from "../components/SaleReceipt";
 import { ErrorSummary } from "../components/forms/ErrorSummary";
@@ -39,6 +43,9 @@ type Sale = {
   tax_rate_bp: number;
   tax: number;
   total: number;
+  paid?: number;
+  remaining?: number;
+  customer_name?: string | null;
   status: string;
   returned_qty?: number;
   returned_total?: number;
@@ -76,17 +83,53 @@ const today = () => new Date().toISOString().slice(0, 10);
 const uid = () =>
   globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`;
 
+/**
+ * The server distinguishes three cases by the presence and length of `payments`:
+ * omitted = full cash, [] = fully on credit, non-empty with a smaller sum = partial.
+ */
+export function buildSaleBody(input: {
+  requestId: string;
+  kind: Kind;
+  date: string;
+  items: unknown[];
+  mode: "cash" | "partial" | "full";
+  customer: SaleCustomer | null;
+  splits: PaymentSplit[];
+}): Record<string, unknown> {
+  const body: Record<string, unknown> = {
+    request_id: input.requestId,
+    kind: input.kind,
+    invoice_date: input.date,
+    items: input.items,
+  };
+  if (input.mode === "full") {
+    body.customer_id = input.customer?.id;
+    body.payments = [];
+  } else if (input.mode === "partial") {
+    body.customer_id = input.customer?.id;
+    body.payments = input.splits;
+  }
+  return body;
+}
+
 const SALES_SPECS: FieldSpec[] = [
   { id: "kind", label: "نوع البيع", path: "kind" },
   { id: "date", label: "تاريخ الفاتورة", path: "date" },
+  { id: "creditMode", label: "نوع السداد" },
+  { id: "customer", label: "العميل", path: "customer_id" },
+  { id: "pay", label: "وسائل الدفع" },
 ];
 
 export function SaleCreatePage({
   onBack,
   onDirtyChange,
+  initialCustomer = null,
+  onCustomerUsed,
 }: {
   onBack: () => void;
   onDirtyChange?: (dirty: boolean) => void;
+  initialCustomer?: SaleCustomer | null;
+  onCustomerUsed?: () => void;
 }) {
   const [receipt, setReceipt] = useState<Detail | null>(null);
   return (
@@ -103,7 +146,12 @@ export function SaleCreatePage({
       {receipt ? (
         <SaleReceipt sale={receipt} onNew={() => setReceipt(null)} />
       ) : (
-        <SaleForm onSaved={setReceipt} onDirtyChange={onDirtyChange} />
+        <SaleForm
+          onSaved={setReceipt}
+          onDirtyChange={onDirtyChange}
+          initialCustomer={initialCustomer}
+          onCustomerUsed={onCustomerUsed}
+        />
       )}
     </div>
   );
@@ -112,11 +160,17 @@ export function SaleCreatePage({
 function SaleForm({
   onSaved,
   onDirtyChange,
+  initialCustomer = null,
+  onCustomerUsed,
 }: {
   onSaved: (sale: Detail) => void;
   onDirtyChange?: (dirty: boolean) => void;
+  initialCustomer?: SaleCustomer | null;
+  onCustomerUsed?: () => void;
 }) {
   const toast = useToast();
+  const { can, isOwner } = usePermissions();
+  const owner = useOptionalOwner();
   const [kind, setKind] = useState<Kind>("products"),
     [date, setDate] = useState(today());
   const [products, setProducts] = useState<Product[]>([]),
@@ -131,8 +185,23 @@ function SaleForm({
     [message, setMessage] = useState("");
   const [step, setStep] = useState<"items" | "pay">("items");
   const [payRows, setPayRows] = useState<PayRow[]>([]);
+  const [creditMode, setCreditMode] = useState<"cash" | "partial" | "full">("cash");
+  const [creditUnlocked, setCreditUnlocked] = useState(false);
+  const [customer, setCustomer] = useState<SaleCustomer | null>(null);
+  const [customerSearch, setCustomerSearch] = useState("");
+  const [customers, setCustomers] = useState<SaleCustomer[]>([]);
   const requestId = useRef(uid());
   const { methods, loading: methodsLoading, error: methodsError } = usePaymentMethods("shop");
+  const canCreditUi =
+    can("action.sale.credit") || isOwner || Boolean(owner?.active) || creditUnlocked;
+  const isCredit = creditMode !== "cash";
+  useEffect(() => {
+    if (!initialCustomer) return;
+    setCustomer(initialCustomer);
+    setCustomerSearch(initialCustomer.name);
+    if (canCreditUi) setCreditMode("full");
+    onCustomerUsed?.();
+  }, [initialCustomer, onCustomerUsed, canCreditUi]);
   useEffect(() => {
     void api<Record<string, string>>("/settings")
       .then((s) => {
@@ -163,6 +232,20 @@ function SaleForm({
     }, 200);
     return () => window.clearTimeout(t);
   }, [kind, phoneSearch]);
+  useEffect(() => {
+    if (!isCredit || !canCreditUi || customer || !customerSearch.trim()) {
+      setCustomers([]);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void api<SaleCustomer[]>(
+        `/customers?search=${encodeURIComponent(customerSearch)}&status=active`,
+      )
+        .then(setCustomers)
+        .catch(() => setCustomers([]));
+    }, 200);
+    return () => window.clearTimeout(timer);
+  }, [isCredit, canCreditUi, customer, customerSearch]);
   const subtotal = useMemo(
     () =>
       productLines.reduce((s, x) => s + Number(x.qty || 0) * x.unit_price, 0) +
@@ -171,7 +254,8 @@ function SaleForm({
   );
   const tax = taxEnabled ? Math.round((subtotal * taxRate) / 10000) : 0,
     total = subtotal + tax;
-  const pay = evaluatePayments(payRows, total);
+  const pay = evaluatePayments(payRows, total, creditMode === "partial");
+  const paymentOk = creditMode === "full" ? true : pay.valid;
   const form = useFormValidation();
   const dirty =
     kind !== "products" ||
@@ -179,10 +263,22 @@ function SaleForm({
     productLines.length > 0 ||
     phoneLines.length > 0 ||
     payRows.length > 0 ||
+    customer !== null ||
+    creditMode !== "cash" ||
     step === "pay";
   useEffect(() => {
     onDirtyChange?.(dirty);
-  }, [dirty, onDirtyChange]);
+  }, [dirty, onDirtyChange, customer, creditMode]);
+  async function unlockCredit() {
+    if (!owner) {
+      setMessage("افتح جلسة المالك أولاً لتفعيل البيع الآجل");
+      return;
+    }
+    const ok = await owner.request();
+    if (ok) setCreditUnlocked(true);
+    else setMessage("لم يتم فتح صلاحية البيع الآجل");
+  }
+
   function selectKind(value: Kind) {
     setKind(value);
     setProductLines([]);
@@ -231,55 +327,87 @@ function SaleForm({
     // Unified form validation: focus the first field and do not advance.
     const local: FormError[] = [];
     if (!ready) local.push({ fieldId: "items", label: "البنود", message: "لازم تكون البنود متوفرة" });
+    if (isCredit && !customer)
+      local.push({ fieldId: "customer", label: "العميل", message: "اختر العميل الذي عليه الباقي" });
     const errs = form.validate(SALES_SPECS, null, { kind, date }, local);
     if (errs.length) {
       form.focusFirst();
       return;
     }
     setMessage("");
-    setPayRows([newPayRow(methods[0]?.code ?? "shop")]);
+    setPayRows(
+      creditMode === "full"
+        ? []
+        : [
+            newPayRow(
+              methods[0]?.code ?? "shop",
+              creditMode === "partial" ? "" : undefined,
+            ),
+          ],
+    );
     requestId.current = uid();
     setStep("pay");
   }
   async function submit() {
     if (saving) return;
     const local: FormError[] = [];
-    if (!pay.valid) local.push({ fieldId: "pay", label: "وسائل الدفع", message: "مجموع التوزيع يجب أن يساوي الإجمالي" });
+    if (!paymentOk)
+      local.push({
+        fieldId: "pay",
+        label: "وسائل الدفع",
+        message:
+          creditMode === "partial"
+            ? "اكتب المبلغ المدفوع الآن، والباقي أقل من الإجمالي"
+            : "مجموع التوزيع يجب أن يساوي الإجمالي",
+      });
+    if (isCredit && !customer)
+      local.push({
+        fieldId: "customer",
+        label: "العميل",
+        message: "اختر العميل الذي عليه الباقي",
+      });
     const errs = form.validate(SALES_SPECS, null, { kind, date }, local);
     if (errs.length) {
       form.focusFirst();
       return;
     }
+    if (isCredit && !customer) return;
     setSaving(true);
     setMessage("");
     try {
+      const body = buildSaleBody({
+        requestId: requestId.current,
+        kind,
+        date,
+        items:
+          kind === "products"
+            ? productLines.map((x) => ({
+                kind: "product",
+                product_id: x.product_id,
+                qty: Number(x.qty),
+                unit_price: x.unit_price,
+              }))
+            : phoneLines.map((x) => ({
+                kind: "phone",
+                phone_id: x.phone_id,
+                unit_price: x.unit_price,
+              })),
+        mode: creditMode,
+        customer,
+        splits: pay.splits,
+      });
       const saved = await api<Detail>("/sales", {
         method: "POST",
-        body: {
-          request_id: requestId.current,
-          kind,
-          invoice_date: date,
-          items:
-            kind === "products"
-              ? productLines.map((x) => ({
-                  kind: "product",
-                  product_id: x.product_id,
-                  qty: Number(x.qty),
-                  unit_price: x.unit_price,
-                }))
-              : phoneLines.map((x) => ({
-                  kind: "phone",
-                  phone_id: x.phone_id,
-                  unit_price: x.unit_price,
-                })),
-          payments: pay.splits,
-        },
+        body,
       });
       onSaved(saved);
       toast.toast({
         kind: "success",
         title: "تم اعتماد البيع",
-        message: "تم خصم المخزون وتسجيل المقبوضات",
+        message:
+          (saved.remaining ?? 0) > 0
+            ? `سُجّل الباقي على ${saved.customer_name ?? customer?.name ?? "العميل"}`
+            : "تم خصم المخزون وتسجيل المقبوضات",
       });
     } catch (e) {
       const message =
@@ -328,17 +456,43 @@ function SaleForm({
             <strong>{<Money value={total} />}</strong>
           </div>
         </div>
-        {methodsLoading ? (
+        {creditMode === "full" ? (
+          <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm">
+            <div className="flex justify-between">
+              <span>المدفوع الآن</span>
+              <strong>{<Money value={0} />}</strong>
+            </div>
+            <div className="mt-1 flex justify-between font-bold text-amber-900">
+              <span>باقي عليه</span>
+              <strong>{<Money value={total} tone="payable" />}</strong>
+            </div>
+            <p className="mt-2 text-xs text-amber-800">
+              سيُسجّل كامل المبلغ على {customer?.name ?? "العميل"}، ويمكن استلامه لاحقًا من كشف حسابه.
+            </p>
+          </div>
+        ) : methodsLoading ? (
           <div className="py-6 text-center text-slate-500">جاري تحميل وسائل الدفع…</div>
         ) : methodsError || !methods.length ? (
           <div className="rounded-xl bg-red-50 p-3 text-red-700">{methodsError || "لا توجد وسيلة دفع متاحة"}</div>
         ) : (
-          <PaymentPanel total={total} methods={methods} rows={payRows} setRows={setPayRows} />
+          <div id="pay">
+            <PaymentPanel
+              total={total}
+              methods={methods}
+              rows={payRows}
+              setRows={setPayRows}
+              allowPartial={creditMode === "partial"}
+            />
+          </div>
         )}
         {message && <div className="rounded-xl bg-red-50 text-red-700 p-3">{message}</div>}
         <div className="flex flex-wrap gap-2">
           <Button type="button" variant="success" className="flex-1" disabled={saving} onClick={() => void submit()}>
-            {saving ? "جاري الاعتماد…" : "تأكيد الدفع وإصدار الفاتورة"}
+            {saving
+              ? "جاري الاعتماد…"
+              : creditMode === "cash"
+                ? "تأكيد الدفع وإصدار الفاتورة"
+                : "اعتماد الفاتورة وتسجيل الباقي"}
           </Button>
           <Button type="button" variant="ghost" disabled={saving} onClick={() => setStep("items")}>
             رجوع للأصناف
@@ -370,6 +524,97 @@ function SaleForm({
           <div className="rounded-xl bg-slate-50 p-3 text-sm self-end">
             السعر المعروض هو سعر البيع المسجل، ولا يمكن تغييره داخل الفاتورة.
           </div>
+        </div>
+        <div className="space-y-3 rounded-xl border border-blue-100 bg-blue-50/60 p-4">
+          <FormField id="creditMode" label="نوع السداد" form={form}>
+            <Select
+              value={creditMode}
+              onChange={(e) => {
+                const next = e.target.value as "cash" | "partial" | "full";
+                if (next !== "cash" && !canCreditUi) return;
+                setCreditMode(next);
+                setMessage("");
+                if (next === "cash") {
+                  setCustomer(null);
+                  setCustomerSearch("");
+                  setCustomers([]);
+                }
+              }}
+            >
+              <option value="cash">كاش</option>
+              <option value="full" disabled={!canCreditUi}>آجل كامل (باقي عليه)</option>
+              <option value="partial" disabled={!canCreditUi}>دفعة الآن والباقي آجل</option>
+            </Select>
+          </FormField>
+          {!canCreditUi && (
+            <div className="flex flex-wrap items-center gap-3">
+              <span className="text-xs text-slate-600">البيع الآجل يحتاج صلاحية المالك.</span>
+              <Button type="button" variant="ghost" className="h-9 px-3 text-sm" onClick={() => void unlockCredit()}>
+                تفعيل البيع الآجل
+              </Button>
+            </div>
+          )}
+          {isCredit && (
+            <FormField id="customer" label="العميل *" form={form}>
+              {customer ? (
+                <div tabIndex={-1} className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-3">
+                  <div className="min-w-0">
+                    <div className="font-semibold">{customer.name}</div>
+                    <div className="text-xs text-slate-500">
+                      باقي عليه {formatAmount(customer.remaining)}
+                      {customer.credit_limit > 0 &&
+                        ` · حد الدين ${formatAmount(customer.credit_limit)}`}
+                    </div>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    className="h-9 px-3 text-sm"
+                    onClick={() => {
+                      setCustomer(null);
+                      setCustomerSearch("");
+                      form.clear("customer");
+                    }}
+                  >
+                    تغيير
+                  </Button>
+                </div>
+              ) : (
+                <div tabIndex={-1} className="space-y-2">
+                  <Input
+                    placeholder="ابحث باسم العميل"
+                    value={customerSearch}
+                    onChange={(e) => setCustomerSearch(e.target.value)}
+                  />
+                  {customers.length > 0 && (
+                    <div className="rounded-xl border border-slate-200 bg-white divide-y">
+                      {customers.map((c) => (
+                        <button
+                          key={c.id}
+                          type="button"
+                          className="w-full text-right p-2 hover:bg-blue-50"
+                          onClick={() => {
+                            setCustomer(c);
+                            setCustomerSearch(c.name);
+                            setCustomers([]);
+                            form.clear("customer");
+                          }}
+                        >
+                          <span className="font-semibold">{c.name}</span>
+                          <span className="mr-2 text-xs text-slate-500">
+                            باقي عليه {formatAmount(c.remaining)}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  {customerSearch.trim() && customers.length === 0 && (
+                    <p className="text-sm text-slate-500">لا يوجد عميل مطابق</p>
+                  )}
+                </div>
+              )}
+            </FormField>
+          )}
         </div>
         {kind === "products" ? (
           <ProductPicker

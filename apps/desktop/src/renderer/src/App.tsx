@@ -13,6 +13,7 @@ import { InventoryPage } from "./pages/InventoryPage";
 import { PurchasesPage } from "./pages/PurchasesPage";
 import { SalesDashboard } from "./pages/SalesDashboard";
 import { SuppliersPage } from "./pages/SuppliersPage";
+import { CustomersPage } from "./pages/CustomersPage";
 import { RepairsPage } from "./pages/RepairsPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { AccountsPage } from "./pages/AccountsPage";
@@ -21,6 +22,7 @@ import { Button } from "./components/ui";
 import { OwnerProvider } from "./lib/useOwner";
 import { ToastProvider } from "./components/Toast";
 import { ErrorBoundary } from "./components/ErrorBoundary";
+import type { SaleCustomer } from "./lib/customers";
 
 type State =
   | { kind: "loading" }
@@ -51,6 +53,9 @@ function AppContent() {
     null,
   );
   const [supplierFocusId, setSupplierFocusId] = useState<number | null>(null);
+  const [customerForSale, setCustomerForSale] = useState<SaleCustomer | null>(
+    null,
+  );
 
   const boot = useCallback(() => {
     if (bootInFlight.current) return bootInFlight.current;
@@ -100,6 +105,8 @@ function AppContent() {
         setPurchaseSupplierId={setPurchaseSupplierId}
         supplierFocusId={supplierFocusId}
         setSupplierFocusId={setSupplierFocusId}
+        customerForSale={customerForSale}
+        setCustomerForSale={setCustomerForSale}
       />
     </AuthProvider>
   );
@@ -113,6 +120,8 @@ export function AuthenticatedApp({
   setPurchaseSupplierId,
   supplierFocusId,
   setSupplierFocusId,
+  customerForSale = null,
+  setCustomerForSale,
 }: {
   shopName: string;
   page: PageKey;
@@ -121,6 +130,8 @@ export function AuthenticatedApp({
   setPurchaseSupplierId: (id: number | null) => void;
   supplierFocusId: number | null;
   setSupplierFocusId: (id: number | null) => void;
+  customerForSale?: SaleCustomer | null;
+  setCustomerForSale?: (customer: SaleCustomer | null) => void;
 }) {
   const auth = useAuth();
   useEffect(() => {
@@ -161,7 +172,10 @@ export function AuthenticatedApp({
         onPrefillUsed={() => setPurchaseSupplierId(null)}
       />
     ) : page === "sales" ? (
-      <SalesDashboard />
+      <SalesDashboard
+        prefillCustomer={customerForSale}
+        onPrefillUsed={() => setCustomerForSale?.(null)}
+      />
     ) : page === "repairs" ? (
       <RepairsPage />
     ) : page === "accounts" ? (
@@ -182,6 +196,13 @@ export function AuthenticatedApp({
         onNewPurchase={(supplierId) => {
           setPurchaseSupplierId(supplierId);
           setPage("purchases");
+        }}
+      />
+    ) : page === "customers" ? (
+      <CustomersPage
+        onNewSale={(customer) => {
+          setCustomerForSale?.(customer);
+          setPage("sales");
         }}
       />
     ) : (

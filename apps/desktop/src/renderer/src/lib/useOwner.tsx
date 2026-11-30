@@ -13,7 +13,7 @@ import {
   onOwnerTokenChange,
   setOwnerToken,
 } from "./api";
-import { Modal } from "../components/ui";
+import { Button, Modal } from "../components/ui";
 
 type OwnerContextValue = {
   active: boolean;
@@ -80,6 +80,11 @@ export function useOwner() {
   return context;
 }
 
+/** For components that can also be rendered standalone in tests. */
+export function useOptionalOwner() {
+  return useContext(OwnerContext);
+}
+
 function OwnerVerificationModal({
   open,
   onDone,
@@ -129,21 +134,21 @@ function OwnerVerificationModal({
       onClose={() => onDone(false)}
       footer={
         <>
-          <button
+          <Button
             type="button"
+            variant="ghost"
             onClick={() => onDone(false)}
-            className="rounded-xl px-4 py-2 text-sm font-semibold text-slate-600 hover:bg-slate-100"
           >
             إلغاء
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
+            variant="primary"
             disabled={!password || busy}
             onClick={() => void submit()}
-            className="rounded-xl bg-brand px-5 py-2 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
           >
             {busy ? "جارٍ التحقق…" : "تأكيد"}
-          </button>
+          </Button>
         </>
       }
     >

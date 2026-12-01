@@ -146,3 +146,4 @@ Typed, validated, transactional, tested, Arabic strings, RTL checked, audit-logg
 - ممنوع تشغيل pnpm dev أو electron-vite dev أو التطبيق بأي شكل. التشغيل يفتح apps/desktop/data/cashier.db ويطبّق الـ migrations على بيانات المستخدم.
 - التحقق يكون بـ pnpm lint وtypecheck وtest وقواعد مؤقتة خارج المستودع فقط.
 - قراءة apps/*/data مسموحة فقط بـ sqlite3 -readonly.
+- ممنوع تعديل أي ملف migration تم عمل commit له. أي تغيير في المخطط بعد ذلك يكون migration جديدًا برقم جديد.

@@ -112,16 +112,32 @@ export function CustomersPage({
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const query = new URLSearchParams({
-        search,
-        status,
-        page: String(page),
-        page_size: String(PAGE_SIZE),
-      });
-      if (dueOnly) query.set("due_only", "1");
-      const result = await api<CustomerPage>(`/customers?${query}`);
-      setItems(result.items);
-      setTotal(result.total);
+      const q = search.trim();
+      if (!q) {
+        const query = new URLSearchParams({
+          search,
+          status,
+          page: String(page),
+          page_size: String(PAGE_SIZE),
+        });
+        if (dueOnly) query.set("due_only", "1");
+        const result = await api<CustomerPage>(`/customers?${query}`);
+        setItems(result.items);
+        setTotal(result.total);
+        return;
+      }
+      const result = await api<{ items: Array<{ data?: Record<string, unknown> }> }>(
+        `/search?q=${encodeURIComponent(q)}&types=customer&limit=50`,
+      );
+      let items = result.items
+        .map((item) => item.data as CustomerView | undefined)
+        .filter(Boolean) as CustomerView[];
+      if (status !== "all")
+        items = items.filter((c) => (status === "active" ? c.is_active !== 0 : c.is_active === 0));
+      if (dueOnly) items = items.filter((c) => c.remaining > 0);
+      const paged = items.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+      setItems(paged);
+      setTotal(items.length);
       setMessage("");
     } catch (error) {
       setMessage(errorText(error));

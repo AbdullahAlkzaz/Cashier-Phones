@@ -8,5 +8,6 @@ export * from "./permissions";
 export * from "./authSchemas";
 export * from "./importSchemas";
 export * from "./tax";
+export * from "./searchNormalize";
 export * from "./schemas";
 export type { ZodIssue, ZodType } from "zod";

@@ -76,6 +76,22 @@ beforeEach(() => {
     if (u === "/sales/1") return detail;
     if (u === "/sales/2") return paidDetail;
     if (u === "/sales/1/returnable") return returnable;
+    if (u.startsWith("/search")) {
+      const query = new URL(u, "http://local");
+      const types = query.searchParams.get("types") || "";
+      if (types.includes("phone")) {
+        const items = [
+          { type: "phone", id: 1, title: "شاحن", route: "inventory", data: { id: 1, brand: "شاحن", model: "", sale_price: 1000, status: "in_stock" } },
+          { type: "phone", id: 2, title: "شاحن مباع", route: "inventory", data: { id: 2, brand: "شاحن مباع", model: "", sale_price: 1000, status: "sold" } },
+          { type: "phone", id: 3, title: "شاحن تالف", route: "inventory", data: { id: 3, brand: "شاحن تالف", model: "", sale_price: 1000, status: "damaged" } },
+        ];
+        return { query: "شاحن", normalized: "شاحن", groups: { phone: items }, items, total: items.length };
+      }
+      const items = [
+        { type: "product", id: 1, title: "شاحن", route: "inventory", data: { id: 1, name: "شاحن", current_qty: 5, sale_price: 1000, is_active: 1 } },
+      ];
+      return { query: "شاحن", normalized: "شاحن", groups: { product: items }, items, total: items.length };
+    }
     if (u.startsWith("/products")) return {
       items: [{ id: 1, name: "شاحن", current_qty: 5, sale_price: 1000 }],
       page: 1, page_size: 20, total: 1,

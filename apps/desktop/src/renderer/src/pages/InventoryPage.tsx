@@ -148,15 +148,34 @@ function InventoryPageInner() {
     setLoading(true);
     setError("");
     try {
-      const query = new URLSearchParams({
-        page: String(page),
-        page_size: "12",
-        search,
-        stock: stockFilter,
-      });
-      if (categoryFilter) query.set("category_id", categoryFilter);
-      if (activeFilter) query.set("active", activeFilter);
-      setProducts(await api<Page<Product>>(`/products?${query}`));
+      const q = search.trim();
+      if (!q) {
+        const query = new URLSearchParams({
+          page: String(page),
+          page_size: "12",
+          search,
+          stock: stockFilter,
+        });
+        if (categoryFilter) query.set("category_id", categoryFilter);
+        if (activeFilter) query.set("active", activeFilter);
+        setProducts(await api<Page<Product>>(`/products?${query}`));
+        return;
+      }
+      const result = await api<{ items: Array<{ data?: Record<string, unknown> }> }>(
+        `/search?q=${encodeURIComponent(q)}&types=product&limit=50`,
+      );
+      let items = result.items
+        .map((item) => item.data as Product | undefined)
+        .filter(Boolean) as Product[];
+      if (categoryFilter)
+        items = items.filter((p) => String(p.category_id ?? "") === categoryFilter);
+      if (activeFilter)
+        items = items.filter((p) => String(p.is_active) === activeFilter);
+      if (stockFilter === "low")
+        items = items.filter((p) => p.stock_status === "low");
+      if (stockFilter === "out")
+        items = items.filter((p) => p.stock_status === "out");
+      setProducts({ items, page: 1, page_size: 12, total: items.length });
     } catch (e) {
       setError(
         e instanceof ApiRequestError ? e.messageAr : "تعذر تحميل المنتجات",

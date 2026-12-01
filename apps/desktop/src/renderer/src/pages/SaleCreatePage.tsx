@@ -233,10 +233,23 @@ function SaleForm({
   useEffect(() => {
     if (kind !== "products") return;
     const t = window.setTimeout(() => {
-      void api<Page<Product>>(
-        `/products?page=1&page_size=20&active=1&search=${encodeURIComponent(productSearch)}`,
+      const q = productSearch.trim();
+      if (!q) {
+        void api<Page<Product>>(`/products?page=1&page_size=20&active=1`)
+          .then((r) => setProducts(r.items))
+          .catch(() => setProducts([]));
+        return;
+      }
+      void api<{ items: Array<{ data?: Record<string, unknown> }> }>(
+        `/search?q=${encodeURIComponent(q)}&types=product&limit=20&sellable=1`,
       )
-        .then((r) => setProducts(r.items))
+        .then((r) =>
+          setProducts(
+            r.items
+              .map((item) => item.data as Product | undefined)
+              .filter((product): product is Product => Boolean(product)),
+          ),
+        )
         .catch(() => setProducts([]));
     }, 200);
     return () => window.clearTimeout(t);
@@ -244,10 +257,23 @@ function SaleForm({
   useEffect(() => {
     if (kind !== "phones") return;
     const t = window.setTimeout(() => {
-      void api<Page<Phone>>(
-        `/phones?page=1&page_size=20&status=in_stock&search=${encodeURIComponent(phoneSearch)}`,
+      const q = phoneSearch.trim();
+      if (!q) {
+        void api<Page<Phone>>(`/phones?page=1&page_size=20&status=in_stock`)
+          .then((r) => setPhones(r.items))
+          .catch(() => setPhones([]));
+        return;
+      }
+      void api<{ items: Array<{ data?: Record<string, unknown> }> }>(
+        `/search?q=${encodeURIComponent(q)}&types=phone&limit=20&sellable=1`,
       )
-        .then((r) => setPhones(r.items))
+        .then((r) =>
+          setPhones(
+            r.items
+              .map((item) => item.data as Phone | undefined)
+              .filter((phone): phone is Phone => Boolean(phone)),
+          ),
+        )
         .catch(() => setPhones([]));
     }, 200);
     return () => window.clearTimeout(t);
@@ -262,10 +288,21 @@ function SaleForm({
       return;
     }
     const timer = window.setTimeout(() => {
-      void api<SaleCustomer[]>(
-        `/customers?search=${encodeURIComponent(customerSearch)}&status=active`,
+      const q = customerSearch.trim();
+      if (!q) {
+        setCustomers([]);
+        return;
+      }
+      void api<{ items: Array<{ data?: Record<string, unknown> }> }>(
+        `/search?q=${encodeURIComponent(q)}&types=customer&limit=20`,
       )
-        .then(setCustomers)
+        .then((r) =>
+          setCustomers(
+            r.items
+              .map((item) => item.data as SaleCustomer | undefined)
+              .filter(Boolean) as SaleCustomer[],
+          ),
+        )
         .catch(() => setCustomers([]));
     }, 200);
     return () => window.clearTimeout(timer);

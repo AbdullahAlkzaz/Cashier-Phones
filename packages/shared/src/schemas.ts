@@ -632,6 +632,32 @@ export const customerDebtsResultSchema = z.object({
   page_size: z.number().int(),
   total: z.number().int(),
 });
+export const searchTypeSchema = z.enum([
+  "product",
+  "phone",
+  "customer",
+  "supplier",
+  "sale",
+  "repair",
+]);
+export const searchResultSchema = z.object({
+  type: searchTypeSchema,
+  id: z.number().int(),
+  title: z.string(),
+  subtitle: z.string().optional(),
+  number: z.number().int().optional(),
+  route: z.string(),
+  exact: z.boolean().optional(),
+  score: z.number().optional(),
+  data: z.record(z.string(), z.unknown()).optional(),
+});
+export const searchResponseSchema = z.object({
+  query: z.string(),
+  normalized: z.string(),
+  groups: z.record(searchTypeSchema, z.array(searchResultSchema)),
+  items: z.array(searchResultSchema),
+  total: z.number().int(),
+});
 export const customerPaymentResultSchema = z.object({
   dry_run: z.boolean(),
   allocations: z.array(

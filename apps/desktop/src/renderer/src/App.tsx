@@ -4,6 +4,7 @@ import { ar } from "./lib/ar";
 import { AuthProvider, useAuth } from "./lib/useAuth";
 import { PermissionsProvider } from "./lib/usePermissions";
 import { Shell, PAGE_PERMISSIONS, type PageKey } from "./components/Shell";
+import { GlobalSearch } from "./components/GlobalSearch";
 import { LoginScreen } from "./components/auth/LoginScreen";
 import { PairingScreen } from "./components/auth/PairingScreen";
 import { LockScreen } from "./components/auth/LockScreen";
@@ -225,6 +226,7 @@ export function AuthenticatedApp({
         {auth.locked && (
           <LockScreen onUnlock={auth.unlock} />
         )}
+        <GlobalSearch onNavigate={(next) => setPage(next as PageKey)} />
       </Shell>
     </PermissionsProvider>
   );

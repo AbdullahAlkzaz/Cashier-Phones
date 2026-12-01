@@ -6,7 +6,7 @@ export type CustomerRow = {
   phone: string | null;
   notes: string | null;
   is_active: number;
-  credit_limit: number;
+  credit_limit: number | null;
   created_at: string;
 };
 
@@ -106,7 +106,7 @@ export function insertCustomer(
     name: string;
     phone: string | null;
     notes: string | null;
-    creditLimit: number;
+    creditLimit: number | null;
   },
 ): number {
   return Number(
@@ -126,7 +126,7 @@ export function updateCustomer(
     name: string;
     phone: string | null;
     notes: string | null;
-    creditLimit: number;
+    creditLimit: number | null;
   },
 ): void {
   db.prepare(

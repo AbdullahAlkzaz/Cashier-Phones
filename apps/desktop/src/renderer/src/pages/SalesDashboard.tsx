@@ -139,6 +139,7 @@ export function SalesDashboard({
   const [kind, setKind] = useState("");
   const [method, setMethod] = useState("");
   const [seller, setSeller] = useState("");
+  const [paymentStatus, setPaymentStatus] = useState("");
   const [returnFilter, setReturnFilter] = useState("all");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
@@ -162,7 +163,7 @@ export function SalesDashboard({
     ],
     [],
   );
-  const hasFilters = Boolean(search || kind || method || seller || returnFilter !== "all" || from || to);
+  const hasFilters = Boolean(search || kind || method || seller || paymentStatus || returnFilter !== "all" || from || to);
 
   useEffect(() => {
     api<Summary>("/sales/dashboard/summary")
@@ -182,6 +183,7 @@ export function SalesDashboard({
     if (kind === "phones") q.set("has_phone", "1");
     else if (kind.startsWith("category:")) q.set("category_id", kind.slice("category:".length));
     if (method) q.set("payment_method", method);
+    if (paymentStatus) q.set("payment_status", paymentStatus);
     if (isOwner && seller) q.set("seller_id", seller);
     if (isOwner && from) q.set("date_from", from);
     if (isOwner && to) q.set("date_to", to);
@@ -189,7 +191,7 @@ export function SalesDashboard({
       .then(setData)
       .catch((e) => setError(e instanceof ApiRequestError ? e.messageAr : "تعذر تحميل فواتير المبيعات"))
       .finally(() => setLoading(false));
-  }, [active, page, search, kind, method, seller, returnFilter, from, to, isOwner]);
+  }, [active, page, search, kind, method, paymentStatus, seller, returnFilter, from, to, isOwner]);
 
   useEffect(() => {
     if (active !== "returns") return;
@@ -221,6 +223,7 @@ export function SalesDashboard({
     setKind("");
     setMethod("");
     setSeller("");
+    setPaymentStatus("");
     setReturnFilter("all");
     setFrom("");
     setTo("");
@@ -261,7 +264,7 @@ export function SalesDashboard({
 
       {active === "invoices" ? (
         <Card>
-          <div className="mb-5 grid grid-cols-1 gap-3 md:grid-cols-7">
+          <div className="mb-5 grid grid-cols-1 gap-3 md:grid-cols-8">
             <Field label="بحث">
               <Input value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} placeholder="رقم الفاتورة / اسم أو تليفون العميل / IMEI" />
             </Field>
@@ -280,6 +283,14 @@ export function SalesDashboard({
                 {filterOptions.payment_methods.map((m) => (
                   <option key={m.code} value={m.code}>{paymentAccountLabel(m)}</option>
                 ))}
+              </Select>
+            </Field>
+            <Field label="الحالة">
+              <Select value={paymentStatus} onChange={(e) => { setPaymentStatus(e.target.value); setPage(1); }}>
+                <option value="">الكل</option>
+                <option value="paid">مسدد</option>
+                <option value="partial">جزئي</option>
+                <option value="unpaid">آجل</option>
               </Select>
             </Field>
             {isOwner && (
@@ -463,7 +474,6 @@ export function SalesDashboard({
         <SaleCreatePage
           initialCustomer={prefillCustomer}
           onCustomerUsed={onPrefillUsed}
-          onBack={closeCreate}
           onDirtyChange={setCreateDirty}
         />
       </Modal>

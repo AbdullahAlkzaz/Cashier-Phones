@@ -5,12 +5,19 @@ export type CustomerView = {
   phone: string | null;
   notes?: string | null;
   is_active?: number;
-  credit_limit: number;
+  credit_limit: number | null;
   created_at?: string;
   remaining: number;
   oldest_doc_date?: string | null;
   document_count?: number;
 };
+
+/** One place for the three credit-limit meanings used by forms and badges. */
+export type CreditLimitMode = "unlimited" | "blocked" | "limit";
+export function creditLimitMode(limit: number | null | undefined): CreditLimitMode {
+  if (limit === null || limit === undefined) return "unlimited";
+  return limit === 0 ? "blocked" : "limit";
+}
 
 /** A customer handed to a new sale form from the customers page. */
 export type SaleCustomer = Pick<

@@ -17,6 +17,7 @@ export interface SalesListInput extends DashboardScope {
   hasPhone?: boolean;
   paymentMethod?: string;
   sellerId?: number;
+  paymentStatus?: "paid" | "partial" | "unpaid";
   returnFilter?: "all" | "none" | "has_return";
   page: number;
   pageSize: number;
@@ -53,6 +54,8 @@ const PAYMENT_ROWS = `(SELECT t.id AS tx_id, a.code AS account_code, t.amount AS
 const PAID = `(SELECT COALESCE(SUM(amount), 0) FROM ${PAYMENT_ROWS})`;
 const DEBT_REDUCTION = `(SELECT COALESCE(SUM(sr.debt_reduction), 0) FROM sales_returns sr
   WHERE sr.sales_invoice_id = si.id)`;
+/** The same derived remaining used by the service, so list filters and cards cannot disagree. */
+const REMAINING = `MAX(0, si.total - ${PAID} - ${DEBT_REDUCTION})`;
 /** Physical cash methods use the same deduplicated payment rows as PAID. */
 const PAY_METHODS = `(SELECT COALESCE(GROUP_CONCAT(p.account_code || ':' || p.amount), '')
   FROM (SELECT account_code, amount FROM ${PAYMENT_ROWS} ORDER BY tx_id) p)`;
@@ -127,6 +130,13 @@ function listFilter(
     clauses.push("si.created_by = ?");
     params.push(input.sellerId);
   }
+  if (input.paymentStatus === "paid") {
+    clauses.push(`${REMAINING} = 0`);
+  } else if (input.paymentStatus === "partial") {
+    clauses.push(`${REMAINING} > 0 AND ${REMAINING} < si.total`);
+  } else if (input.paymentStatus === "unpaid") {
+    clauses.push(`${REMAINING} = si.total`);
+  }
   if (input.returnFilter === "has_return") clauses.push(`${RETURNED_QTY} > 0`);
   if (input.returnFilter === "none") clauses.push(`${RETURNED_QTY} = 0`);
   if (input.staffUserId !== undefined && input.staffUserId !== null) {
@@ -176,7 +186,8 @@ export function listSalesDashboard(
          (SELECT COUNT(*) FROM sales_items ic WHERE ic.invoice_id = si.id) AS item_count,
          ${PAID} AS paid,
          ${DEBT_REDUCTION} AS returned_debt,
-         ${PAY_METHODS} AS payment_methods,
+         ${REMAINING} AS remaining,
+          ${PAY_METHODS} AS payment_methods,
          ${RETURNED_COST} AS returned_cost,
          ${PHONE_COST} AS phone_cost,
          ${PRODUCT_COST} AS product_cost
@@ -258,7 +269,8 @@ export function saleDetailRow(db: Db, id: number): Row | undefined {
               WHEN ${RETURNED_QTY} >= ${SOLD_QTY} THEN 'full' ELSE 'partial' END AS return_status,
          ${PAID} AS paid,
          ${DEBT_REDUCTION} AS returned_debt,
-         ${PAY_METHODS} AS payment_methods,
+         ${REMAINING} AS remaining,
+          ${PAY_METHODS} AS payment_methods,
          ${RETURNED_COST} AS returned_cost,
          ${PHONE_COST} AS phone_cost,
          ${PRODUCT_COST} AS product_cost

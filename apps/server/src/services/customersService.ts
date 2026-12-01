@@ -71,7 +71,7 @@ export function createCustomer(
     name: string;
     phone?: string;
     notes?: string;
-    credit_limit?: number;
+    credit_limit?: number | null;
   },
 ): CustomerRow {
   return db.transaction(() => {
@@ -80,13 +80,16 @@ export function createCustomer(
       name: input.name,
       phone: nullable(input.phone),
       notes: nullable(input.notes),
-      creditLimit: input.credit_limit ?? 0,
+      creditLimit: input.credit_limit === undefined ? null : input.credit_limit,
     });
     audit(db, {
       action: "customer.create",
       entity: "customer",
       entityId: id,
-      after: { name: input.name, credit_limit: input.credit_limit ?? 0 },
+      after: {
+        name: input.name,
+        credit_limit: input.credit_limit === undefined ? null : input.credit_limit,
+      },
     });
     return repo.findCustomer(db, id)!;
   })();
@@ -99,7 +102,7 @@ export function updateCustomer(
     name?: string;
     phone?: string;
     notes?: string;
-    credit_limit?: number;
+    credit_limit?: number | null;
   },
 ): CustomerRow {
   return db.transaction(() => {
@@ -109,7 +112,8 @@ export function updateCustomer(
       name: input.name ?? current.name,
       phone: input.phone === undefined ? current.phone : nullable(input.phone),
       notes: input.notes === undefined ? current.notes : nullable(input.notes),
-      creditLimit: input.credit_limit ?? current.credit_limit,
+      creditLimit:
+        input.credit_limit === undefined ? current.credit_limit : input.credit_limit,
     };
     if (JSON.stringify(before) === JSON.stringify(after))
       throw Errors.customerNoChange();
@@ -466,6 +470,6 @@ export function assertActiveCustomer(db: Db, id: number): CustomerRow {
   return customer;
 }
 
-export function creditLimitOf(db: Db, id: number): number {
+export function creditLimitOf(db: Db, id: number): number | null {
   return assertCustomer(db, id).credit_limit;
 }

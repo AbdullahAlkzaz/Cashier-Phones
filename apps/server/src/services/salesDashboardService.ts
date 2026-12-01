@@ -13,6 +13,7 @@ export interface DashboardInput {
   has_phone?: boolean;
   payment_method?: string;
   seller_id?: number;
+  payment_status?: "paid" | "partial" | "unpaid";
   return_filter?: "all" | "none" | "has_return";
   page: number;
   page_size: number;
@@ -57,6 +58,7 @@ export function getSalesDashboard(
     returnFilter: input.return_filter,
     paymentMethod: input.payment_method,
     sellerId: input.seller_id,
+    paymentStatus: input.payment_status,
     categoryId: input.category_id,
     hasPhone: input.has_phone,
     pageSize: input.page_size,

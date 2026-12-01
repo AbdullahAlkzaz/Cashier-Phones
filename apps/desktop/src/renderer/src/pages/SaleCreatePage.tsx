@@ -1,10 +1,28 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type RefObject,
+} from "react";
 
+import { customerCreateSchema } from "@cashier/shared";
 import { api, ApiRequestError } from "../lib/api";
-import type { SaleCustomer } from "../lib/customers";
+import { creditLimitMode, type CustomerView, type SaleCustomer } from "../lib/customers";
 import { usePermissions } from "../lib/usePermissions";
 import { useOptionalOwner } from "../lib/useOwner";
-import { Button, Card, Field, Input, Select, Table, Money, formatAmount } from "../components/ui";
+import {
+  Button,
+  Card,
+  Field,
+  Input,
+  Modal,
+  Select,
+  Table,
+  Money,
+  formatAmount,
+} from "../components/ui";
 import { useToast } from "../components/Toast";
 import {
   PaymentPanel,
@@ -115,18 +133,20 @@ export function buildSaleBody(input: {
 const SALES_SPECS: FieldSpec[] = [
   { id: "kind", label: "نوع البيع", path: "kind" },
   { id: "date", label: "تاريخ الفاتورة", path: "date" },
-  { id: "creditMode", label: "نوع السداد" },
   { id: "customer", label: "العميل", path: "customer_id" },
+  { id: "creditMode", label: "نوع السداد" },
   { id: "pay", label: "وسائل الدفع" },
+];
+const NEW_CUSTOMER_SPECS: FieldSpec[] = [
+  { id: "newCustomerName", label: "اسم العميل", path: "name" },
+  { id: "newCustomerPhone", label: "الهاتف", path: "phone" },
 ];
 
 export function SaleCreatePage({
-  onBack,
   onDirtyChange,
   initialCustomer = null,
   onCustomerUsed,
 }: {
-  onBack: () => void;
   onDirtyChange?: (dirty: boolean) => void;
   initialCustomer?: SaleCustomer | null;
   onCustomerUsed?: () => void;
@@ -134,15 +154,6 @@ export function SaleCreatePage({
   const [receipt, setReceipt] = useState<Detail | null>(null);
   return (
     <div className="space-y-5" data-testid="sale-create-view">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-5 py-4">
-        <div>
-          <h2 className="text-xl font-bold text-slate-900">فاتورة بيع جديدة</h2>
-          <p className="mt-1 text-sm text-slate-500">بيع المنتجات والهواتف وتسجيل المقبوضات</p>
-        </div>
-        <Button type="button" variant="ghost" onClick={onBack}>
-          رجوع للوحة المبيعات
-        </Button>
-      </div>
       {receipt ? (
         <SaleReceipt sale={receipt} onNew={() => setReceipt(null)} />
       ) : (
@@ -190,10 +201,19 @@ function SaleForm({
   const [customer, setCustomer] = useState<SaleCustomer | null>(null);
   const [customerSearch, setCustomerSearch] = useState("");
   const [customers, setCustomers] = useState<SaleCustomer[]>([]);
+  const [newCustomerOpen, setNewCustomerOpen] = useState(false);
+  const [newCustomerName, setNewCustomerName] = useState("");
+  const [newCustomerPhone, setNewCustomerPhone] = useState("");
+  const [newCustomerSaving, setNewCustomerSaving] = useState(false);
+  const [newCustomerError, setNewCustomerError] = useState("");
+  const productSearchRef = useRef<HTMLInputElement>(null);
+  const phoneSearchRef = useRef<HTMLInputElement>(null);
   const requestId = useRef(uid());
   const { methods, loading: methodsLoading, error: methodsError } = usePaymentMethods("shop");
+  const newCustomerForm = useFormValidation();
   const canCreditUi =
     can("action.sale.credit") || isOwner || Boolean(owner?.active) || creditUnlocked;
+  const canChooseCredit = canCreditUi && customer !== null;
   const isCredit = creditMode !== "cash";
   useEffect(() => {
     if (!initialCustomer) return;
@@ -233,7 +253,11 @@ function SaleForm({
     return () => window.clearTimeout(t);
   }, [kind, phoneSearch]);
   useEffect(() => {
-    if (!isCredit || !canCreditUi || customer || !customerSearch.trim()) {
+    if (customer && creditMode !== "cash") return;
+    if (!customer && creditMode !== "cash") setCreditMode("cash");
+  }, [customer, creditMode]);
+  useEffect(() => {
+    if (customer || !customerSearch.trim()) {
       setCustomers([]);
       return;
     }
@@ -245,7 +269,7 @@ function SaleForm({
         .catch(() => setCustomers([]));
     }, 200);
     return () => window.clearTimeout(timer);
-  }, [isCredit, canCreditUi, customer, customerSearch]);
+  }, [customer, customerSearch]);
   const subtotal = useMemo(
     () =>
       productLines.reduce((s, x) => s + Number(x.qty || 0) * x.unit_price, 0) +
@@ -308,6 +332,8 @@ function SaleForm({
           unit_price: p.sale_price,
         },
       ]);
+    setProductSearch("");
+    productSearchRef.current?.focus();
   }
   function addPhone(p: Phone) {
     if (!phoneLines.some((x) => x.phone_id === p.id))
@@ -321,6 +347,47 @@ function SaleForm({
           unit_price: p.sale_price,
         },
       ]);
+    setPhoneSearch("");
+    phoneSearchRef.current?.focus();
+  }
+  async function saveNewCustomer() {
+    if (newCustomerSaving) return;
+    const body = {
+      name: newCustomerName.trim(),
+      phone: newCustomerPhone.trim() || undefined,
+      credit_limit: null,
+    };
+    const errs = newCustomerForm.validate(NEW_CUSTOMER_SPECS, customerCreateSchema, body);
+    if (errs.length) {
+      newCustomerForm.focusFirst();
+      return;
+    }
+    setNewCustomerSaving(true);
+    setNewCustomerError("");
+    try {
+      const created = await api<CustomerView>("/customers", { method: "POST", body });
+      const selected: SaleCustomer = {
+        id: created.id,
+        name: created.name,
+        phone: created.phone,
+        credit_limit: created.credit_limit,
+        remaining: created.remaining,
+      };
+      setCustomer(selected);
+      setCustomerSearch(created.name);
+      setCustomers([]);
+      setNewCustomerOpen(false);
+      setNewCustomerName("");
+      setNewCustomerPhone("");
+      newCustomerForm.setErrors([]);
+      form.clear("customer");
+    } catch (error) {
+      const message =
+        error instanceof ApiRequestError ? error.messageAr : "تعذر إضافة العميل";
+      setNewCustomerError(message);
+    } finally {
+      setNewCustomerSaving(false);
+    }
   }
   function goPay(e: FormEvent) {
     e.preventDefault();
@@ -504,7 +571,7 @@ function SaleForm({
     <Card>
       <form onSubmit={goPay} className="space-y-5">
         <ErrorSummary form={form} />
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
           <FormField id="kind" label="نوع البيع" form={form}>
             <Select
               value={kind}
@@ -521,8 +588,86 @@ function SaleForm({
               onChange={(e) => setDate(e.target.value)}
             />
           </FormField>
-          <div className="rounded-xl bg-slate-50 p-3 text-sm self-end">
-            السعر المعروض هو سعر البيع المسجل، ولا يمكن تغييره داخل الفاتورة.
+          <div className="space-y-1">
+            <FormField id="customer" label="العميل" form={form}>
+              <Input
+                placeholder="ابحث بالاسم أو التليفون"
+                value={customer ? customer.name : customerSearch}
+                readOnly={Boolean(customer)}
+                onChange={(e) => setCustomerSearch(e.target.value)}
+              />
+            </FormField>
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+              {customer ? (
+                <span>
+                  باقي عليه {formatAmount(customer.remaining)}
+                  {creditLimitMode(customer.credit_limit) === "blocked"
+                    ? " · ممنوع الآجل"
+                    : customer.credit_limit !== null && customer.credit_limit > 0
+                      ? ` · حد الدين ${formatAmount(customer.credit_limit)}`
+                      : " · بدون حد"}
+                </span>
+              ) : (
+                <span>الافتراضي: عميل نقدي</span>
+              )}
+              {customer ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className="h-8 px-2 text-xs"
+                  onClick={() => {
+                    setCustomer(null);
+                    setCustomerSearch("");
+                    setCustomers([]);
+                    form.clear("customer");
+                  }}
+                >
+                  تغيير
+                </Button>
+              ) : (
+                can("action.customer.manage") && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    className="h-8 px-2 text-xs"
+                    onClick={() => {
+                      setNewCustomerName("");
+                      setNewCustomerPhone("");
+                      setNewCustomerError("");
+                      newCustomerForm.setErrors([]);
+                      setNewCustomerOpen(true);
+                    }}
+                  >
+                    عميل جديد
+                  </Button>
+                )
+              )}
+            </div>
+            {!customer && customers.length > 0 && (
+              <div className="rounded-xl border border-slate-200 bg-white divide-y">
+                {customers.map((c) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    className="w-full text-right p-2 hover:bg-blue-50"
+                    onClick={() => {
+                      setCustomer(c);
+                      setCustomerSearch(c.name);
+                      setCustomers([]);
+                      form.clear("customer");
+                    }}
+                  >
+                    <span className="font-semibold">{c.name}</span>
+                    <span className="mr-2 text-xs text-slate-500">
+                      باقي عليه {formatAmount(c.remaining)}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+            {!customer && customerSearch.trim() && customers.length === 0 && (
+              <p className="text-sm text-slate-500">لا يوجد عميل مطابق</p>
+            )}
           </div>
         </div>
         <div className="space-y-3 rounded-xl border border-blue-100 bg-blue-50/60 p-4">
@@ -531,21 +676,19 @@ function SaleForm({
               value={creditMode}
               onChange={(e) => {
                 const next = e.target.value as "cash" | "partial" | "full";
-                if (next !== "cash" && !canCreditUi) return;
+                if (next !== "cash" && !canChooseCredit) return;
                 setCreditMode(next);
                 setMessage("");
-                if (next === "cash") {
-                  setCustomer(null);
-                  setCustomerSearch("");
-                  setCustomers([]);
-                }
               }}
             >
-              <option value="cash">كاش</option>
-              <option value="full" disabled={!canCreditUi}>آجل كامل (باقي عليه)</option>
-              <option value="partial" disabled={!canCreditUi}>دفعة الآن والباقي آجل</option>
+              <option value="cash">كامل</option>
+              <option value="partial" disabled={!canChooseCredit}>جزئي</option>
+              <option value="full" disabled={!canChooseCredit}>آجل</option>
             </Select>
           </FormField>
+          {!customer && (
+            <p className="text-xs text-slate-600">اختر عميلًا للبيع بالآجل.</p>
+          )}
           {!canCreditUi && (
             <div className="flex flex-wrap items-center gap-3">
               <span className="text-xs text-slate-600">البيع الآجل يحتاج صلاحية المالك.</span>
@@ -553,67 +696,6 @@ function SaleForm({
                 تفعيل البيع الآجل
               </Button>
             </div>
-          )}
-          {isCredit && (
-            <FormField id="customer" label="العميل *" form={form}>
-              {customer ? (
-                <div tabIndex={-1} className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-3">
-                  <div className="min-w-0">
-                    <div className="font-semibold">{customer.name}</div>
-                    <div className="text-xs text-slate-500">
-                      باقي عليه {formatAmount(customer.remaining)}
-                      {customer.credit_limit > 0 &&
-                        ` · حد الدين ${formatAmount(customer.credit_limit)}`}
-                    </div>
-                  </div>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    className="h-9 px-3 text-sm"
-                    onClick={() => {
-                      setCustomer(null);
-                      setCustomerSearch("");
-                      form.clear("customer");
-                    }}
-                  >
-                    تغيير
-                  </Button>
-                </div>
-              ) : (
-                <div tabIndex={-1} className="space-y-2">
-                  <Input
-                    placeholder="ابحث باسم العميل"
-                    value={customerSearch}
-                    onChange={(e) => setCustomerSearch(e.target.value)}
-                  />
-                  {customers.length > 0 && (
-                    <div className="rounded-xl border border-slate-200 bg-white divide-y">
-                      {customers.map((c) => (
-                        <button
-                          key={c.id}
-                          type="button"
-                          className="w-full text-right p-2 hover:bg-blue-50"
-                          onClick={() => {
-                            setCustomer(c);
-                            setCustomerSearch(c.name);
-                            setCustomers([]);
-                            form.clear("customer");
-                          }}
-                        >
-                          <span className="font-semibold">{c.name}</span>
-                          <span className="mr-2 text-xs text-slate-500">
-                            باقي عليه {formatAmount(c.remaining)}
-                          </span>
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                  {customerSearch.trim() && customers.length === 0 && (
-                    <p className="text-sm text-slate-500">لا يوجد عميل مطابق</p>
-                  )}
-                </div>
-              )}
-            </FormField>
           )}
         </div>
         {kind === "products" ? (
@@ -624,6 +706,7 @@ function SaleForm({
             lines={productLines}
             setLines={setProductLines}
             add={addProduct}
+            inputRef={productSearchRef}
           />
         ) : (
           <PhonePicker
@@ -633,6 +716,7 @@ function SaleForm({
             lines={phoneLines}
             setLines={setPhoneLines}
             add={addPhone}
+            inputRef={phoneSearchRef}
           />
         )}
         <div className="rounded-xl bg-blue-50 border border-blue-100 p-4 space-y-2">
@@ -658,6 +742,54 @@ function SaleForm({
           متابعة للدفع
         </Button>
       </form>
+      <Modal
+        open={newCustomerOpen}
+        title="عميل جديد"
+        subtitle="يُضاف بلا حد للآجل؛ يمكنك تعديل حده من شاشة العملاء."
+        size="sm"
+        mode="form"
+        testId="sale-new-customer"
+        onClose={() => setNewCustomerOpen(false)}
+        footer={
+          <div className="flex gap-2">
+            <Button
+              type="button"
+              variant="success"
+              disabled={newCustomerSaving}
+              onClick={() => void saveNewCustomer()}
+            >
+              {newCustomerSaving ? "جاري الحفظ…" : "حفظ العميل"}
+            </Button>
+            <Button type="button" variant="ghost" onClick={() => setNewCustomerOpen(false)}>
+              إلغاء
+            </Button>
+          </div>
+        }
+      >
+        <div className="space-y-3">
+          <ErrorSummary form={newCustomerForm} />
+          <FormField id="newCustomerName" label="اسم العميل *" form={newCustomerForm}>
+            <Input
+              required
+              maxLength={160}
+              value={newCustomerName}
+              onChange={(event) => setNewCustomerName(event.target.value)}
+            />
+          </FormField>
+          <FormField id="newCustomerPhone" label="الهاتف" form={newCustomerForm}>
+            <Input
+              maxLength={40}
+              value={newCustomerPhone}
+              onChange={(event) => setNewCustomerPhone(event.target.value)}
+            />
+          </FormField>
+          {newCustomerError && (
+            <div role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">
+              {newCustomerError}
+            </div>
+          )}
+        </div>
+      </Modal>
     </Card>
   );
 }
@@ -669,6 +801,7 @@ function ProductPicker({
   lines,
   setLines,
   add,
+  inputRef,
 }: {
   search: string;
   setSearch: (v: string) => void;
@@ -676,11 +809,13 @@ function ProductPicker({
   lines: ProductLine[];
   setLines: (v: ProductLine[]) => void;
   add: (p: Product) => void;
+  inputRef?: RefObject<HTMLInputElement | null>;
 }) {
   return (
     <div className="space-y-3">
       <Field label="بحث عن منتج">
         <Input
+          ref={inputRef}
           autoFocus
           value={search}
           onChange={(e) => setSearch(e.target.value)}
@@ -775,6 +910,7 @@ function PhonePicker({
   lines,
   setLines,
   add,
+  inputRef,
 }: {
   search: string;
   setSearch: (v: string) => void;
@@ -782,11 +918,13 @@ function PhonePicker({
   lines: PhoneLine[];
   setLines: (v: PhoneLine[]) => void;
   add: (p: Phone) => void;
+  inputRef?: RefObject<HTMLInputElement | null>;
 }) {
   return (
     <div className="space-y-3">
       <Field label="بحث عن هاتف بالـ IMEI أو الموديل">
         <Input
+          ref={inputRef}
           autoFocus
           value={search}
           onChange={(e) => setSearch(e.target.value)}

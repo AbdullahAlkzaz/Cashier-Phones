@@ -478,7 +478,7 @@ export function customerDebts(db: Db): Array<{
   name: string;
   phone: string | null;
   remaining: number;
-  credit_limit: number;
+  credit_limit: number | null;
   oldest_doc_date: string | null;
 }> {
   return db
@@ -514,7 +514,7 @@ export function customerDebts(db: Db): Array<{
     name: string;
     phone: string | null;
     remaining: number;
-    credit_limit: number;
+    credit_limit: number | null;
     oldest_doc_date: string | null;
   }>;
 }

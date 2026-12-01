@@ -155,6 +155,38 @@ describe("sales dashboard — read-only list", () => {
     expect(json(paged).items.map((r: any) => r.number)).toEqual([2]);
   });
 
+  it("فلتر حالة السداد يعمل على الباقي المحسوب مع ترقيم صحيح", async () => {
+    const c = customer("عميل الحالة", "01000000001");
+    const paid = invoice({ number: 1, date: DAY, total: 5000, cost: 2000, customer_id: c });
+    paymentTxOnly(paid, 5000);
+    const partial = invoice({ number: 2, date: "2026-11-28", total: 10000, cost: 4000, customer_id: c });
+    paymentTxOnly(partial, 4000);
+    const unpaid = invoice({ number: 3, date: "2026-11-27", total: 7000, cost: 3000, customer_id: c });
+    const viaReturn = invoice({ number: 4, date: "2026-11-26", total: 12000, cost: 5000, customer_id: c });
+    paymentTxOnly(viaReturn, 7000);
+    db.prepare(`INSERT INTO sales_returns(number, sales_invoice_id, customer_id, return_date, subtotal, total_refund, debt_reduction, reason, created_by)
+      VALUES (1, ?, ?, ?, 5000, 5000, 5000, 'عيب', NULL)`).run(viaReturn, c, DAY);
+
+    const cases: Array<[string, number[]]> = [
+      ["paid", [1, 4]],
+      ["partial", [2]],
+      ["unpaid", [3]],
+    ];
+    for (const [status, numbers] of cases) {
+      const res = await app.inject({ url: `/api/v1/sales/dashboard?payment_status=${status}`, headers: ownerHeaders });
+      expect(res.statusCode).toBe(200);
+      expect(json(res).items.map((r: any) => r.number)).toEqual(numbers);
+      expect(json(res).total).toBe(numbers.length);
+      expect(json(res).items.every((r: any) => r.payment_status === status)).toBe(true);
+    }
+    const first = await app.inject({ url: "/api/v1/sales/dashboard?payment_status=paid&page=1&page_size=1", headers: ownerHeaders });
+    const second = await app.inject({ url: "/api/v1/sales/dashboard?payment_status=paid&page=2&page_size=1", headers: ownerHeaders });
+    expect(json(first).items.map((r: any) => r.number)).toEqual([1]);
+    expect(json(second).items.map((r: any) => r.number)).toEqual([4]);
+    expect(json(first).total).toBe(2);
+    expect(json(second).total).toBe(2);
+  });
+
   it("فلتر الدفع يستخدم الحساب الفعلي ويشمل الدفع اللاحق والدفع المختلط", async () => {
     const mixed = invoice({ number: 1, date: DAY, total: 30000, cost: 12000 });
     paymentTxOnly(mixed, 10000, "shop");

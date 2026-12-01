@@ -6,6 +6,7 @@ import type {
   SelectHTMLAttributes,
 } from "react";
 import {
+  forwardRef,
   isValidElement,
   useCallback,
   useEffect,
@@ -69,9 +70,11 @@ export function Field({
 const fieldClass =
   "w-full h-[46px] px-3.5 rounded-xl border border-line bg-white text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand/40 focus:border-brand";
 
-export function Input(p: InputHTMLAttributes<HTMLInputElement>) {
-  return <input {...p} className={`${fieldClass} ${p.className ?? ""}`} />;
-}
+export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement>>(
+  function Input(p, ref) {
+    return <input ref={ref} {...p} className={`${fieldClass} ${p.className ?? ""}`} />;
+  },
+);
 
 export function Select(p: SelectHTMLAttributes<HTMLSelectElement>) {
   return <select {...p} className={`${fieldClass} ${p.className ?? ""}`} />;

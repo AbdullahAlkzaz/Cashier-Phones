@@ -11,7 +11,12 @@ import {
   type CustomerStatement,
 } from "@cashier/shared";
 import { api, apiParsed, ApiRequestError } from "../lib/api";
-import { customerDocumentLabel, customerLineLabel, type CustomerView } from "../lib/customers";
+import {
+  creditLimitMode,
+  customerDocumentLabel,
+  customerLineLabel,
+  type CustomerView,
+} from "../lib/customers";
 import { usePermissions } from "../lib/usePermissions";
 import { useToast } from "../components/Toast";
 import { ErrorSummary } from "../components/forms/ErrorSummary";
@@ -44,7 +49,7 @@ type SummaryStats = {
   collected: number;
   returned: number;
   remaining: number;
-  credit_limit: number;
+  credit_limit: number | null;
 };
 type Summary = { customer: { id: number; name: string; phone?: string | null }; stats: SummaryStats };
 type Line = CustomerStatement["lines"][number];
@@ -413,7 +418,18 @@ export function CustomerDetails({
           <StatCard label="إجمالي المبيع" value={stats ? <Money value={stats.sales_total} tone="inherit" /> : "—"} />
           <StatCard label="الرصيد الافتتاحي" value={stats ? <Money value={stats.openings_total} tone="inherit" /> : "—"} />
           <StatCard label="استُلم من قبله" value={stats ? <Money value={stats.collected} tone="inherit" /> : "—"} />
-          <StatCard label="حد الدين" value={stats ? <Money value={stats.credit_limit} tone="inherit" /> : "—"} />
+          <StatCard
+            label="حد الدين"
+            value={
+              !stats
+                ? "—"
+                : creditLimitMode(stats.credit_limit) === "unlimited"
+                  ? "بدون حد"
+                  : creditLimitMode(stats.credit_limit) === "blocked"
+                    ? "ممنوع الآجل"
+                    : <Money value={stats.credit_limit!} tone="inherit" />
+            }
+          />
         </div>
         {canManage && stats && stats.opening_count === 0 && (
           <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-slate-50 p-3 text-sm">

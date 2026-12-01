@@ -12,7 +12,12 @@ import {
   egpToPiasters,
 } from "@cashier/shared";
 import { api, ApiRequestError } from "../lib/api";
-import { type CustomerView, type SaleCustomer } from "../lib/customers";
+import {
+  creditLimitMode,
+  type CreditLimitMode,
+  type CustomerView,
+  type SaleCustomer,
+} from "../lib/customers";
 import { usePermissions } from "../lib/usePermissions";
 import { PageHeader } from "../components/PageHeader";
 import { CustomerDetails } from "./CustomerDetails";
@@ -39,14 +44,22 @@ type FormState = {
   name: string;
   phone: string;
   notes: string;
+  creditMode: CreditLimitMode;
   creditLimit: string;
 };
-const EMPTY: FormState = { name: "", phone: "", notes: "", creditLimit: "" };
+const EMPTY: FormState = {
+  name: "",
+  phone: "",
+  notes: "",
+  creditMode: "unlimited",
+  creditLimit: "",
+};
 const FORM_SPECS: FieldSpec[] = [
   { id: "customerName", label: "اسم العميل", path: "name" },
   { id: "customerPhone", label: "الهاتف", path: "phone" },
   { id: "customerNotes", label: "ملاحظات", path: "notes" },
-  { id: "customerCreditLimit", label: "حد الدين (ج.م)", path: "credit_limit" },
+  { id: "customerCreditMode", label: "حد الآجل", path: "credit_limit" },
+  { id: "customerCreditLimit", label: "الحد (ج.م)", path: "credit_limit" },
 ];
 
 const digits = formatCount;
@@ -145,9 +158,11 @@ export function CustomersPage({
       name: customer.name,
       phone: customer.phone ?? "",
       notes: customer.notes ?? "",
-      creditLimit: customer.credit_limit
-        ? formatCount(customer.credit_limit / 100).replace(/,/g, "")
-        : "",
+      creditMode: creditLimitMode(customer.credit_limit),
+      creditLimit:
+        customer.credit_limit && customer.credit_limit > 0
+          ? formatCount(customer.credit_limit / 100).replace(/,/g, "")
+          : "",
     });
     setToggling(null);
     form.setErrors([]);
@@ -167,16 +182,22 @@ export function CustomersPage({
     event.preventDefault();
     if (!canManage || !formState || saving) return;
     const rawLimit = formState.creditLimit.trim();
-    const limit = rawLimit ? egpToPiasters(rawLimit) : 0;
+    const parsedLimit = rawLimit ? egpToPiasters(rawLimit) : null;
+    const limit =
+      formState.creditMode === "unlimited"
+        ? null
+        : formState.creditMode === "blocked"
+          ? 0
+          : parsedLimit;
     const local: FormError[] =
-      rawLimit && limit === null
-        ? [{ fieldId: "customerCreditLimit", label: "حد الدين", message: "المبلغ غير صحيح" }]
+      formState.creditMode === "limit" && (parsedLimit === null || parsedLimit <= 0)
+        ? [{ fieldId: "customerCreditLimit", label: "الحد", message: "اكتب حدًا أكبر من صفر" }]
         : [];
     const body = {
       name: formState.name,
       phone: formState.phone.trim() || undefined,
       notes: formState.notes.trim() || undefined,
-      credit_limit: limit ?? 0,
+      credit_limit: limit,
     };
     const errs = form.validate(
       FORM_SPECS,
@@ -310,15 +331,33 @@ export function CustomersPage({
               <FormField id="customerPhone" label="الهاتف" form={form}>
                 <Input maxLength={40} value={formState.phone} onChange={setField("phone")} />
               </FormField>
-              <FormField id="customerCreditLimit" label="حد الدين (ج.م)" form={form}>
-                <Input
-                  inputMode="decimal"
-                  dir="ltr"
-                  value={formState.creditLimit}
-                  onChange={setField("creditLimit")}
-                  placeholder="0 يعني بلا حد"
-                />
+              <FormField id="customerCreditMode" label="حد الآجل" form={form}>
+                <Select
+                  value={formState.creditMode}
+                  onChange={(event) =>
+                    setFormState((current) =>
+                      current
+                        ? { ...current, creditMode: event.target.value as CreditLimitMode }
+                        : current,
+                    )
+                  }
+                >
+                  <option value="unlimited">بدون حد</option>
+                  <option value="blocked">ممنوع الآجل</option>
+                  <option value="limit">حد معيّن</option>
+                </Select>
               </FormField>
+              {formState.creditMode === "limit" && (
+                <FormField id="customerCreditLimit" label="أقصى باقي مسموح (ج.م)" form={form}>
+                  <Input
+                    inputMode="decimal"
+                    dir="ltr"
+                    value={formState.creditLimit}
+                    onChange={setField("creditLimit")}
+                    placeholder="مثال: 5000"
+                  />
+                </FormField>
+              )}
               <FormField id="customerNotes" label="ملاحظات" form={form}>
                 <Input maxLength={500} value={formState.notes} onChange={setField("notes")} />
               </FormField>
@@ -434,11 +473,17 @@ export function CustomersPage({
                     {customer.is_active === 0 ? "معطل" : "نشط"}
                     {customer.notes ? ` · ${customer.notes}` : ""}
                   </div>
-                  {customer.credit_limit > 0 && (
-                    <div className="text-xs text-slate-500">
-                      حد الدين: <Money value={customer.credit_limit} tone="inherit" />
-                    </div>
-                  )}
+                  <div className="text-xs text-slate-500">
+                    {creditLimitMode(customer.credit_limit) === "unlimited"
+                      ? "بدون حد للآجل"
+                      : creditLimitMode(customer.credit_limit) === "blocked"
+                        ? "ممنوع الآجل"
+                        : (
+                            <>
+                              حد الدين: <Money value={customer.credit_limit!} tone="inherit" />
+                            </>
+                          )}
+                  </div>
                 </td>
                 <td className="p-3">
                   {customer.phone ? <bdi dir="ltr">{digits(customer.phone)}</bdi> : "—"}

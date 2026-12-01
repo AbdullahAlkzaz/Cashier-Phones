@@ -128,7 +128,7 @@ CREATE INDEX idx_suppliers_name ON suppliers(name);
 CREATE TABLE customers (
   id INTEGER PRIMARY KEY, name TEXT NOT NULL, phone TEXT, notes TEXT,
   is_active INTEGER NOT NULL DEFAULT 1,
-  credit_limit INTEGER NOT NULL DEFAULT 0 CHECK (credit_limit >= 0),  -- 0034: 0 = no credit; otherwise max remaining debt
+  credit_limit INTEGER DEFAULT NULL CHECK (credit_limit IS NULL OR credit_limit >= 0), -- 0034: NULL = no limit, 0 = no credit, positive = max remaining debt
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX idx_customers_phone ON customers(phone);

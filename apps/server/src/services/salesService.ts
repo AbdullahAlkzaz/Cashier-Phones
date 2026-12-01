@@ -168,7 +168,13 @@ export function createSale(db: Db, input: SaleInput): Record<string, unknown> {
         throw Errors.saleCreditRequiresCustomer();
       if (input.customer_id !== undefined) {
         const customer = assertActiveCustomer(db, input.customer_id);
-        if (isCredit && customerRemaining(db, input.customer_id) + (totals.total - paidNow) > customer.credit_limit)
+        // NULL means no limit; 0 forbids every credit sale.
+        const limit = customer.credit_limit;
+        if (
+          isCredit &&
+          limit !== null &&
+          customerRemaining(db, input.customer_id) + (totals.total - paidNow) > limit
+        )
           throw Errors.customerCreditLimitExceeded();
       }
 

@@ -76,6 +76,11 @@ beforeEach(() => {
     if (u === "/sales/1") return detail;
     if (u === "/sales/2") return paidDetail;
     if (u === "/sales/1/returnable") return returnable;
+    if (u.startsWith("/products")) return {
+      items: [{ id: 1, name: "شاحن", current_qty: 5, sale_price: 1000 }],
+      page: 1, page_size: 20, total: 1,
+    };
+    if (u.startsWith("/customers")) return [];
     return {};
   });
 });
@@ -113,6 +118,16 @@ describe("صفحة فواتير المبيعات الجديدة", () => {
     expect(due?.className).toContain("text-amber-700");
     const paidRow = screen.getByText("#43").closest("tr");
     expect(paidRow?.textContent).not.toContain("باقي");
+  });
+
+  it("فلتر الحالة يرسل payment_status ويعيد الترقيم للصفحة الأولى", async () => {
+    renderPage();
+    await screen.findByText("#42");
+    const statusSelect = screen.getByLabelText("الحالة") as HTMLSelectElement;
+    expect(Array.from(statusSelect.options).map((o) => o.textContent)).toEqual(["الكل", "مسدد", "جزئي", "آجل"]);
+    fireEvent.change(statusSelect, { target: { value: "partial" } });
+    await waitFor(() => expect(apiMock.mock.calls.some(([url]) => String(url).includes("payment_status=partial"))).toBe(true));
+    expect(apiMock.mock.calls.some(([url]) => String(url).includes("payment_status=partial") && String(url).includes("page=1"))).toBe(true);
   });
 
   it("الفلاتر في صف واحد والضغط على الصف يفتح التفاصيل", async () => {
@@ -222,8 +237,54 @@ describe("صفحة فواتير المبيعات الجديدة", () => {
     fireEvent.click(screen.getByRole("button", { name: "فاتورة بيع جديدة" }));
     expect(await screen.findByTestId("sale-create-overlay")).toBeTruthy();
     expect(screen.getByTestId("sale-create-view")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "رجوع للوحة المبيعات" }));
+    fireEvent.click(within(screen.getByTestId("sale-create")).getByRole("button", { name: "إغلاق" }));
     expect(screen.queryByTestId("sale-create-overlay")).toBeNull();
     expect(await screen.findByText("#7")).toBeTruthy();
+  });
+
+  it("خانة العميل تظهر دائمًا في أعلى الفاتورة والافتراضي عميل نقدي", async () => {
+    renderPage();
+    fireEvent.click(screen.getByRole("button", { name: "فاتورة بيع جديدة" }));
+    expect(await screen.findByTestId("sale-create-overlay")).toBeTruthy();
+    expect(screen.getByPlaceholderText("ابحث بالاسم أو التليفون")).toBeTruthy();
+    expect(screen.getByText("الافتراضي: عميل نقدي")).toBeTruthy();
+    expect((screen.getByLabelText("نوع السداد") as HTMLSelectElement).value).toBe("cash");
+    expect(screen.queryByText("بيع المنتجات والهواتف وتسجيل المقبوضات")).toBeNull();
+  });
+
+  it("السداد الجزئي والآجل معطلان مع العميل النقدي", async () => {
+    renderPage();
+    fireEvent.click(screen.getByRole("button", { name: "فاتورة بيع جديدة" }));
+    expect(await screen.findByTestId("sale-create-overlay")).toBeTruthy();
+    const select = screen.getByLabelText("نوع السداد") as HTMLSelectElement;
+    expect(Array.from(select.options).map((o) => o.textContent)).toEqual(["كامل", "جزئي", "آجل"]);
+    expect((select.querySelector('option[value="partial"]') as HTMLOptionElement).disabled).toBe(true);
+    expect((select.querySelector('option[value="full"]') as HTMLOptionElement).disabled).toBe(true);
+    expect(screen.getByText("اختر عميلًا للبيع بالآجل.")).toBeTruthy();
+  });
+
+  it("إضافة صنف تغلق نتائج البحث وتعيد التركيز لخانة البحث", async () => {
+    renderPage();
+    fireEvent.click(screen.getByRole("button", { name: "فاتورة بيع جديدة" }));
+    expect(await screen.findByTestId("sale-create-overlay")).toBeTruthy();
+    const search = screen.getByPlaceholderText("اسم المنتج أو الكود") as HTMLInputElement;
+    fireEvent.change(search, { target: { value: "شاحن" } });
+    const result = await screen.findByRole("button", { name: /شاحن/ });
+    fireEvent.click(result);
+    await waitFor(() => expect(search.value).toBe(""));
+    expect(screen.queryByRole("button", { name: /شاحن/ })).toBeNull();
+    expect(document.activeElement).toBe(search);
+  });
+
+  it("إغلاق فاتورة فيها أصناف غير محفوظة يطلب تأكيدًا", async () => {
+    renderPage();
+    fireEvent.click(screen.getByRole("button", { name: "فاتورة بيع جديدة" }));
+    expect(await screen.findByTestId("sale-create-overlay")).toBeTruthy();
+    const search = screen.getByPlaceholderText("اسم المنتج أو الكود") as HTMLInputElement;
+    fireEvent.change(search, { target: { value: "شاحن" } });
+    fireEvent.click(await screen.findByRole("button", { name: /شاحن/ }));
+    await waitFor(() => expect(screen.getByText("شاحن")).toBeTruthy());
+    fireEvent.click(within(screen.getByTestId("sale-create")).getByRole("button", { name: "إغلاق" }));
+    expect(await screen.findByTestId("modal-unsaved-confirm")).toBeTruthy();
   });
 });

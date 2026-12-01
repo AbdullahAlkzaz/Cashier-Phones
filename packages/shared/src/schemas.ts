@@ -478,7 +478,7 @@ export const customerCreateSchema = z.object({
   name: z.string().trim().min(1, "اسم العميل مطلوب").max(160),
   phone: optionalText(40),
   notes: optionalText(500),
-  credit_limit: piasters.default(0),
+  credit_limit: piasters.nullable().default(null),
 });
 export const customerListSchema = z.object({
   search: z.string().trim().max(120).default(""),
@@ -493,7 +493,7 @@ export const customerUpdateSchema = z
     name: z.string().trim().min(1, "اسم العميل مطلوب").max(160).optional(),
     phone: clearableText(40).optional(),
     notes: clearableText(500).optional(),
-    credit_limit: piasters.optional(),
+    credit_limit: piasters.nullable().optional(),
   })
   .strict();
 export const customerStatusSchema = z
@@ -586,7 +586,7 @@ export const customerSummarySchema = z.object({
     collected: moneyField,
     returned: moneyField,
     remaining: moneyField,
-    credit_limit: moneyField,
+    credit_limit: moneyField.nullable(),
   }),
 });
 export const customerDebtsSchema = z.array(
@@ -595,7 +595,7 @@ export const customerDebtsSchema = z.array(
     name: z.string(),
     phone: z.string().nullable(),
     remaining: moneyField,
-    credit_limit: moneyField,
+    credit_limit: moneyField.nullable(),
     oldest_doc_date: isoDate.nullable(),
   }),
 );
@@ -808,6 +808,7 @@ export const salesDashboardListSchema = saleListSchema.extend({
     .optional(),
   payment_method: z.string().trim().max(40).optional(),
   seller_id: z.coerce.number().int().positive().optional(),
+  payment_status: z.enum(["paid", "partial", "unpaid"]).optional(),
 });
 
 export const purchaseUpdateSchema = z

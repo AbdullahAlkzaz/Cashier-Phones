@@ -160,6 +160,26 @@ describe("customer debts", () => {
     db.close();
   });
 
+  test("credit limit: NULL means unlimited, 0 forbids credit, positive caps the balance", () => {
+    const db = freshDb();
+    const product = seedProduct(db, "حد ائتمان", 1000, 30);
+    const unlimited = createCustomer(db, { name: "بدون حد" });
+    expect(unlimited.credit_limit).toBeNull();
+    creditSale(db, unlimited.id, product, []);
+    creditSale(db, unlimited.id, product, []);
+    expect(customerRemaining(db, unlimited.id)).toBe(2000);
+
+    const blocked = createCustomer(db, { name: "ممنوع الآجل", credit_limit: 0 });
+    expect(blocked.credit_limit).toBe(0);
+    expect(() => creditSale(db, blocked.id, product, [])).toThrow(AppError);
+
+    const limited = createCustomer(db, { name: "بحد", credit_limit: 1000 });
+    creditSale(db, limited.id, product, []);
+    expect(customerRemaining(db, limited.id)).toBe(1000);
+    expect(() => creditSale(db, limited.id, product, [])).toThrow(AppError);
+    db.close();
+  });
+
   test("credit limit includes the existing balance", () => {
     const db = freshDb();
     const product = seedProduct(db, "سماعة", 1000, 20);

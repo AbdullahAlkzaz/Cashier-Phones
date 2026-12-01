@@ -40,6 +40,8 @@ import {
 } from "../components/ui";
 
 type Status = "active" | "inactive" | "all";
+type CustomerPage = { items: CustomerView[]; page: number; page_size: number; total: number };
+const PAGE_SIZE = 20;
 type FormState = {
   name: string;
   phone: string;
@@ -85,6 +87,8 @@ export function CustomersPage({
   const canManage = can("action.customer.manage");
   const form = useFormValidation();
   const [items, setItems] = useState<CustomerView[]>([]);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState<Status>("active");
   const [dueOnly, setDueOnly] = useState(false);
@@ -108,22 +112,23 @@ export function CustomersPage({
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const query = [
-        `search=${encodeURIComponent(search)}`,
-        `status=${status}`,
-        dueOnly ? "due_only=1" : "",
-      ]
-        .filter(Boolean)
-        .join("&");
-      const rows = await api<CustomerView[]>(`/customers?${query}`);
-      setItems(rows);
+      const query = new URLSearchParams({
+        search,
+        status,
+        page: String(page),
+        page_size: String(PAGE_SIZE),
+      });
+      if (dueOnly) query.set("due_only", "1");
+      const result = await api<CustomerPage>(`/customers?${query}`);
+      setItems(result.items);
+      setTotal(result.total);
       setMessage("");
     } catch (error) {
       setMessage(errorText(error));
     } finally {
       setLoading(false);
     }
-  }, [search, status, dueOnly]);
+  }, [search, status, dueOnly, page]);
 
   useEffect(() => {
     if (!canView) {
@@ -257,6 +262,7 @@ export function CustomersPage({
   const activeCount = items.filter((customer) => customer.is_active !== 0).length;
   const totalDue = items.reduce((sum, customer) => sum + customer.remaining, 0);
   const dueCount = items.filter((customer) => customer.remaining > 0).length;
+  const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
   if (!canView)
     return (
@@ -416,11 +422,20 @@ export function CustomersPage({
             <Input
               placeholder="الاسم أو الهاتف"
               value={search}
-              onChange={(event) => setSearch(event.target.value)}
+              onChange={(event) => {
+                setSearch(event.target.value);
+                setPage(1);
+              }}
             />
           </Field>
           <Field label="الحالة">
-            <Select value={status} onChange={(event) => setStatus(event.target.value as Status)}>
+            <Select
+              value={status}
+              onChange={(event) => {
+                setStatus(event.target.value as Status);
+                setPage(1);
+              }}
+            >
               <option value="active">نشط</option>
               <option value="inactive">معطل</option>
               <option value="all">الكل</option>
@@ -431,7 +446,10 @@ export function CustomersPage({
               type="checkbox"
               className="h-4 w-4 rounded border-slate-300 text-brand focus:ring-brand"
               checked={dueOnly}
-              onChange={(event) => setDueOnly(event.target.checked)}
+              onChange={(event) => {
+                setDueOnly(event.target.checked);
+                setPage(1);
+              }}
             />
             عليهم باقي فقط
           </label>
@@ -523,6 +541,18 @@ export function CustomersPage({
             ))}
           </tbody>
         </Table>
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-sm">
+          <span>إجمالي النتائج: {digits(total)}</span>
+          <div className="flex items-center gap-2">
+            <Button variant="ghost" className="h-9 px-3" disabled={page <= 1} onClick={() => setPage(page - 1)}>
+              السابق
+            </Button>
+            <span>صفحة {digits(page)} من {digits(pages)}</span>
+            <Button variant="ghost" className="h-9 px-3" disabled={page >= pages} onClick={() => setPage(page + 1)}>
+              التالي
+            </Button>
+          </div>
+        </div>
       </Card>
     </div>
   );

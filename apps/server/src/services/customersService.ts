@@ -8,11 +8,18 @@ import { currentActor } from "./actorContext.js";
 import { cairoDayAt } from "./supplierPaymentScheduleService.js";
 import { postCash, type PaymentSplit, type PostedPayment } from "./paymentsService.js";
 
+export type ExpectedAllocation = {
+  doc_type: "sales_invoice" | "customer_opening";
+  doc_id: number;
+  amount: number;
+};
+
 export interface CustomerPaymentInput {
   amount: number;
   payments?: PaymentSplit[] | undefined;
   note?: string | null | undefined;
   dry_run?: boolean;
+  expected_allocations?: ExpectedAllocation[] | undefined;
 }
 
 export interface CustomerPaymentResult {
@@ -60,9 +67,18 @@ export function getCustomers(
     search: string;
     status: "active" | "inactive" | "all";
     dueOnly: boolean;
+    page: number;
+    pageSize: number;
   },
 ) {
-  return repo.listCustomers(db, input);
+  const { items, total } = repo.listCustomers(db, {
+    search: input.search,
+    status: input.status,
+    dueOnly: input.dueOnly,
+    limit: input.pageSize,
+    offset: (input.page - 1) * input.pageSize,
+  });
+  return { items, page: input.page, page_size: input.pageSize, total };
 }
 
 export function createCustomer(
@@ -143,6 +159,10 @@ export function setCustomerStatus(
     const current = assertCustomer(db, id);
     if ((current.is_active === 1) === input.is_active)
       throw Errors.customerNoChange();
+    if (!input.is_active) {
+      const remaining = allocationsRepo.customerRemaining(db, id);
+      if (remaining > 0) throw Errors.customerHasDebt(remaining);
+    }
     repo.setCustomerActive(db, id, input.is_active);
     const reason = nullable(input.reason);
     audit(db, {
@@ -196,51 +216,11 @@ export function createCustomerOpening(
 
 export function getCustomerSummary(db: Db, id: number) {
   const customer = assertCustomer(db, id);
-  const sale = db
-    .prepare(
-      `SELECT COUNT(*) AS count, COALESCE(SUM(total), 0) AS total
-         FROM sales_invoices WHERE customer_id = ? AND status <> 'void'`,
-    )
-    .get(id) as { count: number; total: number };
-  const opening = db
-    .prepare(
-      `SELECT COUNT(*) AS count, COALESCE(SUM(total), 0) AS total
-         FROM customer_openings WHERE customer_id = ?`,
-    )
-    .get(id) as { count: number; total: number };
-  const collected = (
-    db
-      .prepare(
-        `SELECT COALESCE((SELECT SUM(a.amount) FROM payment_allocations a
-                            JOIN sales_invoices si ON si.id = a.doc_id
-                            WHERE a.party_type = 'customer' AND a.doc_type = 'sales_invoice'
-                              AND si.customer_id = ?), 0)
-              + COALESCE((SELECT SUM(a.amount) FROM payment_allocations a
-                            JOIN customer_openings co ON co.id = a.doc_id
-                            WHERE a.party_type = 'customer' AND a.doc_type = 'customer_opening'
-                              AND co.customer_id = ?), 0) AS n`,
-      )
-      .get(id, id) as { n: number }
-  ).n;
-  const returned = (
-    db
-      .prepare(
-        `SELECT COALESCE(SUM(sr.debt_reduction), 0) AS n FROM sales_returns sr
-          WHERE sr.customer_id = ?
-             OR sr.sales_invoice_id IN (SELECT id FROM sales_invoices WHERE customer_id = ?)`,
-      )
-      .get(id, id) as { n: number }
-  ).n;
+  const totals = allocationsRepo.customerDocumentTotals(db, id);
   return {
     customer: { id: customer.id, name: customer.name, phone: customer.phone },
     stats: {
-      invoice_count: sale.count,
-      opening_count: opening.count,
-      sales_total: sale.total,
-      openings_total: opening.total,
-      collected,
-      returned,
-      remaining: allocationsRepo.customerRemaining(db, id),
+      ...totals,
       credit_limit: customer.credit_limit,
     },
   };
@@ -265,14 +245,14 @@ function allocationPlan(db: Db, customerId: number, amount: number): PlanRow[] {
   return plan;
 }
 
-function sameAllocations(a: PlanRow[], b: PlanRow[]): boolean {
+function sameAllocations(plan: PlanRow[], expected: ExpectedAllocation[]): boolean {
   return (
-    a.length === b.length &&
-    a.every(
+    plan.length === expected.length &&
+    plan.every(
       (row, i) =>
-        row.docId === b[i]!.docId &&
-        row.docType === b[i]!.docType &&
-        row.amount === b[i]!.amount,
+        row.docId === expected[i]!.doc_id &&
+        row.docType === expected[i]!.doc_type &&
+        row.amount === expected[i]!.amount,
     )
   );
 }
@@ -303,8 +283,8 @@ function allocationsForPayments(
 
 /**
  * Collects a customer debt into the shop drawer (or a wallet). Dry run returns the oldest-first
- * distribution without writing; commit recomputes it in the same transaction and rejects a stale
- * preview. Overpayment is always rejected.
+ * distribution without writing; commit accepts the exact distribution shown to the user and
+ * rejects it if a collection/return changed the plan. Overpayment is always rejected.
  */
 export function collectCustomer(
   db: Db,
@@ -314,7 +294,7 @@ export function collectCustomer(
   return db.transaction(() => {
     const customer = assertCustomer(db, id);
     if (!Number.isSafeInteger(input.amount) || input.amount <= 0)
-      throw Errors.customerOpeningInvalid();
+      throw Errors.customerPaymentInvalid();
     const remaining = allocationsRepo.customerRemaining(db, id);
     if (input.amount > remaining) throw Errors.customerDebtExceeded();
     const plan = allocationPlan(db, id, input.amount);
@@ -323,8 +303,7 @@ export function collectCustomer(
     if (input.dry_run)
       return { dry_run: true, allocations: plan.map(({ docId, docType, number, date, amount }) => ({ doc_id: docId, doc_type: docType, number, date, amount })) };
 
-    const recomputed = allocationPlan(db, id, input.amount);
-    if (!sameAllocations(plan, recomputed))
+    if (input.expected_allocations && !sameAllocations(plan, input.expected_allocations))
       throw Errors.customerPaymentPlanMismatch();
     const note = nullable(input.note);
     const posted = postCash(db, {
@@ -434,6 +413,7 @@ export function getCustomerStatement(
     return line.status === query.status;
   });
   const sum = (values: number[]) => values.reduce((total, n) => total + n, 0);
+  const totalRemaining = documents.reduce((total, doc) => total + doc.remaining, 0);
   return {
     customer: {
       id: customer.id,
@@ -443,20 +423,27 @@ export function getCustomerStatement(
       credit_limit: customer.credit_limit,
     },
     documents,
-    total_remaining: documents.reduce((total, doc) => total + doc.remaining, 0),
+    total_remaining: totalRemaining,
     lines: filtered,
     cards: {
       sales: sum(sales),
       openings: sum(openings),
       returns: sum(returns),
       collected: sum(collected),
-      remaining: Math.max(0, balance),
+      remaining: totalRemaining,
     },
   };
 }
 
-export function getCustomerDebts(db: Db) {
-  return allocationsRepo.customerDebts(db);
+export function getCustomerDebts(
+  db: Db,
+  input: { page: number; pageSize: number },
+) {
+  const { items, total } = allocationsRepo.customerDebts(db, {
+    limit: input.pageSize,
+    offset: (input.page - 1) * input.pageSize,
+  });
+  return { items, page: input.page, page_size: input.pageSize, total };
 }
 
 export function customerRemaining(db: Db, id: number): number {

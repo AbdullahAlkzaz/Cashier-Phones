@@ -326,7 +326,7 @@ export function salesOverview(
                     INDEXED BY idx_returns_invoice_reduction
                    WHERE r.sales_invoice_id = si.id)), 0)
            FROM sales_invoices si INDEXED BY idx_si_customer_status_total
-          WHERE si.status <> 'void' AND si.customer_id IS NOT NULL ${staffFilter}) AS customer_due,
+          WHERE si.status = 'posted' AND si.customer_id IS NOT NULL ${staffFilter}) AS customer_due,
         (SELECT COALESCE(SUM(COALESCE(item.cost_total, item.qty * item.unit_cost)), 0)
            FROM sales_invoices si INDEXED BY idx_si_date_status_total
            LEFT JOIN sales_items item INDEXED BY idx_sitems_invoice_cost ON item.invoice_id = si.id

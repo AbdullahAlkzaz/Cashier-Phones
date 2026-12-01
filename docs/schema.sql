@@ -443,7 +443,7 @@ CREATE TABLE sales_returns (
   id INTEGER PRIMARY KEY,
   number INTEGER NOT NULL UNIQUE,
   request_id TEXT UNIQUE,
-  sales_invoice_id INTEGER REFERENCES sales_invoices(id),  -- required for phones, optional for loose products
+  sales_invoice_id INTEGER REFERENCES sales_invoices(id),  -- always set; enforced in service
   customer_id INTEGER REFERENCES customers(id),
   return_date TEXT NOT NULL,
   subtotal INTEGER NOT NULL, tax INTEGER NOT NULL DEFAULT 0, total_refund INTEGER NOT NULL,

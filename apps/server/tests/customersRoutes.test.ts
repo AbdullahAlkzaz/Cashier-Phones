@@ -156,6 +156,24 @@ describe("customer routes", () => {
     });
     expect(preview.statusCode).toBe(200);
     expect(preview.json()).toMatchObject({ dry_run: true });
+
+    const list = await f.app.inject({
+      method: "GET",
+      url: "/api/v1/customers?page=1&page_size=1",
+      headers: { "x-owner-token": f.ownerToken },
+    });
+    expect(list.statusCode).toBe(200);
+    expect(list.json()).toMatchObject({ page: 1, page_size: 1, total: 1 });
+    expect((list.json() as { items: unknown[] }).items).toHaveLength(1);
+
+    const debts = await f.app.inject({
+      method: "GET",
+      url: "/api/v1/customers/debts?page=1&page_size=1",
+      headers: { "x-owner-token": f.ownerToken },
+    });
+    expect(debts.statusCode).toBe(200);
+    expect(debts.json()).toMatchObject({ page: 1, page_size: 1, total: 1 });
+    expect((debts.json() as { items: unknown[] }).items).toHaveLength(1);
     expect(
       (
         f.db

@@ -480,7 +480,7 @@ export const customerCreateSchema = z.object({
   notes: optionalText(500),
   credit_limit: piasters.nullable().default(null),
 });
-export const customerListSchema = z.object({
+export const customerListSchema = paginationSchema.extend({
   search: z.string().trim().max(120).default(""),
   status: z.enum(["active", "inactive", "all"]).default("active"),
   due_only: z
@@ -516,6 +516,13 @@ export const customerOpeningCreateSchema = z
     notes: optionalText(300),
   })
   .strict();
+const expectedCustomerAllocationSchema = z
+  .object({
+    doc_type: z.enum(["sales_invoice", "customer_opening"]),
+    doc_id: z.number().int().positive(),
+    amount: z.number().int().positive("توزيع التحصيل غير صحيح"),
+  })
+  .strict();
 export const customerPaymentCreateSchema = z
   .object({
     amount: z
@@ -526,6 +533,8 @@ export const customerPaymentCreateSchema = z
     payments: paymentsSchema,
     note: optionalText(300),
     dry_run: z.boolean().optional(),
+    /** The exact distribution shown in the dry run; commit rejects a stale preview. */
+    expected_allocations: z.array(expectedCustomerAllocationSchema).max(100).optional(),
   })
   .strict();
 export const customerStatementQuerySchema = supplierReportRangeSchema.extend({
@@ -589,16 +598,40 @@ export const customerSummarySchema = z.object({
     credit_limit: moneyField.nullable(),
   }),
 });
-export const customerDebtsSchema = z.array(
-  z.object({
+const customerListViewSchema = z
+  .object({
     id: z.number().int(),
     name: z.string(),
     phone: z.string().nullable(),
-    remaining: moneyField,
+    notes: z.string().nullable().optional(),
+    is_active: z.number().int().optional(),
     credit_limit: moneyField.nullable(),
-    oldest_doc_date: isoDate.nullable(),
-  }),
-);
+    created_at: z.string().optional(),
+    remaining: moneyField,
+    oldest_doc_date: isoDate.nullable().optional(),
+    document_count: z.number().int().optional(),
+  })
+  .passthrough();
+export const customerListResultSchema = z.object({
+  items: z.array(customerListViewSchema),
+  page: z.number().int(),
+  page_size: z.number().int(),
+  total: z.number().int(),
+});
+const customerDebtViewSchema = z.object({
+  id: z.number().int(),
+  name: z.string(),
+  phone: z.string().nullable(),
+  remaining: moneyField,
+  credit_limit: moneyField.nullable(),
+  oldest_doc_date: isoDate.nullable(),
+});
+export const customerDebtsResultSchema = z.object({
+  items: z.array(customerDebtViewSchema),
+  page: z.number().int(),
+  page_size: z.number().int(),
+  total: z.number().int(),
+});
 export const customerPaymentResultSchema = z.object({
   dry_run: z.boolean(),
   allocations: z.array(
@@ -830,7 +863,10 @@ export const saleReturnItemSchema = z.object({
 });
 export const saleReturnCreateSchema = z.object({
   request_id: z.string().trim().min(1).max(100).optional(),
-  sales_invoice_id: z.number().int().positive(),
+  sales_invoice_id: z
+    .number({ error: "المرتجع لازم يكون من فاتورة" })
+    .int("المرتجع لازم يكون من فاتورة")
+    .positive("المرتجع لازم يكون من فاتورة"),
   return_date: returnDate,
   reason: optionalText(300),
   items: z.array(saleReturnItemSchema).min(1).max(100),

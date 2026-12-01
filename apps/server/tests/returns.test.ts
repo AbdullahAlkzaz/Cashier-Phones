@@ -3,7 +3,7 @@ import { openDb, migrate, type Db } from "../src/db/index.js";
 import { buildApp } from "../src/app.js";
 import { OwnerSessions } from "../src/auth/ownerSession.js";
 import { AppError } from "../src/errors.js";
-import { createPurchaseReturn } from "../src/services/returnsService.js";
+import { createPurchaseReturn, createSaleReturn } from "../src/services/returnsService.js";
 
 let db: Db;
 let app: Awaited<ReturnType<typeof buildApp>>;
@@ -31,6 +31,28 @@ const postReturn = (payload: Record<string, unknown>) => app.inject({ method: "P
 const one = <T,>(sql: string, ...params: unknown[]) => db.prepare(sql).get(...params) as T;
 
 describe("sales returns", () => {
+  it("refuses a return without an invoice at the schema and service layers", async () => {
+    const rejected = await postReturn({
+      return_date: date,
+      items: [{ sales_item_id: 1 }],
+    });
+    expect(rejected.statusCode).toBe(400);
+    expect(JSON.stringify(rejected.json())).toContain("المرتجع لازم يكون من فاتورة");
+    let serviceError: unknown;
+    try {
+      createSaleReturn(db, {
+        sales_invoice_id: 0,
+        return_date: date,
+        items: [{ sales_item_id: 1, qty: 1, restock: true }],
+      });
+    } catch (error) {
+      serviceError = error;
+    }
+    expect(serviceError).toBeInstanceOf(AppError);
+    expect((serviceError as AppError).code).toBe("SALE_RETURN_REQUIRES_INVOICE");
+    expect((serviceError as AppError).messageAr).toBe("المرتجع لازم يكون من فاتورة");
+  });
+
   it("returns part of a product line: stock goes back to its lot, cash goes out, qty is capped", async () => {
     const product = addProduct("شاحن", 1500, 5);
     db.prepare("INSERT INTO stock_lots(product_id, purchase_item_id, received_at, qty_in, qty_remaining, unit_cost) VALUES (?, NULL, ?, 5, 5, 300)").run(product, date);

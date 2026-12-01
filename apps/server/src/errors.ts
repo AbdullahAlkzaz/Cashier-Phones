@@ -1,3 +1,5 @@
+import { formatEGP } from "@cashier/shared";
+
 export class AppError extends Error {
   constructor(
     public status: number,
@@ -201,6 +203,8 @@ export const Errors = {
     ),
   saleNotFound: () =>
     new AppError(404, "SALE_NOT_FOUND", "فاتورة البيع غير موجودة"),
+  saleReturnRequiresInvoice: () =>
+    new AppError(400, "SALE_RETURN_REQUIRES_INVOICE", "المرتجع لازم يكون من فاتورة", undefined, "sales_invoice_id"),
   returnInvoiceVoided: () =>
     new AppError(409, "RETURN_INVOICE_VOIDED", "لا يمكن عمل مرتجع على فاتورة ملغاة"),
   returnItemInvalid: () =>
@@ -248,6 +252,16 @@ export const Errors = {
     new AppError(400, "CUSTOMER_OPENING_INVALID", "رصيد الافتتاح غير صحيح", undefined, "openingAmount"),
   customerDebtExceeded: () =>
     new AppError(400, "CUSTOMER_DEBT_EXCEEDED", "المبلغ أكبر من باقي العميل", undefined, "payAmount"),
+  customerPaymentInvalid: () =>
+    new AppError(400, "CUSTOMER_PAYMENT_INVALID", "مبلغ التحصيل غير صحيح", undefined, "amount"),
+  customerHasDebt: (remaining: number) =>
+    new AppError(
+      409,
+      "CUSTOMER_HAS_DEBT",
+      `العميل عليه ${formatEGP(remaining)}. حصّل الدين الأول قبل الإيقاف.`,
+      undefined,
+      "is_active",
+    ),
   customerPaymentPlanMismatch: () =>
     new AppError(409, "CUSTOMER_PAYMENT_PLAN_MISMATCH", "تغيّرت توزيعات التحصيل — أعد المحاولة"),
   customerCreditLimitExceeded: () =>

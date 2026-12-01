@@ -88,6 +88,8 @@ export function createSaleReturn(
   db: Db,
   input: SaleReturnInput,
 ): Record<string, unknown> {
+  if (!Number.isSafeInteger(input.sales_invoice_id) || input.sales_invoice_id <= 0)
+    throw Errors.saleReturnRequiresInvoice();
   const keys = input.items.map((item) => item.sales_item_id);
   if (new Set(keys).size !== keys.length) throw Errors.duplicateReturnItem();
 

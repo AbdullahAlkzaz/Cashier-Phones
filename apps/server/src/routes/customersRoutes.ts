@@ -1,7 +1,8 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import {
   customerCreateSchema,
-  customerDebtsSchema,
+  customerDebtsResultSchema,
+  customerListResultSchema,
   customerListSchema,
   customerOpeningCreateSchema,
   customerPaymentCreateSchema,
@@ -11,6 +12,7 @@ import {
   customerStatusSchema,
   customerSummarySchema,
   customerUpdateSchema,
+  paginationSchema,
 } from "@cashier/shared";
 import type { Db } from "../db/index.js";
 import { Errors } from "../errors.js";
@@ -33,20 +35,27 @@ export function registerCustomersRoutes(
 
   app.get("/api/v1/customers", guard, async (request) => {
     const input = customerListSchema.parse(request.query);
-    return service.getCustomers(db, {
-      search: input.search,
-      status: input.status,
-      dueOnly: input.due_only,
-    });
+    return customerListResultSchema.parse(
+      service.getCustomers(db, {
+        search: input.search,
+        status: input.status,
+        dueOnly: input.due_only,
+        page: input.page,
+        pageSize: input.page_size,
+      }),
+    );
   });
   app.post("/api/v1/customers", guard, async (request, reply) =>
     reply
       .status(201)
       .send(service.createCustomer(db, customerCreateSchema.parse(request.body))),
   );
-  app.get("/api/v1/customers/debts", guard, async () =>
-    customerDebtsSchema.parse(service.getCustomerDebts(db)),
-  );
+  app.get("/api/v1/customers/debts", guard, async (request) => {
+    const input = paginationSchema.parse(request.query);
+    return customerDebtsResultSchema.parse(
+      service.getCustomerDebts(db, { page: input.page, pageSize: input.page_size }),
+    );
+  });
   app.patch("/api/v1/customers/:id", guard, async (request) =>
     service.updateCustomer(
       db,

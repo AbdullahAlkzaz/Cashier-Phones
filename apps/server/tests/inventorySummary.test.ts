@@ -12,6 +12,11 @@ import { freshDb } from "../src/testUtils.js";
 
 const PASSWORD = "superpass1";
 const PIN = "1234";
+const CURRENT_CAIRO_MONTH = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Africa/Cairo",
+  year: "numeric",
+  month: "2-digit",
+}).format(new Date());
 
 type Db = ReturnType<typeof freshDb>;
 
@@ -69,6 +74,19 @@ function seed(db: Db) {
     `INSERT INTO sales_items(invoice_id, phone_id, qty, unit_price, unit_cost, line_total)
      VALUES (?, ?, 1, 24000, 20000, 24000)`,
   ).run(invoiceId, sold);
+  // The summary always uses the real current month; keep one sale in it without changing the fixed-date test above.
+  const currentInvoiceId = Number(
+    db
+      .prepare(
+        `INSERT INTO sales_invoices(number, kind, invoice_date, subtotal, tax_rate_bp, tax, total, status)
+         VALUES (2, 'phones', ?, 24000, 0, 0, 24000, 'posted')`,
+      )
+      .run(`${CURRENT_CAIRO_MONTH}-16`).lastInsertRowid,
+  );
+  db.prepare(
+    `INSERT INTO sales_items(invoice_id, phone_id, qty, unit_price, unit_cost, line_total)
+     VALUES (?, ?, 1, 24000, 20000, 24000)`,
+  ).run(currentInvoiceId, sold);
   return { categoryId, good, low, out, available1, available2, sold };
 }
 
@@ -181,7 +199,7 @@ describe("ملخص المخزون المحسوب", () => {
       phones_total: 3,
       phones_available: 2,
       phones_sold_this_month: 1,
-      month: "2026-11",
+      month: CURRENT_CAIRO_MONTH,
     });
     expect(deepKeys(summary).filter((key) => SENSITIVE.test(normalize(key)))).toEqual([]);
 

@@ -286,6 +286,11 @@ export function CustomerDetails({
           body: {
             amount,
             note: collectNote.trim() || undefined,
+            expected_allocations: collectPlan.map(({ doc_id, doc_type, amount: part }) => ({
+              doc_type,
+              doc_id,
+              amount: part,
+            })),
           },
         },
       );
@@ -297,8 +302,14 @@ export function CustomerDetails({
       toast.toast({ kind: "success", title: "تم استلام الدفعة", message: "" });
       setRevision((value) => value + 1);
     } catch (error) {
-      if (error instanceof ApiRequestError)
+      if (error instanceof ApiRequestError) {
         collectForm.setErrors(serverErrorsToFormErrors(error, COLLECT_SPECS));
+        if (error.code === "CUSTOMER_PAYMENT_PLAN_MISMATCH") {
+          setCollectPlan(null);
+          void reloadSummary();
+          void reloadStatement();
+        }
+      }
       toast.toast({ kind: "error", title: "تعذر استلام الدفعة", message: errorText(error) });
     } finally {
       setCollectBusy(false);

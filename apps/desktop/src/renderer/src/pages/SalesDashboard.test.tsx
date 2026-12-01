@@ -80,7 +80,7 @@ beforeEach(() => {
       items: [{ id: 1, name: "شاحن", current_qty: 5, sale_price: 1000 }],
       page: 1, page_size: 20, total: 1,
     };
-    if (u.startsWith("/customers")) return [];
+    if (u.startsWith("/customers")) return { items: [], page: 1, page_size: 20, total: 0 };
     return {};
   });
 });

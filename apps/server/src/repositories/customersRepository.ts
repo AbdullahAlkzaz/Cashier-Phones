@@ -1,4 +1,5 @@
 import type { Db } from "../db/index.js";
+import { CUSTOMER_DOCUMENTS_CTE } from "./paymentAllocationsRepository.js";
 
 export type CustomerRow = {
   id: number;
@@ -19,23 +20,19 @@ export type CustomerListRow = CustomerRow & {
 export type CustomerStatusFilter = "active" | "inactive" | "all";
 
 /** Remaining is always derived: total − allocations − return debt reductions. Never stored. */
-const REMAINING_SQL = `MAX(0,
-    COALESCE((SELECT SUM(si.total) FROM sales_invoices si
-              WHERE si.customer_id = c.id AND si.status <> 'void'), 0)
-  + COALESCE((SELECT SUM(co.total) FROM customer_openings co WHERE co.customer_id = c.id), 0)
-  - COALESCE((SELECT SUM(a.amount) FROM payment_allocations a
-              JOIN sales_invoices si ON si.id = a.doc_id
-              WHERE a.party_type = 'customer' AND a.doc_type = 'sales_invoice'
-                AND si.customer_id = c.id), 0)
-  - COALESCE((SELECT SUM(a.amount) FROM payment_allocations a
-              JOIN customer_openings co ON co.id = a.doc_id
-              WHERE a.party_type = 'customer' AND a.doc_type = 'customer_opening'
-                AND co.customer_id = c.id), 0)
-  - COALESCE((SELECT SUM(sr.debt_reduction) FROM sales_returns sr
-              WHERE sr.customer_id = c.id
-                 OR sr.sales_invoice_id IN
-                      (SELECT id FROM sales_invoices WHERE customer_id = c.id)), 0)
-)`;
+const CUSTOMER_LIST_CTE = `${CUSTOMER_DOCUMENTS_CTE},
+  customer_totals AS (
+    SELECT customer_id,
+           SUM(total - paid - returned) AS remaining,
+           MIN(date) AS oldest_doc_date,
+           COUNT(*) AS document_count
+    FROM customer_docs GROUP BY customer_id
+  ),
+  debts AS (
+    SELECT c.*, COALESCE(t.remaining, 0) AS remaining,
+           t.oldest_doc_date, COALESCE(t.document_count, 0) AS document_count
+    FROM customers c LEFT JOIN customer_totals t ON t.customer_id = c.id
+  )`;
 
 export function listCustomers(
   db: Db,
@@ -43,38 +40,34 @@ export function listCustomers(
     search: string;
     status: CustomerStatusFilter;
     dueOnly: boolean;
+    limit: number;
+    offset: number;
   },
-): CustomerListRow[] {
+): { items: CustomerListRow[]; total: number } {
   const where: string[] = [];
-  const params: Array<string | number> = [];
+  const params: Record<string, string | number> = {};
   if (input.search) {
-    where.push("(name LIKE ? OR phone LIKE ?)");
-    params.push(`%${input.search}%`, `%${input.search}%`);
+    where.push("(name LIKE @search OR phone LIKE @search)");
+    params.search = `%${input.search}%`;
   }
   if (input.status !== "all") {
-    where.push("is_active = ?");
-    params.push(input.status === "active" ? 1 : 0);
+    where.push("is_active = @active");
+    params.active = input.status === "active" ? 1 : 0;
   }
+  if (input.dueOnly) where.push("remaining > 0");
   const filter = where.length ? where.join(" AND ") : "1 = 1";
-  return db
+  const items = db
     .prepare(
-      `WITH debts AS (
-         SELECT c.*, ${REMAINING_SQL} AS remaining,
-                (SELECT MIN(day) FROM (
-                   SELECT invoice_date AS day FROM sales_invoices
-                   WHERE customer_id = c.id AND status <> 'void'
-                   UNION ALL
-                   SELECT opening_date AS day FROM customer_openings WHERE customer_id = c.id
-                 )) AS oldest_doc_date,
-                (SELECT COUNT(*) FROM sales_invoices
-                   WHERE customer_id = c.id AND status <> 'void')
-                + (SELECT COUNT(*) FROM customer_openings WHERE customer_id = c.id) AS document_count
-         FROM customers c
-       )
-       SELECT * FROM debts WHERE ${input.dueOnly ? "remaining > 0 AND " : ""}${filter}
-       ORDER BY remaining DESC, name ASC, id ASC LIMIT 200`,
+      `${CUSTOMER_LIST_CTE}
+       SELECT * FROM debts WHERE ${filter}
+       ORDER BY remaining DESC, name ASC, id ASC
+       LIMIT @limit OFFSET @offset`,
     )
-    .all(...params) as CustomerListRow[];
+    .all({ ...params, limit: input.limit, offset: input.offset }) as CustomerListRow[];
+  const count = db
+    .prepare(`${CUSTOMER_LIST_CTE} SELECT COUNT(*) AS n FROM debts WHERE ${filter}`)
+    .get(params) as { n: number };
+  return { items, total: count.n };
 }
 
 export function findCustomer(db: Db, id: number): CustomerRow | undefined {

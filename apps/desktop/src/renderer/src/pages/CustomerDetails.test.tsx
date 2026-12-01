@@ -154,13 +154,19 @@ describe("كشف حساب العميل وتحصيله", () => {
   });
 
   it("المعاينة أولًا ثم الاعتماد، بلا تحذير رصيد، مع طباعة الإيصال", async () => {
-    const calls: Array<{ url: string; body?: { dry_run?: boolean; amount?: number; payments?: unknown } }> = [];
+    type CollectionBody = {
+      dry_run?: boolean;
+      amount?: number;
+      payments?: unknown;
+      expected_allocations?: Array<{ doc_id: number; doc_type: string; amount: number }>;
+    };
+    const calls: Array<{ url: string; body?: CollectionBody }> = [];
     apiMock.mockImplementation(
       async (
         url: string,
         options?: {
           method?: string;
-          body?: { dry_run?: boolean; amount?: number; payments?: unknown };
+          body?: CollectionBody;
         },
       ) => {
         const path = String(url);
@@ -221,6 +227,9 @@ describe("كشف حساب العميل وتحصيله", () => {
     ).toBe(false);
     const commit = calls.filter((call) => !call.body?.dry_run).at(-1);
     expect(commit?.body?.amount).toBe(10000);
+    expect(commit?.body?.expected_allocations).toEqual([
+      { doc_id: 4, doc_type: "sales_invoice", amount: 10000 },
+    ]);
     expect(commit?.body && "payments" in commit.body).toBe(false);
 
     fireEvent.click(

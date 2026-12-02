@@ -313,6 +313,7 @@ export async function buildApp({
    * deliberately absent, so they keep the old owner-token requirement.
    */
   const LEGACY_ROLE_PERMISSIONS = new Set<string>([
+    "tab.accounts.debts",
     "tab.accounts.cashbox",
     "action.cash.adjust",
     "action.cash.transfer",
@@ -336,6 +337,15 @@ export async function buildApp({
     if (!ctx) return legacyRequireOwner(req);
     if (ctx.isOwnerSession || ctx.elevated) return;
     if (!canWithContext(ctx, permission)) throw Errors.permissionRequired();
+  };
+  const canViewSupplierBalances = (req: FastifyRequest): boolean => {
+    if (isOwner(req)) return true;
+    try {
+      const ctx = requestAuth(req) ?? context.resolve(req);
+      return Boolean(ctx && canWithContext(ctx, "tab.suppliers.account"));
+    } catch {
+      return false;
+    }
   };
   /**
    * Narrow bridge for screens that now use flexible permissions while
@@ -632,10 +642,7 @@ export async function buildApp({
     db,
     requireOwner: legacyFlexibleRequireOwner,
   });
-  registerSearchRoutes(app, {
-    db,
-    requireOwner: legacyFlexibleRequireOwner,
-  });
+  registerSearchRoutes(app, { db });
   registerSalesRoutes(app, {
     db,
     requireOwner,
@@ -656,6 +663,8 @@ export async function buildApp({
   registerAccountsRoutes(app, {
     db,
     requireOwner: legacyRoleRequireOwner,
+    requireDebts: legacyRoleRequireOwner,
+    canViewSupplierBalances,
     requireExpense,
     isOwner,
     isOwnerSession,

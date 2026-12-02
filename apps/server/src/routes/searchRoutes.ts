@@ -1,8 +1,6 @@
-import type { FastifyInstance, FastifyRequest } from "fastify";
+import type { FastifyInstance } from "fastify";
 import type { Db } from "../db/index.js";
 import * as service from "../services/searchService.js";
-
-type Guard = (request: FastifyRequest) => Promise<void>;
 
 const ALL_TYPES = service.allSearchTypes();
 
@@ -17,12 +15,11 @@ function parseTypes(value: unknown): service.SearchType[] {
 
 export function registerSearchRoutes(
   app: FastifyInstance,
-  deps: { db: Db; requireOwner: Guard },
+  deps: { db: Db },
 ): void {
-  const { db, requireOwner } = deps;
-  const guard = { preHandler: requireOwner };
+  const { db } = deps; // access is enforced by the global route-permission hook (page.home)
 
-  app.get("/api/v1/search", guard, async (request) => {
+  app.get("/api/v1/search", async (request) => {
     const query = request.query as { q?: string; types?: string; limit?: string; sellable?: string };
     const q = typeof query.q === "string" ? query.q : "";
     const types = parseTypes(query.types);

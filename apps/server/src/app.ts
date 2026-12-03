@@ -28,6 +28,7 @@ import {
   routePermission,
 } from "./auth/requestContext.js";
 import { registerRoutePermissions } from "./auth/routePermissions.js";
+import { clientKey, isLocalOnlyRequest, isViaTunnel } from "./auth/tunnel.js";
 import { createCostRedactionHook } from "./auth/responseRedaction.js";
 import { missingAuthPrerequisites } from "./services/authReadinessService.js";
 import * as auth from "./services/authService.js";
@@ -216,6 +217,19 @@ export async function buildApp({
     if (restoreGate.active && !isRestorePath(req.url)) throw Errors.restoreInProgress();
   });
 
+  // Remote access must not expose the unauthenticated API while auth is still off.
+  app.addHook("onRequest", async (req) => {
+    const path = req.url.split("?")[0]!;
+    if (
+      isViaTunnel(req) &&
+      path.startsWith("/api/v1") &&
+      !isAuthEnforced(db) &&
+      path !== "/api/v1/health" &&
+      path !== "/api/v1/setup/status"
+    )
+      throw Errors.remoteNeedsAuth();
+  });
+
   /** A paired device token or a live session is what opens ordinary routes on the LAN. */
   const hasOwnCredential = (req: FastifyRequest): boolean => {
     const ownerToken = req.headers["x-owner-token"];
@@ -240,7 +254,7 @@ export async function buildApp({
     if (
       !path.startsWith("/api/v1") ||
       PUBLIC_PATHS.has(path) ||
-      isLoopback(req.ip) ||
+      (isLoopback(req.ip) && !isViaTunnel(req)) ||
       hasLocalToken(req, localSetupToken)
     )
       return;
@@ -255,6 +269,12 @@ export async function buildApp({
 
   app.addHook("preHandler", context.preHandler());
   app.addHook("preHandler", async (req) => enterActor(requestActor(req)));
+  // Sensitive management and pairing stay unreachable through a public tunnel.
+  app.addHook("preHandler", async (req) => {
+    if (!isViaTunnel(req)) return;
+    const path = req.url.split("?")[0]!;
+    if (isLocalOnlyRequest(path, routePermission(req))) throw Errors.localOnly();
+  });
   app.addHook("preHandler", createRequirePermission(context));
   app.addHook("preSerialization", createCostRedactionHook(db));
 
@@ -477,7 +497,10 @@ export async function buildApp({
   app.get("/api/v1/setup/status", async () => ({ is_setup: auth.isSetup(db) }));
 
   app.post("/api/v1/setup", async (req, reply) => {
-    if (!isLoopback(req.ip) && !hasLocalToken(req, localSetupToken))
+    if (
+      (!isLoopback(req.ip) || isViaTunnel(req)) &&
+      !hasLocalToken(req, localSetupToken)
+    )
       throw Errors.localOnly();
     const body = setupSchema.parse(req.body);
     try {
@@ -504,7 +527,7 @@ export async function buildApp({
 
   app.post("/api/v1/owner/unlock", async (req) => {
     const { password } = unlockSchema.parse(req.body);
-    const client = req.ip;
+    const client = clientKey(req);
     const wait = ownerSessions.lockedFor(client);
     if (wait) throw Errors.locked(wait);
     if (!(await auth.verifyOwnerPassword(db, password))) {
@@ -528,7 +551,8 @@ export async function buildApp({
 
   app.post("/api/v1/owner/reset", async (req) => {
     const { recovery_code, new_password } = resetSchema.parse(req.body);
-    const wait = ownerSessions.lockedFor(req.ip);
+    const client = clientKey(req);
+    const wait = ownerSessions.lockedFor(client);
     if (wait) throw Errors.locked(wait);
     try {
       const { recoveryCode } = await auth.resetPassword(
@@ -551,12 +575,12 @@ export async function buildApp({
           });
         })();
       }
-      ownerSessions.recordSuccess(req.ip);
+      ownerSessions.recordSuccess(client);
       ownerSessions.revokeAll();
       return { recovery_code: recoveryCode, auth_enforced: false };
     } catch (e) {
       if (e instanceof AppError && e.code === "BAD_RECOVERY_CODE")
-        ownerSessions.recordFailure(req.ip);
+        ownerSessions.recordFailure(client);
       throw e;
     }
   });

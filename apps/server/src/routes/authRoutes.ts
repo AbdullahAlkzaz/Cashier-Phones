@@ -18,6 +18,7 @@ import type { Db } from "../db/index.js";
 import { PERMISSION_CATALOG } from "@cashier/shared";
 import { OwnerSessions } from "../auth/ownerSession.js";
 import { requestAuth, requestActor, type RequestContext } from "../auth/requestContext.js";
+import { clientKey } from "../auth/tunnel.js";
 import { Errors } from "../errors.js";
 import * as authService from "../services/authService.js";
 import { audit } from "../services/auditService.js";
@@ -92,7 +93,7 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): v
     mode: "pin" | "password",
     failedAction: string,
   ): Promise<void> => {
-    const client = req.ip;
+    const client = clientKey(req);
     const wait = ownerSessions.lockedFor(client);
     if (wait) throw Errors.locked(wait);
     if (!(await authService.verifyOwnerCredential(db, value, mode))) {
@@ -147,23 +148,24 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): v
     deviceId: number,
     failedAction: string,
   ): Promise<void> => {
+    const client = clientKey(req);
     const digits = toAsciiDigits(secret);
     if (/^\d{4,6}$/.test(digits) && (await authService.verifyOwnerPin(db, digits))) {
       loginGuard.recordSuccess(deviceId);
-      ownerSessions.recordSuccess(req.ip);
+      ownerSessions.recordSuccess(client);
       return;
     }
-    const ipWait = ownerSessions.lockedFor(req.ip);
+    const ipWait = ownerSessions.lockedFor(client);
     if (ipWait) throw Errors.locked(ipWait);
     if (!(await authService.verifyOwnerPassword(db, secret))) {
       const deviceResult = loginGuard.recordFailure(deviceId);
-      const ownerResult = ownerSessions.recordFailure(req.ip);
+      const ownerResult = ownerSessions.recordFailure(client);
       audit(db, { action: failedAction, deviceName: deviceName(req), deviceId });
       if (deviceResult.locked || ownerResult.locked) throw Errors.locked(60);
       throw Errors.badSecret(deviceResult.remaining);
     }
     loginGuard.recordSuccess(deviceId);
-    ownerSessions.recordSuccess(req.ip);
+    ownerSessions.recordSuccess(client);
   };
 
   /** One field for everyone: 4–6 digits are PINs; anything else is the owner password. */
@@ -178,7 +180,7 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): v
     if (/^\d{4,6}$/.test(digits)) {
       if (await authService.verifyOwnerPin(db, digits)) {
         loginGuard.recordSuccess(deviceId);
-        ownerSessions.recordSuccess(req.ip);
+        ownerSessions.recordSuccess(clientKey(req));
         return ownerSession(req, deviceId);
       }
       for (const user of listActiveUsers(db)) {

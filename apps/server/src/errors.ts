@@ -71,6 +71,12 @@ export const Errors = {
     new AppError(401, "BAD_RECOVERY_CODE", "كود الاسترجاع غير صحيح"),
   localOnly: () =>
     new AppError(403, "LOCAL_ONLY", "هذه العملية متاحة من جهاز الكاشير فقط"),
+  remoteNeedsAuth: () =>
+    new AppError(
+      403,
+      "REMOTE_NEEDS_AUTH",
+      "الوصول من خارج المحل يتطلب تفعيل نظام الدخول",
+    ),
   setupFailed: () =>
     new AppError(
       500,

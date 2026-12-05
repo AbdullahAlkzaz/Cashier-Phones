@@ -26,6 +26,7 @@ import {
   dueHint,
   formatCount,
 } from "../components/ui";
+import { PhoneNumber, WhatsAppAction } from "../components/PhoneNumber";
 
 type SupplierCategory = (typeof SUPPLIER_CATEGORIES)[number];
 type Supplier = {
@@ -361,11 +362,16 @@ export function SuppliersPage({
                 />
               </Field>
               <Field label="الهاتف">
-                <Input
-                  maxLength={40}
-                  value={form.phone}
-                  onChange={setField("phone")}
-                />
+                <div className="flex items-center gap-2">
+                  <Input
+                    dir="ltr"
+                    inputMode="tel"
+                    maxLength={40}
+                    value={form.phone}
+                    onChange={setField("phone")}
+                  />
+                  <WhatsAppAction value={form.phone} />
+                </div>
               </Field>
               <Field label="النشاط (بيشتغل في إيه)">
                 <Input
@@ -570,8 +576,11 @@ export function SuppliersPage({
                       {supplier.name}
                     </button>
                     {supplier.phone && (
-                      <div className="text-xs text-slate-500">
-                        الهاتف: <bdi dir="ltr">{digits(supplier.phone)}</bdi>
+                      <div className="mt-0.5 text-xs text-slate-500">
+                        <span className="inline-flex items-center gap-1">
+                          <span>الهاتف:</span>
+                          <PhoneNumber value={supplier.phone} className="text-xs" showCall={false} />
+                        </span>
                       </div>
                     )}
                     <div className="text-xs text-slate-500">

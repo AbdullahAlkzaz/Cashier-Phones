@@ -1,6 +1,7 @@
 import { ImagePlus, Trash2 } from "lucide-react";
 import { Button, Field, Input, Select } from "../../components/ui";
 import { SectionCard } from "../../components/SectionCard";
+import { WhatsAppAction } from "../../components/PhoneNumber";
 import { Image as ImageIcon, Store, QrCode } from "lucide-react";
 import type { Values } from "./shared";
 
@@ -86,10 +87,16 @@ export function ShopTab({
               <Input value={text("shop_address")} onChange={(e) => set("shop_address", e.target.value)} />
             </Field>
             <Field label="تليفون 1">
-              <Input dir="ltr" value={text("shop_phone")} onChange={(e) => set("shop_phone", e.target.value)} />
+              <div className="flex items-center gap-2">
+                <Input dir="ltr" value={text("shop_phone")} onChange={(e) => set("shop_phone", e.target.value)} />
+                <WhatsAppAction value={text("shop_phone")} />
+              </div>
             </Field>
             <Field label="تليفون 2 (اختياري)">
-              <Input dir="ltr" value={text("shop_phone2")} onChange={(e) => set("shop_phone2", e.target.value)} />
+              <div className="flex items-center gap-2">
+                <Input dir="ltr" value={text("shop_phone2")} onChange={(e) => set("shop_phone2", e.target.value)} />
+                <WhatsAppAction value={text("shop_phone2")} />
+              </div>
             </Field>
             <Field label="نص أسفل الإيصال">
               <Input value={text("receipt_footer")} onChange={(e) => set("receipt_footer", e.target.value)} />

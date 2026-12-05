@@ -186,7 +186,12 @@ export function AuthenticatedApp({
   useEffect(() => {
     if (!me?.user || me.is_owner) return;
     const needed = PAGE_PERMISSIONS[page];
-    if (needed && !me.permissions.includes(needed)) setPage("dashboard");
+    if (needed && !me.permissions.includes(needed)) {
+      const firstAllowed = (Object.keys(PAGE_PERMISSIONS) as PageKey[]).find((k) =>
+        me.permissions.includes(PAGE_PERMISSIONS[k] ?? ""),
+      );
+      setPage(firstAllowed ?? "account");
+    }
   }, [me, page, setPage]);
 
   // All hooks run before any early return; the login guard lives inside the effect.
@@ -273,7 +278,14 @@ export function AuthenticatedApp({
       </ErrorBoundary>
     ) : page === "dashboard" ? (
       <ErrorBoundary key={page} retryLabel="إعادة تحميل الصفحة">
-        <DashboardPage shopName={shopName} onNavigate={(next) => setPage(next)} />
+        <DashboardPage
+          shopName={shopName}
+          onNavigate={(next) => setPage(next)}
+          onOpen={(target) => {
+            setOpenTarget(target);
+            setPage(target.type === "repair" ? "repairs" : "inventory");
+          }}
+        />
       </ErrorBoundary>
     ) : (
       <HomePage page={page as PageKey} shopName={shopName} />

@@ -29,7 +29,7 @@ const suppliers = [
   {
     id: 1,
     name: "مورد الهواتف",
-    phone: "٠١٢٣٤٥٦٧٨٩",
+    phone: "٠١٠١٢٣٤٥٦٧٨",
     address: null,
     business: null,
     notes: null,
@@ -146,8 +146,9 @@ describe("supplier categories", () => {
     const nameCell = screen.getByText("مورد الهواتف").parentElement!;
     expect(nameCell.children[0]?.textContent).toBe("مورد الهواتف");
     expect(nameCell.children[1]?.className).toContain("text-xs");
-    expect(nameCell.children[1]?.textContent).toContain("الهاتف: 0123456789");
-    expect(within(row).getByText("0123456789").tagName).toBe("BDI");
+    expect(nameCell.children[1]?.textContent).toContain("الهاتف:");
+    expect(within(row).getByRole("link", { name: "فتح واتساب للرقم 01012345678" })).toBeTruthy();
+    expect(within(row).getByRole("link", { name: "فتح واتساب للرقم 01012345678" }).getAttribute("href")).toBe("https://wa.me/201012345678");
     expect(within(row).getByText("123.45")).toBeTruthy();
     expect(within(row).getByText("20 نوفمبر 2026")).toBeTruthy();
     expect(within(row).getByText("متأخر 9 أيام")).toBeTruthy();

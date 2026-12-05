@@ -3,6 +3,7 @@ import { api } from "../../lib/api";
 import { usePermissions } from "../../lib/usePermissions";
 import { Button, Card, Money, arabicDateShort, cairoDay } from "../../components/ui";
 import { PartyPaymentDialog } from "../../components/PartyPaymentDialog";
+import { PhoneNumber } from "../../components/PhoneNumber";
 
 type CustomerDebt = {
   id: number;
@@ -48,6 +49,20 @@ type DebtsResult = {
 
 const PAGE_SIZE = 10;
 
+/** Display only: piasters -> pounds, no ".00", Western digits. */
+function egp(piasters: number): string {
+  const pounds = piasters / 100;
+  return `${pounds.toLocaleString("en-US", { minimumFractionDigits: 0, maximumFractionDigits: 2 })} ج.م`;
+}
+
+/** Arabic count for days: يوم واحد / يومين / 3-10 أيام / 11+ يوم. */
+function daysText(n: number): string {
+  if (n === 1) return "يوم واحد";
+  if (n === 2) return "يومين";
+  if (n >= 3 && n <= 10) return `${n} أيام`;
+  return `${n} يوم`;
+}
+
 function daysSince(date: string | null, today = cairoDay()): number | null {
   if (!date) return null;
   const parse = (value: string) => {
@@ -77,21 +92,27 @@ function PartyButton({
   onClick: () => void;
 }) {
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      className="text-right font-semibold text-slate-900 hover:text-brand hover:underline"
-    >
-      {name}
-      {phone ? <span className="block text-xs font-normal text-slate-500">{phone}</span> : null}
-    </button>
+    <div className="text-right">
+      <button
+        type="button"
+        onClick={onClick}
+        className="font-semibold text-slate-900 hover:text-brand hover:underline"
+      >
+        {name}
+      </button>
+      {phone ? (
+        <div className="mt-0.5">
+          <PhoneNumber value={phone} className="text-xs font-normal" showCall={false} />
+        </div>
+      ) : null}
+    </div>
   );
 }
 
 function AgeLine({ date }: { date: string | null }) {
   const days = daysSince(date);
   if (days === null) return null;
-  return <div className="text-xs text-slate-500">أقدم دين من {days} يوم</div>;
+  return <div className="text-xs text-slate-500">أقدم دين من {daysText(days)}</div>;
 }
 
 function Pager({
@@ -213,11 +234,11 @@ export function DebtsTab({
             <Money value={data.totals.receivables} tone="inherit" />
           </div>
           <div className="mt-1 text-xs text-emerald-700">
-            عملاء {customerTotal} + صيانة {repairTotal}
+            عملاء {egp(customerTotal)} + صيانة {egp(repairTotal)}
           </div>
           <div className="mt-1 text-xs text-emerald-700">
             عدد العملاء {data.customers.total}
-            {customerOldestDays === null ? "" : ` · أقدم دين من ${customerOldestDays} يوم`}
+            {customerOldestDays === null ? "" : ` · أقدم دين من ${daysText(customerOldestDays)}`}
           </div>
         </Card>
         {data.suppliers_visible && (
@@ -228,13 +249,13 @@ export function DebtsTab({
             </div>
             <div className="mt-1 text-xs text-red-700">
               عدد الموردين {data.suppliers.length}
-              {supplierOldestDays === null ? "" : ` · أقدم دين من ${supplierOldestDays} يوم`}
+              {supplierOldestDays === null ? "" : ` · أقدم دين من ${daysText(supplierOldestDays)}`}
             </div>
           </Card>
         )}
       </div>
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+      <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
         <div className="space-y-4">
           <Card>
             <h2 className="text-lg font-bold text-slate-900">ديون العملاء</h2>

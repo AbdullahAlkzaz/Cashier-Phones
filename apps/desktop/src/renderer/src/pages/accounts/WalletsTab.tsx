@@ -9,6 +9,7 @@ import { usePermissions } from "../../lib/usePermissions";
 import { useToast } from "../../components/Toast";
 import { Button, Card, Field, Input, Select, Table } from "../../components/ui";
 import { WalletIcon } from "../../components/WalletIcon";
+import { PhoneNumber, WhatsAppAction } from "../../components/PhoneNumber";
 import { ErrorBox, errorText, Money, parseEgp, moneyText, type Account } from "./shared";
 
 const ADD_SPECS: FieldSpec[] = [
@@ -305,12 +306,15 @@ export function WalletsTab({
               />
             </FormField>
             <FormField id="form.identifier" label={form.isService ? "رقم أو عنوان إنستاباي" : "رقم الموبايل"} form={createForm}>
-              <Input
-                maxLength={60}
-                dir="ltr"
-                value={form.identifier}
-                onChange={(e) => setForm({ ...form, identifier: e.target.value })}
-              />
+              <div className="flex items-center gap-2">
+                <Input
+                  maxLength={60}
+                  dir="ltr"
+                  value={form.identifier}
+                  onChange={(e) => setForm({ ...form, identifier: e.target.value })}
+                />
+                <WhatsAppAction value={form.identifier} />
+              </div>
             </FormField>
             <FormField id="form.type" label="النوع" form={createForm}>
               <Select
@@ -382,12 +386,15 @@ export function WalletsTab({
                 />
               </FormField>
               <FormField id="editForm.identifier" label={editing.is_service ? "رقم أو عنوان إنستاباي" : "رقم الموبايل"} form={editValidation}>
-                <Input
-                  maxLength={60}
-                  dir="ltr"
-                  value={editForm.identifier}
-                  onChange={(e) => setEditForm({ ...editForm, identifier: e.target.value })}
-                />
+                <div className="flex items-center gap-2">
+                  <Input
+                    maxLength={60}
+                    dir="ltr"
+                    value={editForm.identifier}
+                    onChange={(e) => setEditForm({ ...editForm, identifier: e.target.value })}
+                  />
+                  <WhatsAppAction value={editForm.identifier} />
+                </div>
               </FormField>
               <FormField id="editForm.company" label="الشركة (اختيار)" form={editValidation}>
                 <Select
@@ -463,7 +470,7 @@ export function WalletsTab({
                     {row.holder_name ? <div className="text-xs text-slate-500">{row.holder_name}</div> : null}
                   </td>
                   <td className="p-3">
-                    <span dir="ltr">{row.identifier ?? "—"}</span>
+                    <PhoneNumber value={row.identifier} showCall={false} />
                   </td>
                   <td className="p-3">{row.is_service ? "خدمات" : "دفع"}</td>
                   <td className="p-3">

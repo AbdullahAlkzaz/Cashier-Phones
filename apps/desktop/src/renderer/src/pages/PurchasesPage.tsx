@@ -1,3 +1,4 @@
+import { clearQuickAction, peekQuickAction } from "../lib/quickActions";
 import { ReturnPanel, ReturnsList } from "../components/ReturnPanel";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { egpToPiasters } from "@cashier/shared";
@@ -40,6 +41,7 @@ import { ErrorSummary } from "../components/forms/ErrorSummary";
 import { FormField } from "../components/forms/FormField";
 import { serverErrorsToFormErrors } from "../components/forms/serverErrors";
 import { useFormValidation, type FieldSpec, type FormError } from "../components/forms/useFormValidation";
+import { WhatsAppAction } from "../components/PhoneNumber";
 
 type Kind = "products" | "phones";
 type Account = { code: string; name: string; type: string; identifier: string | null };
@@ -180,7 +182,12 @@ export function PurchasesPage({
   onFocusUsed?: () => void;
 } = {}) {
   const { can } = usePermissions();
-  const [mode, setMode] = useState<"list" | "create" | "individuals" | "returns">("list");
+  const [mode, setMode] = useState<"list" | "create" | "individuals" | "returns">(() =>
+    peekQuickAction("purchase") ? "create" : "list",
+  );
+  useEffect(() => {
+    clearQuickAction("purchase");
+  }, []);
   const [list, setList] = useState<Page<Purchase> | null>(null);
   const [listSearch, setListSearch] = useState("");
   const [supplierId, setSupplierId] = useState("");
@@ -332,6 +339,7 @@ export function PurchasesPage({
           {error}
         </div>
       )}
+      {mode !== "create" && (
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <StatCard
           label="مشتريات الشهر"
@@ -360,6 +368,7 @@ export function PurchasesPage({
           note="قيمة ما رُد للموردين"
         />
       </div>
+      )}
       <Tabs
         tabs={tabs}
         active={mode === "create" ? "list" : mode}
@@ -826,7 +835,9 @@ function PurchaseForm({
     <Card className="space-y-5">
       <form onSubmit={submit} className="space-y-5">
         <ErrorSummary form={form} />
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+        <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_340px] lg:items-start">
+        <div className="min-w-0 space-y-5">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
           <FormField id="kind" label="نوع الفاتورة" form={form}>
             <Select
               value={kind}
@@ -899,8 +910,10 @@ function PurchaseForm({
                 onChange={(e) => setSupplierName(e.target.value)}
               />
             </FormField>
-            <FormField id="new_supplier_phone" label="هاتف المورد" form={form}>
+            <FormField id="new_supplier_phone" label="هاتف المورد" form={form} action={<WhatsAppAction value={supplierPhone} />}>
               <Input
+                dir="ltr"
+                inputMode="tel"
                 value={supplierPhone}
                 onChange={(e) => setSupplierPhone(e.target.value)}
               />
@@ -911,7 +924,7 @@ function PurchaseForm({
           <div className="space-y-3 rounded-xl border border-amber-200 bg-amber-50/50 p-4">
             <div className="font-semibold">بيانات البائع (فرد)</div>
             <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-              <FormField id="seller.phone" label="رقم التليفون" form={form}>
+              <FormField id="seller.phone" label="رقم التليفون" form={form} action={<WhatsAppAction value={sellerPhone} />}>
                 <Input
                   dir="ltr"
                   inputMode="tel"
@@ -1035,6 +1048,8 @@ function PurchaseForm({
             </ul>
           )}
         </div>
+        </div>
+        <aside className="space-y-4 lg:sticky lg:top-24 lg:max-h-[calc(100vh-8rem)] lg:overflow-y-auto">
         <div className="rounded-xl bg-blue-50 border border-blue-100 p-4 space-y-3">
           <div className="flex justify-between text-lg font-bold text-blue-800 border-b border-blue-200 pb-2">
             <span>إجمالي الفاتورة</span>
@@ -1046,20 +1061,30 @@ function PurchaseForm({
               <strong>{<Money value={tax} />}</strong>
             </div>
           )}
-          <div className="flex items-center justify-between gap-3">
-            <span>المدفوع الآن</span>
+          <div className="space-y-2">
+            <span className="block">المدفوع الآن</span>
             <Input
               type="number"
               inputMode="decimal"
               min="0"
               step="0.01"
               dir="ltr"
-              className="w-44"
+              className="w-full"
               disabled={isIndividual}
               value={isIndividual ? formatAmount(total) : paidNowStr}
               placeholder={formatAmount(total)}
               onChange={(e) => setPaidNowStr(e.target.value)}
             />
+            {!isIndividual && (
+              <div className="flex gap-2">
+                <Button type="button" variant="ghost" className="h-9 flex-1 px-3" onClick={() => setPaidNowStr("")}>
+                  دفع كامل
+                </Button>
+                <Button type="button" variant="ghost" className="h-9 flex-1 px-3" onClick={() => setPaidNowStr("0")}>
+                  آجل
+                </Button>
+              </div>
+            )}
           </div>
           {paidNowPiasters > 0 && (
             <PaymentPanel
@@ -1077,7 +1102,7 @@ function PurchaseForm({
           )}
           {!isIndividual && (
             <div className="flex justify-between border-t border-blue-200 pt-2">
-              <span>الباقي للمود</span>
+              <span>الباقي للمورد</span>
               <strong className="ltr-num text-amber-700">{<Money value={debtPiasters} />}</strong>
             </div>
           )}
@@ -1091,11 +1116,14 @@ function PurchaseForm({
           <Button
             type="submit"
             variant="success"
+            className="w-full"
             disabled={saving}
           >
             {saving ? "جاري الاعتماد…" : "اعتماد فاتورة الشراء"}
           </Button>
         )}
+        </aside>
+        </div>
       </form>
     </Card>
   );

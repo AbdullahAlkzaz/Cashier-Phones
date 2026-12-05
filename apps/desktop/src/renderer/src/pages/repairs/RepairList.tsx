@@ -12,6 +12,7 @@ import {
 import { Button, Card, Field, Input, Money, StatCard, Table } from "../../components/ui";
 import { Tabs, type TabItem } from "../../components/Tabs";
 import { StatusBadge } from "./components";
+import { PhoneNumber } from "../../components/PhoneNumber";
 import {
   REPAIR_TABS,
   receivedAgoLabel,
@@ -182,7 +183,7 @@ export function RepairList({
                             <div className="mt-0.5 flex items-center gap-1.5 text-xs text-slate-500">
                               <bdi dir="ltr">#{ticket.number}</bdi>
                               <span aria-hidden="true">·</span>
-                              <bdi dir="ltr">{ticket.customer_phone}</bdi>
+                              <PhoneNumber value={ticket.customer_phone} className="text-xs" showCall={false} />
                             </div>
                           </div>
                         </div>

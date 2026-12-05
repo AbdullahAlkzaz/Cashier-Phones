@@ -165,8 +165,8 @@ export function HighlightBarChart({
   const uid = useId().replace(/:/g, "");
   const [hover, setHover] = useState<number | null>(null);
   if (bars.length === 0) return <EmptyChart text={emptyText} />;
-  const W = 480,
-    H = 240,
+  const W = 720,
+    H = 260,
     L = 40,
     R = 10,
     T = 18,
@@ -236,7 +236,17 @@ export function HighlightBarChart({
               strokeDasharray="4 4"
             />
             <circle cx={L} cy={y(avg)} r="3.5" fill="#fff" stroke={CHART_PALETTE.primary} strokeWidth="2" />
-            <text x={W - R} y={y(avg) - 6} textAnchor="end" fontSize="10" fill={CHART_PALETTE.primary}>
+            <text
+              x={W - R}
+              y={y(avg) - 6}
+              textAnchor="end"
+              fontSize="10"
+              fill={CHART_PALETTE.primary}
+              stroke="#fff"
+              strokeWidth="4"
+              strokeLinejoin="round"
+              paintOrder="stroke"
+            >
               {`${averageLabel} ${formatValue(avg)}`}
             </text>
           </g>

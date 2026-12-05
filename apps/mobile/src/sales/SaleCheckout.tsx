@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, View } from "react-native";
-import { formatEGP } from "@cashier/shared";
+import { KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { buildWhatsAppUrl, formatEGP } from "@cashier/shared";
 import { api, ApiError, type PaymentMethod, type SaleCreateResponse } from "../lib/api";
 import { useAuth } from "../state/AuthProvider";
 import {
@@ -340,7 +340,20 @@ export function SaleCheckout({ cart, total, idempotencyKey, onCancel, onSuccess,
             {customer ? (
               <View style={styles.selectedCustomer}>
                 <AppText style={styles.customerName}>{customer.name}</AppText>
-                <AppText style={styles.customerMeta}>{customer.phone ?? "بدون رقم"}</AppText>
+                {customer.phone ? (
+                  <Pressable
+                    onPress={() => {
+                      const url = buildWhatsAppUrl(customer.phone);
+                      if (url) void Linking.openURL(url);
+                    }}
+                    accessibilityRole="link"
+                    accessibilityLabel={`فتح واتساب للرقم ${customer.phone}`}
+                  >
+                    <AppText style={[styles.customerMeta, styles.phoneLink]}>{customer.phone} · واتساب</AppText>
+                  </Pressable>
+                ) : (
+                  <AppText style={styles.customerMeta}>بدون رقم</AppText>
+                )}
                 {typeof customer.remaining === "number" ? (
                   <AppText style={[styles.customerMeta, customer.remaining > 0 ? styles.debtText : styles.creditText]}>
                     {customer.remaining > 0 ? `عليه ${formatEGP(customer.remaining)}` : customer.remaining < 0 ? `له ${formatEGP(Math.abs(customer.remaining))}` : "لا يوجد رصيد"}
@@ -358,7 +371,19 @@ export function SaleCheckout({ cart, total, idempotencyKey, onCancel, onSuccess,
                     {customers.map((c) => (
                       <Pressable key={c.id} style={styles.customerRow} onPress={() => setCustomer(toSaleCustomer(c))} accessibilityRole="button">
                         <AppText style={styles.customerName}>{c.name}</AppText>
-                        <AppText style={styles.customerMeta}>{c.phone ?? ""}</AppText>
+                        {c.phone ? (
+                          <Pressable
+                            onPress={(e) => {
+                              e.stopPropagation?.();
+                              const url = buildWhatsAppUrl(c.phone);
+                              if (url) void Linking.openURL(url);
+                            }}
+                            accessibilityRole="link"
+                            accessibilityLabel={`فتح واتساب للرقم ${c.phone}`}
+                          >
+                            <AppText style={[styles.customerMeta, styles.phoneLink]}>{c.phone}</AppText>
+                          </Pressable>
+                        ) : null}
                       </Pressable>
                     ))}
                     {customers.length === 0 ? <EmptyState message="لا يوجد عميل بهذا الاسم" /> : null}
@@ -368,6 +393,18 @@ export function SaleCheckout({ cart, total, idempotencyKey, onCancel, onSuccess,
                   <AppText style={styles.sectionLabel}>عميل جديد</AppText>
                   <Field label="اسم العميل" value={newCustomerName} onChangeText={setNewCustomerName} />
                   <Field label="رقم الهاتف (اختياري)" value={newCustomerPhone} onChangeText={setNewCustomerPhone} keyboardType="phone-pad" />
+                  {buildWhatsAppUrl(newCustomerPhone) ? (
+                    <Pressable
+                      onPress={() => {
+                        const url = buildWhatsAppUrl(newCustomerPhone);
+                        if (url) void Linking.openURL(url);
+                      }}
+                      accessibilityRole="link"
+                      accessibilityLabel="فتح واتساب لهذا الرقم"
+                    >
+                      <AppText style={styles.phoneLink}>فتح واتساب لهذا الرقم</AppText>
+                    </Pressable>
+                  ) : null}
                   <Button label="إضافة العميل" onPress={createCustomer} loading={creatingCustomer} tone="secondary" />
                 </View>
               </>
@@ -486,6 +523,7 @@ const styles = StyleSheet.create({
   },
   customerName: { color: colors.navy, fontSize: 14, fontWeight: "700", textAlign: "right" },
   customerMeta: { color: colors.muted, fontSize: 12, textAlign: "right" },
+  phoneLink: { color: colors.green, textDecorationLine: "underline" },
   newCustomerBox: { gap: spacing.sm, borderTopWidth: 1, borderTopColor: colors.line, paddingTop: spacing.md },
   sectionLabel: { color: colors.navy, ...typeScale.label, textAlign: "right" },
   payRow: { gap: spacing.sm, borderTopWidth: 1, borderTopColor: colors.line, paddingTop: spacing.md },

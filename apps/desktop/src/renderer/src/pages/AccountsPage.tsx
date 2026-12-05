@@ -1,3 +1,4 @@
+import { clearQuickAction, peekQuickAction } from "../lib/quickActions";
 import { useCallback, useEffect, useState } from "react";
 import { ClipboardCheck, HandCoins, History, Landmark, PieChart, Receipt, Wallet } from "lucide-react";
 import { api } from "../lib/api";
@@ -46,7 +47,10 @@ export function AccountsPage({
   const canBalances = can("tab.accounts.cashbox");
   const canAlerts = can("action.closing.view");
   const canOpenLog = can("tab.accounts.closings_log");
-  const [tab, setTab] = useState<TabKey>("closing");
+  const [tab, setTab] = useState<TabKey>(() => (peekQuickAction("expense") ? "expenses" : "closing"));
+  useEffect(() => {
+    clearQuickAction("expense");
+  }, []);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [alertCount, setAlertCount] = useState(0);
   const [metaError, setMetaError] = useState("");

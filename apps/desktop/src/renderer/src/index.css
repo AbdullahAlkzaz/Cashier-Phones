@@ -10,5 +10,7 @@
 @keyframes toast-progress { from { transform: scaleX(1); } to { transform: scaleX(0); } }
 
 html, body, #root { height: 100%; }
+html, body { overflow: hidden; overscroll-behavior: none; }
+main { overscroll-behavior: contain; }
 body { @apply bg-surface text-slate-800 font-sans antialiased; }
 .ltr-num { direction: ltr; unicode-bidi: embed; font-variant-numeric: tabular-nums; }

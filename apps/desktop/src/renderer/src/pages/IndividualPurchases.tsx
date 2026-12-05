@@ -13,6 +13,7 @@ import {
   arabicDate,
   paymentStatusBadge,
 } from "../components/ui";
+import { PhoneNumber } from "../components/PhoneNumber";
 
 type Row = {
   id: number;
@@ -254,9 +255,9 @@ export function IndividualPurchases() {
             <div>
               الاسم: <strong>{detail.seller.name}</strong>
             </div>
-            <div>
-              التليفون:{" "}
-              <strong dir="ltr">{detail.seller.phone ?? "—"}</strong>
+            <div className="flex flex-wrap items-center gap-1">
+              <span>التليفون:</span>
+              <PhoneNumber value={detail.seller.phone} />
             </div>
             <div>
               الرقم القومي:{" "}

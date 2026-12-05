@@ -1,3 +1,4 @@
+import { clearQuickAction, peekQuickAction } from "../lib/quickActions";
 import { useEffect, useRef, useState } from "react";
 import { Plus, Wrench, X } from "lucide-react";
 import { api } from "../lib/api";
@@ -51,7 +52,10 @@ export function RepairsPage({
     can("action.repair.decidePrice") ||
     can("action.repair.cancel");
   const tabs = useVisibleTabs(REPAIR_TABS, TAB_RULES);
-  const [mode, setMode] = useState<"list" | "create">("list");
+  const [mode, setMode] = useState<"list" | "create">(() => (peekQuickAction("repair") ? "create" : "list"));
+  useEffect(() => {
+    clearQuickAction("repair");
+  }, []);
   const [status, setStatus] = useState(() =>
     !can("action.repair.deliver") && can("action.repair.work") ? "work" : "ready",
   );

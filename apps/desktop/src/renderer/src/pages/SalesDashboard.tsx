@@ -1,3 +1,4 @@
+import { clearQuickAction, peekQuickAction } from "../lib/quickActions";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { CreditCard, FilePlus2, Printer, RotateCcw } from "lucide-react";
 import { paymentAccountLabel } from "@cashier/shared";
@@ -143,7 +144,10 @@ export function SalesDashboard({
     setDetailId(focusInvoiceId);
     onFocusUsed?.();
   }, [focusInvoiceId]);
-  const [createOpen, setCreateOpen] = useState(false);
+  const [createOpen, setCreateOpen] = useState(() => peekQuickAction("sale"));
+  useEffect(() => {
+    clearQuickAction("sale");
+  }, []);
   const [createDirty, setCreateDirty] = useState(false);
   const [returnInvoice, setReturnInvoice] = useState<{ id: number; number: number } | null>(null);
   const [filterOptions, setFilterOptions] = useState<FilterOptions>(EMPTY_FILTERS);

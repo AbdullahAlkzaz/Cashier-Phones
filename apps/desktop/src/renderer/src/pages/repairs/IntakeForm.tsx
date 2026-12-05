@@ -7,6 +7,7 @@ import { ErrorSummary } from "../../components/forms/ErrorSummary";
 import { FormField } from "../../components/forms/FormField";
 import { LockCodeField } from "../../components/lock/LockCodeField";
 import { LockPatternGrid, lockDigitsToPattern, lockSequenceText } from "../../components/lock/LockPatternGrid";
+import { WhatsAppAction } from "../../components/PhoneNumber";
 import {
   useFormValidation,
   type FormError,
@@ -254,10 +255,11 @@ export function TicketForm({
               <FormField id="customer_name" label="اسم العميل" form={form}>
                 <Input maxLength={120} value={f.customer_name} onChange={set("customer_name")} />
               </FormField>
-              <FormField id="customer_phone" label="رقم التليفون" form={form}>
+              <FormField id="customer_phone" label="رقم التليفون" form={form} action={<WhatsAppAction value={f.customer_phone} />}>
                 <Input
                   maxLength={30}
                   inputMode="tel"
+                  dir="ltr"
                   autoFocus={isIntake}
                   value={f.customer_phone}
                   onChange={set("customer_phone")}

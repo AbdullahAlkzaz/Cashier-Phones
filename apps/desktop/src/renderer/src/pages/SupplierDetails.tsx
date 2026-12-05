@@ -36,6 +36,7 @@ import {
 } from "./SupplierSchedule";
 import { ArrowRight, FilePlus2, Pencil } from "lucide-react";
 import { PartyPaymentDialog } from "../components/PartyPaymentDialog";
+import { PhoneNumber } from "../components/PhoneNumber";
 
 type SupplierInfo = {
   id: number;
@@ -879,8 +880,9 @@ export function SupplierDetails({
               );
             })()}
             {supplier.phone && (
-              <span>
-                الهاتف: <bdi dir="ltr">{digits(supplier.phone)}</bdi>
+              <span className="inline-flex items-center gap-1">
+                <span>الهاتف:</span>
+                <PhoneNumber value={supplier.phone} />
               </span>
             )}
             {supplier.address && <span>العنوان: {supplier.address}</span>}

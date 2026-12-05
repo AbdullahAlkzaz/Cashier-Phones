@@ -38,6 +38,7 @@ import {
   arabicDate,
   formatCount,
 } from "../components/ui";
+import { PhoneNumber, WhatsAppAction } from "../components/PhoneNumber";
 
 type Status = "active" | "inactive" | "all";
 type CustomerPage = { items: CustomerView[]; page: number; page_size: number; total: number };
@@ -350,8 +351,8 @@ export function CustomersPage({
               <FormField id="customerName" label="اسم العميل *" form={form}>
                 <Input required maxLength={160} value={formState.name} onChange={setField("name")} />
               </FormField>
-              <FormField id="customerPhone" label="الهاتف" form={form}>
-                <Input maxLength={40} value={formState.phone} onChange={setField("phone")} />
+              <FormField id="customerPhone" label="الهاتف" form={form} action={<WhatsAppAction value={formState.phone} />}>
+                <Input dir="ltr" inputMode="tel" maxLength={40} value={formState.phone} onChange={setField("phone")} />
               </FormField>
               <FormField id="customerCreditMode" label="حد الآجل" form={form}>
                 <Select
@@ -520,7 +521,7 @@ export function CustomersPage({
                   </div>
                 </td>
                 <td className="p-3">
-                  {customer.phone ? <bdi dir="ltr">{digits(customer.phone)}</bdi> : "—"}
+                  <PhoneNumber value={customer.phone} />
                 </td>
                 <td className="p-3">
                   <Money value={customer.remaining} tone={customer.remaining > 0 ? "payable" : "success"} />

@@ -27,6 +27,7 @@ import {
 } from "../../components/ui";
 import { useToast } from "../../components/Toast";
 import { LockCodeView } from "../../components/lock/LockCodeView";
+import { PhoneNumber } from "../../components/PhoneNumber";
 import { PaymentPanel, evaluatePayments, newPayRow, usePaymentMethods, type PayRow } from "../../components/PaymentPanel";
 import { usePermissions } from "../../lib/usePermissions";
 import { formatDateTime } from "../accounts/shared";
@@ -529,7 +530,10 @@ export function TicketDetail({
             </h3>
             <div className="grid grid-cols-1 gap-3 text-sm md:grid-cols-2">
               <div>العميل: <strong>{ticket.customer_name}</strong></div>
-              <div>التليفون: <strong className="ltr-num">{ticket.customer_phone}</strong></div>
+              <div className="flex flex-wrap items-center gap-1">
+                <span>التليفون:</span>
+                <PhoneNumber value={ticket.customer_phone} />
+              </div>
               <div>الجهاز: <strong>{ticket.device_model}</strong></div>
               <div>الاستلام: <strong className="ltr-num">{formatDateTime(ticket.received_at)}</strong></div>
               {ticket.accessories && <div className="md:col-span-2">الملحقات: <strong>{ticket.accessories}</strong></div>}

@@ -5,6 +5,7 @@ import { paymentAccountLabel } from "@cashier/shared";
 import { api, ApiRequestError } from "../lib/api";
 import { Button, Card, Money } from "./ui";
 import { useToast } from "./Toast";
+import { PhoneNumber } from "./PhoneNumber";
 
 export type ReceiptSale = {
   id: number;
@@ -98,7 +99,11 @@ export function SaleReceipt({ sale, onNew }: { sale: ReceiptSale; onNew: () => v
           {shop.shop_name && <div className="text-xl font-bold">{shop.shop_name}</div>}
           {shop.shop_address && <div className="text-slate-500">{shop.shop_address}</div>}
           {(shop.shop_phone || shop.shop_phone2) && (
-            <div className="text-slate-500 ltr-num">{[shop.shop_phone, shop.shop_phone2].filter(Boolean).join(" - ")}</div>
+            <div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-slate-500 ltr-num">
+              {shop.shop_phone ? <PhoneNumber value={shop.shop_phone} /> : null}
+              {shop.shop_phone && shop.shop_phone2 ? <span aria-hidden="true">-</span> : null}
+              {shop.shop_phone2 ? <PhoneNumber value={shop.shop_phone2} /> : null}
+            </div>
           )}
         </div>
         <div className="flex justify-between border-y border-dashed border-slate-300 py-2">

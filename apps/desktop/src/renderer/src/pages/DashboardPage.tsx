@@ -1,11 +1,27 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { BarChart3, Minus, TrendingDown, TrendingUp } from "lucide-react";
+import {
+  BarChart3,
+  ClipboardCheck,
+  Minus,
+  Plus,
+  Receipt,
+  ShoppingCart,
+  TrendingDown,
+  TrendingUp,
+  Truck,
+  Wrench,
+  type LucideIcon,
+} from "lucide-react";
 import { api } from "../lib/api";
 import { ar } from "../lib/ar";
 import { PageHeader } from "../components/PageHeader";
-import { Button, Card, CHART_PALETTE, Money, formatAmount, formatCount } from "../components/ui";
+import { Card, CHART_PALETTE, Money, formatAmount, formatCount } from "../components/ui";
 import type { PageKey } from "../components/Shell";
 import { usePermissions } from "../lib/usePermissions";
+import { InlineSearch } from "../components/InlineSearch";
+import { requestQuickAction, type QuickAction } from "../lib/quickActions";
+import { remainingOnCustomer } from "./repairs/shared";
+import type { Row as RepairRow } from "./repairs/shared";
 import {
   HighlightBarChart,
   MiniLineChart,
@@ -39,9 +55,20 @@ type InventoryReport = {
     out_of_stock_products: number;
     available_phones: number;
   };
+  alerts: {
+    items: Array<{
+      product_id: number;
+      name: string;
+      min_qty: number;
+      current_qty: number;
+      status: "low" | "out";
+    }>;
+    total: number;
+  };
 };
 type DebtsReport = {
   customers: { items: Array<{ id: number; name: string; remaining: number }> };
+  repairs?: Array<{ id: number; customer_name: string; remaining: number }>;
   suppliers_visible: boolean;
   totals: { receivables: number; payables: number | null };
 };
@@ -106,7 +133,7 @@ function DetailsButton({ onClick }: { onClick: () => void }) {
     <button
       type="button"
       onClick={onClick}
-      className="rounded-full border border-slate-200 px-3 py-1 text-xs font-semibold text-brand transition hover:bg-brand-soft focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/40"
+      className="rounded-lg border border-slate-300 px-4 py-1.5 text-sm font-semibold text-brand transition hover:bg-brand-soft focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/40"
     >
       {ar.dashboard.details}
     </button>
@@ -116,14 +143,16 @@ function DetailsButton({ onClick }: { onClick: () => void }) {
 function DashCard({
   title,
   action,
+  className = "",
   children,
 }: {
   title: string;
   action?: ReactNode;
+  className?: string;
   children: ReactNode;
 }) {
   return (
-    <Card className="flex flex-col gap-4 !p-5">
+    <Card className={`flex flex-col gap-4 !p-5 ${className}`}>
       <div className="flex items-center justify-between gap-2">
         <h2 className="text-[15px] font-bold text-slate-900">{title}</h2>
         {action}
@@ -140,7 +169,7 @@ function StatRow({ label, value, dot }: { label: string; value: number; dot?: st
         {dot && <span className={`h-2 w-2 rounded-full ${dot}`} aria-hidden="true" />}
         {label}
       </span>
-      <span className="font-bold text-slate-900 ltr-num">{formatCount(value)}</span>
+      <span className="font-bold text-slate-900 ltr-num">{formatInt(value)}</span>
     </div>
   );
 }
@@ -153,6 +182,136 @@ function LegendLine({ color, dash, label }: { color: string; dash?: string; labe
       </svg>
       {label}
     </span>
+  );
+}
+
+const formatInt = (n: number): string => n.toLocaleString("en-US");
+
+type DebtRow = { key: string; name: string; remaining: number };
+
+const sumRemaining = (rows: Array<{ remaining: number }> | undefined): number =>
+  (rows ?? []).reduce((sum, row) => sum + row.remaining, 0);
+
+/** Repair balances only. */
+const repairsTotal = (d: DebtsReport): number => sumRemaining(d.repairs);
+
+/** The receivables total includes repair balances, so customers = total minus repairs. */
+const customersTotal = (d: DebtsReport): number => Math.max(0, d.totals.receivables - repairsTotal(d));
+
+const topRows = (rows: DebtRow[]): DebtRow[] =>
+  rows
+    .filter((r) => r.remaining > 0)
+    .sort((a, b) => b.remaining - a.remaining)
+    .slice(0, 3);
+
+const customerDebtRows = (d: DebtsReport): DebtRow[] =>
+  topRows(d.customers.items.map((c) => ({ key: `c${c.id}`, name: c.name, remaining: c.remaining })));
+
+const repairDebtRows = (d: DebtsReport): DebtRow[] =>
+  topRows((d.repairs ?? []).map((r) => ({ key: `r${r.id}`, name: r.customer_name, remaining: r.remaining })));
+
+function DebtSection({ title, rows }: { title: string; rows: DebtRow[] }) {
+  if (rows.length === 0) return null;
+  return (
+    <div>
+      <p className="mb-1 text-xs font-semibold text-slate-500">{title}</p>
+      {rows.length === 0 ? (
+        <p className="text-sm text-slate-500">{ar.dashboard.noDebts}</p>
+      ) : (
+        rows.map((row) => (
+          <div
+            key={row.key}
+            className="flex items-center justify-between border-b border-slate-100 py-2 text-sm last:border-0"
+          >
+            <span className="truncate text-slate-700">{row.name}</span>
+            <Money value={row.remaining} />
+          </div>
+        ))
+      )}
+    </div>
+  );
+}
+
+/** "row": search at the left of the action buttons. "header": search between the greeting and the period tabs. */
+const SEARCH_PLACEMENT = "header" as "row" | "header";
+
+type QuickActionItem = {
+  action: QuickAction;
+  page: PageKey;
+  permissions: string[];
+  label: string;
+  icon: LucideIcon;
+  primary?: boolean;
+};
+
+const QUICK_ACTIONS: QuickActionItem[] = [
+  {
+    action: "sale",
+    page: "sales",
+    permissions: ["page.sales", "action.sale.create"],
+    label: ar.dashboard.actions.sale,
+    icon: Plus,
+    primary: true,
+  },
+  {
+    action: "repair",
+    page: "repairs",
+    permissions: ["page.repairs", "action.repair.intake"],
+    label: ar.dashboard.actions.repair,
+    icon: Wrench,
+  },
+  {
+    action: "purchase",
+    page: "purchases",
+    permissions: ["page.purchases", "action.purchase.create"],
+    label: ar.dashboard.actions.purchase,
+    icon: ShoppingCart,
+  },
+  {
+    action: "expense",
+    page: "accounts",
+    permissions: ["page.accounts", "tab.accounts.expenses", "action.expense.create"],
+    label: ar.dashboard.actions.expense,
+    icon: Receipt,
+  },
+  {
+    action: "closing",
+    page: "accounts",
+    permissions: ["page.accounts", "tab.accounts.closing", "action.closing.count"],
+    label: ar.dashboard.actions.closing,
+    icon: ClipboardCheck,
+  },
+];
+
+function QuickActions({
+  items,
+  onRun,
+}: {
+  items: QuickActionItem[];
+  onRun: (item: QuickActionItem) => void;
+}) {
+  if (items.length === 0) return null;
+  return (
+    <div role="group" aria-label={ar.dashboard.shortcutsTitle} className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-flow-col lg:auto-cols-fr lg:grid-cols-none">
+      {items.map((item) => {
+        const Icon = item.icon;
+        return (
+          <button
+            key={item.action}
+            type="button"
+            onClick={() => onRun(item)}
+            className={`flex h-24 flex-col items-center justify-center gap-2.5 rounded-2xl px-4 text-[15px] font-bold transition [&>svg]:h-6 [&>svg]:w-6 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 ${
+              item.primary
+                ? "bg-brand text-white shadow-sm hover:bg-brand-dark"
+                : "border border-slate-200 bg-white text-slate-800 hover:bg-brand-soft"
+            }`}
+          >
+            <Icon className="h-5 w-5" aria-hidden="true" />
+            {item.label}
+          </button>
+        );
+      })}
+    </div>
   );
 }
 
@@ -171,7 +330,7 @@ function PresetTabs({ value, onChange }: { value: Preset; onChange: (preset: Pre
           type="button"
           aria-pressed={preset === value}
           onClick={() => onChange(preset)}
-          className={`h-9 rounded-lg px-4 text-sm font-bold transition focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 ${
+          className={`h-11 rounded-lg px-5 text-[15px] font-bold transition focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 ${
             preset === value ? "bg-brand text-white shadow-sm" : "text-slate-600 hover:bg-surface"
           }`}
         >
@@ -179,6 +338,175 @@ function PresetTabs({ value, onChange }: { value: Preset; onChange: (preset: Pre
         </button>
       ))}
     </div>
+  );
+}
+
+type ReadyList = { items: RepairRow[]; total: number };
+
+function EmptyLine({ text }: { text: string }) {
+  return <p className="py-6 text-center text-sm text-slate-500">{text}</p>;
+}
+
+const TH = "py-2 pe-3 text-start text-xs font-semibold text-slate-500";
+const TD = "py-3 pe-3 align-middle";
+
+/** Devices ready for delivery, as a table. Delivery itself happens on the ticket page. */
+function ReadyCard({
+  report,
+  onDeliver,
+  onAll,
+}: {
+  report: ReportState<ReadyList>;
+  onDeliver: (ticketId: number) => void;
+  onAll: () => void;
+}) {
+  return (
+    <DashCard title={ar.dashboard.readyTitle}>
+      <Body report={report}>
+        {(d) =>
+          d.items.length === 0 ? (
+            <EmptyLine text={ar.dashboard.readyNone} />
+          ) : (
+            <div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="border-b border-slate-200">
+                      <th className={TH}>{ar.dashboard.colDevice}</th>
+                      <th className={TH}>{ar.dashboard.colCustomer}</th>
+                      <th className={TH}>{ar.dashboard.colNumber}</th>
+                      <th className={TH}>{ar.dashboard.readyRemaining}</th>
+                      <th className={TH}>
+                        <span className="sr-only">{ar.dashboard.colAction}</span>
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {d.items.map((ticket) => {
+                      const remaining = remainingOnCustomer(ticket);
+                      return (
+                        <tr key={ticket.id} className="border-b border-slate-100 last:border-0">
+                          <td className={`${TD} font-bold text-slate-900`}>{ticket.device_model}</td>
+                          <td className={`${TD} text-slate-700`}>{ticket.customer_name}</td>
+                          <td className={`${TD} text-slate-700`}>
+                            <bdi dir="ltr">#{ticket.number}</bdi>
+                          </td>
+                          <td className={TD}>
+                            {remaining !== null && remaining > 0 ? (
+                              <span className="font-bold text-slate-900">
+                                <Money value={remaining} />
+                              </span>
+                            ) : (
+                              <span className="font-semibold text-emerald-700">{ar.dashboard.readyPaid}</span>
+                            )}
+                          </td>
+                          <td className={`${TD} pe-0 text-end`}>
+                            <button
+                              type="button"
+                              onClick={() => onDeliver(ticket.id)}
+                              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-brand px-3 text-sm font-bold text-white transition hover:bg-brand-dark focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/40"
+                            >
+                              <Truck className="h-4 w-4" aria-hidden="true" />
+                              {ar.dashboard.readyDeliver}
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+              {d.total > d.items.length && (
+                <button
+                  type="button"
+                  onClick={onAll}
+                  className="mt-3 text-xs font-semibold text-brand underline-offset-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/40"
+                >
+                  {ar.dashboard.readyAll} ({formatInt(d.total)})
+                </button>
+              )}
+            </div>
+          )
+        }
+      </Body>
+    </DashCard>
+  );
+}
+
+/** Products at or under their reorder level, as a table; the server orders them emptiest first. */
+function LowStockCard({
+  report,
+  onOpenProduct,
+  onAll,
+}: {
+  report: ReportState<InventoryReport>;
+  onOpenProduct: ((productId: number) => void) | null;
+  onAll: (() => void) | null;
+}) {
+  return (
+    <DashCard title={ar.dashboard.lowTitle} action={onAll ? <DetailsButton onClick={onAll} /> : null}>
+      <Body report={report}>
+        {(i) =>
+          i.alerts.items.length === 0 ? (
+            <EmptyLine text={ar.dashboard.lowNone} />
+          ) : (
+            <div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="border-b border-slate-200">
+                      <th className={TH}>{ar.dashboard.colProduct}</th>
+                      <th className={TH}>{ar.dashboard.colStatus}</th>
+                      <th className={TH}>{ar.dashboard.colQty}</th>
+                      <th className={TH}>{ar.dashboard.colMin}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {i.alerts.items.map((product) => (
+                      <tr key={product.product_id} className="border-b border-slate-100 last:border-0">
+                        <td className={`${TD} font-bold text-slate-900`}>
+                          {onOpenProduct ? (
+                            <button
+                              type="button"
+                              onClick={() => onOpenProduct(product.product_id)}
+                              className="text-start hover:text-brand hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/40"
+                            >
+                              {product.name}
+                            </button>
+                          ) : (
+                            product.name
+                          )}
+                        </td>
+                        <td className={TD}>
+                          <span
+                            className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${
+                              product.status === "out" ? "bg-red-50 text-red-700" : "bg-amber-50 text-amber-700"
+                            }`}
+                          >
+                            {product.status === "out" ? ar.dashboard.outOfStock : ar.dashboard.lowStock}
+                          </span>
+                        </td>
+                        <td className={`${TD} font-bold text-slate-900`}>
+                          <bdi dir="ltr">{formatInt(product.current_qty)}</bdi>
+                        </td>
+                        <td className={`${TD} text-slate-700`}>
+                          <bdi dir="ltr">{formatInt(product.min_qty)}</bdi>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              {i.alerts.total > i.alerts.items.length && (
+                <p className="mt-3 text-xs text-slate-500">
+                  +<bdi dir="ltr">{formatInt(i.alerts.total - i.alerts.items.length)}</bdi> {ar.dashboard.lowMore}
+                </p>
+              )}
+            </div>
+          )
+        }
+      </Body>
+    </DashCard>
   );
 }
 
@@ -190,12 +518,17 @@ function dailyNet(report: SalesReport, from: string, to: string) {
   );
 }
 
+export type DashboardOpenTarget = { type: "repair" | "product"; id: number };
+
 export function DashboardPage({
   shopName,
   onNavigate,
+  onOpen,
 }: {
   shopName: string;
   onNavigate: (page: PageKey) => void;
+  /** Open one item (a repair ticket or a product) on its own page. */
+  onOpen?: (target: DashboardOpenTarget) => void;
 }) {
   const { can } = usePermissions();
   const [preset, setPreset] = useState<Preset>("month");
@@ -222,38 +555,69 @@ export function DashboardPage({
     pick(canRepairs, `/reports/repairs?date_from=${range.from}&date_to=${range.to}`),
   );
   const inventory = useReport<InventoryReport>(
-    pick(canInventory, "/reports/inventory?page=1&page_size=1"),
+    pick(canInventory, "/reports/inventory?page=1&page_size=6"),
   );
   const debts = useReport<DebtsReport>(pick(canDebts, "/reports/debts?page=1&page_size=3"));
+  const canReady = can("page.repairs") && can("action.repair.deliver");
+  const ready = useReport<ReadyList>(
+    pick(canReady, "/repairs?status=ready&page=1&page_size=6"),
+  );
 
   const greeting = `${ar.dashboard[greetingKey(cairoHour())]}${shopName ? `، ${shopName}` : ""}`;
-  const anyCard = canSales || canRepairs || canInventory || canDebts;
+  const anyCard = canSales || canRepairs || canInventory || canDebts || canReady;
+  const actions = QUICK_ACTIONS.filter((a) => a.permissions.every((p) => can(p)));
+  const runAction = (item: QuickActionItem) => {
+    requestQuickAction(item.action);
+    onNavigate(item.page);
+  };
 
   return (
     <div>
       <PageHeader
         icon={BarChart3}
         title={ar.nav.dashboard}
-        action={
-          can("page.sales") ? (
-            <Button variant="primary" onClick={() => onNavigate("sales")}>
-              {ar.dashboard.openSales}
-            </Button>
-          ) : undefined
-        }
-      />
+        action={<h2 className="text-xl font-bold text-slate-900">{greeting}</h2>}
+      >
+        {(SEARCH_PLACEMENT === "header" || canSales || canRepairs) && (
+          <div className="grid items-center gap-3 lg:grid-cols-[minmax(0,1fr)_auto] lg:gap-6">
+            {SEARCH_PLACEMENT === "header" ? (
+              <div className="relative mx-auto w-full lg:max-w-3xl">
+                <InlineSearch panelClass="left-1/2 w-[40rem] max-w-[calc(100vw-20rem)] -translate-x-1/2" />
+              </div>
+            ) : (
+              <div />
+            )}
+            {(canSales || canRepairs) && (
+              <div className="lg:justify-self-end">
+                <PresetTabs value={preset} onChange={setPreset} />
+              </div>
+            )}
+          </div>
+        )}
+      </PageHeader>
       <div className="mt-6 space-y-5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-2xl font-bold text-slate-900">{greeting}</h2>
-          {anyCard && <PresetTabs value={preset} onChange={setPreset} />}
-        </div>
-
-        {!anyCard ? (
-          <Card>
-            <p className="text-slate-500">{ar.dashboard.noAccess}</p>
-          </Card>
+        {SEARCH_PLACEMENT === "row" ? (
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <QuickActions items={actions} onRun={runAction} />
+            <div className="relative z-40 mr-auto w-full sm:w-80">
+              <InlineSearch panelClass="left-0 w-[28rem] max-w-[calc(100vw-20rem)]" />
+            </div>
+          </div>
         ) : (
           <>
+            <QuickActions items={actions} onRun={runAction} />
+          </>
+        )}
+
+        {!anyCard ? (
+          actions.length === 0 ? (
+            <Card>
+              <p className="text-slate-500">{ar.dashboard.noAccess}</p>
+            </Card>
+          ) : null
+        ) : (
+          <>
+            {(canSales || canRepairs) && (
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
               {canSales && (
                 <DashCard title={ar.dashboard.compareTitle}>
@@ -411,7 +775,9 @@ export function DashboardPage({
                 </DashCard>
               )}
             </div>
+            )}
 
+            {(canInventory || canSales || canDebts) && (
             <div className="grid gap-4 lg:grid-cols-[1fr_1.7fr_1fr]">
               {canInventory && (
                 <DashCard
@@ -481,8 +847,12 @@ export function DashboardPage({
                       <div className="space-y-4">
                         <div className="space-y-2 text-sm">
                           <div className="flex justify-between">
-                            <span className="text-slate-600">{ar.dashboard.receivables}</span>
-                            <Money value={d.totals.receivables} tone="in" />
+                            <span className="text-slate-600">{ar.dashboard.customerDebts}</span>
+                            <Money value={customersTotal(d)} tone="in" />
+                          </div>
+                          <div className="flex justify-between">
+                            <span className="text-slate-600">{ar.dashboard.repairDebts}</span>
+                            <Money value={repairsTotal(d)} tone="in" />
                           </div>
                           {d.suppliers_visible && d.totals.payables !== null && (
                             <div className="flex justify-between">
@@ -491,28 +861,39 @@ export function DashboardPage({
                             </div>
                           )}
                         </div>
-                        <div>
-                          <p className="mb-1 text-xs font-semibold text-slate-500">{ar.dashboard.topDebtors}</p>
-                          {d.customers.items.length === 0 ? (
-                            <p className="text-sm text-slate-500">{ar.dashboard.noDebts}</p>
-                          ) : (
-                            d.customers.items.slice(0, 3).map((c) => (
-                              <div
-                                key={c.id}
-                                className="flex items-center justify-between border-b border-slate-100 py-2 text-sm last:border-0"
-                              >
-                                <span className="truncate text-slate-700">{c.name}</span>
-                                <Money value={c.remaining} />
-                              </div>
-                            ))
-                          )}
-                        </div>
+                        <DebtSection title={ar.dashboard.customerDebtsTop} rows={customerDebtRows(d)} />
+                        <DebtSection title={ar.dashboard.repairDebtsTop} rows={repairDebtRows(d)} />
+                        {customerDebtRows(d).length + repairDebtRows(d).length === 0 && (
+                          <p className="text-sm text-slate-500">{ar.dashboard.noDebts}</p>
+                        )}
                       </div>
                     )}
                   </Body>
                 </DashCard>
               )}
             </div>
+            )}
+
+            {(canReady || canInventory) && (
+              <div className={`grid items-stretch gap-4 ${canReady && canInventory ? "lg:grid-cols-2" : ""}`}>
+                {canReady && (
+                  <ReadyCard
+                    report={ready}
+                    onDeliver={(id) => (onOpen ? onOpen({ type: "repair", id }) : onNavigate("repairs"))}
+                    onAll={() => onNavigate("repairs")}
+                  />
+                )}
+                {canInventory && (
+                  <LowStockCard
+                    report={inventory}
+                    onOpenProduct={
+                      can("page.inventory") && onOpen ? (id) => onOpen({ type: "product", id }) : null
+                    }
+                    onAll={can("page.inventory") ? () => onNavigate("inventory") : null}
+                  />
+                )}
+              </div>
+            )}
           </>
         )}
       </div>

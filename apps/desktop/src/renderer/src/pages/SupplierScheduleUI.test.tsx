@@ -354,15 +354,16 @@ describe("supplier schedule UI", () => {
     }
   });
 
-  it("renders phone digits in Western form inside bdi", async () => {
+  it("renders phone digits in Western form and opens WhatsApp", async () => {
     renderDetails(
       [],
       true,
-      { ...supplier, phone: "٠١٠١٢٣٤٥٦٧" },
+      { ...supplier, phone: "٠١٠١٢٣٤٥٦٧٨" },
     );
-    const phone = await screen.findByText("0101234567");
-    expect(phone.tagName).toBe("BDI");
-    expect(phone.getAttribute("dir")).toBe("ltr");
+    const link = await screen.findByRole("link", { name: "فتح واتساب للرقم 01012345678" });
+    expect(link.getAttribute("href")).toBe("https://wa.me/201012345678");
+    expect(link.textContent).toContain("01012345678");
+    expect(link.closest('[dir="ltr"]')).not.toBeNull();
   });
 
   it("shows an overdue bar with pay/postpone actions to a cashier who can pay", async () => {
@@ -489,7 +490,7 @@ describe("supplier schedule UI", () => {
     renderDetails([], true);
     fireEvent.click(screen.getByRole("button", { name: "جدول السداد" }));
     expect(await screen.findByRole("heading", { name: "جدول السداد" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "إضافة موعد" }));
+    fireEvent.click(await screen.findByRole("button", { name: "إضافة موعد" }));
     const dialog = screen.getByRole("dialog", { name: "إضافة موعد سداد" });
     expect(dialog).toBeTruthy();
     const amount = screen.getByLabelText("المبلغ (ج.م)") as HTMLInputElement;

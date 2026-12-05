@@ -22,6 +22,7 @@ import { FormField } from "../components/forms/FormField";
 import { serverErrorsToFormErrors } from "../components/forms/serverErrors";
 import { useFormValidation, type FieldSpec } from "../components/forms/useFormValidation";
 import { PartyPaymentDialog } from "../components/PartyPaymentDialog";
+import { PhoneNumber } from "../components/PhoneNumber";
 import {
   Button,
   Card,
@@ -268,8 +269,13 @@ export function CustomerDetails({
       <div className="sticky -top-8 z-20 -mx-8 -mt-8 flex flex-wrap items-start justify-between gap-4 border-b border-slate-200 bg-surface px-8 pb-4 pt-8">
         <div className="min-w-0">
           <h1 className="truncate text-2xl font-bold text-slate-900">{customer.name}</h1>
-          <div className="mt-1 flex flex-wrap gap-x-5 gap-y-1 text-sm text-slate-600">
-            {customer.phone && <span>الهاتف: <bdi dir="ltr">{digits(customer.phone)}</bdi></span>}
+          <div className="mt-1 flex flex-wrap items-center gap-x-5 gap-y-1 text-sm text-slate-600">
+            {customer.phone && (
+              <span className="inline-flex items-center gap-1">
+                <span>الهاتف:</span>
+                <PhoneNumber value={customer.phone} />
+              </span>
+            )}
             <span>{customer.is_active === 0 ? "معطل" : "نشط"}</span>
             {customer.notes && <span>{customer.notes}</span>}
           </div>

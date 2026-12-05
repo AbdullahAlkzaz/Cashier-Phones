@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// @vitest-environment jsdom
 import { cleanup as cleanupDom } from "@testing-library/react";
 import { afterEach as afterEachTest } from "vitest";
 afterEachTest(cleanupDom);

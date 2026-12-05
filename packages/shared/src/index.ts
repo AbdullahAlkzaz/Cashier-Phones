@@ -14,4 +14,5 @@ export * from "./searchNormalize";
 export * from "./pairing";
 export * from "./schemas";
 export * from "./stocktakeSchemas";
+export * from "./phone";
 export type { ZodIssue, ZodType } from "zod";

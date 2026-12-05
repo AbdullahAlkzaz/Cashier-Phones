@@ -26,6 +26,7 @@ import {
   formatCount,
 } from "../components/ui";
 import { usePermissions, useVisibleTabs } from "../lib/usePermissions";
+import { PhoneNumber } from "../components/PhoneNumber";
 
 type DebtsReport = {
   customers: {
@@ -925,7 +926,7 @@ export function ReportsPage() {
                             {debts.customers.items.map((row) => (
                               <tr key={row.id}>
                                 <td className="p-3">{row.name}</td>
-                                <td className="p-3"><span dir="ltr">{row.phone ?? ""}</span></td>
+                                <td className="p-3"><PhoneNumber value={row.phone} showCall={false} /></td>
                                 <td className="p-3"><span dir="ltr">{row.oldest_doc_date?.slice(0, 10) ?? ""}</span></td>
                                 <td className="p-3 font-semibold text-emerald-700">
                                   <Money value={row.remaining} tone="inherit" />
@@ -1016,7 +1017,7 @@ export function ReportsPage() {
                             <tr key={row.id}>
                               <td className="p-3"><span dir="ltr">{row.number}</span></td>
                               <td className="p-3">{row.customer_name}</td>
-                              <td className="p-3"><span dir="ltr">{row.customer_phone ?? ""}</span></td>
+                              <td className="p-3"><PhoneNumber value={row.customer_phone} showCall={false} /></td>
                               <td className="p-3">
                                 {row.price_basis === "estimate" ? ar.reports.debts.estimate : ar.reports.debts.final}
                               </td>

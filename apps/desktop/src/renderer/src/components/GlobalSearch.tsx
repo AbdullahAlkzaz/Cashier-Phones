@@ -27,7 +27,7 @@ type SearchResponse = {
   groups: Record<string, SearchHit[]>;
 };
 
-const GROUPS: Array<{ type: string; label: string; icon: LucideIcon }> = [
+export const GROUPS: Array<{ type: string; label: string; icon: LucideIcon }> = [
   { type: "sale", label: "فواتير بيع", icon: Receipt },
   { type: "purchase", label: "فواتير شراء", icon: ShoppingCart },
   { type: "repair", label: "تذاكر صيانة", icon: Wrench },
@@ -38,7 +38,20 @@ const GROUPS: Array<{ type: string; label: string; icon: LucideIcon }> = [
 ];
 const GROUP_ORDER = GROUPS.map((group) => group.type);
 
-function highlight(text: string, query: string) {
+/** The dashboard search field has this id. While it is on screen it takes Ctrl+K and the sidebar button. */
+export const INLINE_SEARCH_ID = "dashboard-search-input";
+/** Fired with a SearchHit as `detail` when a result is picked in the dashboard field. */
+export const SEARCH_PICK_EVENT = "cashier:search-pick";
+
+function focusInlineSearch(): boolean {
+  const el = document.getElementById(INLINE_SEARCH_ID);
+  if (!(el instanceof HTMLInputElement)) return false;
+  el.focus();
+  el.select();
+  return true;
+}
+
+export function highlight(text: string, query: string) {
   const q = query.trim();
   if (!q) return text;
   const index = text.toLowerCase().indexOf(q.toLowerCase());
@@ -79,7 +92,7 @@ export function GlobalSearch({
     function onKeyDown(event: KeyboardEvent) {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
-        setOpen(true);
+        if (!focusInlineSearch()) setOpen(true);
         return;
       }
       if (!open) return;
@@ -89,7 +102,7 @@ export function GlobalSearch({
       }
     }
     function onOpenEvent() {
-      setOpen(true);
+      if (!focusInlineSearch()) setOpen(true);
     }
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener(OPEN_SEARCH_EVENT, onOpenEvent);
@@ -134,6 +147,20 @@ export function GlobalSearch({
     }, 150);
     return () => window.clearTimeout(timer);
   }, [query, open]);
+
+  const pickRef = useRef({ onOpen, onNavigate });
+  pickRef.current = { onOpen, onNavigate };
+  useEffect(() => {
+    function onPick(event: Event) {
+      const hit = (event as CustomEvent<SearchHit>).detail;
+      if (!hit) return;
+      const { onOpen: openHit, onNavigate: navigate } = pickRef.current;
+      if (openHit) openHit(hit);
+      else navigate?.(hit.route);
+    }
+    window.addEventListener(SEARCH_PICK_EVENT, onPick);
+    return () => window.removeEventListener(SEARCH_PICK_EVENT, onPick);
+  }, []);
 
   const flat = useMemo(
     () => GROUP_ORDER.flatMap((type) => (groups[type] ?? []).slice(0, 5)),

@@ -1,4 +1,4 @@
-import { cloneElement, type ReactElement } from "react";
+import { cloneElement, type ReactElement, type ReactNode } from "react";
 import type { useFormValidation } from "./useFormValidation";
 
 /**
@@ -10,11 +10,13 @@ export function FormField({
   label,
   form,
   children,
+  action,
 }: {
   id: string;
   label: string;
   form: ReturnType<typeof useFormValidation>;
   children: ReactElement;
+  action?: ReactNode;
 }) {
   const err = form.of(id)[0];
   const prevOnChange = (children.props as { onChange?: (e: unknown) => void }).onChange;
@@ -33,7 +35,7 @@ export function FormField({
       <label htmlFor={id} className="block text-[13px] font-semibold text-slate-600">
         {label}
       </label>
-      {child}
+      {action ? <div className="flex items-center gap-2">{child}{action}</div> : child}
       {err && (
         <div id={`${id}-err`} role="alert" className="text-sm text-red-600">
           {err.message}

@@ -123,7 +123,8 @@ export function Shell({
             {ar.appName}
           </div>
         </div>
-        <div className="px-3 pt-3">
+        {page !== "dashboard" && (
+          <div className="px-3 pt-3">
           <button
             type="button"
             aria-label="بحث عام"
@@ -137,6 +138,7 @@ export function Shell({
             </kbd>
           </button>
         </div>
+        )}
         <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
           {ORDER.filter((k) =>
             k === "account" ? !isOwner : can(PAGE_PERMISSIONS[k] ?? ""),

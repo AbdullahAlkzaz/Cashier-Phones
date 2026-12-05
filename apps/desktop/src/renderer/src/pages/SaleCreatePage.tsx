@@ -37,6 +37,8 @@ import { SaleReceipt } from "../components/SaleReceipt";
 import { ErrorSummary } from "../components/forms/ErrorSummary";
 import { FormField } from "../components/forms/FormField";
 import { useFormValidation, type FieldSpec, type FormError } from "../components/forms/useFormValidation";
+import { WhatsAppAction } from "../components/PhoneNumber";
+import { ProductThumbnail } from "../components/ProductThumbnail";
 
 type Kind = "products" | "phones";
 type Page<T> = { items: T[]; page: number; page_size: number; total: number };
@@ -45,6 +47,7 @@ type Product = {
   name: string;
   current_qty: number;
   sale_price: number;
+  thumb_path?: string | null;
 };
 type Phone = {
   id: number;
@@ -90,6 +93,7 @@ type ProductLine = {
   available: number;
   qty: string;
   unit_price: number;
+  thumb_path?: string | null;
 };
 type PhoneLine = {
   id: string;
@@ -368,6 +372,7 @@ function SaleForm({
           available: p.current_qty,
           qty: "1",
           unit_price: p.sale_price,
+          thumb_path: p.thumb_path ?? null,
         },
       ]);
     setProductSearch("");
@@ -814,8 +819,10 @@ function SaleForm({
               onChange={(event) => setNewCustomerName(event.target.value)}
             />
           </FormField>
-          <FormField id="newCustomerPhone" label="الهاتف" form={newCustomerForm}>
+          <FormField id="newCustomerPhone" label="الهاتف" form={newCustomerForm} action={<WhatsAppAction value={newCustomerPhone} />}>
             <Input
+              dir="ltr"
+              inputMode="tel"
               maxLength={40}
               value={newCustomerPhone}
               onChange={(event) => setNewCustomerPhone(event.target.value)}
@@ -861,7 +868,7 @@ function ProductPicker({
         />
       </Field>
       {search && (
-        <div className="rounded-xl border divide-y">
+        <div className="max-h-[22rem] overflow-y-auto rounded-xl border divide-y">
           {products.length ? (
             products.map((p) => (
               <button
@@ -870,9 +877,12 @@ function ProductPicker({
                 key={p.id}
                 onClick={() => add(p)}
               >
-                {p.name}
-                <span className="text-xs text-slate-500 mr-3">
-                  المتاح: {p.current_qty} — {<Money value={p.sale_price} />}
+                <span className="flex items-center gap-3">
+                  <ProductThumbnail product={p} className="h-10 w-10" />
+                  <span className="min-w-0 flex-1">{p.name}</span>
+                  <span className="text-xs text-slate-500">
+                    المتاح: {p.current_qty} — {<Money value={p.sale_price} />}
+                  </span>
                 </span>
               </button>
             ))
@@ -896,7 +906,15 @@ function ProductPicker({
           <tbody>
             {lines.map((x) => (
               <tr className="border-t" key={x.id}>
-                <td className="p-3">{x.name}</td>
+                <td className="p-3">
+                  <div className="flex items-center gap-3">
+                    <ProductThumbnail
+                      product={{ id: x.product_id, name: x.name, thumb_path: x.thumb_path }}
+                      className="h-10 w-10"
+                    />
+                    <span>{x.name}</span>
+                  </div>
+                </td>
                 <td className="p-3">{x.available}</td>
                 <td className="p-3">
                   <Input

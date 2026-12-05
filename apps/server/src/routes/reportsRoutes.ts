@@ -7,6 +7,7 @@ import {
 import type { Db } from "../db/index.js";
 import { Errors } from "../errors.js";
 import {
+  getDebtsReport,
   getInventoryReport,
   getProfitReport,
   getPurchasesReport,
@@ -36,7 +37,11 @@ function requireViewCost(db: Db) {
 /** Read-only reports. Each endpoint reuses the shared period resolver. */
 export function registerReportsRoutes(
   app: FastifyInstance,
-  deps: { db: Db },
+  deps: {
+    db: Db;
+    /** Supplier balances need tab.suppliers.account; absent means hidden. */
+    canViewSupplierBalances?: (req: FastifyRequest) => boolean;
+  },
 ): void {
   app.get("/api/v1/reports/context", async () => getReportsContext());
 
@@ -65,6 +70,17 @@ export function registerReportsRoutes(
       return getPurchasesReport(deps.db, period);
     },
   );
+
+  app.get("/api/v1/reports/debts", async (request) => {
+    const q = request.query as { page?: string; page_size?: string };
+    const page = Math.max(1, Number(q.page ?? "1") || 1);
+    const pageSize = Math.min(100, Math.max(1, Number(q.page_size ?? "20") || 20));
+    return getDebtsReport(deps.db, {
+      page,
+      pageSize,
+      includeSuppliers: deps.canViewSupplierBalances?.(request) ?? false,
+    });
+  });
 
   app.get("/api/v1/reports/inventory", async (request) => {
     const q = request.query as { page?: string; page_size?: string };

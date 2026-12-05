@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { Db } from "../db/index.js";
 import * as repo from "../repositories/reportsRepository.js";
 import { cairoDate, cairoDayRange } from "./cairoTime.js";
+import { getAccountsDebts, type AccountDebtsResult } from "./accountsService.js";
 
 const isoDay = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "صيغة التاريخ يجب أن تكون YYYY-MM-DD");
 
@@ -255,5 +256,42 @@ export function getPurchasesReport(db: Db, period: Period): PurchasesReport {
     summary: withNet(raw.summary),
     days: raw.days.map((day) => withNet(day)),
     suppliers: raw.suppliers.map((row) => withNet(row)),
+  };
+}
+
+export interface DebtsReport {
+  customers: AccountDebtsResult["customers"];
+  suppliers: AccountDebtsResult["suppliers"];
+  suppliers_visible: boolean;
+  repairs: AccountDebtsResult["repairs"];
+  totals: {
+    receivables: number;
+    customers: number;
+    repairs: number;
+    /** null when the session may not see supplier balances. */
+    payables: number | null;
+    net: number | null;
+  };
+}
+
+/** Snapshot of debts. Wraps getAccountsDebts so the numbers always match the accounts page. */
+export function getDebtsReport(
+  db: Db,
+  input: { page: number; pageSize: number; includeSuppliers: boolean },
+): DebtsReport {
+  const r = getAccountsDebts(db, input);
+  const repairsTotal = r.repairs.reduce((sum, row) => sum + row.remaining, 0);
+  return {
+    customers: r.customers,
+    suppliers: r.suppliers,
+    suppliers_visible: r.suppliers_visible,
+    repairs: r.repairs,
+    totals: {
+      receivables: r.totals.receivables,
+      customers: r.totals.receivables - repairsTotal,
+      repairs: repairsTotal,
+      payables: r.suppliers_visible ? r.totals.payables : null,
+      net: r.suppliers_visible ? r.totals.receivables - r.totals.payables : null,
+    },
   };
 }

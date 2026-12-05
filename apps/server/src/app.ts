@@ -718,7 +718,7 @@ export async function buildApp({
     isOwner,
     now: authClock,
   });
-  registerReportsRoutes(app, { db });
+  registerReportsRoutes(app, { db, canViewSupplierBalances });
   registerReturnsRoutes(app, {
     db,
     requireOwner: legacyInventoryRequireOwner,

@@ -27,6 +27,45 @@ import {
 } from "../components/ui";
 import { usePermissions, useVisibleTabs } from "../lib/usePermissions";
 
+type DebtsReport = {
+  customers: {
+    items: Array<{
+      id: number;
+      name: string;
+      phone: string | null;
+      remaining: number;
+      oldest_doc_date: string | null;
+    }>;
+    page: number;
+    page_size: number;
+    total: number;
+  };
+  suppliers: Array<{
+    id: number;
+    name: string;
+    phone: string | null;
+    remaining: number;
+    oldest_invoice_date: string | null;
+    next_due_date: string | null;
+  }>;
+  suppliers_visible: boolean;
+  repairs: Array<{
+    id: number;
+    number: number;
+    customer_name: string;
+    customer_phone: string | null;
+    remaining: number;
+    price_basis: "final" | "estimate";
+  }>;
+  totals: {
+    receivables: number;
+    customers: number;
+    repairs: number;
+    payables: number | null;
+    net: number | null;
+  };
+};
+
 type ReportsTab = "sales" | "profit" | "inventory" | "purchases" | "debts" | "repairs" | "cash";
 
 type PeriodPreset = "today" | "week" | "month" | "prevMonth";
@@ -237,6 +276,7 @@ export function ReportsPage() {
   const profitVisible = visibleTabs.some((t) => t.key === "profit");
   const inventoryVisible = visibleTabs.some((t) => t.key === "inventory");
   const purchasesVisible = visibleTabs.some((t) => t.key === "purchases");
+  const debtsVisible = visibleTabs.some((t) => t.key === "debts");
 
   const sales = usePeriodReport<SalesReport>({
     path: "/reports/sales",
@@ -259,6 +299,32 @@ export function ReportsPage() {
     to: dateTo,
     errorMessage: ar.reports.purchases.loadError,
   });
+
+  const debtsSeq = useRef(0);
+  const [debts, setDebts] = useState<DebtsReport | null>(null);
+  const [debtsPage, setDebtsPage] = useState(1);
+  const [debtsLoading, setDebtsLoading] = useState(false);
+  const [debtsError, setDebtsError] = useState<string | null>(null);
+  const loadDebts = useCallback(async () => {
+    if (activeTab !== "debts" || !debtsVisible) return;
+    const current = ++debtsSeq.current;
+    setDebtsLoading(true);
+    setDebtsError(null);
+    try {
+      const result = await api<DebtsReport>(`/reports/debts?page=${debtsPage}&page_size=20`);
+      if (current !== debtsSeq.current) return;
+      setDebts(result ?? null);
+    } catch {
+      if (current !== debtsSeq.current) return;
+      setDebtsError(ar.reports.debts.loadError);
+      setDebts(null);
+    } finally {
+      if (current === debtsSeq.current) setDebtsLoading(false);
+    }
+  }, [activeTab, debtsVisible, debtsPage]);
+  useEffect(() => {
+    void loadDebts();
+  }, [loadDebts]);
 
   const inventorySeq = useRef(0);
   const [inventory, setInventory] = useState<InventoryReport | null>(null);
@@ -335,9 +401,11 @@ export function ReportsPage() {
             </div>
           ) : null}
 
-          {activeTab === "inventory" ? (
+          {activeTab === "inventory" || activeTab === "debts" ? (
             <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
-              <div className="text-sm font-semibold text-slate-700">{ar.reports.inventory.currentNote}</div>
+              <div className="text-sm font-semibold text-slate-700">
+                {activeTab === "debts" ? ar.reports.debts.currentNote : ar.reports.inventory.currentNote}
+              </div>
             </div>
           ) : (
             <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
@@ -731,7 +799,179 @@ export function ReportsPage() {
             </div>
           ) : null}
 
-          {activeTab !== "sales" && activeTab !== "profit" && activeTab !== "inventory" && activeTab !== "purchases" ? (
+          {activeTab === "debts" && debtsVisible ? (
+            <div className="space-y-4">
+              {debtsError ? (
+                <div
+                  role="alert"
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
+                >
+                  <span>{debtsError}</span>
+                  <Button variant="ghost" onClick={() => void loadDebts()} disabled={debtsLoading}>
+                    {ar.reports.retry}
+                  </Button>
+                </div>
+              ) : null}
+              {debtsLoading && !debts ? (
+                <div className="text-sm text-slate-500">{ar.reports.debts.loading}</div>
+              ) : debts ? (
+                <>
+                  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                    <StatCard
+                      label={ar.reports.debts.receivables}
+                      value={<Money value={debts.totals.receivables} tone="inherit" />}
+                      note={`${ar.reports.debts.customersTotal}: ${formatCount(debts.totals.customers)} · ${ar.reports.debts.repairsTotal}: ${formatCount(debts.totals.repairs)}`}
+                    />
+                    {debts.suppliers_visible && debts.totals.payables !== null && debts.totals.net !== null ? (
+                      <>
+                        <StatCard
+                          label={ar.reports.debts.payables}
+                          value={<Money value={debts.totals.payables} tone="inherit" />}
+                        />
+                        <StatCard
+                          label={ar.reports.debts.net}
+                          value={<Money value={debts.totals.net} tone="inherit" />}
+                          featured
+                        />
+                      </>
+                    ) : (
+                      <div className="rounded-2xl border border-dashed border-slate-300 p-4 text-sm text-slate-500">
+                        {ar.reports.debts.suppliersHidden}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="space-y-2">
+                    <div className="text-sm font-semibold text-slate-700">{ar.reports.debts.customersTitle}</div>
+                    {debts.customers.items.length === 0 ? (
+                      <div className="rounded-2xl border border-dashed border-slate-300 p-4 text-center text-sm text-slate-500">
+                        {ar.reports.debts.empty}
+                      </div>
+                    ) : (
+                      <>
+                        <Table>
+                          <thead>
+                            <tr>
+                              <th className="p-3">{ar.reports.debts.name}</th>
+                              <th className="p-3">{ar.reports.debts.phone}</th>
+                              <th className="p-3">{ar.reports.debts.oldestDoc}</th>
+                              <th className="p-3">{ar.reports.debts.remaining}</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {debts.customers.items.map((row) => (
+                              <tr key={row.id}>
+                                <td className="p-3">{row.name}</td>
+                                <td className="p-3"><span dir="ltr">{row.phone ?? ""}</span></td>
+                                <td className="p-3"><span dir="ltr">{row.oldest_doc_date?.slice(0, 10) ?? ""}</span></td>
+                                <td className="p-3 font-semibold text-emerald-700">
+                                  <Money value={row.remaining} tone="inherit" />
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </Table>
+                        <div className="flex items-center justify-between text-sm text-slate-600">
+                          <span>{formatCount(debts.customers.total)}</span>
+                          <div className="flex items-center gap-2">
+                            <Button
+                              variant="ghost"
+                              disabled={debtsPage <= 1 || debtsLoading}
+                              onClick={() => setDebtsPage((p) => Math.max(1, p - 1))}
+                            >
+                              {ar.reports.debts.prev}
+                            </Button>
+                            <span>
+                              {debts.customers.page} / {Math.max(1, Math.ceil(debts.customers.total / debts.customers.page_size))}
+                            </span>
+                            <Button
+                              variant="ghost"
+                              disabled={debtsLoading || debts.customers.page >= Math.ceil(debts.customers.total / debts.customers.page_size)}
+                              onClick={() => setDebtsPage((p) => p + 1)}
+                            >
+                              {ar.reports.debts.next}
+                            </Button>
+                          </div>
+                        </div>
+                      </>
+                    )}
+                  </div>
+
+                  {debts.suppliers_visible ? (
+                    <div className="space-y-2">
+                      <div className="text-sm font-semibold text-slate-700">{ar.reports.debts.suppliersTitle}</div>
+                      {debts.suppliers.length === 0 ? (
+                        <div className="rounded-2xl border border-dashed border-slate-300 p-4 text-center text-sm text-slate-500">
+                          {ar.reports.debts.empty}
+                        </div>
+                      ) : (
+                        <Table>
+                          <thead>
+                            <tr>
+                              <th className="p-3">{ar.reports.debts.name}</th>
+                              <th className="p-3">{ar.reports.debts.oldestInvoice}</th>
+                              <th className="p-3">{ar.reports.debts.nextDue}</th>
+                              <th className="p-3">{ar.reports.debts.remaining}</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {debts.suppliers.map((row) => (
+                              <tr key={row.id}>
+                                <td className="p-3">{row.name}</td>
+                                <td className="p-3"><span dir="ltr">{row.oldest_invoice_date?.slice(0, 10) ?? ""}</span></td>
+                                <td className="p-3"><span dir="ltr">{row.next_due_date?.slice(0, 10) ?? ""}</span></td>
+                                <td className="p-3 font-semibold text-red-700">
+                                  <Money value={row.remaining} tone="inherit" />
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </Table>
+                      )}
+                    </div>
+                  ) : null}
+
+                  <div className="space-y-2">
+                    <div className="text-sm font-semibold text-slate-700">{ar.reports.debts.repairsTitle}</div>
+                    {debts.repairs.length === 0 ? (
+                      <div className="rounded-2xl border border-dashed border-slate-300 p-4 text-center text-sm text-slate-500">
+                        {ar.reports.debts.empty}
+                      </div>
+                    ) : (
+                      <Table>
+                        <thead>
+                          <tr>
+                            <th className="p-3">{ar.reports.debts.ticket}</th>
+                            <th className="p-3">{ar.reports.debts.name}</th>
+                            <th className="p-3">{ar.reports.debts.phone}</th>
+                            <th className="p-3">{ar.reports.debts.priceBasis}</th>
+                            <th className="p-3">{ar.reports.debts.remaining}</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {debts.repairs.map((row) => (
+                            <tr key={row.id}>
+                              <td className="p-3"><span dir="ltr">{row.number}</span></td>
+                              <td className="p-3">{row.customer_name}</td>
+                              <td className="p-3"><span dir="ltr">{row.customer_phone ?? ""}</span></td>
+                              <td className="p-3">
+                                {row.price_basis === "estimate" ? ar.reports.debts.estimate : ar.reports.debts.final}
+                              </td>
+                              <td className="p-3 font-semibold text-emerald-700">
+                                <Money value={row.remaining} tone="inherit" />
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </Table>
+                    )}
+                  </div>
+                </>
+              ) : null}
+            </div>
+          ) : null}
+
+          {activeTab !== "sales" && activeTab !== "profit" && activeTab !== "inventory" && activeTab !== "purchases" && activeTab !== "debts" ? (
             <div className="rounded-2xl border border-dashed border-slate-300 p-8 text-center text-slate-500">
               {ar.common.soon}
             </div>

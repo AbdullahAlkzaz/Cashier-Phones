@@ -1,4 +1,6 @@
 import { z } from "zod";
+import type { Db } from "../db/index.js";
+import * as repo from "../repositories/reportsRepository.js";
 import { cairoDate, cairoDayRange } from "./cairoTime.js";
 
 const isoDay = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "صيغة التاريخ يجب أن تكون YYYY-MM-DD");
@@ -69,5 +71,48 @@ export function getReportsContext(now: Date = new Date()) {
     today,
     current_month: { ...current },
     previous_month: { ...previous },
+  };
+}
+
+export interface SalesReportDay {
+  date: string;
+  invoice_count: number;
+  sales_total: number;
+  returns_count: number;
+  returns_total: number;
+  net_total: number;
+}
+
+export interface SalesReportSummary {
+  invoice_count: number;
+  sales_total: number;
+  returns_count: number;
+  returns_total: number;
+  net_total: number;
+}
+
+export interface SalesReport {
+  period: { from: string; to: string };
+  summary: SalesReportSummary;
+  days: SalesReportDay[];
+}
+
+/**
+ * Read-only sales report for one period. Net is the one derived value: sales − returns.
+ * No cost or profit field is returned here (that belongs to the profit report).
+ */
+export function getSalesReport(db: Db, period: Period): SalesReport {
+  const raw = repo.salesReport(db, period.from, period.to);
+  const summary: SalesReportSummary = {
+    ...raw.summary,
+    net_total: raw.summary.sales_total - raw.summary.returns_total,
+  };
+  return {
+    period: { from: period.from, to: period.to },
+    summary,
+    days: raw.days.map((day) => ({
+      ...day,
+      net_total: day.sales_total - day.returns_total,
+    })),
   };
 }

@@ -54,6 +54,16 @@ export const ar = {
       month: "الشهر",
       prevMonth: "الشهر السابق",
     },
+    sales: {
+      loadError: "تعذر تحميل تقرير المبيعات",
+      empty: "لا توجد مبيعات أو مرتجعات في هذه الفترة",
+      invoiceCount: "عدد الفواتير",
+      salesTotal: "إجمالي المبيعات",
+      returnsTotal: "المرتجعات",
+      netTotal: "الصافي",
+      returnDoc: "مرتجع",
+      date: "التاريخ",
+    },
   },
   accounts: {
     subtitle: "الخزنتان والمصروفات والتقفيل اليومي",

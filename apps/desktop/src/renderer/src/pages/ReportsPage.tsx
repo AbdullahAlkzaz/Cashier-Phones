@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { BarChart3, Boxes, CreditCard, ShoppingCart, TrendingUp, Wallet, Wrench } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { BarChart3, Boxes, CreditCard, ReceiptText, RotateCcw, ShoppingCart, TrendingUp, Wallet, Wrench } from "lucide-react";
 import { api } from "../lib/api";
 import { ar } from "../lib/ar";
 import { PageHeader } from "../components/PageHeader";
 import { Tabs, type TabItem } from "../components/Tabs";
-import { Button, Card, Field, Input } from "../components/ui";
+import { Button, Card, Field, Input, Money, StatCard, Table, formatCount } from "../components/ui";
 import { useVisibleTabs } from "../lib/usePermissions";
 
 type ReportsTab = "sales" | "profit" | "inventory" | "purchases" | "debts" | "repairs" | "cash";
@@ -13,6 +13,27 @@ type ReportsContext = {
   today: string;
   current_month: { from: string; to: string };
   previous_month: { from: string; to: string };
+};
+
+type SalesReportDay = {
+  date: string;
+  invoice_count: number;
+  sales_total: number;
+  returns_count: number;
+  returns_total: number;
+  net_total: number;
+};
+
+type SalesReport = {
+  period: { from: string; to: string };
+  summary: {
+    invoice_count: number;
+    sales_total: number;
+    returns_count: number;
+    returns_total: number;
+    net_total: number;
+  };
+  days: SalesReportDay[];
 };
 
 const TAB_PERMISSIONS: Record<ReportsTab, string> = {
@@ -37,6 +58,10 @@ export function ReportsPage() {
   const [error, setError] = useState<string | null>(null);
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
+  const [report, setReport] = useState<SalesReport | null>(null);
+  const [reportLoading, setReportLoading] = useState(false);
+  const [reportError, setReportError] = useState<string | null>(null);
+  const reportSeq = useRef(0);
 
   const loadContext = useCallback(async () => {
     setLoading(true);
@@ -71,6 +96,32 @@ export function ReportsPage() {
   );
   const visibleTabs = useVisibleTabs(tabItems, TAB_PERMISSIONS);
   const activeTab = (visibleTabs.some((t) => t.key === tab) ? tab : (visibleTabs[0]?.key ?? "sales")) as ReportsTab;
+  const salesVisible = visibleTabs.some((t) => t.key === "sales");
+
+  const loadReport = useCallback(async () => {
+    if (!dateFrom || !dateTo || dateFrom > dateTo) return;
+    const seq = ++reportSeq.current;
+    setReportLoading(true);
+    setReportError(null);
+    try {
+      const data = await api<SalesReport>(
+        `/reports/sales?date_from=${encodeURIComponent(dateFrom)}&date_to=${encodeURIComponent(dateTo)}`,
+      );
+      if (seq !== reportSeq.current) return;
+      setReport(data ?? null);
+    } catch {
+      if (seq !== reportSeq.current) return;
+      setReportError(ar.reports.sales.loadError);
+      setReport(null);
+    } finally {
+      if (seq === reportSeq.current) setReportLoading(false);
+    }
+  }, [dateFrom, dateTo]);
+
+  useEffect(() => {
+    if (activeTab !== "sales" || !salesVisible || !context) return;
+    void loadReport();
+  }, [activeTab, salesVisible, context, loadReport]);
 
   function applyToday() {
     if (!context) return;
@@ -142,9 +193,85 @@ export function ReportsPage() {
             ) : null}
           </div>
 
-          <div className="rounded-2xl border border-dashed border-slate-300 p-8 text-center text-slate-500">
-            {ar.common.soon}
-          </div>
+          {activeTab === "sales" && salesVisible ? (
+            <div className="space-y-4">
+              {reportError ? (
+                <div
+                  role="alert"
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
+                >
+                  <span>{reportError}</span>
+                  <Button variant="ghost" onClick={() => void loadReport()} disabled={reportLoading}>
+                    {ar.reports.retry}
+                  </Button>
+                </div>
+              ) : null}
+
+              {reportLoading ? (
+                <div className="text-sm text-slate-500">{ar.common.loading}</div>
+              ) : report ? (
+                <>
+                  <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                    <StatCard
+                      label={ar.reports.sales.invoiceCount}
+                      value={formatCount(report.summary.invoice_count)}
+                      icon={ReceiptText}
+                    />
+                    <StatCard
+                      label={ar.reports.sales.salesTotal}
+                      value={<Money value={report.summary.sales_total} tone="inherit" />}
+                      icon={ShoppingCart}
+                    />
+                    <StatCard
+                      label={ar.reports.sales.returnsTotal}
+                      value={<Money value={report.summary.returns_total} tone="inherit" />}
+                      note={`${formatCount(report.summary.returns_count)} ${ar.reports.sales.returnDoc}`}
+                      icon={RotateCcw}
+                    />
+                    <StatCard
+                      label={ar.reports.sales.netTotal}
+                      value={<Money value={report.summary.net_total} tone="inherit" />}
+                      featured
+                      icon={BarChart3}
+                    />
+                  </div>
+
+                  {report.days.length === 0 ? (
+                    <div className="rounded-2xl border border-dashed border-slate-300 p-8 text-center text-slate-500">
+                      {ar.reports.sales.empty}
+                    </div>
+                  ) : (
+                    <Table>
+                      <thead>
+                        <tr>
+                          <th className="p-3">{ar.reports.sales.date}</th>
+                          <th className="p-3">{ar.reports.sales.invoiceCount}</th>
+                          <th className="p-3">{ar.reports.sales.salesTotal}</th>
+                          <th className="p-3">{ar.reports.sales.returnsTotal}</th>
+                          <th className="p-3">{ar.reports.sales.netTotal}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {report.days.map((day) => (
+                          <tr key={day.date} className="border-t border-slate-100">
+                            <td className="p-3"><span dir="ltr">{day.date}</span></td>
+                            <td className="p-3">{formatCount(day.invoice_count)}</td>
+                            <td className="p-3"><Money value={day.sales_total} /></td>
+                            <td className="p-3"><Money value={day.returns_total} /></td>
+                            <td className="p-3"><Money value={day.net_total} tone="auto" /></td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </Table>
+                  )}
+                </>
+              ) : null}
+            </div>
+          ) : (
+            <div className="rounded-2xl border border-dashed border-slate-300 p-8 text-center text-slate-500">
+              {ar.common.soon}
+            </div>
+          )}
         </div>
       </Card>
     </div>

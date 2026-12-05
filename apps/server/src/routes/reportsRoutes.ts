@@ -7,6 +7,7 @@ import {
 import type { Db } from "../db/index.js";
 import { Errors } from "../errors.js";
 import {
+  getCashReport,
   getDebtsReport,
   getInventoryReport,
   getProfitReport,
@@ -42,6 +43,8 @@ export function registerReportsRoutes(
     db: Db;
     /** Supplier balances need tab.suppliers.account; absent means hidden. */
     canViewSupplierBalances?: (req: FastifyRequest) => boolean;
+    /** Cash report shows balances: owner only. Absent means denied. */
+    requireOwner?: (req: FastifyRequest) => Promise<void>;
   },
 ): void {
   app.get("/api/v1/reports/context", async () => getReportsContext());
@@ -88,6 +91,21 @@ export function registerReportsRoutes(
     const period = resolvePeriod(query.date_from ?? "", query.date_to ?? "");
     return getRepairsReport(deps.db, period);
   });
+
+  app.get(
+    "/api/v1/reports/cash",
+    {
+      preHandler: async (request: FastifyRequest): Promise<void> => {
+        if (!deps.requireOwner) throw Errors.permissionRequired();
+        await deps.requireOwner(request);
+      },
+    },
+    async (request) => {
+      const query = periodQuery(request);
+      const period = resolvePeriod(query.date_from ?? "", query.date_to ?? "");
+      return getCashReport(deps.db, period);
+    },
+  );
 
   app.get("/api/v1/reports/inventory", async (request) => {
     const q = request.query as { page?: string; page_size?: string };

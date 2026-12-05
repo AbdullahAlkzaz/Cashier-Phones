@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { Db } from "../db/index.js";
 import * as repo from "../repositories/reportsRepository.js";
+import * as accountsRepo from "../repositories/accountsRepository.js";
 import { cairoDate, cairoDayRange } from "./cairoTime.js";
 import { getAccountsDebts, type AccountDebtsResult } from "./accountsService.js";
 
@@ -398,5 +399,124 @@ export function getRepairsReport(db: Db, period: Period): RepairsReport {
       total: rows.open.received + rows.open.in_progress + rows.open.ready,
     },
     days: [...days.values()].sort((a, b) => a.date.localeCompare(b.date)),
+  };
+}
+
+export interface CashReportAccount {
+  code: string;
+  name: string;
+  type: accountsRepo.AccountType;
+  identifier: string | null;
+  is_active: boolean;
+  opening_balance: number;
+  total_in: number;
+  total_out: number;
+  closing_balance: number;
+}
+
+export interface CashReportKind {
+  kind: string;
+  in_total: number;
+  in_count: number;
+  out_total: number;
+  out_count: number;
+}
+
+export interface CashReport {
+  period: { from: string; to: string };
+  accounts: CashReportAccount[];
+  by_kind: CashReportKind[];
+  totals: {
+    opening_balance: number;
+    closing_balance: number;
+    /** In / out excluding transfers between accounts. */
+    external_in: number;
+    external_out: number;
+    transfers_in: number;
+    transfers_out: number;
+  };
+}
+
+const CASH_ACCOUNT_ORDER: Record<string, number> = { main: 0, shop: 1, repair: 2, services: 3 };
+
+/**
+ * Cash report for one period, from the same ledger and the same balanceOf / sumByKind the
+ * accounts page uses (see getStatement): opening = balance before the first Cairo day,
+ * closing = balance before the end of the last one. Owner only (the route enforces it).
+ * Inactive accounts appear only when they hold a balance or moved money.
+ */
+export function getCashReport(db: Db, period: Period): CashReport {
+  const accounts: CashReportAccount[] = [];
+  const kinds = new Map<string, CashReportKind>();
+
+  for (const a of accountsRepo.listAccounts(db)) {
+    const opening = accountsRepo.balanceOf(db, a.id, period.fromUtc);
+    const closing = accountsRepo.balanceOf(db, a.id, period.toUtc);
+    const lines = accountsRepo.sumByKind(db, a.id, period.fromUtc, period.toUtc);
+    if (a.is_active !== 1 && opening === 0 && closing === 0 && lines.length === 0) continue;
+
+    let totalIn = 0;
+    let totalOut = 0;
+    for (const line of lines) {
+      const entry = kinds.get(line.kind) ?? {
+        kind: line.kind,
+        in_total: 0,
+        in_count: 0,
+        out_total: 0,
+        out_count: 0,
+      };
+      if (line.direction === "in") {
+        totalIn += line.total;
+        entry.in_total += line.total;
+        entry.in_count += line.count;
+      } else {
+        totalOut += line.total;
+        entry.out_total += line.total;
+        entry.out_count += line.count;
+      }
+      kinds.set(line.kind, entry);
+    }
+    accounts.push({
+      code: a.code,
+      name: a.name,
+      type: a.type,
+      identifier: a.identifier,
+      is_active: a.is_active === 1,
+      opening_balance: opening,
+      total_in: totalIn,
+      total_out: totalOut,
+      closing_balance: closing,
+    });
+  }
+
+  accounts.sort((x, y) => (CASH_ACCOUNT_ORDER[x.code] ?? 4) - (CASH_ACCOUNT_ORDER[y.code] ?? 4));
+  const byKind = [...kinds.values()].sort((x, y) => x.kind.localeCompare(y.kind));
+
+  let externalIn = 0;
+  let externalOut = 0;
+  let transfersIn = 0;
+  let transfersOut = 0;
+  for (const k of byKind) {
+    if (k.kind === "transfer") {
+      transfersIn += k.in_total;
+      transfersOut += k.out_total;
+    } else {
+      externalIn += k.in_total;
+      externalOut += k.out_total;
+    }
+  }
+
+  return {
+    period: { from: period.from, to: period.to },
+    accounts,
+    by_kind: byKind,
+    totals: {
+      opening_balance: accounts.reduce((sum, a) => sum + a.opening_balance, 0),
+      closing_balance: accounts.reduce((sum, a) => sum + a.closing_balance, 0),
+      external_in: externalIn,
+      external_out: externalOut,
+      transfers_in: transfersIn,
+      transfers_out: transfersOut,
+    },
   };
 }

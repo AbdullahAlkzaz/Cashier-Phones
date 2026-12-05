@@ -83,6 +83,36 @@ type RepairsReport = {
   days: Array<{ date: string; received: number; delivered: number; collected_net: number }>;
 };
 
+type CashReport = {
+  period: { from: string; to: string };
+  accounts: Array<{
+    code: string;
+    name: string;
+    type: "cash" | "wallet" | "instapay";
+    identifier: string | null;
+    is_active: boolean;
+    opening_balance: number;
+    total_in: number;
+    total_out: number;
+    closing_balance: number;
+  }>;
+  by_kind: Array<{
+    kind: string;
+    in_total: number;
+    in_count: number;
+    out_total: number;
+    out_count: number;
+  }>;
+  totals: {
+    opening_balance: number;
+    closing_balance: number;
+    external_in: number;
+    external_out: number;
+    transfers_in: number;
+    transfers_out: number;
+  };
+};
+
 type ReportsTab = "sales" | "profit" | "inventory" | "purchases" | "debts" | "repairs" | "cash";
 
 type PeriodPreset = "today" | "week" | "month" | "prevMonth";
@@ -295,6 +325,7 @@ export function ReportsPage() {
   const purchasesVisible = visibleTabs.some((t) => t.key === "purchases");
   const debtsVisible = visibleTabs.some((t) => t.key === "debts");
   const repairsVisible = visibleTabs.some((t) => t.key === "repairs");
+  const cashVisible = visibleTabs.some((t) => t.key === "cash");
 
   const sales = usePeriodReport<SalesReport>({
     path: "/reports/sales",
@@ -323,6 +354,13 @@ export function ReportsPage() {
     from: dateFrom,
     to: dateTo,
     errorMessage: ar.reports.repairs.loadError,
+  });
+  const cashReport = usePeriodReport<CashReport>({
+    path: "/reports/cash",
+    enabled: activeTab === "cash" && cashVisible,
+    from: dateFrom,
+    to: dateTo,
+    errorMessage: ar.reports.cash.loadError,
   });
 
   const debtsSeq = useRef(0);
@@ -1102,7 +1140,115 @@ export function ReportsPage() {
             </div>
           ) : null}
 
-          {activeTab !== "sales" && activeTab !== "profit" && activeTab !== "inventory" && activeTab !== "purchases" && activeTab !== "debts" && activeTab !== "repairs" ? (
+          {activeTab === "cash" && cashVisible ? (
+            <div className="space-y-4">
+              <p className="text-xs text-slate-500">{ar.reports.cash.note}</p>
+              {cashReport.error ? (
+                <div
+                  role="alert"
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
+                >
+                  <span>{cashReport.error}</span>
+                  <Button variant="ghost" onClick={() => void cashReport.reload()} disabled={cashReport.loading}>
+                    {ar.reports.retry}
+                  </Button>
+                </div>
+              ) : null}
+
+              {cashReport.loading ? (
+                <div className="text-sm text-slate-500">{ar.common.loading}</div>
+              ) : cashReport.data ? (
+                <>
+                  <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                    <StatCard
+                      label={ar.reports.cash.opening}
+                      value={<Money value={cashReport.data.totals.opening_balance} tone="inherit" />}
+                      icon={Wallet}
+                    />
+                    <StatCard
+                      label={ar.reports.cash.totalIn}
+                      value={<Money value={cashReport.data.totals.external_in} tone="inherit" />}
+                      icon={TrendingUp}
+                    />
+                    <StatCard
+                      label={ar.reports.cash.totalOut}
+                      value={<Money value={cashReport.data.totals.external_out} tone="inherit" />}
+                      icon={RotateCcw}
+                    />
+                    <StatCard
+                      label={ar.reports.cash.closing}
+                      value={<Money value={cashReport.data.totals.closing_balance} tone="inherit" />}
+                      featured
+                      icon={Wallet}
+                    />
+                  </div>
+
+                  <div className="text-sm font-semibold text-slate-700">{ar.reports.cash.accountsTitle}</div>
+                  <Table>
+                    <thead>
+                      <tr>
+                        <th className="p-3">{ar.reports.cash.account}</th>
+                        <th className="p-3">{ar.reports.cash.opening}</th>
+                        <th className="p-3">{ar.reports.cash.in}</th>
+                        <th className="p-3">{ar.reports.cash.out}</th>
+                        <th className="p-3">{ar.reports.cash.closing}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {cashReport.data.accounts.map((row) => (
+                        <tr key={row.code} className="border-t border-slate-100">
+                          <td className="p-3">
+                            {row.name}
+                            {row.identifier ? (
+                              <span dir="ltr" className="ms-2 text-xs text-slate-500">{row.identifier}</span>
+                            ) : null}
+                          </td>
+                          <td className="p-3"><Money value={row.opening_balance} /></td>
+                          <td className="p-3"><Money value={row.total_in} /></td>
+                          <td className="p-3"><Money value={row.total_out} /></td>
+                          <td className="p-3"><Money value={row.closing_balance} /></td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </Table>
+
+                  {cashReport.data.by_kind.length === 0 ? (
+                    <div className="rounded-2xl border border-dashed border-slate-300 p-8 text-center text-slate-500">
+                      {ar.reports.cash.empty}
+                    </div>
+                  ) : (
+                    <>
+                      <div className="text-sm font-semibold text-slate-700">{ar.reports.cash.byKindTitle}</div>
+                      <Table>
+                        <thead>
+                          <tr>
+                            <th className="p-3">{ar.reports.cash.kind}</th>
+                            <th className="p-3">{ar.reports.cash.in}</th>
+                            <th className="p-3">{ar.reports.cash.out}</th>
+                            <th className="p-3">{ar.reports.cash.count}</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {cashReport.data.by_kind.map((row) => (
+                            <tr key={row.kind} className="border-t border-slate-100">
+                              <td className="p-3">
+                                {ar.accounts.kinds[row.kind as keyof typeof ar.accounts.kinds] ?? row.kind}
+                              </td>
+                              <td className="p-3"><Money value={row.in_total} /></td>
+                              <td className="p-3"><Money value={row.out_total} /></td>
+                              <td className="p-3">{formatCount(row.in_count + row.out_count)}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </Table>
+                    </>
+                  )}
+                </>
+              ) : null}
+            </div>
+          ) : null}
+
+          {activeTab !== "sales" && activeTab !== "profit" && activeTab !== "inventory" && activeTab !== "purchases" && activeTab !== "debts" && activeTab !== "repairs" && activeTab !== "cash" ? (
             <div className="rounded-2xl border border-dashed border-slate-300 p-8 text-center text-slate-500">
               {ar.common.soon}
             </div>

@@ -12,6 +12,7 @@ import { LockScreen } from "./components/auth/LockScreen";
 import { pairDevice } from "./lib/pairDevice";
 import { SetupPage } from "./pages/SetupPage";
 import { HomePage } from "./pages/HomePage";
+import { DashboardPage } from "./pages/DashboardPage";
 import { InventoryPage } from "./pages/InventoryPage";
 import { StocktakePage } from "./pages/StocktakePage";
 import { PurchasesPage } from "./pages/PurchasesPage";
@@ -269,6 +270,10 @@ export function AuthenticatedApp({
     ) : page === "reports" ? (
       <ErrorBoundary key={page} retryLabel="إعادة تحميل الصفحة">
         <ReportsPage />
+      </ErrorBoundary>
+    ) : page === "dashboard" ? (
+      <ErrorBoundary key={page} retryLabel="إعادة تحميل الصفحة">
+        <DashboardPage shopName={shopName} onNavigate={(next) => setPage(next)} />
       </ErrorBoundary>
     ) : (
       <HomePage page={page as PageKey} shopName={shopName} />

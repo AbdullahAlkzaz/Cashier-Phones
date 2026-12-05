@@ -116,3 +116,45 @@ export function getSalesReport(db: Db, period: Period): SalesReport {
     })),
   };
 }
+
+export interface ProfitReportDay {
+  date: string;
+  net_sales: number;
+  net_cost: number;
+  profit: number;
+}
+
+export interface ProfitReportSummary {
+  net_sales: number;
+  net_cost: number;
+  profit: number;
+}
+
+export interface ProfitReport {
+  period: { from: string; to: string };
+  summary: ProfitReportSummary;
+  days: ProfitReportDay[];
+}
+
+/**
+ * Read-only gross profit for one period. The equation is the dashboard's month profit:
+ * (sales − returns) − (sales cost − returned cost). No expenses, salaries or repairs.
+ */
+export function getProfitReport(db: Db, period: Period): ProfitReport {
+  const raw = repo.profitReport(db, period.from, period.to);
+  const summarize = (row: {
+    sales_total: number;
+    returns_total: number;
+    sales_cost: number;
+    return_cost: number;
+  }): ProfitReportSummary => {
+    const net_sales = row.sales_total - row.returns_total;
+    const net_cost = row.sales_cost - row.return_cost;
+    return { net_sales, net_cost, profit: net_sales - net_cost };
+  };
+  return {
+    period: { from: period.from, to: period.to },
+    summary: summarize(raw.summary),
+    days: raw.days.map((day) => ({ date: day.date, ...summarize(day) })),
+  };
+}

@@ -1,11 +1,30 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { BarChart3, Boxes, CreditCard, ReceiptText, RotateCcw, ShoppingCart, TrendingUp, Wallet, Wrench } from "lucide-react";
+import {
+  BarChart3,
+  Boxes,
+  CreditCard,
+  ReceiptText,
+  RotateCcw,
+  ShoppingCart,
+  TrendingUp,
+  Wallet,
+  Wrench,
+} from "lucide-react";
 import { api } from "../lib/api";
 import { ar } from "../lib/ar";
 import { PageHeader } from "../components/PageHeader";
 import { Tabs, type TabItem } from "../components/Tabs";
-import { Button, Card, Field, Input, Money, StatCard, Table, formatCount } from "../components/ui";
-import { useVisibleTabs } from "../lib/usePermissions";
+import {
+  Button,
+  Card,
+  Field,
+  Input,
+  Money,
+  StatCard,
+  Table,
+  formatCount,
+} from "../components/ui";
+import { usePermissions, useVisibleTabs } from "../lib/usePermissions";
 
 type ReportsTab = "sales" | "profit" | "inventory" | "purchases" | "debts" | "repairs" | "cash";
 
@@ -36,6 +55,19 @@ type SalesReport = {
   days: SalesReportDay[];
 };
 
+type ProfitReportDay = {
+  date: string;
+  net_sales: number;
+  net_cost: number;
+  profit: number;
+};
+
+type ProfitReport = {
+  period: { from: string; to: string };
+  summary: { net_sales: number; net_cost: number; profit: number };
+  days: ProfitReportDay[];
+};
+
 const TAB_PERMISSIONS: Record<ReportsTab, string> = {
   sales: "tab.reports.sales",
   profit: "tab.reports.profit",
@@ -51,6 +83,54 @@ function addDays(isoDate: string, days: number): string {
   return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
 }
 
+type PeriodReport<T> = {
+  data: T | null;
+  loading: boolean;
+  error: string | null;
+  reload: () => Promise<void>;
+};
+
+/** One period report loader; only the active tab fetches. */
+function usePeriodReport<T>(params: {
+  path: string;
+  enabled: boolean;
+  from: string;
+  to: string;
+  errorMessage: string;
+}): PeriodReport<T> {
+  const { path, enabled, from, to, errorMessage } = params;
+  const [data, setData] = useState<T | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const seq = useRef(0);
+
+  const reload = useCallback(async () => {
+    if (!enabled || !from || !to || from > to) return;
+    const current = ++seq.current;
+    setLoading(true);
+    setError(null);
+    try {
+      const result = await api<T>(
+        `${path}?date_from=${encodeURIComponent(from)}&date_to=${encodeURIComponent(to)}`,
+      );
+      if (current !== seq.current) return;
+      setData(result ?? null);
+    } catch {
+      if (current !== seq.current) return;
+      setError(errorMessage);
+      setData(null);
+    } finally {
+      if (current === seq.current) setLoading(false);
+    }
+  }, [enabled, from, to, path, errorMessage]);
+
+  useEffect(() => {
+    void reload();
+  }, [reload]);
+
+  return { data, loading, error, reload };
+}
+
 export function ReportsPage() {
   const [tab, setTab] = useState<ReportsTab>("sales");
   const [context, setContext] = useState<ReportsContext | null>(null);
@@ -58,10 +138,6 @@ export function ReportsPage() {
   const [error, setError] = useState<string | null>(null);
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
-  const [report, setReport] = useState<SalesReport | null>(null);
-  const [reportLoading, setReportLoading] = useState(false);
-  const [reportError, setReportError] = useState<string | null>(null);
-  const reportSeq = useRef(0);
 
   const loadContext = useCallback(async () => {
     setLoading(true);
@@ -94,34 +170,28 @@ export function ReportsPage() {
     ],
     [],
   );
-  const visibleTabs = useVisibleTabs(tabItems, TAB_PERMISSIONS);
+  const { can } = usePermissions();
+  const visibleTabs = useVisibleTabs(tabItems, TAB_PERMISSIONS).filter(
+    (item) => item.key !== "profit" || (can("tab.reports.profit") && can("view.cost")),
+  );
   const activeTab = (visibleTabs.some((t) => t.key === tab) ? tab : (visibleTabs[0]?.key ?? "sales")) as ReportsTab;
   const salesVisible = visibleTabs.some((t) => t.key === "sales");
+  const profitVisible = visibleTabs.some((t) => t.key === "profit");
 
-  const loadReport = useCallback(async () => {
-    if (!dateFrom || !dateTo || dateFrom > dateTo) return;
-    const seq = ++reportSeq.current;
-    setReportLoading(true);
-    setReportError(null);
-    try {
-      const data = await api<SalesReport>(
-        `/reports/sales?date_from=${encodeURIComponent(dateFrom)}&date_to=${encodeURIComponent(dateTo)}`,
-      );
-      if (seq !== reportSeq.current) return;
-      setReport(data ?? null);
-    } catch {
-      if (seq !== reportSeq.current) return;
-      setReportError(ar.reports.sales.loadError);
-      setReport(null);
-    } finally {
-      if (seq === reportSeq.current) setReportLoading(false);
-    }
-  }, [dateFrom, dateTo]);
-
-  useEffect(() => {
-    if (activeTab !== "sales" || !salesVisible || !context) return;
-    void loadReport();
-  }, [activeTab, salesVisible, context, loadReport]);
+  const sales = usePeriodReport<SalesReport>({
+    path: "/reports/sales",
+    enabled: activeTab === "sales" && salesVisible,
+    from: dateFrom,
+    to: dateTo,
+    errorMessage: ar.reports.sales.loadError,
+  });
+  const profit = usePeriodReport<ProfitReport>({
+    path: "/reports/profit",
+    enabled: activeTab === "profit" && profitVisible,
+    from: dateFrom,
+    to: dateTo,
+    errorMessage: ar.reports.profit.loadError,
+  });
 
   function applyToday() {
     if (!context) return;
@@ -195,48 +265,48 @@ export function ReportsPage() {
 
           {activeTab === "sales" && salesVisible ? (
             <div className="space-y-4">
-              {reportError ? (
+              {sales.error ? (
                 <div
                   role="alert"
                   className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
                 >
-                  <span>{reportError}</span>
-                  <Button variant="ghost" onClick={() => void loadReport()} disabled={reportLoading}>
+                  <span>{sales.error}</span>
+                  <Button variant="ghost" onClick={() => void sales.reload()} disabled={sales.loading}>
                     {ar.reports.retry}
                   </Button>
                 </div>
               ) : null}
 
-              {reportLoading ? (
+              {sales.loading ? (
                 <div className="text-sm text-slate-500">{ar.common.loading}</div>
-              ) : report ? (
+              ) : sales.data ? (
                 <>
                   <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
                     <StatCard
                       label={ar.reports.sales.invoiceCount}
-                      value={formatCount(report.summary.invoice_count)}
+                      value={formatCount(sales.data.summary.invoice_count)}
                       icon={ReceiptText}
                     />
                     <StatCard
                       label={ar.reports.sales.salesTotal}
-                      value={<Money value={report.summary.sales_total} tone="inherit" />}
+                      value={<Money value={sales.data.summary.sales_total} tone="inherit" />}
                       icon={ShoppingCart}
                     />
                     <StatCard
                       label={ar.reports.sales.returnsTotal}
-                      value={<Money value={report.summary.returns_total} tone="inherit" />}
-                      note={`${formatCount(report.summary.returns_count)} ${ar.reports.sales.returnDoc}`}
+                      value={<Money value={sales.data.summary.returns_total} tone="inherit" />}
+                      note={`${formatCount(sales.data.summary.returns_count)} ${ar.reports.sales.returnDoc}`}
                       icon={RotateCcw}
                     />
                     <StatCard
                       label={ar.reports.sales.netTotal}
-                      value={<Money value={report.summary.net_total} tone="inherit" />}
+                      value={<Money value={sales.data.summary.net_total} tone="inherit" />}
                       featured
                       icon={BarChart3}
                     />
                   </div>
 
-                  {report.days.length === 0 ? (
+                  {sales.data.days.length === 0 ? (
                     <div className="rounded-2xl border border-dashed border-slate-300 p-8 text-center text-slate-500">
                       {ar.reports.sales.empty}
                     </div>
@@ -252,7 +322,7 @@ export function ReportsPage() {
                         </tr>
                       </thead>
                       <tbody>
-                        {report.days.map((day) => (
+                        {sales.data.days.map((day) => (
                           <tr key={day.date} className="border-t border-slate-100">
                             <td className="p-3"><span dir="ltr">{day.date}</span></td>
                             <td className="p-3">{formatCount(day.invoice_count)}</td>
@@ -267,11 +337,83 @@ export function ReportsPage() {
                 </>
               ) : null}
             </div>
-          ) : (
+          ) : null}
+
+          {activeTab === "profit" && profitVisible ? (
+            <div className="space-y-4">
+              <p className="text-xs text-slate-500">{ar.reports.profit.note}</p>
+
+              {profit.error ? (
+                <div
+                  role="alert"
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
+                >
+                  <span>{profit.error}</span>
+                  <Button variant="ghost" onClick={() => void profit.reload()} disabled={profit.loading}>
+                    {ar.reports.retry}
+                  </Button>
+                </div>
+              ) : null}
+
+              {profit.loading ? (
+                <div className="text-sm text-slate-500">{ar.common.loading}</div>
+              ) : profit.data ? (
+                <>
+                  <div className="grid gap-3 sm:grid-cols-3">
+                    <StatCard
+                      label={ar.reports.profit.netSales}
+                      value={<Money value={profit.data.summary.net_sales} tone="inherit" />}
+                      icon={ShoppingCart}
+                    />
+                    <StatCard
+                      label={ar.reports.profit.netCost}
+                      value={<Money value={profit.data.summary.net_cost} tone="inherit" />}
+                      icon={Boxes}
+                    />
+                    <StatCard
+                      label={ar.reports.profit.grossProfit}
+                      value={<Money value={profit.data.summary.profit} tone="inherit" />}
+                      featured
+                      icon={TrendingUp}
+                    />
+                  </div>
+
+                  {profit.data.days.length === 0 ? (
+                    <div className="rounded-2xl border border-dashed border-slate-300 p-8 text-center text-slate-500">
+                      {ar.reports.profit.empty}
+                    </div>
+                  ) : (
+                    <Table>
+                      <thead>
+                        <tr>
+                          <th className="p-3">{ar.reports.profit.date}</th>
+                          <th className="p-3">{ar.reports.profit.netSales}</th>
+                          <th className="p-3">{ar.reports.profit.netCost}</th>
+                          <th className="p-3">{ar.reports.profit.grossProfit}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {profit.data.days.map((day) => (
+                          <tr key={day.date} className="border-t border-slate-100">
+                            <td className="p-3"><span dir="ltr">{day.date}</span></td>
+                            <td className="p-3"><Money value={day.net_sales} /></td>
+                            <td className="p-3"><Money value={day.net_cost} /></td>
+                            <td className="p-3"><Money value={day.profit} tone="auto" /></td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </Table>
+                  )}
+                </>
+              ) : null}
+            </div>
+          ) : null}
+
+          {activeTab !== "sales" && activeTab !== "profit" ? (
             <div className="rounded-2xl border border-dashed border-slate-300 p-8 text-center text-slate-500">
               {ar.common.soon}
             </div>
-          )}
+          ) : null}
         </div>
       </Card>
     </div>

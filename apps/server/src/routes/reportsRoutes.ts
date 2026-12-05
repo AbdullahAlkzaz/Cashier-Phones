@@ -1,10 +1,35 @@
-import type { FastifyInstance } from "fastify";
-import type { Db } from "../db/index.js";
+import type { FastifyInstance, FastifyRequest } from "fastify";
 import {
+  canWithContext,
+  isAuthEnforced,
+  requestAuth,
+} from "../auth/requestContext.js";
+import type { Db } from "../db/index.js";
+import { Errors } from "../errors.js";
+import {
+  getProfitReport,
   getReportsContext,
   getSalesReport,
   resolvePeriod,
 } from "../services/reportsService.js";
+
+function periodQuery(request: FastifyRequest): { date_from?: string; date_to?: string } {
+  return request.query as { date_from?: string; date_to?: string };
+}
+
+/**
+ * ROUTE_PERMISSIONS holds one permission per route. The profit report also needs
+ * view.cost, so this route-level guard adds the second check without changing the
+ * global permission map or the shared auth flow.
+ */
+function requireProfitCost(db: Db) {
+  return async (request: FastifyRequest): Promise<void> => {
+    if (!isAuthEnforced(db)) return;
+    const ctx = requestAuth(request);
+    if (!ctx || !canWithContext(ctx, "view.cost"))
+      throw Errors.permissionRequired();
+  };
+}
 
 /** Read-only reports. Each endpoint reuses the shared period resolver. */
 export function registerReportsRoutes(
@@ -14,8 +39,18 @@ export function registerReportsRoutes(
   app.get("/api/v1/reports/context", async () => getReportsContext());
 
   app.get("/api/v1/reports/sales", async (request) => {
-    const query = request.query as { date_from?: string; date_to?: string };
+    const query = periodQuery(request);
     const period = resolvePeriod(query.date_from ?? "", query.date_to ?? "");
     return getSalesReport(deps.db, period);
   });
+
+  app.get(
+    "/api/v1/reports/profit",
+    { preHandler: requireProfitCost(deps.db) },
+    async (request) => {
+      const query = periodQuery(request);
+      const period = resolvePeriod(query.date_from ?? "", query.date_to ?? "");
+      return getProfitReport(deps.db, period);
+    },
+  );
 }

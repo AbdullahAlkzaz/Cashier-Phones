@@ -170,3 +170,102 @@ describe("ReportsPage sales tab", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 });
+
+const profitReport = {
+  period: { from: "2026-12-01", to: "2026-12-05" },
+  summary: { net_sales: 26_000, net_cost: 13_600, profit: 12_400 },
+  days: [
+    { date: "2026-12-01", net_sales: 17_000, net_cost: 5_000, profit: 12_000 },
+    { date: "2026-12-03", net_sales: -1_000, net_cost: -400, profit: -600 },
+  ],
+};
+
+function renderWith(permissions: string[]) {
+  return render(
+    <PermissionsProvider permissions={permissions} isOwner={false}>
+      <ReportsPage />
+    </PermissionsProvider>,
+  );
+}
+
+function mockProfit(profit: unknown) {
+  apiMock.mockImplementation(async (url: string) => {
+    if (String(url).startsWith("/reports/context")) return context;
+    if (String(url).startsWith("/reports/sales")) return salesReport;
+    if (String(url).startsWith("/reports/profit")) return profit;
+    throw new Error(`unexpected url ${url}`);
+  });
+}
+
+describe("ReportsPage profit tab", () => {
+  it("renders cards, the daily table and the expenses note", async () => {
+    mockProfit(profitReport);
+    renderWith([...perms, "view.cost"]);
+
+    fireEvent.click(await screen.findByRole("tab", { name: "الربح" }));
+
+    expect(
+      await screen.findByText("قبل المصروفات والمرتبات، ولا يشمل الصيانة"),
+    ).toBeTruthy();
+    expect(screen.getAllByText("صافي المبيعات").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("صافي التكلفة").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("مجمل الربح").length).toBeGreaterThan(0);
+    expect(screen.getByText("2026-12-01")).toBeTruthy();
+    expect(screen.getByText("2026-12-03")).toBeTruthy();
+    expect(screen.getAllByText("260").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("136").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("124").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("-6").length).toBeGreaterThan(0);
+  });
+
+  it("shows an empty state when the period has no rows", async () => {
+    mockProfit({
+      ...profitReport,
+      summary: { net_sales: 0, net_cost: 0, profit: 0 },
+      days: [],
+    });
+    renderWith([...perms, "view.cost"]);
+
+    fireEvent.click(await screen.findByRole("tab", { name: "الربح" }));
+
+    expect(
+      await screen.findByText("لا توجد مبيعات أو مرتجعات في هذه الفترة"),
+    ).toBeTruthy();
+  });
+
+  it("shows a profit error with retry (no silent failure)", async () => {
+    let failProfit = true;
+    apiMock.mockImplementation(async (url: string) => {
+      if (String(url).startsWith("/reports/context")) return context;
+      if (String(url).startsWith("/reports/sales")) return salesReport;
+      if (String(url).startsWith("/reports/profit")) {
+        if (failProfit) {
+          failProfit = false;
+          throw new Error("network");
+        }
+        return profitReport;
+      }
+      throw new Error(`unexpected url ${url}`);
+    });
+    renderWith([...perms, "view.cost"]);
+
+    fireEvent.click(await screen.findByRole("tab", { name: "الربح" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("تعذر تحميل تقرير الربح");
+
+    fireEvent.click(screen.getByRole("button", { name: "إعادة المحاولة" }));
+    expect(
+      await screen.findByText("قبل المصروفات والمرتبات، ولا يشمل الصيانة"),
+    ).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("hides the profit tab without view.cost even when tab.reports.profit is granted", async () => {
+    mockProfit(profitReport);
+    renderWith(perms);
+
+    await screen.findByRole("tab", { name: "المبيعات" });
+    expect(screen.queryByRole("tab", { name: "الربح" })).toBeNull();
+  });
+});

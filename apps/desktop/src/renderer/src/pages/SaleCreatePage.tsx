@@ -9,6 +9,7 @@ import {
 
 import { customerCreateSchema } from "@cashier/shared";
 import { api, ApiRequestError } from "../lib/api";
+import { cairoDate } from "../lib/cairoDate";
 import { creditLimitMode, type CustomerView, type SaleCustomer } from "../lib/customers";
 import { usePermissions } from "../lib/usePermissions";
 import { useOptionalOwner } from "../lib/useOwner";
@@ -97,7 +98,7 @@ type PhoneLine = {
   imei: string;
   unit_price: number;
 };
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => cairoDate();
 const uid = () =>
   globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`;
 

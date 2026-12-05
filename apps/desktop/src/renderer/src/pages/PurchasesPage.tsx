@@ -9,6 +9,7 @@ import {
   apiMultipartList, apiUploadFile,
   ApiRequestError,
 } from "../lib/api";
+import { cairoDate } from "../lib/cairoDate";
 import {
   Button,
   Card,
@@ -146,7 +147,7 @@ type PhoneLine = {
   files: File[];
 };
 
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => cairoDate();
 const newId = () =>
   globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`;
 // Egyptian numbers: digits only, +20 / 0020 / 20 prefixes become a leading 0.

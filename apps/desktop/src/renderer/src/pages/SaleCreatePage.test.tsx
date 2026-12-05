@@ -70,3 +70,35 @@ describe("SaleCreatePage search filtering", () => {
     expect(screen.queryByRole("button", { name: /شاحن تالف/ })).toBeNull();
   });
 });
+
+describe("SaleCreatePage invoice date defaults to Cairo", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("uses the Cairo winter date when UTC is still on the previous day", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-04T23:30:00Z"));
+    render(<PermissionsProvider permissions={permissions} isOwner={false}><SaleCreatePage /></PermissionsProvider>);
+    expect((screen.getByLabelText("تاريخ الفاتورة") as HTMLInputElement).value).toBe("2026-12-05");
+  });
+
+  it("uses the Cairo summer date when UTC is still on the previous day", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-07-14T21:30:00Z"));
+    render(<PermissionsProvider permissions={permissions} isOwner={false}><SaleCreatePage /></PermissionsProvider>);
+    expect((screen.getByLabelText("تاريخ الفاتورة") as HTMLInputElement).value).toBe("2026-07-15");
+  });
+});
+
+describe("SaleCreatePage invoice date source", () => {
+  it("uses the shared cairoDate helper instead of UTC toISOString", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { dirname, join } = await import("node:path");
+    const { fileURLToPath } = await import("node:url");
+    const here = dirname(fileURLToPath(import.meta.url));
+    const source = readFileSync(join(here, "SaleCreatePage.tsx"), "utf8");
+    expect(source.includes('from "../lib/cairoDate"')).toBe(true);
+    expect(source.includes("new Date().toISOString().slice(0, 10)")).toBe(false);
+  });
+});

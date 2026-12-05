@@ -342,3 +342,122 @@ export function profitReport(
 
   return { summary, days };
 }
+
+/**
+ * Purchases report source: invoices by invoice_date (posted only), returns by
+ * return_date, both compared as YYYY-MM-DD text. Purchase returns have no status
+ * column. Definitions match purchasesRepository.purchaseOverview
+ * (total / total_refund), so the page cards and this report agree.
+ */
+export interface PurchasesReportDayRow {
+  date: string;
+  invoice_count: number;
+  purchases_total: number;
+  returns_count: number;
+  returns_total: number;
+}
+
+export interface PurchasesReportSummaryRow {
+  invoice_count: number;
+  purchases_total: number;
+  returns_count: number;
+  returns_total: number;
+}
+
+export interface PurchasesReportSupplierRow {
+  supplier_id: number | null;
+  supplier_name: string | null;
+  invoice_count: number;
+  purchases_total: number;
+  returns_count: number;
+  returns_total: number;
+}
+
+export interface PurchasesReportRows {
+  summary: PurchasesReportSummaryRow;
+  days: PurchasesReportDayRow[];
+  suppliers: PurchasesReportSupplierRow[];
+}
+
+export function purchasesReport(
+  db: Db,
+  from: string,
+  to: string,
+): PurchasesReportRows {
+  const params = { from, to };
+  const summary = db
+    .prepare(
+      `SELECT
+        (SELECT COUNT(*) FROM purchase_invoices pi
+          WHERE pi.invoice_date >= @from AND pi.invoice_date <= @to
+            AND pi.status = 'posted') AS invoice_count,
+        (SELECT COALESCE(SUM(pi.total), 0) FROM purchase_invoices pi
+          WHERE pi.invoice_date >= @from AND pi.invoice_date <= @to
+            AND pi.status = 'posted') AS purchases_total,
+        (SELECT COUNT(*) FROM purchase_returns pr
+          WHERE pr.return_date >= @from AND pr.return_date <= @to) AS returns_count,
+        (SELECT COALESCE(SUM(pr.total_refund), 0) FROM purchase_returns pr
+          WHERE pr.return_date >= @from AND pr.return_date <= @to) AS returns_total`,
+    )
+    .get(params) as PurchasesReportSummaryRow;
+
+  // Union of purchase days and return days: a return recorded in another month than
+  // its invoice still appears on its own return_date.
+  const days = db
+    .prepare(
+      `WITH days(d) AS (
+        SELECT pi.invoice_date FROM purchase_invoices pi
+          WHERE pi.invoice_date >= @from AND pi.invoice_date <= @to
+            AND pi.status = 'posted'
+        UNION
+        SELECT pr.return_date FROM purchase_returns pr
+          WHERE pr.return_date >= @from AND pr.return_date <= @to
+      )
+      SELECT dy.d AS date,
+        (SELECT COUNT(*) FROM purchase_invoices pi
+          WHERE pi.invoice_date = dy.d AND pi.status = 'posted') AS invoice_count,
+        (SELECT COALESCE(SUM(pi.total), 0) FROM purchase_invoices pi
+          WHERE pi.invoice_date = dy.d AND pi.status = 'posted') AS purchases_total,
+        (SELECT COUNT(*) FROM purchase_returns pr
+          WHERE pr.return_date = dy.d) AS returns_count,
+        (SELECT COALESCE(SUM(pr.total_refund), 0) FROM purchase_returns pr
+          WHERE pr.return_date = dy.d) AS returns_total
+      FROM days dy ORDER BY dy.d`,
+    )
+    .all(params) as PurchasesReportDayRow[];
+
+  // One row per supplier; supplier_id NULL is the "individuals" bucket (purchases from
+  // individuals carry no supplier). NULL keys compare with IS, not =.
+  const suppliers = db
+    .prepare(
+      `WITH p AS (
+        SELECT pi.supplier_id AS sid, COUNT(*) AS c, SUM(pi.total) AS t
+        FROM purchase_invoices pi
+        WHERE pi.invoice_date >= @from AND pi.invoice_date <= @to
+          AND pi.status = 'posted'
+        GROUP BY pi.supplier_id
+      ),
+      r AS (
+        SELECT pr.supplier_id AS sid, COUNT(*) AS c, SUM(pr.total_refund) AS t
+        FROM purchase_returns pr
+        WHERE pr.return_date >= @from AND pr.return_date <= @to
+        GROUP BY pr.supplier_id
+      ),
+      keys AS (
+        SELECT sid FROM p UNION SELECT sid FROM r
+      )
+      SELECT k.sid AS supplier_id, s.name AS supplier_name,
+        COALESCE(p.c, 0) AS invoice_count,
+        COALESCE(p.t, 0) AS purchases_total,
+        COALESCE(r.c, 0) AS returns_count,
+        COALESCE(r.t, 0) AS returns_total
+      FROM keys k
+      LEFT JOIN suppliers s ON s.id = k.sid
+      LEFT JOIN p ON p.sid IS k.sid
+      LEFT JOIN r ON r.sid IS k.sid
+      ORDER BY (k.sid IS NULL), COALESCE(p.t, 0) DESC, s.name, k.sid`,
+    )
+    .all(params) as PurchasesReportSupplierRow[];
+
+  return { summary, days, suppliers };
+}

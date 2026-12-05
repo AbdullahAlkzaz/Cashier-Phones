@@ -212,3 +212,48 @@ export function getInventoryReport(
     last_stocktake: repo.lastCompletedStockCount(db),
   };
 }
+
+export interface PurchasesReportSummary {
+  invoice_count: number;
+  purchases_total: number;
+  returns_count: number;
+  returns_total: number;
+  net_total: number;
+}
+
+export interface PurchasesReportDay extends PurchasesReportSummary {
+  date: string;
+}
+
+export interface PurchasesReportSupplier extends PurchasesReportSummary {
+  supplier_id: number | null;
+  supplier_name: string | null;
+}
+
+export interface PurchasesReport {
+  period: { from: string; to: string };
+  summary: PurchasesReportSummary;
+  days: PurchasesReportDay[];
+  suppliers: PurchasesReportSupplier[];
+}
+
+/**
+ * Read-only purchases report for one period. Net is the one derived value:
+ * purchases − purchase returns. Same definitions as the purchases page cards.
+ * The route also requires view.cost, because purchase totals are cost figures.
+ */
+export function getPurchasesReport(db: Db, period: Period): PurchasesReport {
+  const raw = repo.purchasesReport(db, period.from, period.to);
+  const withNet = <T extends { purchases_total: number; returns_total: number }>(
+    row: T,
+  ): T & { net_total: number } => ({
+    ...row,
+    net_total: row.purchases_total - row.returns_total,
+  });
+  return {
+    period: { from: period.from, to: period.to },
+    summary: withNet(raw.summary),
+    days: raw.days.map((day) => withNet(day)),
+    suppliers: raw.suppliers.map((row) => withNet(row)),
+  };
+}

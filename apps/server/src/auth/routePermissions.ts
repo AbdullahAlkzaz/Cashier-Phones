@@ -68,6 +68,7 @@ const ROUTE_PERMISSIONS: Record<string, RoutePermission> = {
   [`GET /api/v1/reports/context`]: "page.reports",
   [`GET /api/v1/reports/sales`]: "tab.reports.sales",
   [`GET /api/v1/reports/profit`]: "tab.reports.profit",
+  [`GET /api/v1/reports/purchases`]: "tab.reports.purchases",
   [`GET /api/v1/reports/inventory`]: "tab.reports.inventory",
   [`POST /api/v1/sales`]: "action.sale.create",
   [`POST /api/v1/sales/:id/void`]: "action.sale.create",

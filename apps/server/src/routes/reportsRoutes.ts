@@ -9,6 +9,7 @@ import { Errors } from "../errors.js";
 import {
   getInventoryReport,
   getProfitReport,
+  getPurchasesReport,
   getReportsContext,
   getSalesReport,
   resolvePeriod,
@@ -19,11 +20,11 @@ function periodQuery(request: FastifyRequest): { date_from?: string; date_to?: s
 }
 
 /**
- * ROUTE_PERMISSIONS holds one permission per route. The profit report also needs
- * view.cost, so this route-level guard adds the second check without changing the
+ * ROUTE_PERMISSIONS holds one permission per route. The profit and purchases reports
+ * also need view.cost, so this route-level guard adds the second check without changing the
  * global permission map or the shared auth flow.
  */
-function requireProfitCost(db: Db) {
+function requireViewCost(db: Db) {
   return async (request: FastifyRequest): Promise<void> => {
     if (!isAuthEnforced(db)) return;
     const ctx = requestAuth(request);
@@ -47,11 +48,21 @@ export function registerReportsRoutes(
 
   app.get(
     "/api/v1/reports/profit",
-    { preHandler: requireProfitCost(deps.db) },
+    { preHandler: requireViewCost(deps.db) },
     async (request) => {
       const query = periodQuery(request);
       const period = resolvePeriod(query.date_from ?? "", query.date_to ?? "");
       return getProfitReport(deps.db, period);
+    },
+  );
+
+  app.get(
+    "/api/v1/reports/purchases",
+    { preHandler: requireViewCost(deps.db) },
+    async (request) => {
+      const query = periodQuery(request);
+      const period = resolvePeriod(query.date_from ?? "", query.date_to ?? "");
+      return getPurchasesReport(deps.db, period);
     },
   );
 

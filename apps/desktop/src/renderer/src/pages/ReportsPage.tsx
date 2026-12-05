@@ -102,6 +102,23 @@ type InventoryReport = {
   } | null;
 };
 
+type PurchasesReportTotals = {
+  invoice_count: number;
+  purchases_total: number;
+  returns_count: number;
+  returns_total: number;
+  net_total: number;
+};
+
+type PurchasesReport = {
+  period: { from: string; to: string };
+  summary: PurchasesReportTotals;
+  days: Array<PurchasesReportTotals & { date: string }>;
+  suppliers: Array<
+    PurchasesReportTotals & { supplier_id: number | null; supplier_name: string | null }
+  >;
+};
+
 const TAB_PERMISSIONS: Record<ReportsTab, string> = {
   sales: "tab.reports.sales",
   profit: "tab.reports.profit",
@@ -207,12 +224,15 @@ export function ReportsPage() {
   );
   const { can } = usePermissions();
   const visibleTabs = useVisibleTabs(tabItems, TAB_PERMISSIONS).filter(
-    (item) => item.key !== "profit" || (can("tab.reports.profit") && can("view.cost")),
+    (item) =>
+      (item.key !== "profit" || (can("tab.reports.profit") && can("view.cost"))) &&
+      (item.key !== "purchases" || (can("tab.reports.purchases") && can("view.cost"))),
   );
   const activeTab = (visibleTabs.some((t) => t.key === tab) ? tab : (visibleTabs[0]?.key ?? "sales")) as ReportsTab;
   const salesVisible = visibleTabs.some((t) => t.key === "sales");
   const profitVisible = visibleTabs.some((t) => t.key === "profit");
   const inventoryVisible = visibleTabs.some((t) => t.key === "inventory");
+  const purchasesVisible = visibleTabs.some((t) => t.key === "purchases");
 
   const sales = usePeriodReport<SalesReport>({
     path: "/reports/sales",
@@ -227,6 +247,13 @@ export function ReportsPage() {
     from: dateFrom,
     to: dateTo,
     errorMessage: ar.reports.profit.loadError,
+  });
+  const purchases = usePeriodReport<PurchasesReport>({
+    path: "/reports/purchases",
+    enabled: activeTab === "purchases" && purchasesVisible,
+    from: dateFrom,
+    to: dateTo,
+    errorMessage: ar.reports.purchases.loadError,
   });
 
   const inventorySeq = useRef(0);
@@ -593,7 +620,110 @@ export function ReportsPage() {
             </div>
           ) : null}
 
-          {activeTab !== "sales" && activeTab !== "profit" && activeTab !== "inventory" ? (
+          {activeTab === "purchases" && purchasesVisible ? (
+            <div className="space-y-4">
+              <p className="text-xs text-slate-500">{ar.reports.purchases.note}</p>
+              {purchases.error ? (
+                <div
+                  role="alert"
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
+                >
+                  <span>{purchases.error}</span>
+                  <Button variant="ghost" onClick={() => void purchases.reload()} disabled={purchases.loading}>
+                    {ar.reports.retry}
+                  </Button>
+                </div>
+              ) : null}
+
+              {purchases.loading ? (
+                <div className="text-sm text-slate-500">{ar.common.loading}</div>
+              ) : purchases.data ? (
+                <>
+                  <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                    <StatCard
+                      label={ar.reports.purchases.invoiceCount}
+                      value={formatCount(purchases.data.summary.invoice_count)}
+                      icon={ReceiptText}
+                    />
+                    <StatCard
+                      label={ar.reports.purchases.purchasesTotal}
+                      value={<Money value={purchases.data.summary.purchases_total} tone="inherit" />}
+                      icon={ShoppingCart}
+                    />
+                    <StatCard
+                      label={ar.reports.purchases.returnsTotal}
+                      value={<Money value={purchases.data.summary.returns_total} tone="inherit" />}
+                      note={`${formatCount(purchases.data.summary.returns_count)} ${ar.reports.purchases.returnDoc}`}
+                      icon={RotateCcw}
+                    />
+                    <StatCard
+                      label={ar.reports.purchases.netTotal}
+                      value={<Money value={purchases.data.summary.net_total} tone="inherit" />}
+                      featured
+                      icon={BarChart3}
+                    />
+                  </div>
+
+                  {purchases.data.days.length === 0 ? (
+                    <div className="rounded-2xl border border-dashed border-slate-300 p-8 text-center text-slate-500">
+                      {ar.reports.purchases.empty}
+                    </div>
+                  ) : (
+                    <>
+                      <Table>
+                        <thead>
+                          <tr>
+                            <th className="p-3">{ar.reports.purchases.date}</th>
+                            <th className="p-3">{ar.reports.purchases.invoiceCount}</th>
+                            <th className="p-3">{ar.reports.purchases.purchasesTotal}</th>
+                            <th className="p-3">{ar.reports.purchases.returnsTotal}</th>
+                            <th className="p-3">{ar.reports.purchases.netTotal}</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {purchases.data.days.map((day) => (
+                            <tr key={day.date} className="border-t border-slate-100">
+                              <td className="p-3"><span dir="ltr">{day.date}</span></td>
+                              <td className="p-3">{formatCount(day.invoice_count)}</td>
+                              <td className="p-3"><Money value={day.purchases_total} /></td>
+                              <td className="p-3"><Money value={day.returns_total} /></td>
+                              <td className="p-3"><Money value={day.net_total} tone="auto" /></td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </Table>
+
+                      <div className="text-sm font-semibold text-slate-700">{ar.reports.purchases.bySupplier}</div>
+                      <Table>
+                        <thead>
+                          <tr>
+                            <th className="p-3">{ar.reports.purchases.supplier}</th>
+                            <th className="p-3">{ar.reports.purchases.invoiceCount}</th>
+                            <th className="p-3">{ar.reports.purchases.purchasesTotal}</th>
+                            <th className="p-3">{ar.reports.purchases.returnsTotal}</th>
+                            <th className="p-3">{ar.reports.purchases.netTotal}</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {purchases.data.suppliers.map((row) => (
+                            <tr key={row.supplier_id ?? "individuals"} className="border-t border-slate-100">
+                              <td className="p-3">{row.supplier_id === null ? ar.reports.purchases.individuals : (row.supplier_name ?? "")}</td>
+                              <td className="p-3">{formatCount(row.invoice_count)}</td>
+                              <td className="p-3"><Money value={row.purchases_total} /></td>
+                              <td className="p-3"><Money value={row.returns_total} /></td>
+                              <td className="p-3"><Money value={row.net_total} tone="auto" /></td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </Table>
+                    </>
+                  )}
+                </>
+              ) : null}
+            </div>
+          ) : null}
+
+          {activeTab !== "sales" && activeTab !== "profit" && activeTab !== "inventory" && activeTab !== "purchases" ? (
             <div className="rounded-2xl border border-dashed border-slate-300 p-8 text-center text-slate-500">
               {ar.common.soon}
             </div>

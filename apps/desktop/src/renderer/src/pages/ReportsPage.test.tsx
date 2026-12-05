@@ -349,3 +349,83 @@ describe("ReportsPage inventory tab", () => {
     expect(screen.getByText("تكلفة الزيادة")).toBeTruthy();
   });
 });
+
+const purchasesReportFixture = {
+  period: { from: "2026-12-01", to: "2026-12-05" },
+  summary: { invoice_count: 3, purchases_total: 90_000, returns_count: 1, returns_total: 10_000, net_total: 80_000 },
+  days: [
+    { date: "2026-12-01", invoice_count: 2, purchases_total: 70_000, returns_count: 0, returns_total: 0, net_total: 70_000 },
+    { date: "2026-12-02", invoice_count: 1, purchases_total: 20_000, returns_count: 1, returns_total: 10_000, net_total: 10_000 },
+  ],
+  suppliers: [
+    { supplier_id: 7, supplier_name: "مورد الاختبار", invoice_count: 2, purchases_total: 70_000, returns_count: 1, returns_total: 10_000, net_total: 60_000 },
+    { supplier_id: null, supplier_name: null, invoice_count: 1, purchases_total: 20_000, returns_count: 0, returns_total: 0, net_total: 20_000 },
+  ],
+};
+
+function mockPurchases(purchases: unknown) {
+  apiMock.mockImplementation(async (url: string) => {
+    if (String(url).startsWith("/reports/context")) return context;
+    if (String(url).startsWith("/reports/sales")) return salesReport;
+    if (String(url).startsWith("/reports/purchases")) return purchases;
+    throw new Error(`unexpected url ${url}`);
+  });
+}
+
+describe("ReportsPage purchases tab", () => {
+  it("shows cards, daily table and supplier table with an individuals row", async () => {
+    mockPurchases(purchasesReportFixture);
+    renderWith([...perms, "view.cost"]);
+    fireEvent.click((await screen.findAllByText("المشتريات"))[0]!);
+
+    expect((await screen.findAllByText("إجمالي المشتريات")).length).toBeGreaterThan(0);
+    expect(screen.getAllByText("مرتجعات الشراء").length).toBeGreaterThan(0);
+    expect(screen.getByText("2026-12-01")).toBeTruthy();
+    expect(screen.getByText("مورد الاختبار")).toBeTruthy();
+    expect(screen.getByText("أفراد (بدون مورد)")).toBeTruthy();
+    expect(screen.getAllByText("900").length).toBeGreaterThan(0);
+  });
+
+  it("shows an empty state when the period has no rows", async () => {
+    mockPurchases({
+      ...purchasesReportFixture,
+      summary: { invoice_count: 0, purchases_total: 0, returns_count: 0, returns_total: 0, net_total: 0 },
+      days: [],
+      suppliers: [],
+    });
+    renderWith([...perms, "view.cost"]);
+    fireEvent.click((await screen.findAllByText("المشتريات"))[0]!);
+    expect(await screen.findByText("لا توجد مشتريات أو مرتجعات في هذه الفترة")).toBeTruthy();
+  });
+
+  it("shows an error with retry (no silent failure)", async () => {
+    let fail = true;
+    apiMock.mockImplementation(async (url: string) => {
+      if (String(url).startsWith("/reports/context")) return context;
+      if (String(url).startsWith("/reports/sales")) return salesReport;
+      if (String(url).startsWith("/reports/purchases")) {
+        if (fail) {
+          fail = false;
+          throw new Error("network");
+        }
+        return purchasesReportFixture;
+      }
+      throw new Error(`unexpected url ${url}`);
+    });
+    renderWith([...perms, "view.cost"]);
+    fireEvent.click((await screen.findAllByText("المشتريات"))[0]!);
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("تعذر تحميل تقرير المشتريات");
+    fireEvent.click(screen.getByRole("button", { name: "إعادة المحاولة" }));
+    expect((await screen.findAllByText("إجمالي المشتريات")).length).toBeGreaterThan(0);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("hides the purchases tab without view.cost even when tab.reports.purchases is granted", async () => {
+    mockPurchases(purchasesReportFixture);
+    renderWith(perms);
+    await screen.findAllByText("المبيعات");
+    expect(screen.queryByText("المشتريات")).toBeNull();
+  });
+});

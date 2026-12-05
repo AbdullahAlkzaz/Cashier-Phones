@@ -1,4 +1,5 @@
 export * from "./money";
+export * from "./date";
 export * from "./cashVariance";
 export * from "./profit";
 export * from "./recurring";

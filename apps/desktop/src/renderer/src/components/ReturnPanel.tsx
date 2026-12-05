@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { cairoDate } from "@cashier/shared";
 
 import { api, ApiRequestError } from "../lib/api";
 import { usePermissions } from "../lib/usePermissions";
@@ -21,6 +22,9 @@ import { useFormValidation, type FieldSpec, type FormError } from "./forms/useFo
 
 type Kind = "sale" | "purchase";
 type Paged<T> = { items: T[]; page: number; page_size: number; total: number };
+
+/** Default return date on the Cairo calendar (YYYY-MM-DD). */
+export const defaultReturnDate = () => cairoDate();
 
 const errorText = (error: unknown, fallback: string) =>
   error instanceof ApiRequestError ? error.messageAr : fallback;
@@ -143,7 +147,7 @@ export function ReturnPanel({
     setMessage("");
     const common = {
       request_id: requestId.current,
-      return_date: new Date().toLocaleDateString("en-CA"),
+      return_date: defaultReturnDate(),
       reason: reason.trim() || undefined,
     };
     type Created = { number: number; total_refund: number };

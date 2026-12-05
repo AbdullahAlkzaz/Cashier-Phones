@@ -26,7 +26,7 @@ describe("PurchasesPage invoice date defaults to Cairo", () => {
   it("uses the shared cairoDate helper instead of UTC toISOString", () => {
     const here = dirname(fileURLToPath(import.meta.url));
     const source = readFileSync(join(here, "PurchasesPage.tsx"), "utf8");
-    expect(source.includes('from "../lib/cairoDate"')).toBe(true);
+    expect(source.includes('from "@cashier/shared"')).toBe(true);
     expect(source.includes("new Date().toISOString().slice(0, 10)")).toBe(false);
   });
 });

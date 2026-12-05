@@ -4,6 +4,8 @@
  * same result to draw the badge. Nothing here is stored in the database.
  */
 
+import { cairoDate } from "./date";
+
 export type RecurringPeriod = "weekly" | "monthly" | "yearly";
 export type RecurringStatus = "upcoming" | "due" | "overdue";
 
@@ -34,14 +36,9 @@ export interface RecurringPeriodView {
 const DAY = 86_400_000;
 const pad = (value: number) => String(value).padStart(2, "0");
 
-/** Calendar date in Africa/Cairo, "YYYY-MM-DD". */
+/** @deprecated use cairoDate from "./date" (kept for existing callers). */
 export function cairoDateString(at: Date = new Date()): string {
-  return new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Africa/Cairo",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(at);
+  return cairoDate(at);
 }
 
 function dayNumber(date: string): number {

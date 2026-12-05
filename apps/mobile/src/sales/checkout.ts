@@ -1,4 +1,4 @@
-import { saleCreateSchema } from "@cashier/shared";
+import { cairoDate, saleCreateSchema } from "@cashier/shared";
 import type { CartItem } from "./cart";
 
 export type PaymentSplit = { account: string; amount: number };
@@ -38,7 +38,7 @@ export interface SaleCreateBody {
 }
 
 export function todayDate(): string {
-  return new Date().toISOString().slice(0, 10);
+  return cairoDate();
 }
 
 export function makeIdempotencyKey(): string {

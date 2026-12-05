@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { PermissionsProvider } from "../lib/usePermissions";
-import { ReturnPanel } from "./ReturnPanel";
+import { ReturnPanel, defaultReturnDate } from "./ReturnPanel";
 
 const apiMock = vi.hoisted(() => vi.fn());
 
@@ -137,5 +137,23 @@ describe("ReturnPanel permissions", () => {
     );
     expect(onDone).toHaveBeenCalled();
     expect(screen.queryByText("كلمة سر المالك")).toBeNull();
+  });
+});
+
+describe("defaultReturnDate (Cairo)", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("uses the Cairo winter date when UTC is still on the previous day", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-04T23:30:00Z"));
+    expect(defaultReturnDate()).toBe("2026-12-05");
+  });
+
+  it("uses the Cairo summer date when UTC is still on the previous day", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-07-14T21:30:00Z"));
+    expect(defaultReturnDate()).toBe("2026-07-15");
   });
 });

@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { saleCreateSchema } from "@cashier/shared";
 import {
   buildSaleBody,
@@ -8,6 +8,7 @@ import {
   evaluateCheckout,
   makeIdempotencyKey,
   shouldRetrySaleSave,
+  todayDate,
   type PayRow,
   type SaleCustomer,
 } from "../src/sales/checkout";
@@ -224,5 +225,24 @@ describe("mixed cart guard", () => {
     let cart = addProduct(EMPTY_CART, { productId: 1, name: "x", price: 1000, stock: 1 });
     cart = addPhone(cart, { phoneId: 2, name: "p", imei: "1", price: 2000 }).cart;
     expect(cartSaleKind(cart.items)).toBe("mixed");
+  });
+});
+
+
+describe("todayDate (Cairo)", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("uses the Cairo winter date when UTC is still on the previous day", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-04T23:30:00Z"));
+    expect(todayDate()).toBe("2026-12-05");
+  });
+
+  it("uses the Cairo summer date when UTC is still on the previous day", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-07-14T21:30:00Z"));
+    expect(todayDate()).toBe("2026-07-15");
   });
 });

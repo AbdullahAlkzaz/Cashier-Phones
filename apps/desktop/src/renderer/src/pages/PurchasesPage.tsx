@@ -9,7 +9,7 @@ import {
   apiMultipartList, apiUploadFile,
   ApiRequestError,
 } from "../lib/api";
-import { cairoDate } from "../lib/cairoDate";
+import { cairoDate } from "@cashier/shared";
 import {
   Button,
   Card,

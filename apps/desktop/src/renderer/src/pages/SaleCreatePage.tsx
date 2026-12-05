@@ -9,7 +9,7 @@ import {
 
 import { customerCreateSchema } from "@cashier/shared";
 import { api, ApiRequestError } from "../lib/api";
-import { cairoDate } from "../lib/cairoDate";
+import { cairoDate } from "@cashier/shared";
 import { creditLimitMode, type CustomerView, type SaleCustomer } from "../lib/customers";
 import { usePermissions } from "../lib/usePermissions";
 import { useOptionalOwner } from "../lib/useOwner";

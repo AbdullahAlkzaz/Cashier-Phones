@@ -98,7 +98,7 @@ describe("SaleCreatePage invoice date source", () => {
     const { fileURLToPath } = await import("node:url");
     const here = dirname(fileURLToPath(import.meta.url));
     const source = readFileSync(join(here, "SaleCreatePage.tsx"), "utf8");
-    expect(source.includes('from "../lib/cairoDate"')).toBe(true);
+    expect(source.includes('from "@cashier/shared"')).toBe(true);
     expect(source.includes("new Date().toISOString().slice(0, 10)")).toBe(false);
   });
 });

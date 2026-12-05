@@ -52,6 +52,21 @@ describe("sales posting", () => {
     expect((db.prepare("SELECT COUNT(*) AS count FROM sales_invoices").get() as { count: number }).count).toBe(0);
   });
 
+  it("sells more than half the stock (regression) and reports INSUFFICIENT_STOCK only when truly short", async () => {
+    // Regression: decrementProductQty used to re-check stock after inserting the -qty
+    // movement, so selling more than half the balance falsely failed (5 - 3 < 3).
+    const product = addProduct("مخزون كافٍ", 1000, 5);
+    const ok = await app.inject({ method: "POST", url: "/api/v1/sales", payload: { kind: "products", invoice_date: date, items: [productLine(product, 3, 1000)] } });
+    expect(ok.statusCode).toBe(201);
+    expect((db.prepare("SELECT qty FROM products WHERE id = ?").get(product) as { qty: number }).qty).toBe(2);
+
+    const over = await app.inject({ method: "POST", url: "/api/v1/sales", payload: { kind: "products", invoice_date: date, items: [productLine(product, 3, 1000)] } });
+    expect(over.statusCode).toBe(409);
+    expect(json(over).code).toBe("INSUFFICIENT_STOCK");
+    expect((db.prepare("SELECT qty FROM products WHERE id = ?").get(product) as { qty: number }).qty).toBe(2);
+    expect((db.prepare("SELECT COUNT(*) AS count FROM sales_invoices").get() as { count: number }).count).toBe(1);
+  });
+
   it("sells a phone once and changes its status", async () => {
     const phone = addPhone("490154203237518", 300000);
     const first = await app.inject({ method: "POST", url: "/api/v1/sales", payload: { kind: "phones", invoice_date: date, items: [phoneLine(phone, 300000)] } });

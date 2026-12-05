@@ -173,10 +173,10 @@ describe("ReportsPage sales tab", () => {
 
 const profitReport = {
   period: { from: "2026-12-01", to: "2026-12-05" },
-  summary: { net_sales: 26_000, net_cost: 13_600, profit: 12_400 },
+  summary: { net_sales: 26_000, net_cost: 13_600, damaged_cost: 2_000, profit: 12_400 },
   days: [
-    { date: "2026-12-01", net_sales: 17_000, net_cost: 5_000, profit: 12_000 },
-    { date: "2026-12-03", net_sales: -1_000, net_cost: -400, profit: -600 },
+    { date: "2026-12-01", net_sales: 17_000, net_cost: 5_000, damaged_cost: 0, profit: 12_000 },
+    { date: "2026-12-03", net_sales: -1_000, net_cost: -400, damaged_cost: 2_000, profit: -600 },
   ],
 };
 
@@ -209,11 +209,13 @@ describe("ReportsPage profit tab", () => {
     ).toBeTruthy();
     expect(screen.getAllByText("صافي المبيعات").length).toBeGreaterThan(0);
     expect(screen.getAllByText("صافي التكلفة").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("تكلفة التالف").length).toBeGreaterThan(0);
     expect(screen.getAllByText("مجمل الربح").length).toBeGreaterThan(0);
     expect(screen.getByText("2026-12-01")).toBeTruthy();
     expect(screen.getByText("2026-12-03")).toBeTruthy();
     expect(screen.getAllByText("260").length).toBeGreaterThan(0);
     expect(screen.getAllByText("136").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("20").length).toBeGreaterThan(0);
     expect(screen.getAllByText("124").length).toBeGreaterThan(0);
     expect(screen.getAllByText("-6").length).toBeGreaterThan(0);
   });
@@ -221,7 +223,7 @@ describe("ReportsPage profit tab", () => {
   it("shows an empty state when the period has no rows", async () => {
     mockProfit({
       ...profitReport,
-      summary: { net_sales: 0, net_cost: 0, profit: 0 },
+      summary: { net_sales: 0, net_cost: 0, damaged_cost: 0, profit: 0 },
       days: [],
     });
     renderWith([...perms, "view.cost"]);

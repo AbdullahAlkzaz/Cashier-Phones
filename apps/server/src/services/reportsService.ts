@@ -121,12 +121,14 @@ export interface ProfitReportDay {
   date: string;
   net_sales: number;
   net_cost: number;
+  damaged_cost: number;
   profit: number;
 }
 
 export interface ProfitReportSummary {
   net_sales: number;
   net_cost: number;
+  damaged_cost: number;
   profit: number;
 }
 
@@ -138,7 +140,9 @@ export interface ProfitReport {
 
 /**
  * Read-only gross profit for one period. The equation is the dashboard's month profit:
- * (sales − returns) − (sales cost − returned cost). No expenses, salaries or repairs.
+ * (sales − returns) − (sales cost − healthy returned cost). Damaged returns keep their
+ * cost (restock = 0), so it is shown as damaged_cost but not subtracted again.
+ * No expenses, salaries or repairs.
  */
 export function getProfitReport(db: Db, period: Period): ProfitReport {
   const raw = repo.profitReport(db, period.from, period.to);
@@ -147,10 +151,16 @@ export function getProfitReport(db: Db, period: Period): ProfitReport {
     returns_total: number;
     sales_cost: number;
     return_cost: number;
+    damaged_cost: number;
   }): ProfitReportSummary => {
     const net_sales = row.sales_total - row.returns_total;
     const net_cost = row.sales_cost - row.return_cost;
-    return { net_sales, net_cost, profit: net_sales - net_cost };
+    return {
+      net_sales,
+      net_cost,
+      damaged_cost: row.damaged_cost,
+      profit: net_sales - net_cost,
+    };
   };
   return {
     period: { from: period.from, to: period.to },

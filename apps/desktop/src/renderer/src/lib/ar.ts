@@ -70,6 +70,7 @@ export const ar = {
       note: "قبل المصروفات والمرتبات، ولا يشمل الصيانة",
       netSales: "صافي المبيعات",
       netCost: "صافي التكلفة",
+      damagedCost: "تكلفة التالف",
       grossProfit: "مجمل الربح",
       date: "التاريخ",
     },

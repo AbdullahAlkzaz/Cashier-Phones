@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  AlertTriangle,
   BarChart3,
   Boxes,
   CreditCard,
@@ -59,12 +60,13 @@ type ProfitReportDay = {
   date: string;
   net_sales: number;
   net_cost: number;
+  damaged_cost: number;
   profit: number;
 };
 
 type ProfitReport = {
   period: { from: string; to: string };
-  summary: { net_sales: number; net_cost: number; profit: number };
+  summary: { net_sales: number; net_cost: number; damaged_cost: number; profit: number };
   days: ProfitReportDay[];
 };
 
@@ -359,7 +361,7 @@ export function ReportsPage() {
                 <div className="text-sm text-slate-500">{ar.common.loading}</div>
               ) : profit.data ? (
                 <>
-                  <div className="grid gap-3 sm:grid-cols-3">
+                  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                     <StatCard
                       label={ar.reports.profit.netSales}
                       value={<Money value={profit.data.summary.net_sales} tone="inherit" />}
@@ -369,6 +371,11 @@ export function ReportsPage() {
                       label={ar.reports.profit.netCost}
                       value={<Money value={profit.data.summary.net_cost} tone="inherit" />}
                       icon={Boxes}
+                    />
+                    <StatCard
+                      label={ar.reports.profit.damagedCost}
+                      value={<Money value={profit.data.summary.damaged_cost} tone="inherit" />}
+                      icon={AlertTriangle}
                     />
                     <StatCard
                       label={ar.reports.profit.grossProfit}
@@ -389,6 +396,7 @@ export function ReportsPage() {
                           <th className="p-3">{ar.reports.profit.date}</th>
                           <th className="p-3">{ar.reports.profit.netSales}</th>
                           <th className="p-3">{ar.reports.profit.netCost}</th>
+                          <th className="p-3">{ar.reports.profit.damagedCost}</th>
                           <th className="p-3">{ar.reports.profit.grossProfit}</th>
                         </tr>
                       </thead>
@@ -398,6 +406,7 @@ export function ReportsPage() {
                             <td className="p-3"><span dir="ltr">{day.date}</span></td>
                             <td className="p-3"><Money value={day.net_sales} /></td>
                             <td className="p-3"><Money value={day.net_cost} /></td>
+                            <td className="p-3"><Money value={day.damaged_cost} /></td>
                             <td className="p-3"><Money value={day.profit} tone="auto" /></td>
                           </tr>
                         ))}

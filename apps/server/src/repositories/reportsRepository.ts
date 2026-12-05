@@ -1,4 +1,5 @@
 import type { Db } from "../db/index.js";
+import { returnItemCostSql } from "./returnCostSql.js";
 
 /**
  * Sales report source: sales by invoice_date, returns by return_date, both compared as
@@ -77,9 +78,11 @@ export function salesReport(
 
 /**
  * Profit report source. Same definitions as salesDashboardRepository.salesOverview:
- * sales (si.total, posted) by invoice_date, returns (sr.total_refund) by return_date,
- * cost from sales_items (cost_total, else qty × unit_cost) and return items
- * (qty × unit_cost, regardless of restock). Tax is inside si.total / total_refund.
+ * sales (si.total, posted) by invoice_date, returns (sr.total_refund) by return_date.
+ * Sale cost uses sales_items.cost_total (fallback qty × unit_cost). Return cost is
+ * allocated from that exact cost only for healthy returns (restock = 1); damaged
+ * returns (restock = 0) stay a cost and are reported separately as damaged_cost.
+ * Tax is inside si.total / total_refund.
  */
 export interface ProfitReportDayRow {
   date: string;
@@ -87,6 +90,7 @@ export interface ProfitReportDayRow {
   returns_total: number;
   sales_cost: number;
   return_cost: number;
+  damaged_cost: number;
 }
 
 export interface ProfitReportSummaryRow {
@@ -94,12 +98,19 @@ export interface ProfitReportSummaryRow {
   returns_total: number;
   sales_cost: number;
   return_cost: number;
+  damaged_cost: number;
 }
 
 export interface ProfitReportRows {
   summary: ProfitReportSummaryRow;
   days: ProfitReportDayRow[];
 }
+
+const RETURN_ITEM_COST = returnItemCostSql({
+  saleItem: "si",
+  returnItem: "sri",
+  returnDoc: "sr",
+});
 
 export function profitReport(
   db: Db,
@@ -120,10 +131,18 @@ export function profitReport(
            LEFT JOIN sales_items item ON item.invoice_id = si.id
           WHERE si.invoice_date >= @from AND si.invoice_date <= @to
             AND si.status = 'posted') AS sales_cost,
-        (SELECT COALESCE(SUM(sri.qty * sri.unit_cost), 0)
+        (SELECT COALESCE(SUM(${RETURN_ITEM_COST}), 0)
            FROM sales_return_items sri
            JOIN sales_returns sr ON sr.id = sri.return_id
-          WHERE sr.return_date >= @from AND sr.return_date <= @to) AS return_cost`,
+           LEFT JOIN sales_items si ON si.id = sri.sales_item_id
+          WHERE sr.return_date >= @from AND sr.return_date <= @to
+            AND sri.restock = 1) AS return_cost,
+        (SELECT COALESCE(SUM(${RETURN_ITEM_COST}), 0)
+           FROM sales_return_items sri
+           JOIN sales_returns sr ON sr.id = sri.return_id
+           LEFT JOIN sales_items si ON si.id = sri.sales_item_id
+          WHERE sr.return_date >= @from AND sr.return_date <= @to
+            AND sri.restock = 0) AS damaged_cost`,
     )
     .get(params) as ProfitReportSummaryRow;
 
@@ -146,10 +165,18 @@ export function profitReport(
            FROM sales_invoices si
            LEFT JOIN sales_items item ON item.invoice_id = si.id
           WHERE si.invoice_date = dy.d AND si.status = 'posted') AS sales_cost,
-        (SELECT COALESCE(SUM(sri.qty * sri.unit_cost), 0)
+        (SELECT COALESCE(SUM(${RETURN_ITEM_COST}), 0)
            FROM sales_return_items sri
            JOIN sales_returns sr ON sr.id = sri.return_id
-          WHERE sr.return_date = dy.d) AS return_cost
+           LEFT JOIN sales_items si ON si.id = sri.sales_item_id
+          WHERE sr.return_date = dy.d
+            AND sri.restock = 1) AS return_cost,
+        (SELECT COALESCE(SUM(${RETURN_ITEM_COST}), 0)
+           FROM sales_return_items sri
+           JOIN sales_returns sr ON sr.id = sri.return_id
+           LEFT JOIN sales_items si ON si.id = sri.sales_item_id
+          WHERE sr.return_date = dy.d
+            AND sri.restock = 0) AS damaged_cost
       FROM days dy ORDER BY dy.d`,
     )
     .all(params) as ProfitReportDayRow[];

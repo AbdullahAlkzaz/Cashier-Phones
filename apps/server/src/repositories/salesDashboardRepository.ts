@@ -1,6 +1,7 @@
 import type { Db } from "../db/index.js";
 import { likePattern, LIKE_ESCAPE, numericSearch } from "../search.js";
 import type { Page } from "./inventoryRepository.js";
+import { returnItemCostSql } from "./returnCostSql.js";
 
 export interface DashboardScope {
   /** Set only for a non-owner session: today's own invoices/cards. */
@@ -26,9 +27,13 @@ export interface SalesListInput extends DashboardScope {
 type Row = Record<string, unknown>;
 
 const RETURNED_QTY = `(SELECT COALESCE(SUM(sri.qty), 0) FROM sales_return_items sri
-  JOIN sales_items ri ON ri.id = sri.sales_item_id WHERE ri.invoice_id = si.id)`;
+  JOIN sales_returns sr ON sr.id = sri.return_id
+  LEFT JOIN sales_items ri ON ri.id = sri.sales_item_id
+  WHERE COALESCE(ri.invoice_id, sr.sales_invoice_id) = si.id)`;
 const RETURNED_TOTAL = `(SELECT COALESCE(SUM(sri.line_total), 0) FROM sales_return_items sri
-  JOIN sales_items ri ON ri.id = sri.sales_item_id WHERE ri.invoice_id = si.id)`;
+  JOIN sales_returns sr ON sr.id = sri.return_id
+  LEFT JOIN sales_items ri ON ri.id = sri.sales_item_id
+  WHERE COALESCE(ri.invoice_id, sr.sales_invoice_id) = si.id)`;
 const SOLD_QTY = `(SELECT COALESCE(SUM(qty), 0) FROM sales_items WHERE invoice_id = si.id)`;
 /**
  * Actual money attached to a sale: at-invoice cash rows plus later allocations.
@@ -70,9 +75,22 @@ const PRODUCT_COST = `(SELECT COALESCE(SUM(${LINE_COST}), 0) FROM sales_items it
   WHERE item.invoice_id = si.id AND item.product_id IS NOT NULL)`;
 const PHONE_COST = `(SELECT COALESCE(SUM(${LINE_COST}), 0) FROM sales_items item
   WHERE item.invoice_id = si.id AND item.phone_id IS NOT NULL)`;
-/** Return item carries its own cost snapshot, so profit stays correct after a return. */
-const RETURNED_COST = `(SELECT COALESCE(SUM(sri.qty * sri.unit_cost), 0) FROM sales_return_items sri
-  JOIN sales_items ri ON ri.id = sri.sales_item_id WHERE ri.invoice_id = si.id)`;
+/** Healthy returns only: damaged pieces stay a cost, so their cost is not credited back. */
+const RETURNED_COST = `(SELECT COALESCE(SUM(${returnItemCostSql({
+  saleItem: "ri",
+  returnItem: "sri",
+  returnDoc: "sr",
+})}), 0)
+  FROM sales_return_items sri
+  LEFT JOIN sales_items ri ON ri.id = sri.sales_item_id
+  JOIN sales_returns sr ON sr.id = sri.return_id
+  WHERE COALESCE(ri.invoice_id, sr.sales_invoice_id) = si.id AND sri.restock = 1)`;
+/** Same allocation inside the month card subqueries (aliases: sale item si, return sri/sr). */
+const RETURN_ITEM_COST = returnItemCostSql({
+  saleItem: "si",
+  returnItem: "sri",
+  returnDoc: "sr",
+});
 
 function listFilter(
   input: SalesListInput,
@@ -326,9 +344,11 @@ export function salesOverview(
         (SELECT COALESCE(SUM(sr.total_refund), 0) FROM sales_returns sr
           WHERE sr.return_date >= @from AND sr.return_date <= @to
             AND (@staffId IS NULL OR sr.created_by = @staffId)) AS month_returns,
-        (SELECT COALESCE(SUM(sri.qty * sri.unit_cost), 0) FROM sales_return_items sri
+        (SELECT COALESCE(SUM(${RETURN_ITEM_COST}), 0) FROM sales_return_items sri
           JOIN sales_returns sr ON sr.id = sri.return_id
+          LEFT JOIN sales_items si ON si.id = sri.sales_item_id
           WHERE sr.return_date >= @from AND sr.return_date <= @to
+            AND sri.restock = 1
             AND (@staffId IS NULL OR sr.created_by = @staffId)) AS month_return_cost,
         (SELECT COALESCE(SUM(si.total
                 - (SELECT COALESCE(SUM(amount), 0) FROM ${PAYMENT_ROWS})

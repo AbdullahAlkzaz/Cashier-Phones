@@ -115,16 +115,30 @@ function addReturnItem(
   );
 }
 
-/** December fixture: two posted sales, a void and a draft, plus returns in two months. */
+/**
+ * December fixture: two posted sales, a void and a draft, plus returns in two months.
+ * Every return has its own sale line so no line is returned beyond its sold qty, and
+ * each return item's unit_cost equals that line's exact cost_total / qty.
+ */
 function decemberFixture(db: Db) {
   const product = addProduct(db, "شاحن");
-  const novemberInvoice = addInvoice(db, { number: 1, date: "2026-11-28", total: 5_000 });
-  const novemberItem = addSaleItem(db, {
+  // November invoice: 5,000 line (damaged return in December) + 500 line (November return).
+  const novemberInvoice = addInvoice(db, { number: 1, date: "2026-11-28", total: 5_500 });
+  const novemberDamagedItem = addSaleItem(db, {
     invoiceId: novemberInvoice,
     productId: product,
     qty: 1,
     unitPrice: 5_000,
     unitCost: 2_000,
+    costTotal: 2_000,
+  });
+  const novemberHealthyItem = addSaleItem(db, {
+    invoiceId: novemberInvoice,
+    productId: product,
+    qty: 1,
+    unitPrice: 500,
+    unitCost: 200,
+    costTotal: 200,
   });
   addInvoice(db, { number: 2, date: "2026-12-02", total: 50_000, status: "void" });
   addInvoice(db, { number: 3, date: "2026-12-03", total: 70_000, status: "draft" });
@@ -157,7 +171,7 @@ function decemberFixture(db: Db) {
     costTotal: 9_000,
   });
 
-  // Return recorded in December of a December sale.
+  // Return recorded in December of a December sale (healthy: cost credited back).
   const decemberReturn = addReturn(db, {
     number: 1,
     invoiceId: first,
@@ -170,10 +184,11 @@ function decemberFixture(db: Db) {
     productId: product,
     qty: 1,
     unitRefund: 3_000,
-    unitCost: 1_000,
+    unitCost: 2_000,
   });
 
-  // Return recorded in December of a November sale: counted in December by return_date.
+  // Return recorded in December of a November sale, damaged: counted in December by
+  // return_date and keeps its cost (damaged_cost), never credited back.
   const crossMonthReturn = addReturn(db, {
     number: 2,
     invoiceId: novemberInvoice,
@@ -182,11 +197,11 @@ function decemberFixture(db: Db) {
   });
   addReturnItem(db, {
     returnId: crossMonthReturn,
-    salesItemId: novemberItem,
+    salesItemId: novemberDamagedItem,
     productId: product,
     qty: 1,
     unitRefund: 1_000,
-    unitCost: 400,
+    unitCost: 2_000,
     restock: 0,
   });
 
@@ -199,7 +214,7 @@ function decemberFixture(db: Db) {
   });
   addReturnItem(db, {
     returnId: novemberReturn,
-    salesItemId: novemberItem,
+    salesItemId: novemberHealthyItem,
     productId: product,
     qty: 1,
     unitRefund: 500,
@@ -245,23 +260,31 @@ describe("profit report", () => {
     const report = getProfitReport(db, resolvePeriod("2026-12-01", "2026-12-31"));
 
     expect(report.summary).toEqual({
+      // Sales: 20,000 (12-01) + 10,000 (12-02) = 30,000; returns: 3,000 + 1,000 = 4,000.
       net_sales: 26_000,
-      net_cost: 13_600,
-      profit: 12_400,
+      // Sales cost: 4,000 + 2,000 + 9,000 = 15,000; healthy return credit: 2,000.
+      net_cost: 13_000,
+      // Damaged December return (restock = 0) keeps its 2,000 cost, shown separately.
+      damaged_cost: 2_000,
+      profit: 13_000,
     });
     expect(report.days).toEqual([
-      { date: "2026-12-01", net_sales: 17_000, net_cost: 5_000, profit: 12_000 },
-      { date: "2026-12-02", net_sales: 10_000, net_cost: 9_000, profit: 1_000 },
-      { date: "2026-12-03", net_sales: -1_000, net_cost: -400, profit: -600 },
+      // 12-01: sale 20,000 − return 3,000 = 17,000; cost 6,000 − 2,000 = 4,000.
+      { date: "2026-12-01", net_sales: 17_000, net_cost: 4_000, damaged_cost: 0, profit: 13_000 },
+      // 12-02: sale 10,000; cost 9,000.
+      { date: "2026-12-02", net_sales: 10_000, net_cost: 9_000, damaged_cost: 0, profit: 1_000 },
+      // 12-03: damaged return 1,000; no healthy cost credit; damaged cost 2,000 stays.
+      { date: "2026-12-03", net_sales: -1_000, net_cost: 0, damaged_cost: 2_000, profit: -1_000 },
     ]);
 
     const daySum = report.days.reduce(
       (acc, day) => ({
         net_sales: acc.net_sales + day.net_sales,
         net_cost: acc.net_cost + day.net_cost,
+        damaged_cost: acc.damaged_cost + day.damaged_cost,
         profit: acc.profit + day.profit,
       }),
-      { net_sales: 0, net_cost: 0, profit: 0 },
+      { net_sales: 0, net_cost: 0, damaged_cost: 0, profit: 0 },
     );
     expect(daySum).toEqual(report.summary);
     db.close();
@@ -289,9 +312,12 @@ describe("profit report", () => {
 
     const november = getProfitReport(db, resolvePeriod("2026-11-01", "2026-11-30"));
     expect(november.summary).toEqual({
-      net_sales: 4_500,
-      net_cost: 1_800,
-      profit: 2_700,
+      // November sales: 5,000 + 500 = 5,500; November return: 500.
+      net_sales: 5_000,
+      // Cost: 2,000 + 200 = 2,200; healthy return credit: 200.
+      net_cost: 2_000,
+      damaged_cost: 0,
+      profit: 3_000,
     });
     expect(november.days.map((day) => day.date)).toEqual(["2026-11-28", "2026-11-29"]);
     db.close();
@@ -302,9 +328,15 @@ describe("profit report", () => {
     decemberFixture(db);
 
     const report = getProfitReport(db, resolvePeriod("2026-12-03", "2026-12-03"));
-    expect(report.summary.profit).toBe(-600);
+    // Damaged return refunds 1,000 (net sales −1,000); its 2,000 cost is not credited back.
+    expect(report.summary).toEqual({
+      net_sales: -1_000,
+      net_cost: 0,
+      damaged_cost: 2_000,
+      profit: -1_000,
+    });
     expect(report.days).toEqual([
-      { date: "2026-12-03", net_sales: -1_000, net_cost: -400, profit: -600 },
+      { date: "2026-12-03", net_sales: -1_000, net_cost: 0, damaged_cost: 2_000, profit: -1_000 },
     ]);
     db.close();
   });
@@ -322,12 +354,19 @@ describe("profit report", () => {
     const body = res.json() as Record<string, unknown>;
     expect(Object.keys(body).sort()).toEqual(["days", "period", "summary"]);
     expect(Object.keys(body.summary as Record<string, unknown>).sort()).toEqual([
+      "damaged_cost",
       "net_cost",
       "net_sales",
       "profit",
     ]);
     const days = body.days as Array<Record<string, unknown>>;
-    expect(Object.keys(days[0]!).sort()).toEqual(["date", "net_cost", "net_sales", "profit"]);
+    expect(Object.keys(days[0]!).sort()).toEqual([
+      "damaged_cost",
+      "date",
+      "net_cost",
+      "net_sales",
+      "profit",
+    ]);
     await app.close();
     db.close();
   });

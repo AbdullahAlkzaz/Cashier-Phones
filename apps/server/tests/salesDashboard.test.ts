@@ -296,9 +296,12 @@ describe("sales dashboard — read-only list", () => {
       SELECT 1, id, product_id, 1, 10000, 8000, 10000 FROM sales_items WHERE invoice_id = ? LIMIT 1`).run(id);
 
     const list = await app.inject({ url: "/api/v1/sales/dashboard", headers: ownerHeaders });
-    expect(json(list).items[0].profit).toBe(33000);
+    // Returned line: cost_total 10,000 for qty 1, so the exact return cost is 10,000
+    // (unit_cost 8,000 is only a rounded average and is not used when cost_total exists).
+    // Profit = (50,000 − 10,000) − (15,000 − 10,000) = 35,000.
+    expect(json(list).items[0].profit).toBe(35000);
     const summary = await app.inject({ url: "/api/v1/sales/dashboard/summary", headers: ownerHeaders });
-    expect(json(summary)).toMatchObject({ month_sales: 50000, month_returns: 10000, month_profit: 33000 });
+    expect(json(summary)).toMatchObject({ month_sales: 50000, month_returns: 10000, month_profit: 35000 });
   });
 
   it("نقدي كامل بمعاملة بلا تخصيص: المدفوع من المعاملة والباقي صفر", async () => {

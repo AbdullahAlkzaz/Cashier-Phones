@@ -320,11 +320,10 @@ async function appDeps(): Promise<ApiDeps> {
     import("./connection"),
   ]);
   cachedDeps = {
-    baseUrl: async () => {
-      const mode = await connection.loadConnectionMode(storage.secureStore);
-      const urls = await connection.loadConnectionUrls(storage.secureStore);
-      return connection.activeBaseUrl(mode, urls);
-    },
+    baseUrl: () =>
+      connection.verifiedBaseUrl(storage.secureStore, (url, init) =>
+        globalThis.fetch(url, init),
+      ),
     refreshBaseUrl: async () => {
       const { mode, urls } = await connection.refreshConnection(
         storage.secureStore,

@@ -1,4 +1,9 @@
+import { verifyServer } from "./identity";
+
 export type ConnectionMode = "lan" | "remote" | "none";
+
+/** Same key as STORAGE_KEYS.deviceToken; repeated here so this file stays free of native imports. */
+const DEVICE_TOKEN_KEY = "cashier.secret.deviceToken";
 
 export interface ConnectionUrls {
   lan: string;
@@ -110,20 +115,72 @@ export async function selectConnection(
   fetcher: FetchLike,
   urls: ConnectionUrls,
   timeoutMs = 1000,
+  deviceToken?: string,
 ): Promise<ConnectionMode> {
-  if (await healthOk(fetcher, urls.lan, timeoutMs)) return "lan";
-  if (urls.remote && (await healthOk(fetcher, urls.remote, timeoutMs)))
-    return "remote";
+  // A paired phone accepts a URL only after the server proves it knows this device.
+  const usable = async (url: string) =>
+    (await healthOk(fetcher, url, timeoutMs)) &&
+    (!deviceToken || (await verifyServer(fetcher, url, deviceToken)));
+  if (await usable(urls.lan)) return "lan";
+  if (urls.remote && (await usable(urls.remote))) return "remote";
   return "none";
 }
 
-export async function refreshConnection(
+type CheckResult = { mode: ConnectionMode; urls: ConnectionUrls };
+
+/** Result of the latest check in this app run; the stored mode alone is never trusted. */
+let last: CheckResult | undefined;
+let pending: Promise<CheckResult> | undefined;
+
+export function refreshConnection(
+  store: KeyValueStore,
+  fetcher: FetchLike,
+  timeoutMs = 1000,
+): Promise<CheckResult> {
+  last = undefined;
+  const run: Promise<CheckResult> = checkConnection(store, fetcher, timeoutMs).then(
+    (result) => {
+      // An older check that finishes late must not override a newer one.
+      if (pending === run) {
+        last = result;
+        pending = undefined;
+      }
+      return result;
+    },
+    (error: unknown) => {
+      if (pending === run) pending = undefined;
+      throw error;
+    },
+  );
+  pending = run;
+  return run;
+}
+
+async function settled(): Promise<void> {
+  while (pending) await pending.catch(() => undefined);
+}
+
+/** The only base URL requests may use: waits for a running check, or starts one. */
+export async function verifiedBaseUrl(
+  store: KeyValueStore,
+  fetcher: FetchLike,
+): Promise<string | undefined> {
+  await settled();
+  if (!last || last.mode === "none") {
+    await refreshConnection(store, fetcher);
+    await settled();
+  }
+  return last ? activeBaseUrl(last.mode, last.urls) : undefined;
+}
+
+async function checkConnection(
   store: KeyValueStore,
   fetcher: FetchLike,
   timeoutMs = 1000,
 ): Promise<{ mode: ConnectionMode; urls: ConnectionUrls }> {
   const urls = await loadConnectionUrls(store);
-  const mode = await selectConnection(fetcher, urls, timeoutMs);
+  const token = await store.getItem(DEVICE_TOKEN_KEY);
+  const mode = await selectConnection(fetcher, urls, timeoutMs, token ?? undefined);
   await store.setItem(CONNECTION_KEYS.mode, mode);
   return { mode, urls };
 }

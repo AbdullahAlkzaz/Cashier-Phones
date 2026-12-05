@@ -1,4 +1,4 @@
-import { createHash, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 import type { Db } from "../db/index.js";
 import * as repo from "../repositories/authRepository.js";
 import type { DeviceKind, DeviceRow } from "../repositories/authRepository.js";
@@ -8,6 +8,8 @@ import type { AuthMeta } from "./authMeta.js";
 
 const iso = (ms: number) => new Date(ms).toISOString();
 const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
+const hmacHex = (key: string, message: string) =>
+  createHmac("sha256", key).update(message).digest("hex");
 
 export interface SafeDevice {
   id: number;
@@ -187,6 +189,21 @@ export class DevicesService {
       this.recordPairFailure(clientKey, meta);
       throw error;
     }
+  }
+
+  /**
+   * Lets a paired device check this server before sending its token. The device proves it
+   * knows the token (hint) and gets a proof only a server holding the token hash can build.
+   * Revoked devices are included so the normal API can still answer "revoked".
+   */
+  proveIdentity(nonce: string, hint: string): string | null {
+    const given = Buffer.from(hint, "hex");
+    for (const row of repo.listDevices(this.db)) {
+      const expected = Buffer.from(hmacHex(row.token_hash, `client:${nonce}`), "hex");
+      if (expected.length === given.length && timingSafeEqual(expected, given))
+        return hmacHex(row.token_hash, `server:${nonce}`);
+    }
+    return null;
   }
 
   resolve(token: string | undefined): DeviceRow {

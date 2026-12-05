@@ -16,6 +16,7 @@ const ROUTE_PERMISSIONS: Record<string, RoutePermission> = {
   [`POST /api/v1/setup`]: PUBLIC,
   [`GET /api/v1/setup/status`]: PUBLIC,
   [`GET /api/v1/server-info`]: PUBLIC,
+  [`POST /api/v1/server-proof`]: PUBLIC,
 
   [`GET /api/v1/settings`]: "settings.read_minimal",
   [`PUT /api/v1/settings`]: "action.settings.manage",

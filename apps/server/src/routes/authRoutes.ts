@@ -1,4 +1,5 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
+import { z } from "zod";
 import {
   deviceRenameSchema,
   idParamSchema,
@@ -41,6 +42,11 @@ import {
 } from "../repositories/authRepository.js";
 
 type Guard = (req: FastifyRequest) => Promise<void>;
+
+const serverProofSchema = z.object({
+  nonce: z.string().regex(/^[0-9a-f]{32,64}$/),
+  hint: z.string().regex(/^[0-9a-f]{64}$/),
+});
 
 export interface AuthRouteDeps {
   db: Db;
@@ -201,6 +207,13 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): v
   };
 
   /** Public identity: lets a fresh client discover the server before pairing. Nothing else leaks. */
+  app.post(`${P}/server-proof`, async (req) => {
+    const { nonce, hint } = serverProofSchema.parse(req.body);
+    const proof = devices.proveIdentity(nonce, hint);
+    if (!proof) throw Errors.deviceNotFound();
+    return { proof };
+  });
+
   app.get(`${P}/server-info`, async () => {
     const info = getServerInfo(db, lanUrl);
     return { server_id: info.server_id, name: info.name };

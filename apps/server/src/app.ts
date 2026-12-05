@@ -88,6 +88,7 @@ const PUBLIC_PATHS = new Set([
   "/api/v1/setup/status",
   "/api/v1/setup",
   "/api/v1/server-info",
+  "/api/v1/server-proof",
 ]);
 /** The LAN key alone opens only pairing and the reads needed before pairing. */
 const LAN_KEY_PRE_PAIR_PATHS = new Set([
@@ -238,6 +239,7 @@ export async function buildApp({
       path.startsWith("/api/v1") &&
       !isAuthEnforced(db) &&
       path !== "/api/v1/health" &&
+      path !== "/api/v1/server-proof" &&
       path !== "/api/v1/setup/status"
     )
       throw Errors.remoteNeedsAuth();

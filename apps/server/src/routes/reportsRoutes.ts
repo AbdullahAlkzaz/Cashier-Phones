@@ -7,6 +7,7 @@ import {
 import type { Db } from "../db/index.js";
 import { Errors } from "../errors.js";
 import {
+  getInventoryReport,
   getProfitReport,
   getReportsContext,
   getSalesReport,
@@ -53,4 +54,11 @@ export function registerReportsRoutes(
       return getProfitReport(deps.db, period);
     },
   );
+
+  app.get("/api/v1/reports/inventory", async (request) => {
+    const q = request.query as { page?: string; page_size?: string };
+    const page = Math.max(1, Number(q.page ?? "1") || 1);
+    const pageSize = Math.min(100, Math.max(1, Number(q.page_size ?? "20") || 20));
+    return getInventoryReport(deps.db, page, pageSize);
+  });
 }

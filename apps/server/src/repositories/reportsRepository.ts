@@ -76,6 +76,165 @@ export function salesReport(
   return { summary, days };
 }
 
+export interface InventoryReportSummary {
+  active_products: number;
+  low_stock_products: number;
+  out_of_stock_products: number;
+  available_phones: number;
+  products_lot_cost: number;
+  products_unlotted_cost: number;
+  phones_cost: number;
+  total_cost: number;
+}
+
+export interface InventoryReportAlertRow {
+  product_id: number;
+  name: string;
+  min_qty: number;
+  current_qty: number;
+  status: "low" | "out";
+}
+
+export interface InventoryReportLastCount {
+  count_id: number;
+  completed_at: string;
+  shortage_cost: number;
+  surplus_cost: number;
+  missing_phones_count: number;
+}
+
+export function inventoryReportSummary(db: Db): InventoryReportSummary {
+  const row = db
+    .prepare(
+      `WITH balances AS (
+        SELECT p.id, p.is_active, p.cost_price, p.min_qty,
+               COALESCE(SUM(sm.qty_change), 0) AS qty
+        FROM products p
+        LEFT JOIN stock_movements sm INDEXED BY idx_stockmov_product_qty
+          ON sm.product_id = p.id
+        GROUP BY p.id
+      ),
+      lot_totals AS (
+        SELECT product_id,
+               COALESCE(SUM(qty_remaining), 0) AS lot_qty,
+               COALESCE(SUM(qty_remaining * unit_cost), 0) AS lot_cost
+        FROM stock_lots
+        WHERE qty_remaining > 0
+        GROUP BY product_id
+      ),
+      valued AS (
+        SELECT b.id, b.is_active, b.cost_price, b.min_qty, b.qty,
+               COALESCE(l.lot_qty, 0) AS lot_qty,
+               COALESCE(l.lot_cost, 0) AS lot_cost,
+               MAX(0, b.qty - COALESCE(l.lot_qty, 0)) AS unlotted_qty
+        FROM balances b
+        LEFT JOIN lot_totals l ON l.product_id = b.id
+      )
+      SELECT
+        COALESCE(SUM(CASE WHEN is_active = 1 THEN 1 ELSE 0 END), 0) AS active_products,
+        COALESCE(SUM(CASE WHEN is_active = 1 AND qty > 0 AND qty <= min_qty THEN 1 ELSE 0 END), 0) AS low_stock_products,
+        COALESCE(SUM(CASE WHEN is_active = 1 AND qty <= 0 THEN 1 ELSE 0 END), 0) AS out_of_stock_products,
+        COALESCE(SUM(lot_cost), 0) AS products_lot_cost,
+        COALESCE(SUM(unlotted_qty * cost_price), 0) AS products_unlotted_cost
+      FROM valued
+      WHERE is_active = 1 OR qty <> 0 OR lot_qty <> 0`,
+    )
+    .get() as {
+    active_products: number;
+    low_stock_products: number;
+    out_of_stock_products: number;
+    products_lot_cost: number;
+    products_unlotted_cost: number;
+  };
+
+  const phones = db
+    .prepare(
+      `SELECT
+        COALESCE(SUM(CASE WHEN status = 'in_stock' THEN 1 ELSE 0 END), 0) AS available_phones,
+        COALESCE(SUM(CASE WHEN status = 'in_stock' THEN cost_price ELSE 0 END), 0) AS phones_cost
+      FROM phones`,
+    )
+    .get() as { available_phones: number; phones_cost: number };
+
+  const products_lot_cost = Number(row.products_lot_cost);
+  const products_unlotted_cost = Number(row.products_unlotted_cost);
+  const phones_cost = Number(phones.phones_cost);
+  return {
+    active_products: Number(row.active_products),
+    low_stock_products: Number(row.low_stock_products),
+    out_of_stock_products: Number(row.out_of_stock_products),
+    available_phones: Number(phones.available_phones),
+    products_lot_cost,
+    products_unlotted_cost,
+    phones_cost,
+    total_cost: products_lot_cost + products_unlotted_cost + phones_cost,
+  };
+}
+
+export function listInventoryReportAlerts(
+  db: Db,
+  page: number,
+  pageSize: number,
+): { items: InventoryReportAlertRow[]; page: number; page_size: number; total: number } {
+  const totalRow = db
+    .prepare(
+      `WITH balances AS (
+        SELECT p.id, p.min_qty, COALESCE(SUM(sm.qty_change), 0) AS qty
+        FROM products p
+        LEFT JOIN stock_movements sm INDEXED BY idx_stockmov_product_qty
+          ON sm.product_id = p.id
+        WHERE p.is_active = 1
+        GROUP BY p.id
+      )
+      SELECT COUNT(*) AS n FROM balances WHERE qty <= min_qty`,
+    )
+    .get() as { n: number };
+
+  const items = db
+    .prepare(
+      `WITH balances AS (
+        SELECT p.id, p.name, p.min_qty, COALESCE(SUM(sm.qty_change), 0) AS qty
+        FROM products p
+        LEFT JOIN stock_movements sm INDEXED BY idx_stockmov_product_qty
+          ON sm.product_id = p.id
+        WHERE p.is_active = 1
+        GROUP BY p.id
+      )
+      SELECT id AS product_id, name, min_qty, qty AS current_qty,
+        CASE WHEN qty <= 0 THEN 'out' ELSE 'low' END AS status
+      FROM balances
+      WHERE qty <= min_qty
+      ORDER BY CASE WHEN qty <= 0 THEN 0 ELSE 1 END, qty ASC, name COLLATE NOCASE, id
+      LIMIT ? OFFSET ?`,
+    )
+    .all(pageSize, (page - 1) * pageSize) as InventoryReportAlertRow[];
+
+  return { items, page, page_size: pageSize, total: Number(totalRow.n) };
+}
+
+export function lastCompletedStockCount(db: Db): InventoryReportLastCount | null {
+  const row = db
+    .prepare(
+      `SELECT sc.id AS count_id, sc.completed_at, sc.shortage_cost, sc.surplus_cost,
+        (SELECT COUNT(*) FROM stock_count_items i
+          WHERE i.count_id = sc.id AND i.phone_id IS NOT NULL AND i.resolution = 'missing_marked')
+          AS missing_phones_count
+      FROM stock_counts sc
+      WHERE sc.status = 'completed' AND sc.completed_at IS NOT NULL
+      ORDER BY sc.completed_at DESC, sc.id DESC
+      LIMIT 1`,
+    )
+    .get() as InventoryReportLastCount | undefined;
+  if (!row) return null;
+  return {
+    count_id: Number(row.count_id),
+    completed_at: String(row.completed_at),
+    shortage_cost: Number(row.shortage_cost),
+    surplus_cost: Number(row.surplus_cost),
+    missing_phones_count: Number(row.missing_phones_count),
+  };
+}
+
 /**
  * Profit report source. Same definitions as salesDashboardRepository.salesOverview:
  * sales (si.total, posted) by invoice_date, returns (sr.total_refund) by return_date.

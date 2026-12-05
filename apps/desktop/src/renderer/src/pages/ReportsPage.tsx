@@ -70,6 +70,38 @@ type ProfitReport = {
   days: ProfitReportDay[];
 };
 
+type InventoryReport = {
+  summary: {
+    active_products: number;
+    low_stock_products: number;
+    out_of_stock_products: number;
+    available_phones: number;
+    products_lot_cost: number;
+    products_unlotted_cost: number;
+    phones_cost: number;
+    total_cost: number;
+  };
+  alerts: {
+    items: Array<{
+      product_id: number;
+      name: string;
+      min_qty: number;
+      current_qty: number;
+      status: "low" | "out";
+    }>;
+    page: number;
+    page_size: number;
+    total: number;
+  };
+  last_stocktake: {
+    count_id: number;
+    completed_at: string;
+    shortage_cost: number;
+    surplus_cost: number;
+    missing_phones_count: number;
+  } | null;
+};
+
 const TAB_PERMISSIONS: Record<ReportsTab, string> = {
   sales: "tab.reports.sales",
   profit: "tab.reports.profit",
@@ -140,6 +172,7 @@ export function ReportsPage() {
   const [error, setError] = useState<string | null>(null);
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
+  const [inventoryPage, setInventoryPage] = useState(1);
 
   const loadContext = useCallback(async () => {
     setLoading(true);
@@ -179,6 +212,7 @@ export function ReportsPage() {
   const activeTab = (visibleTabs.some((t) => t.key === tab) ? tab : (visibleTabs[0]?.key ?? "sales")) as ReportsTab;
   const salesVisible = visibleTabs.some((t) => t.key === "sales");
   const profitVisible = visibleTabs.some((t) => t.key === "profit");
+  const inventoryVisible = visibleTabs.some((t) => t.key === "inventory");
 
   const sales = usePeriodReport<SalesReport>({
     path: "/reports/sales",
@@ -194,6 +228,32 @@ export function ReportsPage() {
     to: dateTo,
     errorMessage: ar.reports.profit.loadError,
   });
+
+  const inventorySeq = useRef(0);
+  const [inventory, setInventory] = useState<InventoryReport | null>(null);
+  const [inventoryLoading, setInventoryLoading] = useState(false);
+  const [inventoryError, setInventoryError] = useState<string | null>(null);
+  const loadInventory = useCallback(async () => {
+    if (activeTab !== "inventory" || !inventoryVisible) return;
+    const current = ++inventorySeq.current;
+    setInventoryLoading(true);
+    setInventoryError(null);
+    try {
+      const result = await api<InventoryReport>(`/reports/inventory?page=${inventoryPage}&page_size=20`);
+      if (current !== inventorySeq.current) return;
+      setInventory(result ?? null);
+    } catch {
+      if (current !== inventorySeq.current) return;
+      setInventoryError(ar.reports.inventory.loadError);
+      setInventory(null);
+    } finally {
+      if (current === inventorySeq.current) setInventoryLoading(false);
+    }
+  }, [activeTab, inventoryVisible, inventoryPage]);
+
+  useEffect(() => {
+    void loadInventory();
+  }, [loadInventory]);
 
   function applyToday() {
     if (!context) return;
@@ -240,30 +300,36 @@ export function ReportsPage() {
             </div>
           ) : null}
 
-          <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
-            <div className="mb-3 text-sm font-semibold text-slate-700">{ar.reports.period.title}</div>
-            <div className="flex flex-wrap items-end gap-3">
-              <div className="w-44">
-                <Field label={ar.reports.period.from}>
-                  <Input type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} />
-                </Field>
-              </div>
-              <div className="w-44">
-                <Field label={ar.reports.period.to}>
-                  <Input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} />
-                </Field>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                <Button variant="ghost" onClick={applyToday} disabled={periodDisabled || loading}>{ar.reports.period.today}</Button>
-                <Button variant="ghost" onClick={applyWeek} disabled={periodDisabled || loading}>{ar.reports.period.week}</Button>
-                <Button variant="ghost" onClick={applyMonth} disabled={periodDisabled || loading}>{ar.reports.period.month}</Button>
-                <Button variant="ghost" onClick={applyPrevMonth} disabled={periodDisabled || loading}>{ar.reports.period.prevMonth}</Button>
-              </div>
+          {activeTab === "inventory" ? (
+            <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
+              <div className="text-sm font-semibold text-slate-700">{ar.reports.inventory.currentNote}</div>
             </div>
-            {loading && !context ? (
-              <div className="mt-3 text-sm text-slate-500">{ar.common.loading}</div>
-            ) : null}
-          </div>
+          ) : (
+            <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
+              <div className="mb-3 text-sm font-semibold text-slate-700">{ar.reports.period.title}</div>
+              <div className="flex flex-wrap items-end gap-3">
+                <div className="w-44">
+                  <Field label={ar.reports.period.from}>
+                    <Input type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} />
+                  </Field>
+                </div>
+                <div className="w-44">
+                  <Field label={ar.reports.period.to}>
+                    <Input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} />
+                  </Field>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <Button variant="ghost" onClick={applyToday} disabled={periodDisabled || loading}>{ar.reports.period.today}</Button>
+                  <Button variant="ghost" onClick={applyWeek} disabled={periodDisabled || loading}>{ar.reports.period.week}</Button>
+                  <Button variant="ghost" onClick={applyMonth} disabled={periodDisabled || loading}>{ar.reports.period.month}</Button>
+                  <Button variant="ghost" onClick={applyPrevMonth} disabled={periodDisabled || loading}>{ar.reports.period.prevMonth}</Button>
+                </div>
+              </div>
+              {loading && !context ? (
+                <div className="mt-3 text-sm text-slate-500">{ar.common.loading}</div>
+              ) : null}
+            </div>
+          )}
 
           {activeTab === "sales" && salesVisible ? (
             <div className="space-y-4">
@@ -418,7 +484,116 @@ export function ReportsPage() {
             </div>
           ) : null}
 
-          {activeTab !== "sales" && activeTab !== "profit" ? (
+          {activeTab === "inventory" && inventoryVisible ? (
+            <div className="space-y-4">
+              {inventoryError ? (
+                <div
+                  role="alert"
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
+                >
+                  <span>{inventoryError}</span>
+                  <Button variant="ghost" onClick={() => void loadInventory()} disabled={inventoryLoading}>
+                    {ar.reports.retry}
+                  </Button>
+                </div>
+              ) : null}
+
+              {inventoryLoading ? (
+                <div className="text-sm text-slate-500">{ar.common.loading}</div>
+              ) : inventory ? (
+                <>
+                  <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                    <StatCard label={ar.reports.inventory.activeProducts} value={formatCount(inventory.summary.active_products)} icon={Boxes} />
+                    <StatCard label={ar.reports.inventory.lowStock} value={formatCount(inventory.summary.low_stock_products)} icon={AlertTriangle} />
+                    <StatCard label={ar.reports.inventory.outOfStock} value={formatCount(inventory.summary.out_of_stock_products)} icon={AlertTriangle} />
+                    <StatCard label={ar.reports.inventory.availablePhones} value={formatCount(inventory.summary.available_phones)} icon={Boxes} />
+                  </div>
+
+                  {can("view.cost") ? (
+                    <div className="rounded-2xl border border-slate-200 bg-white p-4">
+                      <div className="mb-3 text-sm font-semibold text-slate-700">{ar.reports.inventory.costTitle}</div>
+                      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                        <StatCard label={ar.reports.inventory.lotCost} value={<Money value={inventory.summary.products_lot_cost} tone="inherit" />} />
+                        <StatCard label={ar.reports.inventory.unlottedCost} value={<Money value={inventory.summary.products_unlotted_cost} tone="inherit" />} />
+                        <StatCard label={ar.reports.inventory.phonesCost} value={<Money value={inventory.summary.phones_cost} tone="inherit" />} />
+                        <StatCard label={ar.reports.inventory.totalCost} value={<Money value={inventory.summary.total_cost} tone="inherit" />} featured />
+                      </div>
+                    </div>
+                  ) : null}
+
+                  <div className="space-y-3">
+                    <div className="text-sm font-semibold text-slate-700">{ar.reports.inventory.alertsTitle}</div>
+                    {inventory.alerts.items.length === 0 ? (
+                      <div className="rounded-2xl border border-dashed border-slate-300 p-8 text-center text-slate-500">
+                        {ar.reports.inventory.emptyAlerts}
+                      </div>
+                    ) : (
+                      <>
+                        <Table>
+                          <thead>
+                            <tr>
+                              <th className="p-3">{ar.reports.inventory.product}</th>
+                              <th className="p-3">{ar.reports.inventory.currentQty}</th>
+                              <th className="p-3">{ar.reports.inventory.minQty}</th>
+                              <th className="p-3">{ar.reports.inventory.status}</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {inventory.alerts.items.map((row) => (
+                              <tr key={row.product_id} className="border-t border-slate-100">
+                                <td className="p-3">{row.name}</td>
+                                <td className="p-3">{formatCount(row.current_qty)}</td>
+                                <td className="p-3">{formatCount(row.min_qty)}</td>
+                                <td className="p-3">
+                                  {row.status === "out" ? ar.reports.inventory.statusOut : ar.reports.inventory.statusLow}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </Table>
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-slate-600">
+                          <span>{formatCount(inventory.alerts.total)}</span>
+                          <div className="flex gap-2">
+                            <Button variant="ghost" disabled={inventoryPage <= 1 || inventoryLoading} onClick={() => setInventoryPage((p) => Math.max(1, p - 1))}>
+                              {ar.accounts.pager.prev}
+                            </Button>
+                            <span>{inventory.alerts.page} / {Math.max(1, Math.ceil(inventory.alerts.total / inventory.alerts.page_size))}</span>
+                            <Button
+                              variant="ghost"
+                              disabled={inventoryLoading || inventory.alerts.page >= Math.ceil(inventory.alerts.total / inventory.alerts.page_size)}
+                              onClick={() => setInventoryPage((p) => p + 1)}
+                            >
+                              {ar.accounts.pager.next}
+                            </Button>
+                          </div>
+                        </div>
+                      </>
+                    )}
+                  </div>
+
+                  <div className="rounded-2xl border border-slate-200 bg-white p-4">
+                    <div className="mb-3 text-sm font-semibold text-slate-700">{ar.reports.inventory.lastCountTitle}</div>
+                    {!inventory.last_stocktake ? (
+                      <div className="text-sm text-slate-500">{ar.reports.inventory.noCount}</div>
+                    ) : (
+                      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                        <StatCard label={ar.reports.inventory.countDate} value={<span dir="ltr">{inventory.last_stocktake.completed_at.slice(0, 10)}</span>} />
+                        {can("view.cost") ? (
+                          <StatCard label={ar.reports.inventory.shortageCost} value={<Money value={inventory.last_stocktake.shortage_cost} tone="inherit" />} />
+                        ) : null}
+                        {can("view.cost") ? (
+                          <StatCard label={ar.reports.inventory.surplusCost} value={<Money value={inventory.last_stocktake.surplus_cost} tone="inherit" />} />
+                        ) : null}
+                        <StatCard label={ar.reports.inventory.missingPhones} value={formatCount(inventory.last_stocktake.missing_phones_count)} />
+                      </div>
+                    )}
+                  </div>
+                </>
+              ) : null}
+            </div>
+          ) : null}
+
+          {activeTab !== "sales" && activeTab !== "profit" && activeTab !== "inventory" ? (
             <div className="rounded-2xl border border-dashed border-slate-300 p-8 text-center text-slate-500">
               {ar.common.soon}
             </div>

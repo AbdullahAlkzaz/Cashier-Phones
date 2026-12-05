@@ -271,3 +271,81 @@ describe("ReportsPage profit tab", () => {
     expect(screen.queryByRole("tab", { name: "الربح" })).toBeNull();
   });
 });
+
+const inventoryReport = {
+  summary: {
+    active_products: 2,
+    low_stock_products: 1,
+    out_of_stock_products: 1,
+    available_phones: 3,
+    products_lot_cost: 6000,
+    products_unlotted_cost: 1500,
+    phones_cost: 20000,
+    total_cost: 27500,
+  },
+  alerts: {
+    items: [
+      { product_id: 1, name: "سماعة", min_qty: 2, current_qty: 0, status: "out" },
+    ],
+    page: 1,
+    page_size: 20,
+    total: 1,
+  },
+  last_stocktake: {
+    count_id: 7,
+    completed_at: "2026-12-01T10:00:00Z",
+    shortage_cost: 300,
+    surplus_cost: 100,
+    missing_phones_count: 2,
+  },
+};
+
+function mockInventory() {
+  apiMock.mockImplementation(async (url: string) => {
+    if (String(url).startsWith("/reports/context")) return context;
+    if (String(url).startsWith("/reports/sales")) return salesReport;
+    if (String(url).startsWith("/reports/inventory")) return inventoryReport;
+    throw new Error(`unexpected url ${url}`);
+  });
+}
+
+describe("ReportsPage inventory tab", () => {
+  it("shows current-stock report and hides cost fields without view.cost", async () => {
+    mockInventory();
+    renderWith([...perms]);
+
+    fireEvent.click(await screen.findByRole("tab", { name: "المخزون" }));
+
+    expect(await screen.findByText("الرصيد الحالي")).toBeTruthy();
+    expect(screen.getByText("المنتجات النشطة")).toBeTruthy();
+    expect(screen.getByText("سماعة")).toBeTruthy();
+    expect(screen.getByText("آخر جرد مكتمل")).toBeTruthy();
+    expect(screen.getByText("هواتف مفقودة")).toBeTruthy();
+
+    expect(screen.queryByText("قيمة تكلفة المخزون")).toBeNull();
+    expect(screen.queryByText("تكلفة الدفعات")).toBeNull();
+    expect(screen.queryByText("تكلفة بدون دفعة")).toBeNull();
+    expect(screen.queryByText("تكلفة الهواتف")).toBeNull();
+    expect(screen.queryByText("إجمالي قيمة التكلفة")).toBeNull();
+    expect(screen.queryByText("تكلفة العجز")).toBeNull();
+    expect(screen.queryByText("تكلفة الزيادة")).toBeNull();
+
+    // period filter is hidden on the inventory tab
+    expect(screen.queryByLabelText("من")).toBeNull();
+  });
+
+  it("shows cost fields with view.cost", async () => {
+    mockInventory();
+    renderWith([...perms, "view.cost"]);
+
+    fireEvent.click(await screen.findByRole("tab", { name: "المخزون" }));
+
+    expect(await screen.findByText("قيمة تكلفة المخزون")).toBeTruthy();
+    expect(screen.getByText("تكلفة الدفعات")).toBeTruthy();
+    expect(screen.getByText("تكلفة بدون دفعة")).toBeTruthy();
+    expect(screen.getByText("تكلفة الهواتف")).toBeTruthy();
+    expect(screen.getByText("إجمالي قيمة التكلفة")).toBeTruthy();
+    expect(screen.getByText("تكلفة العجز")).toBeTruthy();
+    expect(screen.getByText("تكلفة الزيادة")).toBeTruthy();
+  });
+});

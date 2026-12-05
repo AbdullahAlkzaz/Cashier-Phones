@@ -168,3 +168,47 @@ export function getProfitReport(db: Db, period: Period): ProfitReport {
     days: raw.days.map((day) => ({ date: day.date, ...summarize(day) })),
   };
 }
+
+export interface InventoryReport {
+  summary: {
+    active_products: number;
+    low_stock_products: number;
+    out_of_stock_products: number;
+    available_phones: number;
+    products_lot_cost: number;
+    products_unlotted_cost: number;
+    phones_cost: number;
+    total_cost: number;
+  };
+  alerts: {
+    items: Array<{
+      product_id: number;
+      name: string;
+      min_qty: number;
+      current_qty: number;
+      status: "low" | "out";
+    }>;
+    page: number;
+    page_size: number;
+    total: number;
+  };
+  last_stocktake: {
+    count_id: number;
+    completed_at: string;
+    shortage_cost: number;
+    surplus_cost: number;
+    missing_phones_count: number;
+  } | null;
+}
+
+export function getInventoryReport(
+  db: Db,
+  page: number,
+  pageSize: number,
+): InventoryReport {
+  return {
+    summary: repo.inventoryReportSummary(db),
+    alerts: repo.listInventoryReportAlerts(db, page, pageSize),
+    last_stocktake: repo.lastCompletedStockCount(db),
+  };
+}

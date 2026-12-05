@@ -73,7 +73,7 @@ describe("security tab", () => {
       />,
     );
 
-    expect(screen.getByText("الحالة: غير مفعّل")).toBeTruthy();
+    expect(screen.getByText("غير مفعّل")).toBeTruthy();
     const input = screen.getByLabelText("القفل التلقائي (دقائق)") as HTMLInputElement;
     expect(input.value).toBe("10");
 
@@ -92,40 +92,6 @@ describe("security tab", () => {
       }),
     );
     expect(onSaved).toHaveBeenCalledWith("0");
-  });
-
-  it("saves a 6-digit owner PIN only with the current password", async () => {
-    const user = userEvent.setup();
-    render(
-      <SecurityTab
-        minutes="10"
-        enforced={false}
-        onSaved={vi.fn()}
-        onEnforcementChanged={vi.fn()}
-      />,
-    );
-
-    expect(screen.getAllByText("PIN المالك").length).toBeGreaterThan(0);
-    const pin = screen.getByLabelText("PIN المالك") as HTMLInputElement;
-    const password = screen.getByLabelText("كلمة السر الحالية") as HTMLInputElement;
-
-    fireEvent.change(pin, { target: { value: "١٢٣٤" } });
-    fireEvent.change(password, { target: { value: "supersecret1" } });
-    await user.click(screen.getByRole("button", { name: "حفظ PIN المالك" }));
-    expect(await screen.findByText("PIN المالك يجب أن يكون 6 أرقام")).toBeTruthy();
-    expect(apiMock).not.toHaveBeenCalledWith(
-      "/auth/owner-pin",
-      expect.anything(),
-    );
-
-    fireEvent.change(pin, { target: { value: "١٢٣٤٥٦" } });
-    await user.click(screen.getByRole("button", { name: "حفظ PIN المالك" }));
-    await waitFor(() =>
-      expect(apiMock).toHaveBeenCalledWith("/auth/owner-pin", {
-        method: "POST",
-        body: { pin: "123456", current_password: "supersecret1" },
-      }),
-    );
   });
 
   it("turns enforcement on and shows the Arabic refusal inline", async () => {

@@ -6,7 +6,7 @@ import * as allocationsRepo from "../repositories/paymentAllocationsRepository.j
 import { audit } from "./auditService.js";
 import { currentActor } from "./actorContext.js";
 import { cairoDayAt } from "./supplierPaymentScheduleService.js";
-import { postCash, type PaymentSplit, type PostedPayment } from "./paymentsService.js";
+import { postCash, type PaymentSplit, type PaymentWarning, type PostedPayment } from "./paymentsService.js";
 
 export type ExpectedAllocation = {
   doc_type: "sales_invoice" | "customer_opening";
@@ -32,6 +32,8 @@ export interface CustomerPaymentResult {
     amount: number;
   }>;
   transaction_id?: number;
+  /** Only present on commit; dry_run never warns. Warning only, never a block. */
+  warning?: PaymentWarning;
 }
 
 type PlanRow = {
@@ -343,6 +345,7 @@ export function collectCustomer(
       dry_run: false,
       allocations: plan.map(({ docId, docType, number, date, amount }) => ({ doc_id: docId, doc_type: docType, number, date, amount })),
       transaction_id: posted.payments[0]!.id,
+      ...(posted.warning ? { warning: posted.warning } : {}),
     };
   })();
 }

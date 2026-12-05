@@ -244,6 +244,15 @@ export function consumePairingCode(db: Db, id: number, at: string): boolean {
   return info.changes === 1;
 }
 
+/** Global pairing-failure budget: burn every still-unexpired code at once. */
+export function invalidateActivePairingCodes(db: Db, at: string): number {
+  return db
+    .prepare(
+      "UPDATE pairing_codes SET used_at = ? WHERE used_at IS NULL AND expires_at > ?",
+    )
+    .run(at, at).changes;
+}
+
 export function insertSession(
   db: Db,
   input: {

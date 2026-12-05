@@ -423,6 +423,10 @@ describe("HTTP access rules and validation", () => {
       requireOwner: async (req) => {
         if (!isOwner(req)) throw Errors.ownerRequired();
       },
+      requireDebts: async (req) => {
+        if (!isOwner(req)) throw Errors.ownerRequired();
+      },
+      canViewSupplierBalances: (req) => isOwner(req),
       requireExpense: async (req) => {
         if (!isOwner(req)) throw Errors.ownerRequired();
       },

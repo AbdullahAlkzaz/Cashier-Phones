@@ -44,6 +44,17 @@ describe("SupplierDetails payment warning", () => {
     apiMock.mockImplementation(
       async (url: string, options?: { method?: string; body?: { dry_run?: boolean } }) => {
       const value = String(url);
+      if (value.includes("/accounts/payment-methods"))
+        return [
+          {
+            code: "shop",
+            name: "خزنة المحل",
+            type: "cash",
+            identifier: null,
+            brand: null,
+            holder_name: null,
+          },
+        ];
       if (options?.method === "POST") {
         if (value.endsWith("/payments") && options.body?.dry_run)
           return { allocations: [{ doc_id: 1, invoice_number: 1, amount: 100 }] };
@@ -85,15 +96,16 @@ describe("SupplierDetails payment warning", () => {
       expect((screen.getByRole("button", { name: "سدّد دفعة" }) as HTMLButtonElement).disabled).toBe(false),
     );
     fireEvent.click(screen.getByRole("button", { name: "سدّد دفعة" }));
+    await screen.findByText("طريقة الدفع");
     fireEvent.change(screen.getByLabelText("المبلغ (ج.م)"), { target: { value: "1.00" } });
-    fireEvent.click(screen.getByRole("button", { name: "احسب التحصيل" }));
+    fireEvent.click(screen.getByRole("button", { name: "احسب التوزيع" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "تأكيد الدفع" })).toBeTruthy());
     expect(toastMock).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "تأكيد الدفع" }));
     await waitFor(() =>
       expect(toastMock).toHaveBeenCalledWith({
         kind: "warning",
-        title: "رصيد الخزنة الرئيسية أقل من المبلغ",
+        title: "الرصيد منخفض",
         message: "رصيد الخزنة الرئيسية أقل من المبلغ",
       }),
     );

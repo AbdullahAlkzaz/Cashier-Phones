@@ -12,10 +12,10 @@ import {
   clearAuthTokens,
   clearOwnerToken,
   getSessionToken,
-  setDeviceToken,
   setOwnerToken,
   setSessionToken,
 } from "./api";
+import { pairDevice, type PairDeviceInput } from "./pairDevice";
 
 export interface Me {
   user: { id: number; name: string; role: string } | null;
@@ -32,7 +32,7 @@ interface AuthValue {
   locked: boolean;
   refresh: () => Promise<void>;
   login: (secret: string) => Promise<void>;
-  pair: (input: { code: string; name: string; lan_key: string }) => Promise<void>;
+  pair: (input: PairDeviceInput) => Promise<void>;
   lock: () => Promise<void>;
   unlock: (secret: string) => Promise<void>;
   logout: () => Promise<void>;
@@ -82,12 +82,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const pair = useCallback(
-    async (input: { code: string; name: string; lan_key: string }) => {
-      const result = await api<{ token: string }>("/devices/pair", {
-        method: "POST",
-        body: input,
-      });
-      setDeviceToken(result.token);
+    async (input: PairDeviceInput) => {
+      await pairDevice(input);
       await refresh();
     },
     [refresh],
@@ -157,6 +153,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       {children}
     </AuthContext.Provider>
   );
+}
+
+/** For components that can also be rendered standalone in tests. */
+export function useOptionalAuth(): AuthValue | null {
+  return useContext(AuthContext);
 }
 
 export function useAuth(): AuthValue {

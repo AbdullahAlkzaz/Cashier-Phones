@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { saleCreateSchema, saleListSchema } from "@cashier/shared";
+import { requestActor } from "../auth/requestContext.js";
 import type { Db } from "../db/index.js";
 import { Errors } from "../errors.js";
 import * as service from "../services/salesService.js";
@@ -26,10 +27,17 @@ export function registerSalesRoutes(
   app.post(
     "/api/v1/sales",
     { preHandler: deps.requireCredit },
-    async (request, reply) =>
-      reply
-        .status(201)
-        .send(service.createSale(db, saleCreateSchema.parse(request.body))),
+    async (request, reply) => {
+      const actor = requestActor(request);
+      const scope = `u:${actor.userId ?? 0}:d:${actor.deviceId ?? 0}`;
+      const body = saleCreateSchema.parse(request.body);
+      return reply.status(201).send(
+        service.createSale(db, body, {
+          scope,
+          route: "/api/v1/sales",
+        }),
+      );
+    },
   );
   app.post(
     "/api/v1/sales/:id/void",

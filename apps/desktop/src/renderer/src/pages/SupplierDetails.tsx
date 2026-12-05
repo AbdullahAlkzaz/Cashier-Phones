@@ -1,7 +1,6 @@
 import { Fragment, useCallback, useEffect, useState, type ReactNode } from "react";
 import { api, apiParsed, ApiRequestError } from "../lib/api";
 import {
-  egpToPiasters,
   paymentAccountLabel,
   supplierStatementSchema,
   supplierSummarySchema,
@@ -11,9 +10,7 @@ import {
   type SupplierStatementLine,
   type SupplierOverdueAlert as OverdueAlert,
 } from "@cashier/shared";
-import { ar } from "../lib/ar";
 import { usePermissions, useVisibleTabs } from "../lib/usePermissions";
-import { useToast } from "../components/Toast";
 import {
   Button,
   Card,
@@ -32,17 +29,13 @@ import {
   dueHint,
   formatCount,
   formatAmount,
-  formatAmountNumber,
 } from "../components/ui";
 import {
   SupplierSchedule,
   type SupplierScheduleRow,
 } from "./SupplierSchedule";
 import { ArrowRight, FilePlus2, Pencil } from "lucide-react";
-import { ErrorSummary } from "../components/forms/ErrorSummary";
-import { FormField } from "../components/forms/FormField";
-import { serverErrorsToFormErrors } from "../components/forms/serverErrors";
-import { useFormValidation, type FieldSpec, type FormError } from "../components/forms/useFormValidation";
+import { PartyPaymentDialog } from "../components/PartyPaymentDialog";
 
 type SupplierInfo = {
   id: number;
@@ -146,19 +139,8 @@ type StatementViewLine = StatementLine & {
   statusText: string;
   foldedPayments: StatementLine[];
 };
-type SupplierPaymentPlan = {
-  allocations: Array<{ doc_id: number; invoice_number: number; amount: number }>;
-  warning?: { code?: string; message_ar?: string };
-  schedule_id?: number;
-};
 
 const digits = formatCount;
-
-function lowBalanceTitle(code: string | undefined): string {
-  return code && code !== "generic" && code in ar.accounts.lowBalance
-    ? ar.accounts.lowBalance[code as "SAFE_LOW" | "DRAWER_LOW" | "WALLET_LOW"]
-    : ar.accounts.lowBalance.generic;
-}
 
 const PAGE_SIZE = 20;
 const SCHEDULE_TAB: { key: Tab; label: string } = {
@@ -546,7 +528,6 @@ export function SupplierDetails({
   const tabs =
     canSchedule || canPay ? [...baseTabs, SCHEDULE_TAB] : baseTabs;
   const canViewTab = (key: Tab) => tabs.some((t) => t.key === key);
-  const { toast } = useToast();
   const [tab, setTab] = useState<Tab>(() => tabs[0]?.key ?? "invoices");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
@@ -565,10 +546,7 @@ export function SupplierDetails({
   const [invoiceErrors, setInvoiceErrors] = useState<Record<number, string>>(
     {},
   );
-  // Part B: supplier debt statement + the payment entry (dry-run plan, then commit).
-  const form = useFormValidation();
-  const SUPPLIER_PAY_SPECS: FieldSpec[] = [{ id: "payAmount", label: "المبلغ (ج.م)", path: "payAmount" }];
-  const [panel, setPanel] = useState<"pay" | null>(null);
+  // Part B: supplier debt statement + one shared payment dialog (dry-run plan, then commit).
   const [statement, setStatement] = useState<Statement | null>(null);
   const [statementStatus, setStatementStatus] = useState<"all" | "paid" | "unpaid">("all");
   const [statementFrom, setStatementFrom] = useState("");
@@ -586,13 +564,11 @@ export function SupplierDetails({
   const [phonesError, setPhonesError] = useState("");
   // Retrying a failed tab read re-runs its effect instead of reloading the app.
   const [tabRevision, setTabRevision] = useState(0);
-  const [payAmount, setPayAmount] = useState("");
-  const [payNote, setPayNote] = useState("");
-  const [payPlan, setPayPlan] = useState<SupplierPaymentPlan["allocations"] | null>(null);
-  const [payBusy, setPayBusy] = useState(false);
-  const [payError, setPayError] = useState("");
-  const [linkedScheduleId, setLinkedScheduleId] = useState<number | null>(null);
-  // Supplier payment schedule: plans only; real payments still go through payDebt/commitPayment.
+  const [payTarget, setPayTarget] = useState<{
+    scheduleId: number | null;
+    amount: number | null;
+  } | null>(null);
+  // Supplier payment schedule: plans only; real payments still go through the shared dialog.
   const [schedules, setSchedules] = useState<SupplierScheduleRow[] | null>(null);
   const [scheduleLoading, setScheduleLoading] = useState(false);
   const [scheduleError, setScheduleError] = useState("");
@@ -644,12 +620,10 @@ export function SupplierDetails({
   const clearPostponeRequest = useCallback(() => setPostponeRequest(null), []);
 
   function openPay(schedule?: { id: number; amount: number } | null) {
-    setLinkedScheduleId(schedule?.id ?? null);
-    setPayAmount(schedule ? formatAmountNumber(schedule.amount) : "");
-    setPayPlan(null);
-    setPayError("");
-    form.setErrors([]);
-    setPanel("pay");
+    setPayTarget({
+      scheduleId: schedule?.id ?? null,
+      amount: schedule?.amount ?? null,
+    });
   }
 
   useEffect(() => {
@@ -714,83 +688,6 @@ export function SupplierDetails({
       );
     } catch (error) {
       setStatementError(errorText(error));
-    }
-  }
-
-  // Part B: dry-run the allocation first, then commit with the same amount.
-  async function payDebt() {
-    if (!canPay) return;
-    const amount = egpToPiasters(payAmount);
-    if (!amount || amount <= 0) {
-      form.setErrors([{ fieldId: "payAmount", label: "المبلغ (ج.م)", message: "أدخل المبلغ الذي تريد سداده" }]);
-      form.focusFirst();
-      return;
-    }
-    form.setErrors([]);
-    setPayBusy(true);
-    setPayError("");
-    setPayPlan(null);
-    try {
-      const result = await api<SupplierPaymentPlan>(
-        `/suppliers/${supplier.id}/payments`,
-        {
-          method: "POST",
-          body: {
-            amount,
-            note: payNote.trim() || undefined,
-            dry_run: true,
-            ...(linkedScheduleId === null ? {} : { schedule_id: linkedScheduleId }),
-          },
-        },
-      );
-      setPayPlan(result.allocations);
-    } catch (error) {
-      setPayError(errorText(error));
-    } finally {
-      setPayBusy(false);
-    }
-  }
-
-  async function commitPayment() {
-    if (!canPay || !payPlan) {
-      form.setErrors([{ fieldId: "payAmount", label: "المبلغ (ج.م)", message: "احسب التحصيل أولاً" }]);
-      form.focusFirst();
-      return;
-    }
-    const amount = payPlan.reduce((sum, row) => sum + row.amount, 0);
-    setPayBusy(true);
-    setPayError("");
-    try {
-      const result = await api<SupplierPaymentPlan>(
-        `/suppliers/${supplier.id}/payments`,
-        {
-          method: "POST",
-          body: {
-            amount,
-            note: payNote.trim() || undefined,
-            ...(linkedScheduleId === null ? {} : { schedule_id: linkedScheduleId }),
-          },
-        },
-      );
-      // Warning only: the payment was saved. dry_run never returns one.
-      if (result.warning)
-        toast({
-          kind: "warning",
-          title: lowBalanceTitle(result.warning.code),
-          message: result.warning.message_ar || lowBalanceTitle(result.warning.code),
-        });
-      setPayPlan(null);
-      setPayAmount("");
-      setPayNote("");
-      setPanel(null);
-      setLinkedScheduleId(null);
-      await reloadStatement();
-      await reloadSchedules();
-      await reloadAlert();
-    } catch (error) {
-      setPayError(errorText(error));
-    } finally {
-      setPayBusy(false);
     }
   }
 
@@ -1145,9 +1042,7 @@ export function SupplierDetails({
                     type="button"
                     variant="success"
                     className="h-9 px-3 text-sm"
-                    onClick={() =>
-                      panel === "pay" ? setPanel(null) : openPay(nearestSchedule)
-                    }
+                    onClick={() => openPay(nearestSchedule)}
                   >
                     سدّد دفعة
                   </Button>
@@ -1741,90 +1636,22 @@ export function SupplierDetails({
         />
       )}
 
-      <Modal
-        open={panel === "pay" && canPay}
-        title="سدّد دفعة"
-        size="md"
-        mode="form"
-        onClose={() => {
-          setPanel(null);
-          setPayError("");
-          setPayPlan(null);
-        }}
-        footer={
-          <div className="flex flex-wrap gap-2">
-            <Button
-              type="button"
-              variant="success"
-              disabled={payBusy}
-              onClick={() => void payDebt()}
-            >
-              {payBusy ? "جاري التحقق…" : "احسب التحصيل"}
-            </Button>
-            {payPlan && payPlan.length > 0 && (
-              <Button
-                type="button"
-                disabled={payBusy}
-                onClick={() => void commitPayment()}
-              >
-                تأكيد الدفع
-              </Button>
-            )}
-            <Button
-              type="button"
-              variant="ghost"
-              onClick={() => {
-                setPanel(null);
-                setPayError("");
-                setPayPlan(null);
-              }}
-            >
-              إلغاء
-            </Button>
-          </div>
-        }
-      >
-        <div className="space-y-3">
-          <ErrorSummary form={form} />
-          <div className="grid gap-3 md:grid-cols-2">
-            <FormField id="payAmount" label="المبلغ (ج.م)" form={form}>
-              <Input
-                inputMode="decimal"
-                dir="ltr"
-                value={payAmount}
-                onChange={(event) => setPayAmount(event.target.value)}
-              />
-            </FormField>
-            <FormField id="payNote" label="ملاحظة (اختياري)" form={form}>
-              <Input
-                maxLength={300}
-                value={payNote}
-                onChange={(event) => setPayNote(event.target.value)}
-              />
-            </FormField>
-          </div>
-          {payError && (
-            <div role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">
-              {payError}
-            </div>
-          )}
-          {payPlan && payPlan.length > 0 && (
-            <div className="rounded-xl bg-white border border-slate-200 p-3 space-y-2">
-              <div className="font-semibold">التحصيل المتوقع:</div>
-              <ul className="space-y-1">
-                {payPlan.map((row) => (
-                  <li key={row.doc_id} className="flex justify-between gap-3">
-                    <span>فاتورة #{digits(row.invoice_number)}</span>
-                    <strong>
-                      <Money value={row.amount} />
-                    </strong>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-        </div>
-      </Modal>
+      {payTarget && canPay && (
+        <PartyPaymentDialog
+          kind="supplier"
+          partyId={supplier.id}
+          partyName={supplier.name}
+          remaining={remainingTotal}
+          initialAmount={payTarget.amount}
+          scheduleId={payTarget.scheduleId}
+          onClose={() => setPayTarget(null)}
+          onDone={() => {
+            void reloadStatement();
+            void reloadSchedules();
+            void reloadAlert();
+          }}
+        />
+      )}
     </div>
   );
 }

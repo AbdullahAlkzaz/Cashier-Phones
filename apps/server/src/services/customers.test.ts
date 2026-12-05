@@ -474,6 +474,48 @@ describe("customer debts", () => {
   });
 });
 
+describe("customer collection payment accounts", () => {
+  test("wallet is accepted while the main safe and the service box are rejected", () => {
+    const db = freshDb();
+    db.prepare("INSERT INTO accounts(code,name,type) VALUES ('wallet3','محفظة تحصيل','wallet')").run();
+    const product = seedProduct(db, "قطعة تحصيل", 1000, 5);
+    const customer = createCustomer(db, { name: "عميل حساب", credit_limit: 50000 });
+    creditSale(db, customer.id, product, []);
+
+    expect(
+      errorCode(() =>
+        collectCustomer(db, customer.id, {
+          amount: 100,
+          payments: [{ account: "main", amount: 100 }],
+        }),
+      ),
+    ).toBe("PAYMENT_ACCOUNT_INVALID");
+    expect(
+      errorCode(() =>
+        collectCustomer(db, customer.id, {
+          amount: 100,
+          payments: [{ account: "services", amount: 100 }],
+        }),
+      ),
+    ).toBe("PAYMENT_ACCOUNT_INVALID");
+
+    collectCustomer(db, customer.id, {
+      amount: 100,
+      payments: [{ account: "wallet3", amount: 100 }],
+    });
+    expect(
+      db
+        .prepare(
+          `SELECT t.amount, a.code FROM transactions t
+           JOIN accounts a ON a.id = t.account_id
+           WHERE t.ref_type = 'customer_payment'`,
+        )
+        .get(),
+    ).toMatchObject({ amount: 100, code: "wallet3" });
+    db.close();
+  });
+});
+
 function repoCustomerActive(db: Db, id: number): number {
   return (
     db.prepare("SELECT is_active FROM customers WHERE id = ?").get(id) as {

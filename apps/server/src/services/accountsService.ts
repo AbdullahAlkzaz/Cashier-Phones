@@ -25,6 +25,8 @@ import type { z } from "zod";
 import type { Db } from "../db/index.js";
 import { AppError } from "../errors.js";
 import * as repo from "../repositories/accountsRepository.js";
+import * as allocationsRepo from "../repositories/paymentAllocationsRepository.js";
+import * as repairsRepo from "../repositories/repairsRepository.js";
 import { audit } from "./auditService.js";
 import { currentActor } from "./actorContext.js";
 import { cairoDate, cairoDayRange } from "./cairoTime.js";
@@ -388,12 +390,33 @@ export function getStatement(db: Db, code: string, q: Input<typeof statementQuer
  * Where a customer payment of this activity may go: its own drawer first, then plain wallets / InstaPay.
  * Open to staff, so it carries no balances. Same rule as postCash.
  */
-export function getPaymentMethods(db: Db, unit: "shop" | "repair") {
+export function getPaymentMethods(
+  db: Db,
+  unit: "shop" | "repair",
+  options: { includeMain?: boolean; withBalances?: boolean } = {},
+) {
   return repo
     .listAccounts(db, { activeOnly: true })
-    .filter((a) => a.code === unit || (a.type !== "cash" && a.is_service !== 1))
-    .sort((a, b) => Number(b.code === unit) - Number(a.code === unit))
-    .map((a) => ({ code: a.code, name: a.name, type: a.type, identifier: a.identifier, brand: a.brand, holder_name: a.holder_name ?? null }));
+    .filter(
+      (a) =>
+        a.code === unit ||
+        (options.includeMain === true && a.code === "main") ||
+        (a.type !== "cash" && a.is_service !== 1),
+    )
+    .sort(
+      (a, b) =>
+        Number(b.code === unit) - Number(a.code === unit) ||
+        Number(b.code === "main") - Number(a.code === "main"),
+    )
+    .map((a) => ({
+      code: a.code,
+      name: a.name,
+      type: a.type,
+      identifier: a.identifier,
+      brand: a.brand,
+      holder_name: a.holder_name ?? null,
+      ...(options.withBalances === true ? { balance: repo.balanceOf(db, a.id) } : {}),
+    }));
 }
 
 export function getExpenseCategories(
@@ -1041,4 +1064,106 @@ export function reopenClosing(
     });
     return toView(repo.findClosingById(db, id)!);
   })();
+}
+
+export interface AccountDebtCustomer {
+  id: number;
+  name: string;
+  phone: string | null;
+  remaining: number;
+  credit_limit: number | null;
+  oldest_doc_date: string | null;
+}
+
+export interface AccountDebtsResult {
+  customers: { items: AccountDebtCustomer[]; page: number; page_size: number; total: number };
+  suppliers: Array<{
+    id: number;
+    name: string;
+    phone: string | null;
+    remaining: number;
+    oldest_invoice_date: string | null;
+    next_due_date: string | null;
+  }>;
+  /** False for a session that may not see supplier balances (cashier). */
+  suppliers_visible: boolean;
+  repairs: Array<{
+    id: number;
+    number: number;
+    customer_name: string;
+    customer_phone: string;
+    /** Agreed price: final when set, otherwise the estimate. */
+    final_price: number;
+    paid: number;
+    remaining: number;
+    status: repairsRepo.RepairStatus;
+    price_basis: "final" | "estimate";
+  }>;
+  totals: {
+    receivables: number;
+    payables: number;
+  };
+}
+
+export function getAccountsDebts(
+  db: Db,
+  input: { page: number; pageSize: number; includeSuppliers?: boolean },
+): AccountDebtsResult {
+  const includeSuppliers = input.includeSuppliers !== false;
+  const customers = allocationsRepo.customerDebts(db, {
+    limit: input.pageSize,
+    offset: (input.page - 1) * input.pageSize,
+  });
+  const suppliers = includeSuppliers ? allocationsRepo.supplierDebts(db) : [];
+  const repairs = repairsRepo.listRepairDebts(db);
+  // customerDebts is paginated; total remaining across all pages is needed for the card.
+  const allCustomers = allocationsRepo.customerDebts(db, { limit: 100000, offset: 0 });
+  const customerAllTotal = allCustomers.items.reduce((sum, row) => sum + row.remaining, 0);
+  const repairTotal = repairs.reduce((sum, row) => sum + row.remaining, 0);
+  const supplierTotal = suppliers.reduce((sum, row) => sum + row.remaining, 0);
+  return {
+    customers: {
+      items: customers.items as AccountDebtCustomer[],
+      page: input.page,
+      page_size: input.pageSize,
+      total: customers.total,
+    },
+    suppliers,
+    suppliers_visible: includeSuppliers,
+    repairs,
+    totals: {
+      receivables: customerAllTotal + repairTotal,
+      payables: supplierTotal,
+    },
+  };
+}
+
+export interface FinancialPosition {
+  cash: number;
+  stock_cost: number;
+  receivables: number;
+  payables: number;
+  net: number;
+}
+
+export function getFinancialPosition(db: Db): FinancialPosition {
+  const accounts = repo.listAccounts(db, { activeOnly: true });
+  const cash = accounts.reduce((sum, account) => sum + repo.balanceOf(db, account.id), 0);
+  const stockCost =
+    (db
+      .prepare("SELECT COALESCE(SUM(qty_remaining * unit_cost), 0) AS n FROM stock_lots WHERE qty_remaining > 0")
+      .get() as { n: number }).n +
+    (db.prepare("SELECT COALESCE(SUM(cost_price), 0) AS n FROM phones WHERE status = 'in_stock'").get() as { n: number }).n;
+  const customerTotal = allocationsRepo.customerDebts(db, { limit: 100000, offset: 0 }).items.reduce((sum, row) => sum + row.remaining, 0);
+  const repairTotal = repairsRepo.listRepairDebts(db).reduce((sum, row) => sum + row.remaining, 0);
+  const supplierTotal = allocationsRepo.supplierDebts(db).reduce((sum, row) => sum + row.remaining, 0);
+  const receivables = customerTotal + repairTotal;
+  const payables = supplierTotal;
+  return {
+    cash,
+    stock_cost: stockCost,
+    receivables,
+    payables,
+    net: cash + stockCost + receivables - payables,
+  };
 }

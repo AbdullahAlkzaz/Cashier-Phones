@@ -1,9 +1,8 @@
 import { useEffect, useState } from "react";
-import { Archive, KeyRound, LockKeyhole, Shield } from "lucide-react";
+import { Archive, LockKeyhole, Shield } from "lucide-react";
 import {
   authEnforcedUpdateSchema,
   autoLockUpdateSchema,
-  ownerPinSetSchema,
   toAsciiDigits,
 } from "@cashier/shared";
 import { api, ApiRequestError } from "../../lib/api";
@@ -28,11 +27,6 @@ const SPECS: FieldSpec[] = [
     path: "auto_lock_minutes",
   },
 ];
-const PIN_SPECS: FieldSpec[] = [
-  { id: "owner-pin", label: "PIN المالك", path: "pin" },
-  { id: "owner-pin-current", label: "كلمة السر الحالية", path: "current_password" },
-];
-
 type BackupItem = {
   id: string;
   at: string;
@@ -46,7 +40,7 @@ function backupDate(at: string): string {
   const date = new Date(at);
   return Number.isNaN(date.getTime())
     ? at
-    : new Intl.DateTimeFormat("ar-EG", {
+    : new Intl.DateTimeFormat("ar-EG-u-nu-latn", {
         dateStyle: "medium",
         timeStyle: "short",
         timeZone: "Africa/Cairo",
@@ -72,12 +66,8 @@ export function SecurityTab({
   const owner = useOwner();
   const toast = useToast();
   const form = useFormValidation();
-  const pinForm = useFormValidation();
   const [value, setValue] = useState(minutes || "10");
-  const [pin, setPin] = useState("");
-  const [currentPassword, setCurrentPassword] = useState("");
   const [busy, setBusy] = useState(false);
-  const [pinBusy, setPinBusy] = useState(false);
   const [enforcementBusy, setEnforcementBusy] = useState(false);
   const [enforcementValue, setEnforcementValue] = useState(enforced);
   const [enforcementError, setEnforcementError] = useState("");
@@ -170,42 +160,6 @@ export function SecurityTab({
     }
   }
 
-  async function savePin() {
-    if (pinBusy) return;
-    const payload = { pin: toAsciiDigits(pin), current_password: currentPassword };
-    if (pinForm.validate(PIN_SPECS, ownerPinSetSchema, payload).length) {
-      pinForm.focusFirst();
-      return;
-    }
-    setPinBusy(true);
-    try {
-      await owner.run(() =>
-        api("/auth/owner-pin", { method: "POST", body: payload }),
-      );
-      pinForm.setErrors([]);
-      setPin("");
-      setCurrentPassword("");
-      toast.toast({ kind: "success", title: "تم حفظ PIN المالك", message: "" });
-    } catch (e) {
-      const fields = e instanceof ApiRequestError
-        ? serverErrorsToFormErrors(e, PIN_SPECS)
-        : [];
-      if (fields.length) {
-        pinForm.setErrors(fields);
-        pinForm.focusFirst();
-      } else {
-        toast.toast({
-          kind: "error",
-          title: "تعذر حفظ PIN المالك",
-          message: e instanceof ApiRequestError ? e.messageAr : "حدث خطأ",
-          persistent: true,
-        });
-      }
-    } finally {
-      setPinBusy(false);
-    }
-  }
-
   async function toggleEnforcement() {
     if (enforcementBusy || !owner.active) return;
     const payload = authEnforcedUpdateSchema.parse({ enabled: !enforcementValue });
@@ -280,7 +234,7 @@ export function SecurityTab({
   }
 
   return (
-    <div className="grid gap-4 lg:grid-cols-2">
+    <div className="grid items-start gap-4 lg:grid-cols-2">
       <SectionCard
         icon={LockKeyhole}
         title="القفل التلقائي"
@@ -297,36 +251,8 @@ export function SecurityTab({
             onChange={(event) => setValue(event.target.value)}
           />
         </FormField>
-        <Button variant="success" disabled={busy} onClick={() => void save()}>
+        <Button variant="primary" disabled={busy} onClick={() => void save()}>
           {busy ? "جاري الحفظ…" : "حفظ إعداد الأمان"}
-        </Button>
-      </SectionCard>
-
-      <SectionCard
-        icon={KeyRound}
-        title="PIN المالك"
-        helper="6 أرقام. يُحفظ مشفّرًا ولا يظهر مرة أخرى؛ تحتاج كلمة السر الحالية لتغييره."
-      >
-        <ErrorSummary form={pinForm} />
-        <div className="space-y-3">
-          <FormField id="owner-pin" label="PIN المالك" form={pinForm}>
-            <Input
-              type="password"
-              inputMode="numeric"
-              value={pin}
-              onChange={(event) => setPin(event.target.value)}
-            />
-          </FormField>
-          <FormField id="owner-pin-current" label="كلمة السر الحالية" form={pinForm}>
-            <Input
-              type="password"
-              value={currentPassword}
-              onChange={(event) => setCurrentPassword(event.target.value)}
-            />
-          </FormField>
-        </div>
-        <Button variant="success" disabled={pinBusy} onClick={() => void savePin()} className="mt-4">
-          {pinBusy ? "جاري الحفظ…" : "حفظ PIN المالك"}
         </Button>
       </SectionCard>
 
@@ -335,8 +261,15 @@ export function SecurityTab({
         title="منع الصلاحيات"
         helper="يفرض الدخول والصلاحيات على كل الأجهزة. يمكن إيقافه هنا أو عبر كود الاسترجاع إذا نُسيت كلمة سر المالك."
       >
-        <p className="text-sm text-slate-700">
-          الحالة: {enforcementValue ? "مفعّل" : "غير مفعّل"}
+        <p className="flex items-center gap-2 text-sm text-slate-700">
+          الحالة:
+          <span
+            className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+              enforcementValue ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-600"
+            }`}
+          >
+            {enforcementValue ? "مفعّل" : "غير مفعّل"}
+          </span>
         </p>
         {!owner.active && (
           <p className="mt-2 text-xs text-slate-500">هذا الإعداد للمالك فقط.</p>
@@ -348,7 +281,7 @@ export function SecurityTab({
         )}
         {owner.active && (
           <Button
-            variant={enforcementValue ? "ghost" : "success"}
+            variant={enforcementValue ? "danger" : "primary"}
             disabled={enforcementBusy}
             onClick={() => void toggleEnforcement()}
             className="mt-4"
@@ -362,14 +295,16 @@ export function SecurityTab({
         )}
       </SectionCard>
 
+
       {canBackup && (
         <SectionCard
           icon={Archive}
+          className="lg:col-span-2"
           title="النسخ الاحتياطي"
           helper="النسخة تشمل قاعدة البيانات وكل الصور. الاسترجاع يأخذ نسخة أمان تلقائيًا قبل استبدال البيانات."
         >
           <div className="space-y-4">
-            <Button variant="success" disabled={backupBusy} onClick={() => void createNow()}>
+            <Button variant="primary" disabled={backupBusy} onClick={() => void createNow()}>
               {backupBusy ? "جاري إنشاء النسخة…" : "نسخ احتياطي الآن"}
             </Button>
 
@@ -398,10 +333,16 @@ export function SecurityTab({
                       className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-white px-3 py-2 text-sm"
                     >
                       <div>
-                        <p className="font-semibold text-slate-800">{backupDate(item.at)}</p>
+                        <p className="flex items-center gap-2 font-semibold text-slate-800">
+                          {backupDate(item.at)}
+                          {item.is_safety && (
+                            <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-700">
+                              نسخة أمان
+                            </span>
+                          )}
+                        </p>
                         <p className="text-xs text-slate-500">
                           {backupSize(item.size_bytes)} · {item.has_images ? "فيها صور" : "بدون صور"}
-                          {item.is_safety ? " · نسخة أمان" : ""}
                         </p>
                       </div>
                       <Button
@@ -434,7 +375,7 @@ export function SecurityTab({
                 >
                   إلغاء
                 </Button>
-                <Button variant="success" disabled={restoreBusy} onClick={() => void confirmRestore()}>
+                <Button variant="warning" disabled={restoreBusy} onClick={() => void confirmRestore()}>
                   {restoreBusy ? "جاري الاسترجاع…" : "تأكيد الاسترجاع"}
                 </Button>
               </>

@@ -16,6 +16,7 @@ import {
   mainSafeCountSchema,
   myExpensesQuerySchema,
   ownerDrawerDepositSchema,
+  paginationSchema,
   paymentMethodsQuerySchema,
   serviceClosingSchema,
   statementQuerySchema,
@@ -29,6 +30,9 @@ import * as expenseImageService from "../services/expenseReceiptImageService.js"
 export interface AccountsRouteDeps {
   db: Db;
   requireOwner: (req: FastifyRequest) => Promise<void>;
+  /** Debt tab: customers/repairs for staff; supplier balances need tab.suppliers.account. */
+  requireDebts: (req: FastifyRequest) => Promise<void>;
+  canViewSupplierBalances: (req: FastifyRequest) => boolean;
   requireExpense: (req: FastifyRequest) => Promise<void>;
   isOwner: (req: FastifyRequest) => boolean;
   /** Owner session only: a staff session carrying a legacy owner token does not qualify. */
@@ -48,6 +52,8 @@ export function registerAccountsRoutes(app: FastifyInstance, deps: AccountsRoute
   const {
     db,
     requireOwner,
+    requireDebts,
+    canViewSupplierBalances,
     requireExpense,
     isOwner,
     isOwnerSession,
@@ -56,6 +62,7 @@ export function registerAccountsRoutes(app: FastifyInstance, deps: AccountsRoute
     imageDir = "./data/images",
   } = deps;
   const owner = { preHandler: requireOwner };
+  const debts = { preHandler: requireDebts };
   const expense = { preHandler: requireExpense };
   // Runs in onRequest: reject before multipart/body parsing or any other handler.
   const requireExpenseImageOwner = async (req: FastifyRequest) => {
@@ -82,6 +89,17 @@ export function registerAccountsRoutes(app: FastifyInstance, deps: AccountsRoute
 
   // Owner: balances, ledger, expenses, adjustments, review
   app.get(P, owner, async () => service.getAccounts(db));
+  app.get(`${P}/debts`, debts, async (req) => {
+    const q = paginationSchema.parse(req.query);
+    return service.getAccountsDebts(db, {
+      page: q.page,
+      pageSize: q.page_size,
+      includeSuppliers: canViewSupplierBalances(req),
+    });
+  });
+  app.get(`${P}/financial-position`, owner, async () =>
+    service.getFinancialPosition(db),
+  );
   app.get(`${P}/activity`, owner, async (req) =>
     service.getActivity(db, activityQuerySchema.parse(req.query)),
   );
@@ -165,10 +183,15 @@ export function registerAccountsRoutes(app: FastifyInstance, deps: AccountsRoute
       .send(service.addTransfer(db, transferCreateSchema.parse(req.body), { deviceName: deviceName(req) })),
   );
 
-  // Staff: where a payment may go (no balances)
-  app.get(`${P}/payment-methods`, async (req) =>
-    service.getPaymentMethods(db, paymentMethodsQuerySchema.parse(req.query).unit),
-  );
+  // Staff: where a payment may go (no balances). Owner sees balances; the main safe only for suppliers.
+  app.get(`${P}/payment-methods`, async (req) => {
+    const q = paymentMethodsQuerySchema.parse(req.query);
+    const ownerSession = isOwner(req);
+    return service.getPaymentMethods(db, q.unit, {
+      includeMain: ownerSession && q.include_main,
+      withBalances: ownerSession,
+    });
+  });
 
   // Staff: hand drawer cash over to the main safe (drawer -> main only)
   app.post(`${P}/deposits`, async (req, reply) =>

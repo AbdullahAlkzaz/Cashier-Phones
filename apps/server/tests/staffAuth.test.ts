@@ -859,13 +859,28 @@ describe("new auth routes", () => {
         })
       ).statusCode,
     ).toBe(429);
-    now += 60 * 1000 + 1;
+    now += 10 * 60 * 1000 + 1;
+    const unlock = await app.inject({
+      method: "POST",
+      url: "/api/v1/owner/unlock",
+      payload: { password: "supersecret1" },
+    });
+    expect(unlock.statusCode).toBe(200);
+    const { token: freshOwnerToken } = unlock.json() as { token: string };
+    const fresh = await app.inject({
+      method: "POST",
+      url: "/api/v1/pairing-codes",
+      headers: { "x-owner-token": freshOwnerToken },
+      payload: { kind: "repair_pc" },
+    });
+    expect(fresh.statusCode).toBe(201);
+    const { code: freshCode } = fresh.json() as { code: string };
     expect(
       (
         await app.inject({
           method: "POST",
           url: "/api/v1/devices/pair",
-          payload: { code, name: "الصيانة", lan_key: lanKey },
+          payload: { code: freshCode, name: "الصيانة", lan_key: lanKey },
         })
       ).statusCode,
     ).toBe(201);

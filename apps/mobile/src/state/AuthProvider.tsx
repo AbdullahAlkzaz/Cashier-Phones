@@ -1,0 +1,287 @@
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
+import type { PairLink } from "@cashier/shared";
+import {
+  ApiError,
+  api,
+  buildHeaders,
+  pairBody,
+  type LoginResponse,
+  type Me,
+  type PairResult,
+  type Secrets,
+} from "../lib/api";
+import { loadConnectionMode, saveConnectionUrls } from "../lib/connection";
+import { FORBIDDEN_SCREEN_MESSAGE, mapApiError, type ApiErrorView } from "../lib/errors";
+import { pairFromScannedLink } from "../lib/pairingFlow";
+import {
+  clearPairing,
+  clearSession,
+  getSecrets,
+  savePairing,
+  secureStore,
+  setAccessKey,
+  setSessionToken,
+} from "../lib/storage";
+import { useConnection } from "./ConnectionProvider";
+
+export const DEFAULT_DEVICE_NAME = "جوال";
+
+export interface ManualPairInput {
+  serverUrl: string;
+  code: string;
+}
+
+interface AuthValue {
+  status: "loading" | "ready";
+  me: Me | null;
+  pairingNeeded: boolean;
+  startupError: string | null;
+  forbiddenMessage: string | null;
+  clearForbidden: () => void;
+  refresh: () => Promise<void>;
+  pairManual: (input: ManualPairInput) => Promise<void>;
+  pairScanned: (link: PairLink) => Promise<void>;
+  login: (secret: string) => Promise<LoginResponse>;
+  logout: () => Promise<void>;
+  forgetDevice: () => Promise<void>;
+  handleError: (error: unknown) => Promise<ApiErrorView>;
+}
+
+const AuthContext = createContext<AuthValue | null>(null);
+
+async function postPairAtBaseUrl(
+  baseUrl: string,
+  code: string,
+): Promise<PairResult> {
+  const secrets: Secrets = {
+    accessKey: "",
+    deviceToken: "",
+    deviceName: DEFAULT_DEVICE_NAME,
+  };
+  let res: Response;
+  try {
+    res = await fetch(`${baseUrl.replace(/\/+$/, "")}/api/v1/devices/pair`, {
+      method: "POST",
+      headers: buildHeaders(secrets, {}, true),
+      body: JSON.stringify(pairBody({ code, name: DEFAULT_DEVICE_NAME })),
+    });
+  } catch {
+    throw new ApiError(
+      0,
+      "NO_CONNECTION",
+      "تعذر الاتصال بالخادم. تحقق من اتصال الواي فاي.",
+    );
+  }
+  let payload: unknown;
+  try {
+    payload = await res.json();
+  } catch {
+    payload = undefined;
+  }
+  if (!res.ok) {
+    const body =
+      payload && typeof payload === "object"
+        ? (payload as Record<string, unknown>)
+        : {};
+    throw new ApiError(
+      res.status,
+      typeof body.code === "string" ? body.code : "UNKNOWN",
+      typeof body.message_ar === "string"
+        ? body.message_ar
+        : "تعذر ربط الجهاز. حاول مرة أخرى.",
+      body.details && typeof body.details === "object" && !Array.isArray(body.details)
+        ? (body.details as Record<string, unknown>)
+        : undefined,
+    );
+  }
+  return payload as PairResult;
+}
+
+export function AuthProvider({ children }: { children: ReactNode }) {
+  const connection = useConnection();
+  const [status, setStatus] = useState<AuthValue["status"]>("loading");
+  const [me, setMe] = useState<Me | null>(null);
+  const [pairingNeeded, setPairingNeeded] = useState(true);
+  const [startupError, setStartupError] = useState<string | null>(null);
+  const [forbiddenMessage, setForbiddenMessage] = useState<string | null>(null);
+
+  const handleError = useCallback(async (error: unknown): Promise<ApiErrorView> => {
+    const view = mapApiError(error);
+    if (view.message === FORBIDDEN_SCREEN_MESSAGE) {
+      setForbiddenMessage(FORBIDDEN_SCREEN_MESSAGE);
+    }
+    if (view.action === "clearSession") {
+      await clearSession();
+      setMe(null);
+      setPairingNeeded(false);
+      setStartupError(view.message);
+    }
+    if (view.action === "pairing" || view.action === "reenterKey") {
+      setMe(null);
+      setPairingNeeded(true);
+      setStartupError(view.message);
+    }
+    return view;
+  }, []);
+
+  const clearForbidden = useCallback(() => setForbiddenMessage(null), []);
+
+  const refresh = useCallback(async () => {
+    setStartupError(null);
+    const secrets = await getSecrets();
+    if (!secrets.deviceToken) {
+      setMe(null);
+      setPairingNeeded(true);
+      return;
+    }
+    const mode = await loadConnectionMode(secureStore);
+    if (mode === "none") {
+      setMe(null);
+      setPairingNeeded(false);
+      const urls = connection.urls;
+      const hasRemote = Boolean(urls.remote);
+      setStartupError(
+        hasRemote
+          ? "لا يوجد اتصال بالخادم. تحقق من الواي فاي أو الرابط البعيد"
+          : "لا يوجد اتصال بالخادم. تحقق من اتصال الواي فاي",
+      );
+      return;
+    }
+    try {
+      const nextMe = await api.me();
+      setMe(nextMe);
+      setPairingNeeded(!nextMe.device);
+      if (!nextMe.user && secrets.sessionToken) await clearSession();
+    } catch (error) {
+      const view = await handleError(error);
+      setMe(null);
+      setStartupError(view.message);
+    }
+  }, [connection.urls, handleError]);
+
+  useEffect(() => {
+    if (connection.status !== "ready") return;
+    let active = true;
+    void refresh().finally(() => {
+      if (active) setStatus("ready");
+    });
+    return () => {
+      active = false;
+    };
+  }, [connection.mode, connection.status, refresh]);
+
+  async function persistPairResult(result: PairResult): Promise<void> {
+    await savePairing({
+      accessKey: "",
+      deviceToken: result.token,
+      deviceName: DEFAULT_DEVICE_NAME,
+      server: result.server,
+    });
+    await saveConnectionUrls(secureStore, {
+      lan: result.server.lan_url || "",
+      ...(result.server.remote_url ? { remote: result.server.remote_url } : {}),
+    });
+    await connection.refresh();
+    await refresh();
+  }
+
+  const pairManual = useCallback(
+    async (input: ManualPairInput) => {
+      const result = await postPairAtBaseUrl(input.serverUrl, input.code);
+      await persistPairResult(result);
+    },
+    [connection, refresh],
+  );
+
+  const pairScanned = useCallback(
+    async (link: PairLink) => {
+      const result = await pairFromScannedLink(
+        {
+          fetcher: (url, init) => globalThis.fetch(url, init),
+          pair: postPairAtBaseUrl,
+        },
+        link,
+      );
+      await persistPairResult(result);
+    },
+    [connection, refresh],
+  );
+
+  const login = useCallback(
+    async (secret: string) => {
+      const result = await api.login(secret);
+      await setSessionToken(result.session_token);
+      await refresh();
+      return result;
+    },
+    [refresh],
+  );
+
+  const logout = useCallback(async () => {
+    try {
+      if ((await getSecrets()).sessionToken) await api.logout();
+    } catch {
+      // Local logout must still succeed when the server is unreachable.
+    }
+    await clearSession();
+    await refresh();
+  }, [refresh]);
+
+  const forgetDevice = useCallback(async () => {
+    await clearPairing();
+    await saveConnectionUrls(secureStore, { lan: "", remote: "" });
+    await connection.refresh();
+    setMe(null);
+    setPairingNeeded(true);
+    setStartupError(null);
+  }, [connection]);
+
+  const value = useMemo<AuthValue>(
+    () => ({
+      status,
+      me,
+      pairingNeeded,
+      startupError,
+      forbiddenMessage,
+      clearForbidden,
+      refresh,
+      pairManual,
+      pairScanned,
+      login,
+      logout,
+      forgetDevice,
+      handleError,
+    }),
+    [
+      status,
+      me,
+      pairingNeeded,
+      startupError,
+      forbiddenMessage,
+      clearForbidden,
+      refresh,
+      pairManual,
+      pairScanned,
+      login,
+      logout,
+      forgetDevice,
+      handleError,
+    ],
+  );
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+}
+
+export function useAuth(): AuthValue {
+  const value = useContext(AuthContext);
+  if (!value) throw new Error("useAuth must be used inside AuthProvider");
+  return value;
+}

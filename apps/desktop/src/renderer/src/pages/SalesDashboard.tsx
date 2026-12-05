@@ -32,6 +32,7 @@ type Summary = {
   month_sales: number;
   month_profit: number;
   month_returns: number;
+  month_unpaid: number;
   customer_due: number;
 };
 type Sale = {
@@ -117,9 +118,14 @@ function returnBadge(status: Sale["return_status"]) {
 export function SalesDashboard({
   prefillCustomer = null,
   onPrefillUsed,
+  focusInvoiceId = null,
+  onFocusUsed,
 }: {
   prefillCustomer?: SaleCustomer | null;
   onPrefillUsed?: () => void;
+  /** Invoice chosen in the global search: open its details. */
+  focusInvoiceId?: number | null;
+  onFocusUsed?: () => void;
 } = {}) {
   const { can, isOwner } = usePermissions();
   const toast = useToast();
@@ -131,6 +137,12 @@ export function SalesDashboard({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [detailId, setDetailId] = useState<number | null>(null);
+  useEffect(() => {
+    if (focusInvoiceId == null) return;
+    setActive("invoices");
+    setDetailId(focusInvoiceId);
+    onFocusUsed?.();
+  }, [focusInvoiceId]);
   const [createOpen, setCreateOpen] = useState(false);
   const [createDirty, setCreateDirty] = useState(false);
   const [returnInvoice, setReturnInvoice] = useState<{ id: number; number: number } | null>(null);
@@ -254,7 +266,7 @@ export function SalesDashboard({
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <StatCard label="مبيعات اليوم" value={<Money value={summary?.day_sales ?? 0} tone="inherit" />} note={`${formatCount(summary?.day_count ?? 0)} فاتورة`} />
         {isOwner && <StatCard label="مبيعات الشهر" value={<Money value={summary?.month_sales ?? 0} tone="inherit" />} />}
-        {can("view.cost") && <StatCard label="ربح الشهر" value={<Money value={summary?.month_profit ?? 0} tone="inherit" />} note="بعد المرتجعات" />}
+        {can("view.cost") && <StatCard label="ربح الشهر" value={<Money value={summary?.month_profit ?? 0} tone="inherit" />} note={`بعد المرتجعات · منها آجل لم يُحصّل ${formatAmount(summary?.month_unpaid ?? 0)}`} />}
         {isOwner && <StatCard label="مرتجعات الشهر" value={<Money value={summary?.month_returns ?? 0} tone="inherit" />} />}
         {isOwner && (summary?.customer_due ?? 0) > 0 && (
           <StatCard label="مستحق على العملاء" value={<Money value={summary!.customer_due} tone="inherit" />} note="باقي على العملاء" className="border-amber-300 bg-amber-50 text-amber-900" />

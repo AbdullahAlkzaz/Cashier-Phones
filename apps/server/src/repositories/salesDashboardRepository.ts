@@ -313,6 +313,16 @@ export function salesOverview(
         (SELECT COALESCE(SUM(si.total), 0) FROM sales_invoices si INDEXED BY idx_si_date_status_total
           WHERE si.invoice_date >= @from AND si.invoice_date <= @to
             AND si.status = 'posted' ${staffFilter}) AS month_sales,
+        (SELECT COALESCE(SUM(si.total
+                - COALESCE((SELECT SUM(amount) FROM payment_allocations a WHERE a.doc_type = 'sales_invoice' AND a.doc_id = si.id), 0)
+                - COALESCE((SELECT SUM(r.debt_reduction) FROM sales_returns r INDEXED BY idx_returns_invoice_reduction WHERE r.sales_invoice_id = si.id), 0)), 0)
+           FROM sales_invoices si INDEXED BY idx_si_date_status_total
+          WHERE si.invoice_date >= @from AND si.invoice_date <= @to
+            AND si.status = 'posted'
+            AND si.total
+                - COALESCE((SELECT SUM(amount) FROM payment_allocations a WHERE a.doc_type = 'sales_invoice' AND a.doc_id = si.id), 0)
+                - COALESCE((SELECT SUM(r.debt_reduction) FROM sales_returns r INDEXED BY idx_returns_invoice_reduction WHERE r.sales_invoice_id = si.id), 0) > 0
+            ${staffFilter}) AS month_unpaid,
         (SELECT COALESCE(SUM(sr.total_refund), 0) FROM sales_returns sr
           WHERE sr.return_date >= @from AND sr.return_date <= @to
             AND (@staffId IS NULL OR sr.created_by = @staffId)) AS month_returns,

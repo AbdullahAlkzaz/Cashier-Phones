@@ -1,13 +1,11 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { ArrowRight, FilePlus2, Pencil, Printer } from "lucide-react";
+import { ArrowRight, FilePlus2, Pencil } from "lucide-react";
 import {
   customerOpeningCreateSchema,
-  customerPaymentCreateSchema,
   customerStatementSchema,
   customerSummarySchema,
   egpToPiasters,
   paymentAccountLabel,
-  type CustomerPaymentResult,
   type CustomerStatement,
 } from "@cashier/shared";
 import { api, apiParsed, ApiRequestError } from "../lib/api";
@@ -22,7 +20,8 @@ import { useToast } from "../components/Toast";
 import { ErrorSummary } from "../components/forms/ErrorSummary";
 import { FormField } from "../components/forms/FormField";
 import { serverErrorsToFormErrors } from "../components/forms/serverErrors";
-import { useFormValidation, type FieldSpec, type FormError } from "../components/forms/useFormValidation";
+import { useFormValidation, type FieldSpec } from "../components/forms/useFormValidation";
+import { PartyPaymentDialog } from "../components/PartyPaymentDialog";
 import {
   Button,
   Card,
@@ -54,7 +53,6 @@ type SummaryStats = {
 type Summary = { customer: { id: number; name: string; phone?: string | null }; stats: SummaryStats };
 type Line = CustomerStatement["lines"][number];
 type DocumentRow = CustomerStatement["documents"][number];
-type Allocation = CustomerPaymentResult["allocations"][number];
 
 const digits = formatCount;
 const TABS: Array<{ key: Tab; label: string }> = [
@@ -63,10 +61,6 @@ const TABS: Array<{ key: Tab; label: string }> = [
   { key: "openings", label: "الرصيد الافتتاحي" },
 ];
 
-const COLLECT_SPECS: FieldSpec[] = [
-  { id: "collectAmount", label: "المبلغ (ج.م)", path: "amount" },
-  { id: "collectNote", label: "ملاحظة", path: "note" },
-];
 const OPENING_SPECS: FieldSpec[] = [
   { id: "openingDate", label: "تاريخ الرصيد", path: "opening_date" },
   { id: "openingTotal", label: "المبلغ (ج.م)", path: "total" },
@@ -158,7 +152,6 @@ export function CustomerDetails({
   const canManage = can("action.customer.manage");
   const canCollect = can("action.customer.collect");
   const toast = useToast();
-  const collectForm = useFormValidation();
   const openingForm = useFormValidation();
   const [tab, setTab] = useState<Tab>(canCollect ? "statement" : "sales");
   const [summary, setSummary] = useState<Summary | null>(null);
@@ -171,11 +164,6 @@ export function CustomerDetails({
   const [statementFrom, setStatementFrom] = useState("");
   const [statementTo, setStatementTo] = useState("");
   const [collectOpen, setCollectOpen] = useState(false);
-  const [collectAmount, setCollectAmount] = useState("");
-  const [collectNote, setCollectNote] = useState("");
-  const [collectPlan, setCollectPlan] = useState<Allocation[] | null>(null);
-  const [collectBusy, setCollectBusy] = useState(false);
-  const [lastCollectionId, setLastCollectionId] = useState<number | null>(null);
   const [openingOpen, setOpeningOpen] = useState(false);
   const [openingDate, setOpeningDate] = useState("");
   const [openingTotal, setOpeningTotal] = useState("");
@@ -227,106 +215,7 @@ export function CustomerDetails({
   }, [canCollect, reloadStatement, revision]);
 
   function openCollect() {
-    setCollectAmount("");
-    setCollectNote("");
-    setCollectPlan(null);
-    setLastCollectionId(null);
-    collectForm.setErrors([]);
     setCollectOpen(true);
-  }
-
-  async function previewCollect() {
-    const amount = egpToPiasters(collectAmount);
-    const body = {
-      amount: amount ?? 0,
-      note: collectNote.trim() || undefined,
-      dry_run: true,
-    };
-    const local: FormError[] =
-      !amount || amount <= 0
-        ? [{ fieldId: "collectAmount", label: "المبلغ", message: "أدخل المبلغ الذي تريد استلامه" }]
-        : [];
-    const errs = collectForm.validate(COLLECT_SPECS, customerPaymentCreateSchema, body, local);
-    if (errs.length) {
-      collectForm.focusFirst();
-      return;
-    }
-    setCollectBusy(true);
-    setCollectPlan(null);
-    try {
-      const result = await api<CustomerPaymentResult>(
-        `/customers/${customer.id}/collections`,
-        { method: "POST", body },
-      );
-      setCollectPlan(result.allocations);
-    } catch (error) {
-      if (error instanceof ApiRequestError)
-        collectForm.setErrors(serverErrorsToFormErrors(error, COLLECT_SPECS));
-      toast.toast({ kind: "error", title: "تعذر حساب التحصيل", message: errorText(error) });
-    } finally {
-      setCollectBusy(false);
-    }
-  }
-
-  async function commitCollect() {
-    if (!collectPlan) {
-      collectForm.setErrors([
-        { fieldId: "collectAmount", label: "المبلغ", message: "احسب التحصيل أولاً" },
-      ]);
-      collectForm.focusFirst();
-      return;
-    }
-    const amount = collectPlan.reduce((sum, row) => sum + row.amount, 0);
-    setCollectBusy(true);
-    try {
-      const result = await api<CustomerPaymentResult>(
-        `/customers/${customer.id}/collections`,
-        {
-          method: "POST",
-          body: {
-            amount,
-            note: collectNote.trim() || undefined,
-            expected_allocations: collectPlan.map(({ doc_id, doc_type, amount: part }) => ({
-              doc_type,
-              doc_id,
-              amount: part,
-            })),
-          },
-        },
-      );
-      setLastCollectionId(result.transaction_id ?? null);
-      setCollectPlan(null);
-      setCollectAmount("");
-      setCollectNote("");
-      setCollectOpen(false);
-      toast.toast({ kind: "success", title: "تم استلام الدفعة", message: "" });
-      setRevision((value) => value + 1);
-    } catch (error) {
-      if (error instanceof ApiRequestError) {
-        collectForm.setErrors(serverErrorsToFormErrors(error, COLLECT_SPECS));
-        if (error.code === "CUSTOMER_PAYMENT_PLAN_MISMATCH") {
-          setCollectPlan(null);
-          void reloadSummary();
-          void reloadStatement();
-        }
-      }
-      toast.toast({ kind: "error", title: "تعذر استلام الدفعة", message: errorText(error) });
-    } finally {
-      setCollectBusy(false);
-    }
-  }
-
-  async function printCollection() {
-    if (lastCollectionId === null) return;
-    try {
-      await api(
-        `/print/customers/${customer.id}/collections/${lastCollectionId}`,
-        { method: "POST" },
-      );
-      toast.toast({ kind: "success", title: "تم إرسال إيصال التحصيل للطابعة", message: "" });
-    } catch (error) {
-      toast.toast({ kind: "error", title: "تعذرت الطباعة", message: errorText(error) });
-    }
   }
 
   function openOpening() {
@@ -447,15 +336,6 @@ export function CustomerDetails({
             <span className="text-slate-600">لو كان له رصيد قبل النظام، سجّله مرة واحدة فقط.</span>
             <Button type="button" className="h-9 px-3 text-sm" onClick={openOpening}>
               تسجيل رصيد افتتاحي
-            </Button>
-          </div>
-        )}
-        {lastCollectionId !== null && (
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">
-            <span className="font-semibold">تم استلام الدفعة. يمكنك طباعة الإيصال الآن.</span>
-            <Button type="button" variant="success" className="h-9 px-3 text-sm" onClick={() => void printCollection()}>
-              <Printer className="ml-2 inline h-4 w-4" aria-hidden="true" />
-              طباعة إيصال التحصيل
             </Button>
           </div>
         )}
@@ -592,68 +472,20 @@ export function CustomerDetails({
         </>
       )}
 
-      <Modal
-        open={collectOpen && canCollect}
-        title="استلم دفعة"
-        subtitle="وزّع المبلغ على أقدم ما عليه، ثم اعتمد الاستلام."
-        size="md"
-        mode="form"
-        onClose={() => {
-          setCollectOpen(false);
-          setCollectPlan(null);
-          collectForm.setErrors([]);
-        }}
-        footer={
-          <div className="flex flex-wrap gap-2">
-            <Button type="button" variant="success" disabled={collectBusy} onClick={() => void previewCollect()}>
-              {collectBusy ? "جاري التحقق…" : "احسب التوزيع"}
-            </Button>
-            {collectPlan && (
-              <Button type="button" disabled={collectBusy} onClick={() => void commitCollect()}>
-                تأكيد الاستلام
-              </Button>
-            )}
-            <Button
-              type="button"
-              variant="ghost"
-              onClick={() => {
-                setCollectOpen(false);
-                setCollectPlan(null);
-                collectForm.setErrors([]);
-              }}
-            >
-              إلغاء
-            </Button>
-          </div>
-        }
-      >
-        <div className="space-y-3">
-          <ErrorSummary form={collectForm} />
-          <div className="grid gap-3 md:grid-cols-2">
-            <FormField id="collectAmount" label="المبلغ (ج.م)" form={collectForm}>
-              <Input inputMode="decimal" dir="ltr" value={collectAmount} onChange={(event) => setCollectAmount(event.target.value)} />
-            </FormField>
-            <FormField id="collectNote" label="ملاحظة (اختياري)" form={collectForm}>
-              <Input maxLength={300} value={collectNote} onChange={(event) => setCollectNote(event.target.value)} />
-            </FormField>
-          </div>
-          {collectPlan && (
-            <div className="space-y-2 rounded-xl border border-slate-200 bg-white p-3">
-              <div className="font-semibold">التوزيع المتوقع:</div>
-              <ul className="space-y-1">
-                {collectPlan.map((row, index) => (
-                  <li key={`${row.doc_type}-${row.doc_id}-${index}`} className="flex justify-between gap-3">
-                    <span>
-                      {customerDocumentLabel(row.doc_type)} #{digits(row.number)} — {arabicDate(row.date)}
-                    </span>
-                    <strong><Money value={row.amount} /></strong>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-        </div>
-      </Modal>
+      {collectOpen && canCollect && (
+        <PartyPaymentDialog
+          kind="customer"
+          partyId={customer.id}
+          partyName={customer.name}
+          remaining={remaining}
+          onClose={() => setCollectOpen(false)}
+          onDone={() => {
+            setRevision((value) => value + 1);
+            void reloadSummary();
+            void reloadStatement();
+          }}
+        />
+      )}
 
       <Modal
         open={openingOpen && canManage}

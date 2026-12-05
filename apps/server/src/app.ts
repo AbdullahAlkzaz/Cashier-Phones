@@ -7,6 +7,7 @@ import { ZodError } from "zod";
 import {
   authEnforcedUpdateSchema,
   autoLockUpdateSchema,
+  remoteUrlUpdateSchema,
   setupSchema,
   unlockSchema,
   resetSchema,
@@ -36,16 +37,22 @@ import {
   getPublicSettings,
   updateSettings,
 } from "./services/settingsService.js";
+import {
+  getRemoteUrl,
+  setRemoteUrl,
+} from "./services/serverInfoService.js";
 import { audit } from "./services/auditService.js";
 import { enterActor } from "./services/actorContext.js";
 import { DevicesService } from "./services/devicesService.js";
 import { registerInventoryRoutes } from "./routes/inventoryRoutes.js";
+import { registerStocktakeRoutes } from "./routes/stocktakeRoutes.js";
 import { registerPurchasesRoutes } from "./routes/purchasesRoutes.js";
 import { registerSuppliersRoutes } from "./routes/suppliersRoutes.js";
 import { registerCustomersRoutes } from "./routes/customersRoutes.js";
 import { registerSearchRoutes } from "./routes/searchRoutes.js";
 import { registerSalesRoutes } from "./routes/salesRoutes.js";
 import { registerSalesDashboardRoutes } from "./routes/salesDashboardRoutes.js";
+import { registerReportsRoutes } from "./routes/reportsRoutes.js";
 import { registerReturnsRoutes } from "./routes/returnsRoutes.js";
 import { registerRepairsRoutes } from "./routes/repairsRoutes.js";
 import { registerAccountsRoutes } from "./routes/accountsRoutes.js";
@@ -69,6 +76,8 @@ export interface AppDeps {
   dataDir?: string;
   reloadDatabase?: (sourceFile: string) => void | Promise<void>;
   authClock?: () => number;
+  /** LAN base URL clients can reach this server on (e.g. http://192.168.1.2:3000). */
+  lanUrl?: string;
 }
 
 const isLoopback = (ip: string) =>
@@ -78,6 +87,7 @@ const PUBLIC_PATHS = new Set([
   "/api/v1/health",
   "/api/v1/setup/status",
   "/api/v1/setup",
+  "/api/v1/server-info",
 ]);
 /** The LAN key alone opens only pairing and the reads needed before pairing. */
 const LAN_KEY_PRE_PAIR_PATHS = new Set([
@@ -91,6 +101,8 @@ const LAN_KEY_PRE_PAIR_PATHS = new Set([
   "/api/v1/owner/lock",
   "/api/v1/owner/reset",
 ]);
+/** Paths that need neither a device credential nor the LAN key (pairing). */
+const NO_CREDENTIAL_PATHS = new Set(["/api/v1/devices/pair"]);
 const deviceName = (req: FastifyRequest): string | undefined => {
   const raw = String(req.headers["x-device-name"] ?? "").slice(0, 120);
   try {
@@ -120,6 +132,7 @@ export async function buildApp({
   dataDir,
   reloadDatabase,
   authClock = Date.now,
+  lanUrl,
 }: AppDeps): Promise<FastifyInstance> {
   if (dataDir) assertNotAppDataPath(dataDir, "مجلد البيانات");
   if (imageDir) assertNotAppDataPath(imageDir, "مجلد الصور");
@@ -247,8 +260,8 @@ export async function buildApp({
     }
   };
 
-  // LAN access: loopback (the Cashier PC itself) is trusted; other devices need the LAN key.
-  // The shared key alone is only for pairing and the few reads made before a device is paired.
+  // LAN access: loopback (the Cashier PC itself) is trusted. Another device may
+  // present a paired device credential, or the shared key for pairing/pre-pair reads.
   app.addHook("onRequest", async (req) => {
     const path = req.url.split("?")[0]!;
     if (
@@ -259,12 +272,13 @@ export async function buildApp({
     )
       return;
     if (!auth.isSetup(db)) throw Errors.notSetup();
+    if (NO_CREDENTIAL_PATHS.has(path)) return;
+    if (hasOwnCredential(req)) return;
     if (
       !auth.lanKeyMatches(db, req.headers["x-access-key"] as string | undefined)
     )
       throw Errors.badLanKey();
-    if (!LAN_KEY_PRE_PAIR_PATHS.has(path) && !hasOwnCredential(req))
-      throw Errors.lanKeyScope();
+    if (!LAN_KEY_PRE_PAIR_PATHS.has(path)) throw Errors.lanKeyScope();
   });
 
   app.addHook("preHandler", context.preHandler());
@@ -400,6 +414,9 @@ export async function buildApp({
    * permission; owner-only paths (users, devices, backup, security) are absent.
    */
   const LEGACY_FLEXIBLE_PERMISSIONS = new Set<string>([
+    "page.stocktake",
+    "action.stocktake.count",
+    "action.stocktake.approve",
     "tab.sales.list",
     "page.purchases",
     "action.purchase.create",
@@ -605,8 +622,29 @@ export async function buildApp({
     return getPublicSettings(db);
   });
 
-  app.put("/api/v1/settings/auto-lock", { preHandler: requireOwner }, async (req) => {
-    const { auto_lock_minutes: minutes } = autoLockUpdateSchema.parse(req.body);
+  /** Optional public tunnel URL; empty means unset. Owner-only. */
+  app.get("/api/v1/settings/remote-url", { preHandler: requireOwner }, async () => ({
+    remote_url: getRemoteUrl(db),
+  }));
+
+  app.put("/api/v1/settings/remote-url", { preHandler: requireOwner }, async (req) => {
+    const { remote_url } = remoteUrlUpdateSchema.parse(req.body);
+    const before = getRemoteUrl(db);
+    if (before !== remote_url)
+      db.transaction(() => {
+        setRemoteUrl(db, remote_url);
+        audit(db, {
+          action: "settings.remote_url.changed",
+          deviceName: deviceName(req),
+          ...requestActor(req),
+          before: { remote_url: before },
+          after: { remote_url },
+        });
+      })();
+    return { remote_url };
+  });
+
+  app.put("/api/v1/settings/auto-lock", { preHandler: requireOwner }, async (req) => {    const { auto_lock_minutes: minutes } = autoLockUpdateSchema.parse(req.body);
     const before = auth.autoLockMs(db) / 60_000;
     if (before !== minutes) {
       db.transaction(() => {
@@ -649,6 +687,8 @@ export async function buildApp({
     return { enabled };
   });
 
+  registerStocktakeRoutes(app, { db, requireOwner: legacyFlexibleRequireOwner });
+
   registerInventoryRoutes(app, {
     db,
     requireOwnerIfPriceChange,
@@ -678,6 +718,7 @@ export async function buildApp({
     isOwner,
     now: authClock,
   });
+  registerReportsRoutes(app);
   registerReturnsRoutes(app, {
     db,
     requireOwner: legacyInventoryRequireOwner,
@@ -722,6 +763,7 @@ export async function buildApp({
     requireOwner,
     deviceName,
     authClock,
+    lanUrl,
   });
 
   return app;

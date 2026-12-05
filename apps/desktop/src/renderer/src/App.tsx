@@ -5,20 +5,25 @@ import { AuthProvider, useAuth } from "./lib/useAuth";
 import { PermissionsProvider } from "./lib/usePermissions";
 import { Shell, PAGE_PERMISSIONS, type PageKey } from "./components/Shell";
 import { GlobalSearch } from "./components/GlobalSearch";
+import { resolveSearchTarget, type OpenTarget } from "./lib/searchTargets";
 import { LoginScreen } from "./components/auth/LoginScreen";
 import { PairingScreen } from "./components/auth/PairingScreen";
 import { LockScreen } from "./components/auth/LockScreen";
+import { pairDevice } from "./lib/pairDevice";
 import { SetupPage } from "./pages/SetupPage";
 import { HomePage } from "./pages/HomePage";
 import { InventoryPage } from "./pages/InventoryPage";
+import { StocktakePage } from "./pages/StocktakePage";
 import { PurchasesPage } from "./pages/PurchasesPage";
 import { SalesDashboard } from "./pages/SalesDashboard";
 import { SuppliersPage } from "./pages/SuppliersPage";
 import { CustomersPage } from "./pages/CustomersPage";
 import { RepairsPage } from "./pages/RepairsPage";
 import { SettingsPage } from "./pages/SettingsPage";
+import { AccountPage } from "./pages/AccountPage";
 import { AccountsPage } from "./pages/AccountsPage";
 import { EmployeesPage } from "./pages/employees/EmployeesPage";
+import { ReportsPage } from "./pages/ReportsPage";
 import { Button } from "./components/ui";
 import { OwnerProvider } from "./lib/useOwner";
 import { ToastProvider } from "./components/Toast";
@@ -45,6 +50,7 @@ export default function App() {
 
 function AppContent() {
   const [state, setState] = useState<State>({ kind: "loading" });
+  const [connecting, setConnecting] = useState(false);
   const [page, setPage] = useState<PageKey>(() => {
     const saved = localStorage.getItem("app.page");
     return saved && saved in ar.nav ? (saved as PageKey) : "dashboard";
@@ -54,6 +60,7 @@ function AppContent() {
     null,
   );
   const [supplierFocusId, setSupplierFocusId] = useState<number | null>(null);
+  // customer focus is managed inside AuthenticatedApp (debts tab)
   const [customerForSale, setCustomerForSale] = useState<SaleCustomer | null>(
     null,
   );
@@ -80,6 +87,19 @@ function AppContent() {
     void boot();
   }, [boot]);
 
+  if (connecting)
+    return (
+      <PairingScreen
+        defaultName={window.cashier?.deviceName}
+        onPair={async (input) => {
+          await pairDevice(input);
+          setConnecting(false);
+          await boot();
+        }}
+        onCancel={() => setConnecting(false)}
+      />
+    );
+
   if (state.kind === "loading")
     return (
       <div className="h-full grid place-items-center text-slate-500">
@@ -91,11 +111,19 @@ function AppContent() {
       <div className="h-full grid place-items-center">
         <div className="text-center space-y-4">
           <p className="text-lg font-semibold">{ar.common.serverDown}</p>
-          <Button onClick={boot}>{ar.common.retry}</Button>
+          <div className="flex items-center justify-center gap-3">
+            <Button onClick={boot}>{ar.common.retry}</Button>
+            <Button variant="ghost" onClick={() => setConnecting(true)}>
+              الاتصال بجهاز الكاشير
+            </Button>
+          </div>
         </div>
       </div>
     );
-  if (state.kind === "setup") return <SetupPage onDone={boot} />;
+  if (state.kind === "setup")
+    return (
+      <SetupPage onDone={boot} onConnect={() => setConnecting(true)} />
+    );
   return (
     <AuthProvider>
       <AuthenticatedApp
@@ -135,6 +163,19 @@ export function AuthenticatedApp({
   setCustomerForSale?: (customer: SaleCustomer | null) => void;
 }) {
   const auth = useAuth();
+  const [customerFocusId, setCustomerFocusId] = useState<number | null>(null);
+  // Item chosen in the global search: the target page opens it, then clears this.
+  const [openTarget, setOpenTarget] = useState<OpenTarget | null>(null);
+  const focusOf = (type: string) =>
+    openTarget?.type === type ? openTarget.id : null;
+  const clearTarget = () => setOpenTarget(null);
+  function openFromSearch(hit: { type: string; id: number; route: string }) {
+    const { page: next, focus } = resolveSearchTarget(hit);
+    if (focus?.type === "customer") setCustomerFocusId(focus.id);
+    else if (focus?.type === "supplier") setSupplierFocusId(focus.id);
+    else setOpenTarget(focus);
+    setPage(next as PageKey);
+  }
   useEffect(() => {
     localStorage.setItem("app.page", page);
   }, [page]);
@@ -158,7 +199,6 @@ export function AuthenticatedApp({
     return (
       <PairingScreen
         defaultName={window.cashier?.deviceName}
-        defaultLanKey={window.cashier?.accessKey}
         onPair={auth.pair}
       />
     );
@@ -166,28 +206,46 @@ export function AuthenticatedApp({
 
   const content =
     page === "inventory" ? (
-      <InventoryPage />
+      <InventoryPage
+        focusProductId={focusOf("product")}
+        focusPhoneId={focusOf("phone")}
+        onFocusUsed={clearTarget}
+      />
     ) : page === "purchases" ? (
       <PurchasesPage
         prefillSupplierId={purchaseSupplierId}
         onPrefillUsed={() => setPurchaseSupplierId(null)}
+        focusPurchaseId={focusOf("purchase")}
+        onFocusUsed={clearTarget}
       />
     ) : page === "sales" ? (
       <SalesDashboard
         prefillCustomer={customerForSale}
         onPrefillUsed={() => setCustomerForSale?.(null)}
+        focusInvoiceId={focusOf("sale")}
+        onFocusUsed={clearTarget}
       />
     ) : page === "repairs" ? (
-      <RepairsPage />
+      <RepairsPage focusTicketId={focusOf("repair")} onFocusUsed={clearTarget} />
     ) : page === "accounts" ? (
       <AccountsPage
         onOpenSuppliers={(supplierId) => {
           setSupplierFocusId(supplierId ?? null);
           setPage("suppliers");
         }}
+        onOpenCustomers={(customerId) => {
+          setCustomerFocusId(customerId ?? null);
+          setPage("customers");
+        }}
+        onOpenRepairs={() => setPage("repairs")}
+        onOpenInventory={() => setPage("inventory")}
       />
+    ) : page === "stocktake" ? (
+      <StocktakePage />
     ) : page === "employees" ? (
       <EmployeesPage />
+    ) : page === "account" ? (
+      <AccountPage />
     ) : page === "settings" ? (
       <SettingsPage />
     ) : page === "suppliers" ? (
@@ -201,11 +259,17 @@ export function AuthenticatedApp({
       />
     ) : page === "customers" ? (
       <CustomersPage
+        focusCustomerId={customerFocusId}
+        onFocusUsed={() => setCustomerFocusId(null)}
         onNewSale={(customer) => {
           setCustomerForSale?.(customer);
           setPage("sales");
         }}
       />
+    ) : page === "reports" ? (
+      <ErrorBoundary key={page} retryLabel="إعادة تحميل الصفحة">
+        <ReportsPage />
+      </ErrorBoundary>
     ) : (
       <HomePage page={page as PageKey} shopName={shopName} />
     );
@@ -218,7 +282,6 @@ export function AuthenticatedApp({
         shopName={shopName}
         user={me.user}
         onLock={() => void auth.lock()}
-        onLogout={() => void auth.logout()}
       >
         <div className={auth.locked ? "pointer-events-none select-none blur-[3px]" : ""}>
           {content}
@@ -226,7 +289,7 @@ export function AuthenticatedApp({
         {auth.locked && (
           <LockScreen onUnlock={auth.unlock} />
         )}
-        <GlobalSearch onNavigate={(next) => setPage(next as PageKey)} />
+        <GlobalSearch onOpen={openFromSearch} />
       </Shell>
     </PermissionsProvider>
   );

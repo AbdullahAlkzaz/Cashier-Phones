@@ -26,6 +26,7 @@ export type TicketRow = {
   fault: string;
   accessories: string | null;
   lock_code: string | null;
+  lock_type: "none" | "text" | "pattern";
   status: RepairStatus;
   estimated_price: number | null;
   final_price: number | null;
@@ -59,6 +60,7 @@ export const UPDATABLE = [
   "fault",
   "accessories",
   "lock_code",
+  "lock_type",
   "notes",
   "estimated_price",
   "final_price",
@@ -106,6 +108,7 @@ export function insertTicket(
     fault: string;
     accessories: string | null;
     lock_code: string | null;
+    lock_type: "none" | "text" | "pattern";
     estimated_price: number | null;
     related_ticket_id: number | null;
     notes: string | null;
@@ -114,8 +117,8 @@ export function insertTicket(
   const result = db
     .prepare(
       `INSERT INTO repair_tickets(number, request_id, customer_name, customer_phone, device_model, fault,
-         accessories, lock_code, estimated_price, related_ticket_id, notes, received_by)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         accessories, lock_code, lock_type, estimated_price, related_ticket_id, notes, received_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       input.number,
@@ -126,12 +129,51 @@ export function insertTicket(
       input.fault,
       input.accessories,
       input.lock_code,
+      input.lock_type,
       input.estimated_price,
       input.related_ticket_id,
       input.notes,
       currentActor().userId,
     );
   return Number(result.lastInsertRowid);
+}
+
+export type RepairDebtRow = {
+  id: number;
+  number: number;
+  customer_name: string;
+  customer_phone: string;
+  /** Agreed price: final when set, otherwise the estimate. */
+  final_price: number;
+  paid: number;
+  remaining: number;
+  status: RepairStatus;
+  price_basis: "final" | "estimate";
+};
+
+export function listRepairDebts(db: Db): RepairDebtRow[] {
+  return db
+    .prepare(
+      `SELECT t.id, t.number, t.customer_name, t.customer_phone,
+              COALESCE(t.final_price, t.estimated_price) AS final_price,
+              CASE WHEN t.final_price IS NOT NULL THEN 'final' ELSE 'estimate' END AS price_basis,
+              t.status,
+              COALESCE((SELECT SUM(amount) FROM repair_payments WHERE ticket_id = t.id AND type IN ('deposit','final')), 0)
+              - COALESCE((SELECT SUM(amount) FROM repair_payments WHERE ticket_id = t.id AND type = 'refund'), 0) AS paid,
+              COALESCE(t.final_price, t.estimated_price) - (
+                COALESCE((SELECT SUM(amount) FROM repair_payments WHERE ticket_id = t.id AND type IN ('deposit','final')), 0)
+                - COALESCE((SELECT SUM(amount) FROM repair_payments WHERE ticket_id = t.id AND type = 'refund'), 0)
+              ) AS remaining
+         FROM repair_tickets t
+        WHERE COALESCE(t.final_price, t.estimated_price) IS NOT NULL
+          AND t.status <> 'cancelled'
+          AND COALESCE(t.final_price, t.estimated_price) - (
+                COALESCE((SELECT SUM(amount) FROM repair_payments WHERE ticket_id = t.id AND type IN ('deposit','final')), 0)
+                - COALESCE((SELECT SUM(amount) FROM repair_payments WHERE ticket_id = t.id AND type = 'refund'), 0)
+              ) > 0
+        ORDER BY remaining DESC, t.id DESC`,
+    )
+    .all() as RepairDebtRow[];
 }
 
 export function getTicket(db: Db, id: number): TicketRow | undefined {
@@ -149,19 +191,16 @@ export function getTicketSummary(
     .get(id) as (TicketRow & Record<string, number>) | undefined;
 }
 
-/** List rows never include lock_code. */
-export function listTickets(
-  db: Db,
-  input: {
-    search: string;
-    status: string;
-    dateFrom?: string | undefined;
-    dateTo?: string | undefined;
-    page: number;
-    pageSize: number;
-    technicianScope?: { userId: number | null };
-  },
-) {
+type TicketFilterInput = {
+  search: string;
+  status: string;
+  dateFrom?: string | undefined;
+  dateTo?: string | undefined;
+  technicianScope?: { userId: number | null };
+};
+
+/** One WHERE builder for the list and the stats, so the cards always match the table. */
+function ticketFilter(input: TicketFilterInput) {
   const search = input.search.trim();
   const digits = numericSearchText(search);
   const where: string[] = [];
@@ -209,6 +248,15 @@ export function listTickets(
     }
   }
   const filter = where.length ? where.join(" AND ") : "1 = 1";
+  return { filter, params, orderPrefix, orderParams };
+}
+
+/** List rows never include lock_code. */
+export function listTickets(
+  db: Db,
+  input: TicketFilterInput & { page: number; pageSize: number },
+) {
+  const { filter, params, orderPrefix, orderParams } = ticketFilter(input);
   const total = (
     db
       .prepare(`SELECT COUNT(*) AS count FROM repair_tickets t WHERE ${filter}`)
@@ -219,12 +267,42 @@ export function listTickets(
     .prepare(
       `SELECT t.id, t.number, t.customer_name, t.customer_phone, t.device_model, t.fault, t.status,
          t.estimated_price, t.final_price, t.received_at, t.ready_at, t.delivered_at, t.cancelled_at,
-         COALESCE((SELECT SUM(amount) FROM repair_payments WHERE ticket_id = t.id AND type = 'deposit'), 0) AS deposits_paid
+         COALESCE((SELECT SUM(amount) FROM repair_payments WHERE ticket_id = t.id AND type = 'deposit'), 0) AS deposits_paid,
+         COALESCE((SELECT SUM(amount) FROM repair_payments WHERE ticket_id = t.id AND type IN ('deposit','final')), 0)
+           - COALESCE((SELECT SUM(amount) FROM repair_payments WHERE ticket_id = t.id AND type = 'refund'), 0) AS paid_net
        FROM repair_tickets t WHERE ${filter}
        ORDER BY ${orderPrefix}t.id DESC LIMIT ? OFFSET ?`,
     )
     .all(...params, ...orderParams, input.pageSize, offset) as Array<Record<string, unknown>>;
   return { items, page: input.page, page_size: input.pageSize, total };
+}
+
+const PAID_NET_SQL = `(
+  COALESCE((SELECT SUM(amount) FROM repair_payments WHERE ticket_id = t.id AND type IN ('deposit','final')), 0)
+  - COALESCE((SELECT SUM(amount) FROM repair_payments WHERE ticket_id = t.id AND type = 'refund'), 0)
+)`;
+const AGREED_SQL = "COALESCE(t.final_price, t.estimated_price)";
+
+export type RepairStats = { count: number; due: number; held: number };
+
+/**
+ * Totals over the SAME filter as the list (tab, search, dates, technician scope).
+ * due  = agreed price (final, else estimate) minus net paid, tickets that have a price and are not cancelled.
+ * held = net deposits on tickets still open (received / in progress / ready).
+ */
+export function repairStats(db: Db, input: TicketFilterInput): RepairStats {
+  const { filter, params } = ticketFilter(input);
+  return db
+    .prepare(
+      `SELECT COUNT(*) AS count,
+         COALESCE(SUM(CASE WHEN t.status <> 'cancelled' AND ${AGREED_SQL} IS NOT NULL
+                            AND ${AGREED_SQL} - ${PAID_NET_SQL} > 0
+                           THEN ${AGREED_SQL} - ${PAID_NET_SQL} ELSE 0 END), 0) AS due,
+         COALESCE(SUM(CASE WHEN t.status IN ('received','in_progress','ready')
+                           THEN ${PAID_NET_SQL} ELSE 0 END), 0) AS held
+       FROM repair_tickets t WHERE ${filter}`,
+    )
+    .get(...params) as RepairStats;
 }
 
 export function updateTicket(

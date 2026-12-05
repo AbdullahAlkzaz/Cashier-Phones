@@ -3,8 +3,16 @@ import type { useFormValidation } from "./useFormValidation";
 /**
  * Red box above the submit button (sticky on long screens): "N مشكلة لازم تتصلح",
  * one line per error; each line scrolls/focuses its field. Disappears when the errors are fixed.
+ * `showDetails={false}` keeps the clickable summary but leaves the message only under the field
+ * (used by the small deposit/delivery dialogs so the same text is not repeated).
  */
-export function ErrorSummary({ form }: { form: ReturnType<typeof useFormValidation> }) {
+export function ErrorSummary({
+  form,
+  showDetails = true,
+}: {
+  form: ReturnType<typeof useFormValidation>;
+  showDetails?: boolean;
+}) {
   const { errors } = form;
   if (!errors.length) return null;
   return (
@@ -23,7 +31,7 @@ export function ErrorSummary({ form }: { form: ReturnType<typeof useFormValidati
               className="block w-full text-right text-red-700 underline underline-offset-2 hover:text-red-800"
               onClick={() => document.getElementById(e.fieldId)?.focus()}
             >
-              {e.label}: {e.message}
+              {showDetails ? `${e.label}: ${e.message}` : e.label}
             </button>
           </li>
         ))}

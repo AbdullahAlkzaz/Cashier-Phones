@@ -52,6 +52,12 @@ export function registerRepairsRoutes(
       viewer && !viewer.canViewAll ? { userId: viewer.userId } : undefined;
     return service.getRepairs(db, repairListSchema.parse(request.query), technicianScope);
   });
+  app.get("/api/v1/repairs/stats", async (request) => {
+    const viewer = scope?.(request);
+    const technicianScope =
+      viewer && !viewer.canViewAll ? { userId: viewer.userId } : undefined;
+    return service.getRepairStats(db, repairListSchema.parse(request.query), technicianScope);
+  });
   app.get("/api/v1/repairs/:id", async (request) =>
     view(request, service.getRepairById(db, param(request, "id"))),
   );

@@ -9,15 +9,17 @@ import {
   CreditCard,
   LayoutDashboard,
   Lock,
-  LogOut,
   Package,
+  Search,
   Settings,
   ShoppingCart,
+  UserCircle,
   Users,
   Wrench,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { ErrorBoundary } from "./ErrorBoundary";
+import { OPEN_SEARCH_EVENT } from "../lib/searchTargets";
 
 export type PageKey = keyof typeof ar.nav;
 const ORDER: PageKey[] = [
@@ -33,6 +35,7 @@ const ORDER: PageKey[] = [
   "employees",
   "reports",
   "settings",
+  "account",
 ];
 const ICONS = {
   dashboard: LayoutDashboard,
@@ -47,12 +50,14 @@ const ICONS = {
   employees: Users,
   reports: BarChart3,
   settings: Settings,
+  account: UserCircle,
 } as const;
 
 /** A nav item is shown only when its page/action permission is granted. */
 export const PAGE_PERMISSIONS: Partial<Record<PageKey, string>> = {
   dashboard: "page.home",
   inventory: "page.inventory",
+  stocktake: "page.stocktake",
   purchases: "page.purchases",
   suppliers: "page.suppliers",
   customers: "page.customers",
@@ -60,6 +65,7 @@ export const PAGE_PERMISSIONS: Partial<Record<PageKey, string>> = {
   repairs: "page.repairs",
   accounts: "page.accounts",
   employees: "action.user.manage",
+  reports: "page.reports",
   settings: "page.settings",
 };
 
@@ -69,7 +75,6 @@ export function Shell({
   shopName,
   user,
   onLock,
-  onLogout,
   children,
 }: {
   page: PageKey;
@@ -77,10 +82,9 @@ export function Shell({
   shopName: string;
   user?: { name: string; role: string } | null;
   onLock?: () => void;
-  onLogout?: () => void;
   children: ReactNode;
 }) {
-  const { can } = usePermissions();
+  const { can, isOwner } = usePermissions();
   const repairsAllowed = can("page.repairs");
   const [readyCount, setReadyCount] = useState(0);
   const mainRef = useRef<HTMLElement>(null);
@@ -119,8 +123,24 @@ export function Shell({
             {ar.appName}
           </div>
         </div>
+        <div className="px-3 pt-3">
+          <button
+            type="button"
+            aria-label="بحث عام"
+            onClick={() => window.dispatchEvent(new Event(OPEN_SEARCH_EVENT))}
+            className="flex w-full items-center gap-2 rounded-xl bg-white/10 px-3 py-2.5 text-sm text-slate-300 transition hover:bg-white/15"
+          >
+            <Search className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span className="flex-1 text-start">بحث…</span>
+            <kbd dir="ltr" className="rounded bg-white/10 px-1.5 py-0.5 text-[11px] text-slate-400">
+              Ctrl+K
+            </kbd>
+          </button>
+        </div>
         <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
-          {ORDER.filter((k) => can(PAGE_PERMISSIONS[k] ?? "")).map((k) => (
+          {ORDER.filter((k) =>
+            k === "account" ? !isOwner : can(PAGE_PERMISSIONS[k] ?? ""),
+          ).map((k) => (
             <button
               key={k}
               onClick={() => onNavigate(k)}
@@ -148,20 +168,13 @@ export function Shell({
               <div className="truncate text-sm font-semibold text-white">
                 {user.name}
               </div>
-              <div className="grid grid-cols-2 gap-2">
+              <div>
                 <button
                   type="button"
                   onClick={onLock}
                   className="flex items-center justify-center gap-1 rounded-lg border border-white/20 px-2 py-2 text-xs text-amber-200 transition hover:bg-white/10"
                 >
                   <Lock className="h-3.5 w-3.5" aria-hidden="true" /> قفل
-                </button>
-                <button
-                  type="button"
-                  onClick={onLogout}
-                  className="flex items-center justify-center gap-1 rounded-lg border border-white/20 px-2 py-2 text-xs text-slate-200 transition hover:bg-white/10"
-                >
-                  <LogOut className="h-3.5 w-3.5" aria-hidden="true" /> خروج
                 </button>
               </div>
             </>

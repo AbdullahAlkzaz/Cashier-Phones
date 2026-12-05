@@ -5,7 +5,7 @@ import {
   loginSchema,
   ownerLoginSchema,
   ownerPinSetSchema,
-  pairDeviceSchema,
+  pairDeviceRequestSchema,
   pairingCodeCreateSchema,
   permissionsUpdateSchema,
   authUnlockSchema,
@@ -29,6 +29,10 @@ import { UserSessions } from "../services/userSessionsService.js";
 import { UsersService } from "../services/usersService.js";
 import { pinInUse } from "../services/pinService.js";
 import {
+  buildPairUrl,
+  getServerInfo,
+} from "../services/serverInfoService.js";
+import {
   findOwnerUser,
   listActiveUsers,
   listAllUsers,
@@ -47,6 +51,8 @@ export interface AuthRouteDeps {
   requireOwner: Guard;
   deviceName: (req: FastifyRequest) => string | undefined;
   authClock?: () => number;
+  /** The LAN base URL this server is reachable on, when known. */
+  lanUrl?: string;
 }
 
 const header = (req: FastifyRequest, name: string): string | undefined => {
@@ -56,7 +62,7 @@ const header = (req: FastifyRequest, name: string): string | undefined => {
 
 /** New routes only. Existing routes and guards are not touched here. */
 export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): void {
-  const { db, ownerSessions, staffSessions, context, requireOwner, deviceName } = deps;
+  const { db, ownerSessions, staffSessions, context, requireOwner, deviceName, lanUrl } = deps;
   const clock = deps.authClock ?? Date.now;
   const users = new UsersService(db, clock);
   const devices = deps.devices;
@@ -194,15 +200,27 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): v
     return ownerSession(req, deviceId);
   };
 
+  /** Public identity: lets a fresh client discover the server before pairing. Nothing else leaks. */
+  app.get(`${P}/server-info`, async () => {
+    const info = getServerInfo(db, lanUrl);
+    return { server_id: info.server_id, name: info.name };
+  });
+
+  /** Full connection info for an already paired device (LAN and remote URLs). */
+  app.get(`${P}/connection-info`, async (req) => {
+    context.resolveDevice(req, true);
+    return getServerInfo(db, lanUrl);
+  });
+
   app.post(`${P}/devices/pair`, async (req, reply) => {
-    const body = pairDeviceSchema.parse(req.body);
+    const body = pairDeviceRequestSchema.parse(req.body);
     const result = devices.pair(
       { code: body.code, name: body.name, lanKey: body.lan_key },
       authService.lanKeyMatches(db, body.lan_key),
       meta(req),
-      req.ip,
+      clientKey(req),
     );
-    return reply.status(201).send(result);
+    return reply.status(201).send({ ...result, server: getServerInfo(db, lanUrl) });
   });
 
   app.post(`${P}/auth/login`, async (req) => {
@@ -364,7 +382,15 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): v
         body.kind,
         meta(req),
       );
-      return reply.status(201).send(result);
+      const info = getServerInfo(db, lanUrl);
+      return reply.status(201).send({
+        ...result,
+        server_id: info.server_id,
+        lan_url: info.lan_url,
+        remote_url: info.remote_url,
+        pair_url: buildPairUrl(info, result.code),
+        server_time: new Date(clock()).toISOString(),
+      });
     },
   );
 

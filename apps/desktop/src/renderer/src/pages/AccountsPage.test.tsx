@@ -27,6 +27,10 @@ vi.mock("./accounts/CashboxTab", () => ({ CashboxTab: () => <div>tab-cashbox</di
 vi.mock("./accounts/ExpensesTab", () => ({ ExpensesTab: () => <div>tab-expenses</div> }));
 vi.mock("./accounts/ClosingsLogTab", () => ({ ClosingsLogTab: () => <div>tab-log</div> }));
 vi.mock("./accounts/WalletsTab", () => ({ WalletsTab: () => <div>tab-wallets</div> }));
+vi.mock("./accounts/DebtsTab", () => ({ DebtsTab: () => <div>tab-debts</div> }));
+vi.mock("./accounts/FinancialPositionTab", () => ({
+  FinancialPositionTab: () => <div>tab-financial</div>,
+}));
 
 function renderPage(permissions: string[], isOwner: boolean) {
   const node: ReactNode = <AccountsPage />;
@@ -53,7 +57,14 @@ describe("AccountsPage permissions", () => {
 
   it("shows every tab and loads balances/alerts for the owner without any password prompt", async () => {
     renderPage([], true);
-    for (const label of ["التقفيل اليومي", "الخزنة", "المصروفات", "المحافظ"])
+    for (const label of [
+      "التقفيل اليومي",
+      "الخزنة",
+      "المصروفات",
+      "المحافظ",
+      "الديون",
+      "المركز المالي",
+    ])
       expect(screen.getByRole("tab", { name: label })).toBeTruthy();
     await waitFor(() => {
       expect(called("/accounts")).toBe(true);
@@ -64,6 +75,14 @@ describe("AccountsPage permissions", () => {
     expect(screen.getByRole("button", { name: "مراجعة" })).toBeTruthy();
     expect(screen.queryByText("فتح صلاحية المالك")).toBeNull();
     expect(screen.getByText("tab-closing")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("tab", { name: "الديون" }));
+    expect(screen.getByText("tab-debts")).toBeTruthy();
+    expect(screen.getByText("لينا عند الناس وعلينا للموردين — بالأرقام وبساطة")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("tab", { name: "المركز المالي" }));
+    expect(screen.getByText("tab-financial")).toBeTruthy();
+    expect(screen.getByText("صورة سريعة للمحل: النقدية والمخزون والديون")).toBeTruthy();
   });
 
   it("defaults to the first allowed tab for a cashier and never loads owner balances", async () => {

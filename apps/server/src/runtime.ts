@@ -54,6 +54,7 @@ async function createRuntime(
       localSetupToken: config.localSetupToken,
       dataDir: config.dataDir,
       reloadDatabase: live.replaceFromFile,
+      lanUrl: `http://${config.host}:${config.port}`,
       imageDir:
         config.dataDir === ":memory:"
           ? path.join(

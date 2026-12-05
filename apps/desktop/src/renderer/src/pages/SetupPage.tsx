@@ -3,7 +3,13 @@ import { api, ApiRequestError } from "../lib/api";
 import { ar } from "../lib/ar";
 import { Button, Card, Field, Input } from "../components/ui";
 
-export function SetupPage({ onDone }: { onDone: () => void }) {
+export function SetupPage({
+  onDone,
+  onConnect,
+}: {
+  onDone: () => void;
+  onConnect?: () => void;
+}) {
   const [shop, setShop] = useState("");
   const [pw, setPw] = useState("");
   const [pw2, setPw2] = useState("");
@@ -67,36 +73,49 @@ export function SetupPage({ onDone }: { onDone: () => void }) {
 
   return (
     <Center>
-      <form onSubmit={submit} className="w-[460px]">
-        <Card className="space-y-4">
-          <div className="text-center">
-            <div className="text-4xl font-bold text-brand">{ar.appNameAr}</div>
-            <h1 className="text-xl font-bold mt-2">{ar.setup.title}</h1>
-            <p className="text-slate-500 text-sm mt-1">{ar.setup.subtitle}</p>
+      <div className="w-[460px]">
+        <form onSubmit={submit}>
+          <Card className="space-y-4">
+            <div className="text-center">
+              <div className="text-4xl font-bold text-brand">{ar.appNameAr}</div>
+              <h1 className="text-xl font-bold mt-2">{ar.setup.title}</h1>
+              <p className="text-slate-500 text-sm mt-1">{ar.setup.subtitle}</p>
+            </div>
+            <Field label={ar.setup.shopName}>
+              <Input value={shop} onChange={(e) => setShop(e.target.value)} />
+            </Field>
+            <Field label={ar.setup.password}>
+              <Input
+                type="password"
+                value={pw}
+                onChange={(e) => setPw(e.target.value)}
+                autoFocus
+              />
+            </Field>
+            <Field label={ar.setup.confirm} error={err}>
+              <Input
+                type="password"
+                value={pw2}
+                onChange={(e) => setPw2(e.target.value)}
+              />
+            </Field>
+            <Button type="submit" disabled={busy || !pw} className="w-full">
+              {ar.setup.submit}
+            </Button>
+          </Card>
+        </form>
+        {onConnect && (
+          <div className="mt-3 text-center">
+            <button
+              type="button"
+              onClick={onConnect}
+              className="text-sm font-semibold text-brand underline underline-offset-2"
+            >
+              هذا جهاز صيانة؟ الاتصال بجهاز الكاشير
+            </button>
           </div>
-          <Field label={ar.setup.shopName}>
-            <Input value={shop} onChange={(e) => setShop(e.target.value)} />
-          </Field>
-          <Field label={ar.setup.password}>
-            <Input
-              type="password"
-              value={pw}
-              onChange={(e) => setPw(e.target.value)}
-              autoFocus
-            />
-          </Field>
-          <Field label={ar.setup.confirm} error={err}>
-            <Input
-              type="password"
-              value={pw2}
-              onChange={(e) => setPw2(e.target.value)}
-            />
-          </Field>
-          <Button type="submit" disabled={busy || !pw} className="w-full">
-            {ar.setup.submit}
-          </Button>
-        </Card>
-      </form>
+        )}
+      </div>
     </Center>
   );
 }

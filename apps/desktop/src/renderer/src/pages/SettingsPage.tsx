@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  CreditCard,
+  UserCircle,
   Printer,
   Save,
   Settings as SettingsIcon,
@@ -59,7 +59,7 @@ export function SettingsPage() {
     [
       { key: "shop", label: shopDirty ? "بيانات المحل •" : "بيانات المحل", icon: Store },
       { key: "printing", label: printingDirty ? "الطباعة •" : "الطباعة", icon: Printer },
-      { key: "account", label: "حسابي", icon: CreditCard },
+      { key: "account", label: "حسابي", icon: UserCircle },
       { key: "security", label: "الأمان", icon: Shield },
     ],
     {
@@ -206,8 +206,8 @@ export function SettingsPage() {
         icon={SettingsIcon}
         title="الإعدادات"
         subtitle="بيانات المحل على الفاتورة وإعدادات الطباعة"
-        action={activeTab === "security" || !canSave ? undefined : (
-          <Button variant="success" disabled={!dirty || saving} onClick={() => void save()}>
+        action={activeTab === "security" || activeTab === "account" || !canSave ? undefined : (
+          <Button variant="primary" disabled={!dirty || saving} onClick={() => void save()}>
             <Save className="ml-2 inline-block h-4 w-4" aria-hidden="true" />
             {saving ? "جاري الحفظ…" : "حفظ التغييرات"}
           </Button>

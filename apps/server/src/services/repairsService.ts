@@ -1,4 +1,5 @@
 import type { Db } from "../db/index.js";
+import { LOCK_TEXT_MAX, lockPatternError, type LockType } from "@cashier/shared";
 import { AppError, Errors } from "../errors.js";
 import * as repo from "../repositories/repairsRepository.js";
 import * as sales from "../repositories/salesRepository.js";
@@ -22,6 +23,12 @@ const E = {
     new AppError(409, "REPAIR_PRODUCT_NOT_AVAILABLE", "المنتج غير موجود أو غير نشط"),
   notReady: () =>
     new AppError(409, "REPAIR_NOT_READY", "التذكرة لازم تكون جاهزة قبل التسليم"),
+  depositExceedsPrice: () =>
+    new AppError(
+      409,
+      "REPAIR_DEPOSIT_EXCEEDS_PRICE",
+      "العربون أكبر من السعر المتفق عليه. اطلب تعديل السعر بموافقة العميل أولًا",
+    ),
   finalRequired: () =>
     new AppError(400, "REPAIR_FINAL_PRICE_REQUIRED", "حدد السعر النهائي قبل التسليم"),
   depositExceeds: () =>
@@ -52,10 +59,35 @@ const E = {
     new AppError(409, "REPAIR_PART_NON_RETURNABLE", "هذه القطعة غير قابلة للإرجاع للمخزون"),
   badPartSource: () =>
     new AppError(400, "REPAIR_BAD_PART_SOURCE", "مصدر القطعة لا يطابق المنتج المختار"),
+  lockCodeWithNone: () =>
+    new AppError(400, "REPAIR_LOCK_CODE_WITH_NONE", "اختر نوع القفل قبل حفظ الكود، أو امسح الكود"),
+  lockCodeTooLong: () =>
+    new AppError(400, "REPAIR_LOCK_CODE_TOO_LONG", `كود القفل أطول من ${LOCK_TEXT_MAX} حرف`),
+  lockPatternInvalid: () =>
+    new AppError(400, "REPAIR_LOCK_PATTERN_INVALID", "نقش القفل لازم من 4 إلى 9 نقط بدون تكرار"),
 };
 
 const clean = (value: string | null | undefined): string | null =>
   value?.trim() ? value.trim() : null;
+
+/** The two lock fields as they must be stored: `none` carries no code, `pattern` is checked. */
+function lockValues(
+  type: LockType,
+  codeInput: string | null | undefined,
+): { lock_type: LockType; lock_code: string | null } {
+  const code = clean(codeInput);
+  if (type === "none") {
+    if (code) throw E.lockCodeWithNone();
+    return { lock_type: "none", lock_code: null };
+  }
+  if (code === null) {
+    if (type === "pattern") throw E.lockPatternInvalid();
+    return { lock_type: type, lock_code: null };
+  }
+  if (code.length > LOCK_TEXT_MAX) throw E.lockCodeTooLong();
+  if (type === "pattern" && lockPatternError(code) !== undefined) throw E.lockPatternInvalid();
+  return { lock_type: type, lock_code: code };
+}
 
 function detail(db: Db, id: number): Record<string, unknown> {
   const ticket = repo.getTicketSummary(db, id);
@@ -112,6 +144,20 @@ export function getRepairs(
   });
 }
 
+export function getRepairStats(
+  db: Db,
+  input: Pick<ListQuery, "search" | "status" | "date_from" | "date_to">,
+  technicianScope?: { userId: number | null },
+) {
+  return repo.repairStats(db, {
+    search: input.search,
+    status: input.status,
+    dateFrom: input.date_from,
+    dateTo: input.date_to,
+    technicianScope,
+  });
+}
+
 export function getRepairById(db: Db, id: number) {
   return detail(db, id);
 }
@@ -123,6 +169,7 @@ type CreateInput = {
   device_model: string;
   fault: string;
   accessories?: string | undefined;
+  lock_type?: LockType | undefined;
   lock_code?: string | undefined;
   estimated_price?: number | undefined;
   related_ticket_id?: number | undefined;
@@ -137,6 +184,11 @@ export function createRepair(db: Db, input: CreateInput): Record<string, unknown
     }
     if (input.related_ticket_id !== undefined && !repo.getTicket(db, input.related_ticket_id))
       throw E.relatedNotFound();
+    // Old clients send only lock_code: a code is a PIN/password, no code means no lock.
+    const lock = lockValues(
+      input.lock_type ?? (clean(input.lock_code) ? "text" : "none"),
+      input.lock_code,
+    );
     const number = repo.nextRepairNumber(db);
     const id = repo.insertTicket(db, {
       number,
@@ -146,7 +198,8 @@ export function createRepair(db: Db, input: CreateInput): Record<string, unknown
       device_model: input.device_model.trim(),
       fault: input.fault.trim(),
       accessories: clean(input.accessories),
-      lock_code: clean(input.lock_code),
+      lock_code: lock.lock_code,
+      lock_type: lock.lock_type,
       estimated_price: input.estimated_price ?? null,
       related_ticket_id: input.related_ticket_id ?? null,
       notes: clean(input.notes),
@@ -183,6 +236,26 @@ export function updateRepair(db: Db, id: number, input: UpdateInput): Record<str
       // Raising the price needs the customer's approval; lowering it does not.
       if (after !== null && before !== null && after > before) throw E.priceNeedsApproval();
       if (after !== null && after < held) throw E.priceBelowPaid();
+    }
+    // Lock fields move together: choosing «بدون قفل» drops the code, and a code alone means PIN/password.
+    if (input.lock_type !== undefined || input.lock_code !== undefined) {
+      const requested = input.lock_type as LockType | undefined;
+      const type =
+        requested ??
+        (input.lock_code !== undefined
+          ? clean(input.lock_code as string | null)
+            ? "text"
+            : "none"
+          : ticket.lock_type);
+      const rawCode =
+        requested === "none"
+          ? null
+          : input.lock_code !== undefined
+            ? (input.lock_code as string | null)
+            : ticket.lock_code;
+      const lock = lockValues(type, rawCode);
+      fields.lock_type = lock.lock_type;
+      fields.lock_code = lock.lock_code;
     }
     // lock_code is sensitive: only the names of changed fields go to the audit log.
     repo.updateTicket(db, id, fields);
@@ -348,6 +421,15 @@ export function addRepairDeposit(
       }
     }
     const ticket = needOpen(db, id);
+    // Agreed price = final if set, otherwise the estimate. NULL means no ceiling.
+    const agreed = ticket.final_price ?? ticket.estimated_price;
+    if (agreed !== null) {
+      const netPaid =
+        repo.sumPayments(db, id, "deposit") +
+        repo.sumPayments(db, id, "final") -
+        repo.sumPayments(db, id, "refund");
+      if (netPaid + input.amount > agreed) throw E.depositExceedsPrice();
+    }
     accounts(db);
     const posted = postCash(db, {
       direction: "in",

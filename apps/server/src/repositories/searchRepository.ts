@@ -13,6 +13,7 @@ export type SearchType =
   | "customer"
   | "supplier"
   | "sale"
+  | "purchase"
   | "repair";
 
 export type SearchContext = {
@@ -38,7 +39,35 @@ export type SearchResult = {
   exact: boolean;
   score: number;
   data?: Record<string, unknown>;
+  /** Safe summary for the result row (amount in piasters, ISO date). */
+  meta?: { amount?: number; date?: string };
 };
+
+/** Amount and date shown beside a sale or repair result. Pure and typed, no raw row leaks out. */
+export function resultMeta(
+  result: Pick<SearchResult, "type" | "data">,
+): { amount?: number; date?: string } | undefined {
+  const data = result.data ?? {};
+  const num = (value: unknown) =>
+    typeof value === "number" && Number.isFinite(value) ? value : undefined;
+  const text = (value: unknown) =>
+    typeof value === "string" && value ? value : undefined;
+  let amount: number | undefined;
+  let date: string | undefined;
+  if (result.type === "sale" || result.type === "purchase") {
+    amount = num(data.total);
+    date = text(data.invoice_date);
+  } else if (result.type === "repair") {
+    amount = num(data.final_price) ?? num(data.estimated_price);
+    date = text(data.received_at);
+  } else {
+    return undefined;
+  }
+  const meta: { amount?: number; date?: string } = {};
+  if (amount !== undefined) meta.amount = amount;
+  if (date !== undefined) meta.date = date;
+  return Object.keys(meta).length ? meta : undefined;
+}
 
 const TYPE_PERMISSION: Record<SearchType, string> = {
   product: "tab.inventory.products",
@@ -46,6 +75,7 @@ const TYPE_PERMISSION: Record<SearchType, string> = {
   customer: "page.customers",
   supplier: "page.suppliers",
   sale: "page.sales",
+  purchase: "page.purchases",
   repair: "page.repairs",
 };
 
@@ -257,12 +287,37 @@ function hydrateRepair(db: Db, id: number): SearchResult | null {
   };
 }
 
+function hydratePurchase(db: Db, id: number): SearchResult | null {
+  const row = db
+    .prepare(
+      `SELECT pi.id, pi.number, pi.invoice_date, pi.total, pi.status, s.name AS supplier_name
+         FROM purchase_invoices pi LEFT JOIN suppliers s ON s.id = pi.supplier_id
+        WHERE pi.id = ?`,
+    )
+    .get(id) as Record<string, unknown> | undefined;
+  if (!row) return null;
+  const supplier = typeof row.supplier_name === "string" ? row.supplier_name : "";
+  const subtitle = [supplier, row.status === "void" ? "ملغاة" : ""].filter(Boolean).join(" · ");
+  return {
+    type: "purchase",
+    id: Number(row.id),
+    title: `فاتورة شراء #${row.number}`,
+    ...(subtitle ? { subtitle } : {}),
+    number: Number(row.number),
+    route: "purchases",
+    exact: false,
+    score: 0,
+    data: row,
+  };
+}
+
 const HYDRATORS: Record<SearchType, (db: Db, id: number) => SearchResult | null> = {
   product: hydrateProduct,
   phone: hydratePhone,
   customer: hydrateCustomer,
   supplier: hydrateSupplier,
   sale: hydrateSale,
+  purchase: hydratePurchase,
   repair: hydrateRepair,
 };
 
@@ -304,7 +359,7 @@ export function search(
     }
   } else {
     for (const type of types) {
-      if (type === "sale" || type === "repair") continue;
+      if (type === "sale" || type === "repair" || type === "purchase") continue;
       hitsByType.set(type, prefixForType(db, type, q, input.limit, Boolean(input.sellable)));
     }
   }
@@ -334,6 +389,29 @@ export function search(
         hitsByType.set("repair", existing.slice(0, input.limit));
       }
     }
+  }
+
+  // Purchase invoices are not in search_fts: match by number (digits) or by supplier name.
+  if (types.includes("purchase")) {
+    const found: RawHit[] = [];
+    const purchaseDigits = numericSearchText(input.q);
+    if (purchaseDigits !== undefined) {
+      const row = db
+        .prepare("SELECT id FROM purchase_invoices WHERE number = ?")
+        .get(Number(purchaseDigits)) as { id: number } | undefined;
+      if (row) found.push({ type: "purchase", id: row.id, rank: -1 });
+    }
+    const byName = db
+      .prepare(
+        `SELECT pi.id FROM purchase_invoices pi JOIN suppliers s ON s.id = pi.supplier_id
+          WHERE ${sqlNormalize("s.name")} LIKE ?
+          ORDER BY pi.invoice_date DESC, pi.id DESC LIMIT ?`,
+      )
+      .all(`%${q}%`, input.limit) as Array<{ id: number }>;
+    for (const row of byName)
+      if (!found.some((hit) => hit.id === row.id))
+        found.push({ type: "purchase", id: row.id, rank: found.length });
+    hitsByType.set("purchase", found.slice(0, input.limit));
   }
 
   // Technician repair visibility.
@@ -367,5 +445,8 @@ export function search(
     return a.id - b.id;
   });
 
-  return results;
+  return results.map((result) => {
+    const meta = resultMeta(result);
+    return meta ? { ...result, meta } : result;
+  });
 }

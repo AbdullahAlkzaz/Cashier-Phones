@@ -123,6 +123,7 @@ export function getSalesDashboardSummary(
     month_sales: owner ? Number(raw.month_sales ?? 0) : 0,
     month_profit: owner ? monthProfit : 0,
     month_returns: owner ? Number(raw.month_returns ?? 0) : 0,
+    month_unpaid: owner ? Number(raw.month_unpaid ?? 0) : 0,
     customer_due: owner ? Number(raw.customer_due ?? 0) : 0,
   };
 }

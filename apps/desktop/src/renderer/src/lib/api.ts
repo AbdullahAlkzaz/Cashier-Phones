@@ -1,4 +1,5 @@
 import type { ApiError, ZodType } from "@cashier/shared";
+import { getApiBase, type ServerInfo } from "./connection";
 
 const cfg = window.cashier ?? {
   apiBase: "http://127.0.0.1:4800",
@@ -6,6 +7,11 @@ const cfg = window.cashier ?? {
   accessKey: "",
   localSetupToken: "",
 };
+
+export const getConfiguredDeviceName = (): string =>
+  cfg.deviceName || "جهاز الصيانة";
+
+export type { ServerInfo };
 
 export class ApiRequestError extends Error {
   constructor(
@@ -89,8 +95,34 @@ function tokenHeaders(headers: Record<string, string>): Record<string, string> {
   return headers;
 }
 
+/** A paired device token replaces the legacy LAN key; never send both. */
+function accessKeyHeader(headers: Record<string, string>): Record<string, string> {
+  if (cfg.accessKey && !deviceToken) headers["x-access-key"] = cfg.accessKey;
+  return headers;
+}
+
+/** Server clock minus device clock, kept from the latest HTTP `Date` header. */
+let clockOffset = 0;
+let serverClockKnown = false;
+export const getServerClockOffset = (): number => clockOffset;
+export const isServerClockKnown = (): boolean => serverClockKnown;
+
+function updateClock(response: Response): void {
+  try {
+    const header = response.headers?.get?.("date");
+    if (!header) return;
+    const serverNow = Date.parse(header);
+    if (!Number.isNaN(serverNow)) {
+      clockOffset = serverNow - Date.now();
+      serverClockKnown = true;
+    }
+  } catch {
+    /* a missing header only means we fall back to the device clock */
+  }
+}
+
 console.info("[Cashier API] configured", {
-  apiBase: cfg.apiBase,
+  apiBase: getApiBase(),
   localTokenPresent: Boolean(cfg.localSetupToken),
   localTokenLength: cfg.localSetupToken.length,
 });
@@ -99,12 +131,11 @@ export async function api<T>(
   path: string,
   init: { method?: string; body?: unknown } = {},
 ): Promise<T> {
-  const url = `${cfg.apiBase}/api/v1${path}`;
-  const headers: Record<string, string> = {
+  const url = `${getApiBase()}/api/v1${path}`;
+  const headers = accessKeyHeader({
     "x-device-name": encodeURIComponent(cfg.deviceName),
-  };
+  });
   if (init.body !== undefined) headers["content-type"] = "application/json";
-  if (cfg.accessKey) headers["x-access-key"] = cfg.accessKey;
   if (cfg.localSetupToken)
     headers["x-cashier-local-token"] = cfg.localSetupToken;
   if (ownerToken) headers["x-owner-token"] = ownerToken;
@@ -125,6 +156,7 @@ export async function api<T>(
     });
     throw new ApiRequestError(0, "NETWORK", "تعذر الاتصال بالخادم");
   }
+  updateClock(res);
   const rawText = await res.text();
   let parsed: unknown = {};
   try {
@@ -166,10 +198,9 @@ export async function apiParsed<T>(
 }
 
 function authHeaders(): Record<string, string> {
-  const headers: Record<string, string> = {
+  const headers = accessKeyHeader({
     "x-device-name": encodeURIComponent(cfg.deviceName),
-  };
-  if (cfg.accessKey) headers["x-access-key"] = cfg.accessKey;
+  });
   if (cfg.localSetupToken)
     headers["x-cashier-local-token"] = cfg.localSetupToken;
   if (ownerToken) headers["x-owner-token"] = ownerToken;
@@ -181,14 +212,14 @@ export async function apiMultipart<T>(path: string, file: File): Promise<T> {
   form.append("image", file);
   let res: Response;
   try {
-    res = await fetch(`${cfg.apiBase}/api/v1${path}`, {
+    res = await fetch(`${getApiBase()}/api/v1${path}`, {
       method: "POST",
       headers: authHeaders(),
       body: form,
     });
   } catch (error) {
     console.error("[Cashier API] multipart request failed", {
-      url: `${cfg.apiBase}/api/v1${path}`,
+      url: `${getApiBase()}/api/v1${path}`,
       name: error instanceof Error ? error.name : "UnknownError",
     });
     throw new ApiRequestError(
@@ -211,7 +242,7 @@ export async function apiMultipart<T>(path: string, file: File): Promise<T> {
 
 /** Reads an image from a permission-checked route; plain <img src> cannot send tokens. */
 export async function apiImageBlob(path: string): Promise<Blob> {
-  const res = await fetch(`${cfg.apiBase}/api/v1${path}`, {
+  const res = await fetch(`${getApiBase()}/api/v1${path}`, {
     headers: authHeaders(),
   });
   if (res.status === 401 || res.status === 403) setOwnerToken(undefined);
@@ -232,14 +263,14 @@ export async function apiMultipartList<T>(
   files.forEach((file) => form.append("image", file));
   let res: Response;
   try {
-    res = await fetch(`${cfg.apiBase}/api/v1${path}`, {
+    res = await fetch(`${getApiBase()}/api/v1${path}`, {
       method: "POST",
       headers: authHeaders(),
       body: form,
     });
   } catch (error) {
     console.error("[Cashier API] multipart-list request failed", {
-      url: `${cfg.apiBase}/api/v1${path}`,
+      url: `${getApiBase()}/api/v1${path}`,
     });
     throw new ApiRequestError(
       0,
@@ -260,7 +291,7 @@ export async function apiMultipartList<T>(
 }
 
 export async function apiBlob(path: string): Promise<Blob> {
-  const res = await fetch(`${cfg.apiBase}/api/v1${path}`, {
+  const res = await fetch(`${getApiBase()}/api/v1${path}`, {
     headers: authHeaders(),
   });
   if (!res.ok)
@@ -276,7 +307,7 @@ export async function apiBlobPost(
 ): Promise<Blob> {
   let res: Response;
   try {
-    res = await fetch(`${cfg.apiBase}/api/v1${path}`, {
+    res = await fetch(`${getApiBase()}/api/v1${path}`, {
       method: "POST",
       headers: { ...authHeaders(), "content-type": "application/json" },
       body: JSON.stringify(body ?? {}),
@@ -304,7 +335,7 @@ export async function apiUploadFile<T>(
   form.append("file", file);
   let res: Response;
   try {
-    res = await fetch(`${cfg.apiBase}/api/v1${path}`, {
+    res = await fetch(`${getApiBase()}/api/v1${path}`, {
       method: "POST",
       headers: authHeaders(),
       body: form,
@@ -324,7 +355,7 @@ export async function apiUploadFile<T>(
 }
 
 export async function apiDownload(path: string, fileName: string): Promise<void> {
-  const res = await fetch(`${cfg.apiBase}/api/v1${path}`, {
+  const res = await fetch(`${getApiBase()}/api/v1${path}`, {
     headers: authHeaders(),
   });
   if (!res.ok) {
@@ -353,7 +384,7 @@ export async function apiDeleteWithBody(
   const headers = { ...authHeaders(), "content-type": "application/json" };
   let res: Response;
   try {
-    res = await fetch(`${cfg.apiBase}/api/v1${path}`, {
+    res = await fetch(`${getApiBase()}/api/v1${path}`, {
       method: "DELETE",
       headers,
       body: JSON.stringify(body),

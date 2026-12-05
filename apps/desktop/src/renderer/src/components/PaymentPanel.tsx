@@ -12,6 +12,8 @@ export type PaymentMethod = {
   identifier: string | null;
   brand: string | null;
   holder_name: string | null;
+  /** Owner-only; staff never receive balances. */
+  balance?: number;
 };
 export type PaymentSplit = { account: string; amount: number };
 export type PayRow = { id: string; account: string; text: string };
@@ -25,6 +27,8 @@ export type PaymentEvaluation = {
 
 const uid = () => globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`;
 export const plain = (piasters: number) => formatAmountNumber(piasters);
+/** Editable input text: never grouped, because "1,500" would parse as 1.5 in egpToPiasters. */
+const amountText = (piasters: number) => formatAmountNumber(piasters, "western", false);
 
 export const newPayRow = (account: string, text = ""): PayRow => ({ id: uid(), account, text });
 
@@ -34,14 +38,20 @@ export const methodLabel = (m: PaymentMethod, context: PaymentAccountContext = "
 };
 
 /** Where a payment of this activity may go. Staff get no balances. */
-export function usePaymentMethods(unit: "shop" | "repair") {
+export function usePaymentMethods(
+  unit: "shop" | "repair",
+  options: { includeMain?: boolean } = {},
+) {
   const [methods, setMethods] = useState<PaymentMethod[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const includeMain = options.includeMain === true;
   useEffect(() => {
     let alive = true;
     setLoading(true);
-    api<PaymentMethod[]>(`/accounts/payment-methods?unit=${unit}`)
+    api<PaymentMethod[]>(
+      `/accounts/payment-methods?unit=${unit}${includeMain ? "&include_main=1" : ""}`,
+    )
       .then((list) => {
         if (!alive) return;
         setMethods(list);
@@ -56,7 +66,7 @@ export function usePaymentMethods(unit: "shop" | "repair") {
     return () => {
       alive = false;
     };
-  }, [unit]);
+  }, [unit, includeMain]);
   return { methods, loading, error };
 }
 
@@ -220,7 +230,7 @@ export function PaymentPanel({
   function fillRemaining(row: PayRow) {
     const current = egpToPiasters(row.text) ?? 0;
     const next = ev.remaining + current;
-    if (next > 0) patch(row.id, { text: plain(next) });
+    if (next > 0) patch(row.id, { text: amountText(next) });
   }
   function remove(id: string) {
     setRows(rows.filter((r) => r.id !== id));
@@ -233,7 +243,7 @@ export function PaymentPanel({
   function startSplit() {
     const method = selectedMethod || methods[0]?.code;
     if (method) {
-      setRows([newPayRow(method, plain(total))]);
+      setRows([newPayRow(method, amountText(total))]);
       onMethodUsed?.(method);
     }
   }
@@ -243,11 +253,11 @@ export function PaymentPanel({
       // آخر صف يُملأ تلقائيًا بالبقية من المدفوع الآن
       const sumOthers = rows.reduce((s, r) => s + (egpToPiasters(r.text) ?? 0), 0);
       const remainder = total - sumOthers;
-      setRows([...rows, newPayRow(free.code, remainder > 0 ? plain(remainder) : "")]);
+      setRows([...rows, newPayRow(free.code, remainder > 0 ? amountText(remainder) : "")]);
     } else {
       const base =
         !allowPartial && rows.length === 1
-          ? [{ ...rows[0]!, text: plain(total) }]
+          ? [{ ...rows[0]!, text: amountText(total) }]
           : rows;
       setRows([...base, newPayRow(free.code)]);
     }
@@ -307,6 +317,14 @@ export function PaymentPanel({
             <Select value={row.account} onChange={(e) => setAccount(row.id, e.target.value)}>
               {methods.map((m) => methodOption(m, m.code !== row.account && used.has(m.code)))}
             </Select>
+            {(() => {
+              const method = methods.find((m) => m.code === row.account);
+              return method?.balance === undefined ? null : (
+                <span className="mt-1 block text-xs text-slate-500">
+                  الرصيد: <Money value={method.balance} tone="inherit" />
+                </span>
+              );
+            })()}
           </Field>
           {showAmounts ? (
             <Field label="المبلغ">

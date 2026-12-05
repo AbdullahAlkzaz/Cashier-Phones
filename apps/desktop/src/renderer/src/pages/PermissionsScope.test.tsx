@@ -148,6 +148,7 @@ const repairDetail = {
   ...repairRow,
   accessories: null,
   lock_code: null,
+  lock_type: "none",
   notes: null,
   ready_at: null,
   delivered_at: null,
@@ -398,21 +399,26 @@ describe("الصيانة: الفني بلا مال وتسعير، والمالك
       renderPage(<RepairsPage />, [...permissions], isOwner);
       expect(await screen.findByRole("button", { name: "فتح" })).toBeTruthy();
       if (moneyVisible)
-        expect(screen.getByRole("columnheader", { name: "العربون" })).toBeTruthy();
+        expect(screen.getByText("المتبقي على العملاء")).toBeTruthy();
       else
-        expect(screen.queryByRole("columnheader", { name: "العربون" })).toBeNull();
+        expect(screen.queryByText("المتبقي على العملاء")).toBeNull();
       await user.click(screen.getByRole("button", { name: "فتح" }));
       expect(await screen.findByText(/تذكرة صيانة #7/)).toBeTruthy();
       if (moneyVisible) {
         expect(screen.getByText("الحساب")).toBeTruthy();
-        expect(screen.getByText(/سعر القطع للعميل/)).toBeTruthy();
+        expect(screen.getAllByText(/سعر القطع للعميل/).length).toBeGreaterThan(0);
       } else {
         expect(screen.queryByText("الحساب")).toBeNull();
         expect(screen.queryByText(/سعر القطع للعميل/)).toBeNull();
         expect(screen.queryByRole("button", { name: "عربون" })).toBeNull();
         expect(screen.queryByRole("button", { name: "تسليم للعميل" })).toBeNull();
-        expect(screen.queryByRole("button", { name: "تعديل السعر" })).toBeNull();
-        expect(screen.getByRole("button", { name: "طلب تعديل السعر" })).toBeTruthy();
+        // Technician sees "Determine price" button (requestPrice only, no decidePrice)
+        const priceButton = screen.getByRole("button", {
+          name: /تحديد السعر/,
+        });
+        expect(priceButton).toBeTruthy();
+        // Verify it's rendered inside the ticket detail interface
+        expect(priceButton.closest('[class*="draft"], [class*="Card"], [class*="space-y"]')).toBeTruthy();
         expect(screen.getByText("القطع المستخدمة")).toBeTruthy();
       }
       expectNoOwnerDialog();

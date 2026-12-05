@@ -1,9 +1,8 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { openDb, migrate } from "../src/db/index.js";
+import { migrate, migrationsDir, openDb } from "../src/db/index.js";
 import { freshDb } from "../src/testUtils.js";
 import * as service from "../src/services/recurringExpensesService.js";
 
@@ -276,17 +275,23 @@ describe("recurring expense routes", () => {
 });
 
 describe("0022 migration", () => {
-  it("applies to a copy of the real database and leaves both tables empty", () => {
-    const source = fileURLToPath(
-      new URL("../../../apps/desktop/data/cashier.db", import.meta.url),
-    );
-    expect(fs.existsSync(source)).toBe(true);
+  it("applies to a fresh pre-0022 database and leaves both tables empty", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cashier-0022-"));
     try {
-      const target = path.join(dir, "cashier.db");
-      fs.copyFileSync(source, target);
-      const db = openDb(target);
-      migrate(db);
+      // Build the schema from migration files only: no real shop data is read.
+      const db = openDb(path.join(dir, "cashier.db"));
+      db.exec(
+        "CREATE TABLE _migrations (name TEXT PRIMARY KEY, applied_at TEXT NOT NULL DEFAULT (datetime('now')))",
+      );
+      for (const file of fs
+        .readdirSync(migrationsDir())
+        .filter((name) => name.endsWith(".sql"))
+        .sort()) {
+        if (file >= "0022_recurring_expenses.sql") break;
+        db.exec(fs.readFileSync(path.join(migrationsDir(), file), "utf8"));
+        db.prepare("INSERT INTO _migrations(name) VALUES (?)").run(file);
+      }
+      expect(migrate(db)).toContain("0022_recurring_expenses.sql");
       const appliedNames = (
         db.prepare("SELECT name FROM _migrations").all() as { name: string }[]
       ).map((row) => row.name);

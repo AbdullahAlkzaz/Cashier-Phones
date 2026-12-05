@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Printer, RotateCcw, X } from "lucide-react";
+import { Printer, RotateCcw } from "lucide-react";
 import { paymentAccountLabel } from "@cashier/shared";
 import { api, ApiRequestError } from "../lib/api";
 import { usePermissions } from "../lib/usePermissions";
@@ -126,6 +126,8 @@ export function SaleDetailDialog({
     sale.status !== "void" &&
     sale.return_status !== "full" &&
     can("action.sale.return");
+  const showTax = (sale?.tax ?? 0) > 0;
+  const showImei = Boolean(sale?.items.some((item) => item.imei));
   const itemName = (item: Item) =>
     item.product_name || `${item.phone_brand ?? ""} ${item.phone_model ?? ""}`.trim() || "—";
 
@@ -162,10 +164,6 @@ export function SaleDetailDialog({
               مرتجع
             </Button>
           )}
-          <Button type="button" variant="ghost" onClick={onClose}>
-            <X className="ml-2 inline h-4 w-4" aria-hidden="true" />
-            إغلاق
-          </Button>
         </>
       }
       onClose={onClose}
@@ -180,18 +178,23 @@ export function SaleDetailDialog({
       ) : (
         <Card className="space-y-5">
           {loading && <p className="text-xs text-slate-500">جاري التحديث…</p>}
-          <div className="grid grid-cols-2 gap-3 rounded-xl bg-slate-50 p-4 text-sm md:grid-cols-4">
-            <div>التاريخ والساعة: <strong>{arabicDateTime(sale.created_at, sale.invoice_date)}</strong></div>
-            <div>العميل: <strong>{sale.customer_name || "عميل نقدي"}</strong></div>
-            <div>البائع: <strong>{sale.seller_name || "—"}</strong></div>
-            <div>النوع: <strong>{sale.sale_kind === "phones" ? "هواتف" : sale.sale_kind === "mixed" ? "مختلط" : "منتجات"}</strong></div>
+          <div className="flex flex-wrap gap-x-8 gap-y-2 rounded-xl bg-slate-50 p-4 text-sm">
+            <div className="whitespace-nowrap">التاريخ والساعة: <strong>{arabicDateTime(sale.created_at, sale.invoice_date)}</strong></div>
+            <div className="whitespace-nowrap">العميل: <strong>{sale.customer_name || "عميل نقدي"}</strong></div>
+            <div className="whitespace-nowrap">البائع: <strong>{sale.seller_name || "—"}</strong></div>
+            <div className="whitespace-nowrap">النوع: <strong>{sale.sale_kind === "phones" ? "هواتف" : sale.sale_kind === "mixed" ? "مختلط" : "منتجات"}</strong></div>
           </div>
 
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-            <StatCard label="قبل الضريبة" value={<Money value={sale.subtotal} tone="inherit" />} />
-            <StatCard label="الضريبة" value={<Money value={sale.tax} tone="inherit" />} />
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-3">
+            {showTax && <StatCard label="قبل الضريبة" value={<Money value={sale.subtotal} tone="inherit" />} />}
+            {showTax && <StatCard label="الضريبة" value={<Money value={sale.tax} tone="inherit" />} />}
             <StatCard label="الإجمالي" value={<Money value={sale.total} tone="inherit" />} />
             <StatCard label="المدفوع" value={<Money value={sale.paid ?? 0} tone="inherit" />} />
+            {can("view.cost") && (
+              <div data-testid="sale-detail-profit">
+                <StatCard label="الربح" value={<Money value={sale.profit ?? 0} tone="inherit" />} />
+              </div>
+            )}
           </div>
           {(sale.remaining ?? 0) > 0 && (
             <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-lg font-bold text-red-700" data-testid="sale-detail-remaining">
@@ -221,7 +224,7 @@ export function SaleDetailDialog({
               <thead>
                 <tr>
                   <th className="p-3">الصنف</th>
-                  <th className="p-3">IMEI</th>
+                  {showImei && <th className="p-3">IMEI</th>}
                   <th className="p-3">الكمية</th>
                   <th className="p-3">السعر</th>
                   <th className="p-3">الإجمالي</th>
@@ -231,7 +234,7 @@ export function SaleDetailDialog({
                 {sale.items.map((item) => (
                   <tr key={item.id} className="border-t">
                     <td className="p-3">{itemName(item)}</td>
-                    <td className="p-3" dir="ltr">{item.imei || "—"}</td>
+                    {showImei && <td className="p-3" dir="ltr">{item.imei || "—"}</td>}
                     <td className="p-3">{item.qty}</td>
                     <td className="p-3"><Money value={item.unit_price} tone="inherit" /></td>
                     <td className="p-3"><Money value={item.line_total} tone="inherit" /></td>
@@ -260,11 +263,6 @@ export function SaleDetailDialog({
             </div>
           )}
 
-          {can("view.cost") && (
-            <div className="max-w-xs" data-testid="sale-detail-profit">
-              <StatCard label="الربح" value={<Money value={sale.profit ?? 0} tone="inherit" />} />
-            </div>
-          )}
         </Card>
       )}
     </Modal>

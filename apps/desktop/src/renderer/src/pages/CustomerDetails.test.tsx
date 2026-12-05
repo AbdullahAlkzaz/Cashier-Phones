@@ -123,11 +123,23 @@ function renderDetails() {
 }
 
 describe("كشف حساب العميل وتحصيله", () => {
+  const paymentMethods = [
+    {
+      code: "shop",
+      name: "خزنة المحل",
+      type: "cash",
+      identifier: null,
+      brand: null,
+      holder_name: null,
+    },
+  ];
+
   beforeEach(() => {
     apiMock.mockReset();
     toastMock.mockReset();
     apiMock.mockImplementation(async (url: string) => {
       const path = String(url);
+      if (path.includes("/accounts/payment-methods")) return paymentMethods;
       if (path.includes("/summary")) return summary;
       if (path.includes("/statement")) return statement;
       return {};
@@ -170,6 +182,7 @@ describe("كشف حساب العميل وتحصيله", () => {
         },
       ) => {
         const path = String(url);
+        if (path.includes("/accounts/payment-methods")) return paymentMethods;
         if (path.includes("/summary")) return summary;
         if (path.includes("/statement")) return statement;
         if (path.includes("/collections")) {
@@ -186,10 +199,6 @@ describe("كشف حساب العميل وتحصيله", () => {
               },
             ],
             transaction_id: options?.body?.dry_run ? undefined : 77,
-            warning: {
-              code: "SAFE_LOW",
-              message_ar: "لا يجب أن يظهر هذا التحذير عند التحصيل",
-            },
           };
         }
         return {};
@@ -230,11 +239,9 @@ describe("كشف حساب العميل وتحصيله", () => {
     expect(commit?.body?.expected_allocations).toEqual([
       { doc_id: 4, doc_type: "sales_invoice", amount: 10000 },
     ]);
-    expect(commit?.body && "payments" in commit.body).toBe(false);
+    expect(commit?.body?.payments).toEqual([{ account: "shop", amount: 10000 }]);
 
-    fireEvent.click(
-      await screen.findByRole("button", { name: /طباعة إيصال التحصيل/ }),
-    );
+    fireEvent.click(await screen.findByRole("button", { name: /اطبع إيصال/ }));
     await waitFor(() =>
       expect(apiMock).toHaveBeenCalledWith(
         "/print/customers/1/collections/77",

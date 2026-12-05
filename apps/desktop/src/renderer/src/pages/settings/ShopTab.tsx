@@ -28,16 +28,22 @@ export function ShopTab({
   const qrOn = text("qr_enabled") === "1";
 
   return (
-    <div className="max-w-3xl space-y-4">
-      <div className="space-y-4">
+    <div className="w-full">
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
         {/* شعار المحل */}
         {canLogo && (
+          <div className="xl:col-span-2">
           <SectionCard icon={ImageIcon} title="شعار المحل" helper="يظهر أعلى الإيصال فوق اسم المحل. الطابعة أبيض وأسود، فالأفضل شعار بألوان غامقة وخلفية بيضاء. PNG أو JPG أو WebP.">
 
             <div className="flex flex-wrap items-center gap-4">
-              <div className="grid h-32 w-56 shrink-0 place-items-center overflow-hidden rounded-xl border border-dashed border-slate-300 bg-white p-2">
+              <div className="flex h-40 w-64 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-dashed border-slate-300 bg-white p-3">
                 {logo.url ? (
-                  <img src={logo.url} alt="شعار المحل" className="h-full w-full object-contain" style={{ filter: "grayscale(1) contrast(100)" }} />
+                  <img
+                    src={logo.url}
+                    alt="شعار المحل"
+                    className="block max-h-full max-w-full"
+                    style={{ objectFit: "contain", filter: "grayscale(1)" }}
+                  />
                 ) : (
                   <span className="text-sm text-slate-400">لا يوجد شعار</span>
                 )}
@@ -65,8 +71,9 @@ export function ShopTab({
                 )}
               </div>
             </div>
-            <p className="mt-3 text-xs text-slate-500">رفع الشعار أو حذفه ينفذ فورًا، ولا يحتاج "حفظ التغييرات".</p>
+            <p className="mt-3 text-xs text-slate-500">رفع الشعار أو حذفه ينفذ فورًا، ولا يحتاج "حفظ التغييرات". شكله النهائي على الورق تراه في معاينة الإيصال بتاب الطباعة.</p>
           </SectionCard>
+          </div>
         )}
 
         {/* بيانات المحل */}
@@ -95,7 +102,7 @@ export function ShopTab({
 
         {/* QR على الإيصال */}
         <SectionCard icon={QrCode} title="QR على الإيصال" helper="رابط واتساب أو فيسبوك أو الخريطة. يظهر فقط لو مفعّل والرابط مكتوب.">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 gap-3">
             <Field label="الحالة">
               <Select value={qrOn ? "1" : "0"} onChange={(e) => set("qr_enabled", e.target.value)}>
                 <option value="0">مغلق</option>

@@ -11,6 +11,7 @@ import {
 import userEvent from "@testing-library/user-event";
 import { OWNER_ONLY, PERMISSION_CATALOG } from "@cashier/shared";
 import { Shell } from "../../components/Shell";
+import { ApiRequestError } from "../../lib/api";
 import { PermissionsProvider } from "../../lib/usePermissions";
 import { EmployeesPage } from "./EmployeesPage";
 import { permissionLabel } from "./permissionTree";
@@ -58,6 +59,8 @@ vi.mock("../../lib/api", () => ({
     }
   },
   hasOwnerToken: () => ownerState.active,
+  getServerClockOffset: () => 0,
+  isServerClockKnown: () => true,
   clearOwnerToken: vi.fn(),
   onOwnerTokenChange: () => () => {},
   setOwnerToken: vi.fn(),
@@ -170,8 +173,31 @@ beforeEach(() => {
         );
         return { ok: true };
       }
-      if (url === "/pairing-codes" && method === "POST")
-        return { code: "123456", expires_in: 300 };
+      if (url === "/pairing-codes" && method === "POST") {
+        const serverNow = Date.now();
+        return {
+          code: "123456",
+          expires_in: 300,
+          expires_at: new Date(serverNow + 300_000).toISOString(),
+          kind: (options?.body as { kind?: string } | undefined)?.kind ?? "mobile",
+          pair_url:
+            "cashier://pair?v=1&code=123456&lan=http%3A%2F%2F192.168.1.9%3A4800",
+          server_id: "srv-test",
+          lan_url: "http://192.168.1.9:4800",
+          remote_url: "",
+          server_time: new Date(serverNow).toISOString(),
+        };
+      }
+      if (url === "/settings/remote-url" && method === "GET")
+        return { remote_url: "" };
+      if (url === "/settings/remote-url" && method === "PUT") {
+        throw new ApiRequestError(400, "VALIDATION", "تحقق من البيانات", undefined, [
+          {
+            path: "remote_url",
+            message_ar: "الرابط البعيد يجب أن يبدأ بـ https://",
+          },
+        ]);
+      }
       return {};
     },
   );
@@ -272,15 +298,223 @@ describe("employees page", () => {
       expect(screen.queryByText(permissionLabel(name))).toBeNull();
   });
 
-  it("shows a 6-digit pairing code with a five-minute countdown", async () => {
+  it("shows a 6-digit pairing code with a five-minute countdown and a QR link", async () => {
+    const user = userEvent.setup();
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    render(<EmployeesPage />);
+    await screen.findByText("أحمد");
+    await user.click(screen.getByRole("tab", { name: "الأجهزة" }));
+    await user.click(screen.getByRole("button", { name: "إضافة جهاز" }));
+
+    expect(screen.getByRole("dialog", { name: "إضافة جهاز" })).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("نوع الجهاز"), {
+      target: { value: "repair_pc" },
+    });
+    await user.click(screen.getByRole("button", { name: "إنشاء كود الربط" }));
+
+    expect(await screen.findByText("123456")).toBeTruthy();
+    expect(screen.getByRole("timer").textContent).toMatch(/05:00/);
+    expect(screen.getByRole("img", { name: "QR لرابط الربط" })).toBeTruthy();
+    expect(
+      (screen.getByLabelText("رابط الربط") as HTMLInputElement).value,
+    ).toContain("cashier://pair");
+    expect(bodyOf(calls("POST", "/pairing-codes")[0]!)).toEqual({
+      kind: "repair_pc",
+    });
+    expect(fetchSpy).not.toHaveBeenCalled();
+    fetchSpy.mockRestore();
+  });
+
+  it("countdown stays correct when the device clock is 5 minutes ahead", async () => {
+    const user = userEvent.setup();
+    const serverNow = 1_700_000_000_000;
+    const dateSpy = vi.spyOn(Date, "now").mockReturnValue(serverNow + 5 * 60_000);
+    apiMock.mockImplementation(
+      async (url: string, options?: { method?: string; body?: unknown }) => {
+        const method = options?.method ?? "GET";
+        if (url === "/users" && method === "GET") return users.map((u) => ({ ...u }));
+        if (url === "/devices" && method === "GET")
+          return devices.map((d) => ({ ...d }));
+        if (url === "/pairing-codes" && method === "POST")
+          return {
+            code: "123456",
+            expires_in: 300,
+            expires_at: new Date(serverNow + 300_000).toISOString(),
+            kind: "mobile",
+            pair_url: "cashier://pair?v=1&code=123456",
+            server_id: "srv-test",
+            lan_url: "http://192.168.1.9:4800",
+            remote_url: "",
+            server_time: new Date(serverNow).toISOString(),
+          };
+        return {};
+      },
+    );
+    render(<EmployeesPage />);
+    await screen.findByText("أحمد");
+    await user.click(screen.getByRole("tab", { name: "الأجهزة" }));
+    await user.click(screen.getByRole("button", { name: "إضافة جهاز" }));
+    await user.click(screen.getByRole("button", { name: "إنشاء كود الربط" }));
+    expect(await screen.findByText("123456")).toBeTruthy();
+    expect(screen.getByRole("timer").textContent).toMatch(/05:00/);
+    dateSpy.mockRestore();
+  });
+
+  it("countdown stays correct when the device clock is 5 minutes behind", async () => {
+    const user = userEvent.setup();
+    const serverNow = 1_700_000_000_000;
+    const dateSpy = vi.spyOn(Date, "now").mockReturnValue(serverNow - 5 * 60_000);
+    apiMock.mockImplementation(
+      async (url: string, options?: { method?: string; body?: unknown }) => {
+        const method = options?.method ?? "GET";
+        if (url === "/users" && method === "GET") return users.map((u) => ({ ...u }));
+        if (url === "/devices" && method === "GET")
+          return devices.map((d) => ({ ...d }));
+        if (url === "/pairing-codes" && method === "POST")
+          return {
+            code: "123456",
+            expires_in: 300,
+            expires_at: new Date(serverNow + 300_000).toISOString(),
+            kind: "mobile",
+            pair_url: "cashier://pair?v=1&code=123456",
+            server_id: "srv-test",
+            lan_url: "http://192.168.1.9:4800",
+            remote_url: "",
+            server_time: new Date(serverNow).toISOString(),
+          };
+        return {};
+      },
+    );
+    render(<EmployeesPage />);
+    await screen.findByText("أحمد");
+    await user.click(screen.getByRole("tab", { name: "الأجهزة" }));
+    await user.click(screen.getByRole("button", { name: "إضافة جهاز" }));
+    await user.click(screen.getByRole("button", { name: "إنشاء كود الربط" }));
+    expect(await screen.findByText("123456")).toBeTruthy();
+    expect(screen.getByRole("timer").textContent).toMatch(/05:00/);
+    dateSpy.mockRestore();
+  });
+
+  it("polls the device list while the code is open and closes on a new device", async () => {
     const user = userEvent.setup();
     render(<EmployeesPage />);
     await screen.findByText("أحمد");
     await user.click(screen.getByRole("tab", { name: "الأجهزة" }));
-    await user.click(screen.getByRole("button", { name: "كود ربط جديد" }));
+    await user.click(screen.getByRole("button", { name: "إضافة جهاز" }));
+    await user.click(screen.getByRole("button", { name: "إنشاء كود الربط" }));
+    await screen.findByText("123456");
 
-    expect(await screen.findByText("123456")).toBeTruthy();
-    expect(screen.getByRole("timer").textContent).toMatch(/05:00/);
+    devices = [
+      ...devices,
+      {
+        id: 4,
+        name: "موبايل المالك",
+        kind: "mobile",
+        paired_at: "2026-01-03T00:00:00.000Z",
+        last_seen_at: "2026-01-03T00:00:00.000Z",
+        revoked_at: null,
+        is_current: false,
+      },
+    ];
+
+    expect(
+      await screen.findByText("تم ربط الجهاز: موبايل المالك", undefined, {
+        timeout: 4000,
+      }),
+    ).toBeTruthy();
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "كود ربط جديد" })).toBeNull(),
+    );
+  });
+
+  it("stops polling when the dialog closes or the component unmounts", async () => {
+    const user = userEvent.setup();
+    const view = render(<EmployeesPage />);
+    await screen.findByText("أحمد");
+    await user.click(screen.getByRole("tab", { name: "الأجهزة" }));
+    await user.click(screen.getByRole("button", { name: "إضافة جهاز" }));
+    await user.click(screen.getByRole("button", { name: "إنشاء كود الربط" }));
+    await screen.findByText("123456");
+
+    const closeBtn = screen
+      .getAllByRole("button", { name: "إغلاق" })
+      .find((b) => b.textContent?.trim() === "إغلاق");
+    await user.click(closeBtn!);
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).toBeNull(),
+    );
+    const afterClose = calls("GET", "/devices").length;
+    devices = [
+      ...devices,
+      {
+        id: 10,
+        name: "جهاز بعد الإغلاق",
+        kind: "mobile",
+        paired_at: "2026-01-03T00:00:00.000Z",
+        last_seen_at: "2026-01-03T00:00:00.000Z",
+        revoked_at: null,
+        is_current: false,
+      },
+    ];
+    await new Promise((r) => setTimeout(r, 2600));
+    expect(calls("GET", "/devices").length).toBe(afterClose);
+    expect(screen.queryByText(/تم ربط الجهاز: جهاز بعد الإغلاق/)).toBeNull();
+
+    // Unmount: open a fresh dialog, create code, unmount, then mutate.
+    await user.click(screen.getByRole("button", { name: "إضافة جهاز" }));
+    await user.click(screen.getByRole("button", { name: "إنشاء كود الربط" }));
+    await screen.findByText("123456");
+    const beforeUnmount = calls("GET", "/devices").length;
+    view.unmount();
+    devices = [
+      ...devices,
+      {
+        id: 11,
+        name: "جهاز بعد الإزالة",
+        kind: "mobile",
+        paired_at: "2026-01-03T00:00:00.000Z",
+        last_seen_at: "2026-01-03T00:00:00.000Z",
+        revoked_at: null,
+        is_current: false,
+      },
+    ];
+    await new Promise((r) => setTimeout(r, 2600));
+    expect(calls("GET", "/devices").length).toBe(beforeUnmount);
+  }, 15_000);
+
+  it("shows an expired code and does not poll when the code is already expired", async () => {
+    const user = userEvent.setup();
+    apiMock.mockImplementation(
+      async (url: string, options?: { method?: string; body?: unknown }) => {
+        const method = options?.method ?? "GET";
+        if (url === "/users" && method === "GET") return users.map((u) => ({ ...u }));
+        if (url === "/devices" && method === "GET")
+          return devices.map((device) => ({ ...device }));
+        if (url === "/pairing-codes" && method === "POST")
+          return {
+            code: "123456",
+            expires_in: 300,
+            expires_at: new Date(Date.now() - 60_000).toISOString(),
+            kind: "mobile",
+            pair_url: "cashier://pair?v=1&code=123456",
+            server_id: "srv-test",
+            lan_url: "http://192.168.1.9:4800",
+            remote_url: "",
+          };
+        return {};
+      },
+    );
+    render(<EmployeesPage />);
+    await screen.findByText("أحمد");
+    await user.click(screen.getByRole("tab", { name: "الأجهزة" }));
+    await user.click(screen.getByRole("button", { name: "إضافة جهاز" }));
+    await user.click(screen.getByRole("button", { name: "إنشاء كود الربط" }));
+
+    expect(await screen.findByText("انتهى الكود")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "كود جديد" })).toBeTruthy();
+    const after = calls("GET", "/devices").length;
+    await new Promise((r) => setTimeout(r, 2600));
+    expect(calls("GET", "/devices").length).toBe(after);
   });
 
   it("يمنع إلغاء الجهاز الحالي ويوضح السبب ويشرح معنى النوع", async () => {
@@ -291,8 +525,8 @@ describe("employees page", () => {
     expect(await screen.findByText("هذا الجهاز")).toBeTruthy();
 
     const row = screen.getByText("كاشير المحل الرئيسي").closest("tr") as HTMLElement;
-    expect(within(row).getByText("جهاز بيع (كاونتر)")).toBeTruthy();
-    const revoke = within(row).getByRole("button", { name: "إلغاء الجهاز" });
+    expect(within(row).getByText("لابتوب")).toBeTruthy();
+    const revoke = within(row).getByRole("button", { name: "إلغاء الربط" });
     expect((revoke as HTMLButtonElement).disabled).toBe(true);
     expect(revoke.getAttribute("title")).toContain("الجهاز الذي تستخدمه الآن");
     expect(within(row).getByText(/لا يمكن إلغاء الجهاز المستخدم حاليًا/)).toBeTruthy();
@@ -309,6 +543,8 @@ describe("employees page", () => {
     expect(screen.queryByText("جهاز قديم")).toBeNull();
     await user.click(screen.getByLabelText("عرض الملغاة"));
     expect(screen.getByText("جهاز قديم")).toBeTruthy();
+    const row = screen.getByText("جهاز قديم").closest("tr") as HTMLElement;
+    expect(within(row).getByText("ملغى")).toBeTruthy();
   });
 
   it("يعيد تسمية الجهاز الحالي من نافذة تعديل", async () => {
@@ -334,15 +570,38 @@ describe("employees page", () => {
     expect(await screen.findByText("كاشير الواجهة")).toBeTruthy();
   });
 
-  it("يطلب تأكيدًا قبل إلغاء جهاز غير حالي", async () => {
+  it("يطلب تأكيدًا قبل إلغاء جهاز غير حالي ويحفظه ملغى", async () => {
     const user = userEvent.setup();
     render(<EmployeesPage />);
     await screen.findByText("أحمد");
     await user.click(screen.getByRole("tab", { name: "الأجهزة" }));
     const row = (await screen.findByText("الصيانة")).closest("tr") as HTMLElement;
-    await user.click(within(row).getByRole("button", { name: "إلغاء الجهاز" }));
-    expect(window.confirm).toHaveBeenCalledWith("إلغاء جهاز الصيانة؟");
+    await user.click(within(row).getByRole("button", { name: "إلغاء الربط" }));
+    expect(window.confirm).toHaveBeenCalledWith("إلغاء ربط جهاز الصيانة؟");
     await waitFor(() => expect(calls("POST", "/devices/2/revoke")).toHaveLength(1));
+    await user.click(screen.getByLabelText("عرض الملغاة"));
+    const revoked = (await screen.findByText("الصيانة")).closest("tr") as HTMLElement;
+    expect(within(revoked).getByText("ملغى")).toBeTruthy();
+  });
+
+  it("يعرض خطأ عربيًا لحقل الرابط البعيد بدل تجاهله", async () => {
+    const user = userEvent.setup();
+    render(<EmployeesPage />);
+    await screen.findByText("أحمد");
+    await user.click(screen.getByRole("tab", { name: "الأجهزة" }));
+    await screen.findByText("الصيانة");
+    await user.click(screen.getByText("متقدم"));
+
+    const input = await screen.findByLabelText("رابط الوصول البعيد");
+    fireEvent.change(input, { target: { value: "https://tunnel.example.com/" } });
+    await user.click(screen.getByRole("button", { name: "حفظ الرابط" }));
+
+    expect(
+      await screen.findByText("الرابط البعيد يجب أن يبدأ بـ https://"),
+    ).toBeTruthy();
+    expect(bodyOf(calls("PUT", "/settings/remote-url")[0]!)).toEqual({
+      remote_url: "https://tunnel.example.com",
+    });
   });
 
   it("يفتح نافذة جانبية واحدة للإضافة والتعديل وإعادة PIN مع بقاء الجدول هو المحتوى الأساسي", async () => {

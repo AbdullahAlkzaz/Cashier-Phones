@@ -15,6 +15,7 @@ export const ar = {
     employees: "الموظفين",
     reports: "التقارير",
     settings: "الإعدادات",
+    account: "حسابي",
   },
   setup: {
     title: "إعداد النظام لأول مرة",
@@ -30,6 +31,29 @@ export const ar = {
     lanKey: "مفتاح الشبكة (يُدخل على جهاز الصيانة مرة واحدة)",
     iSaved: "حفظت البيانات",
     continue: "دخول النظام",
+  },
+  reports: {
+    subtitle: "تقارير المحل",
+    loadError: "تعذر تحميل فترة التقارير",
+    retry: "إعادة المحاولة",
+    tabs: {
+      sales: "المبيعات",
+      profit: "الربح",
+      inventory: "المخزون",
+      purchases: "المشتريات",
+      debts: "الديون",
+      repairs: "الصيانة",
+      cash: "الخزنة",
+    },
+    period: {
+      title: "الفترة",
+      from: "من",
+      to: "إلى",
+      today: "اليوم",
+      week: "الأسبوع",
+      month: "الشهر",
+      prevMonth: "الشهر السابق",
+    },
   },
   accounts: {
     subtitle: "الخزنتان والمصروفات والتقفيل اليومي",

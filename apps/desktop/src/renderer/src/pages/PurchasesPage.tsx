@@ -169,9 +169,14 @@ function purchaseStatusBadge(status: string) {
 export function PurchasesPage({
   prefillSupplierId = null,
   onPrefillUsed,
+  focusPurchaseId = null,
+  onFocusUsed,
 }: {
   prefillSupplierId?: number | null;
   onPrefillUsed?: () => void;
+  /** Invoice chosen in the global search: open its details. */
+  focusPurchaseId?: number | null;
+  onFocusUsed?: () => void;
 } = {}) {
   const { can } = usePermissions();
   const [mode, setMode] = useState<"list" | "create" | "individuals" | "returns">("list");
@@ -202,6 +207,12 @@ export function PurchasesPage({
   useEffect(() => {
     if (mode !== "create") setFormSupplierId(null);
   }, [mode]);
+  useEffect(() => {
+    if (focusPurchaseId == null) return;
+    setMode("list");
+    void openDetail(focusPurchaseId);
+    onFocusUsed?.();
+  }, [focusPurchaseId]);
 
   useEffect(() => {
     if (!can("page.purchases")) return;

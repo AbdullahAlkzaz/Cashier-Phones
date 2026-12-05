@@ -41,12 +41,23 @@ export function migrate(db: Db): string[] {
       .all()
       .map((r) => (r as { name: string }).name),
   );
-  const applied: string[] = [];
-  for (const file of fs
+  const pending = fs
     .readdirSync(dir)
     .filter((f) => f.endsWith(".sql"))
-    .sort()) {
-    if (done.has(file)) continue;
+    .sort()
+    .filter((f) => !done.has(f));
+  // AGENTS.md: back up the live database before applying pending migrations.
+  if (pending.length && db.name && db.name !== ":memory:") {
+    try {
+      db.pragma("wal_checkpoint(TRUNCATE)");
+    } catch {
+      /* best effort */
+    }
+    const backupPath = path.join(path.dirname(db.name), `cashier.db.bak-before-${pending[0]}`);
+    if (fs.existsSync(db.name)) fs.copyFileSync(db.name, backupPath);
+  }
+  const applied: string[] = [];
+  for (const file of pending) {
     const sql = fs.readFileSync(path.join(dir, file), "utf8");
     const disableForeignKeys = FOREIGN_KEY_OFF.test(sql);
     if (disableForeignKeys) db.pragma("foreign_keys = OFF");

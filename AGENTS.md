@@ -17,6 +17,9 @@ price requests), drawers + main safe + wallet/InstaPay channels + service box, e
 (blind count) + service closing, thermal receipt + repair sticker, backup.
 Recurring expenses (task 008 Part B) are implemented: definitions, due/upcoming/overdue periods, pay and skip.
 Next: staff users, roles, PIN login, device pairing (task 004)
+**In scope (owner-approved override for task M1):** mobile app foundation in `apps/mobile`, Android first. Browser access stays later.
+**Next (mobile, tasks M2–M5):** mobile screens are built per role in tasks M2–M5 and the server stays the only enforcer.
+Mobile/tablet sales are built in tasks M3a–M3d (cart, checkout, printing via server, returns); the server stays the only enforcer.
 **Next (accounting v2), in this order — one task file per step in `docs/tasks/`:**
 1. Cashbox corrections (task 001).
 2. Supplier debts: partial payment, pay-later, supplier statement (task 001).
@@ -24,7 +27,7 @@ Next: staff users, roles, PIN login, device pairing (task 004)
 4. "الديون" screen (total owed by us / owed to us) and a plain-Arabic financial position
    (cash + stock value + receivables − payables = net worth) and profit report.
 5. Optional later: hidden double-entry journal. Not needed for 1–4.
-**Later (do not build now):** browser/mobile access, TLS, per-device pairing, employee profiles, discounts/offers engine,
+**Later (do not build now):** browser access, TLS, per-device pairing, employee profiles, discounts/offers engine,
 tax (schema ready, switched off), multi-branch, FTS5 tuning.
 Rule of thumb: if a feature is not in the list above, do not add it, not even "small" ones. Ask first.
 
@@ -121,6 +124,7 @@ Stored as files (not in DB) under `data/images/`. On upload: validate type/size,
 ## 8. UI rules
 - Arabic only, `dir="rtl"`, Arabic-Indic or Western digits per setting (default Western). Currency label `ج.م`.
 - Match the approved invoice screen style (sidebar right, cards, blue primary, green confirm).
+- Mobile uses the desktop color tokens with the card/pill/floating-tab-bar structure of docs/design/mobile-reference.jpeg; green/red are reserved for money (له/عليه) and confirmation.
 - Keyboard-first for the cashier: barcode scan, Enter to add, F-keys for save/print.
 - Every form: loading, empty, error states. No silent failures.
 - Debt screens: big plain numbers, "له" in green / "عليه" in red, one obvious button per row. No accounting jargon.

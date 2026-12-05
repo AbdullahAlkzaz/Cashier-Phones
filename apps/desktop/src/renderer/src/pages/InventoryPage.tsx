@@ -1281,13 +1281,41 @@ function CategoriesPanel({
 
 export const ProfileCtx = createContext<(id: number) => void>(() => {});
 
-export function InventoryPage() {
+export function InventoryPage({
+  focusProductId = null,
+  focusPhoneId = null,
+  onFocusUsed,
+}: {
+  /** Product chosen in the global search: open its profile. */
+  focusProductId?: number | null;
+  /** Phone chosen in the global search: show the phones tab. */
+  focusPhoneId?: number | null;
+  onFocusUsed?: () => void;
+} = {}) {
+  const { can } = usePermissions();
   const [profileId, setProfileId] = useState<number | null>(null);
+  const [innerKey, setInnerKey] = useState(0);
+  useEffect(() => {
+    if (focusProductId == null) return;
+    if (can("tab.inventory.products") || can("view.cost")) setProfileId(focusProductId);
+    onFocusUsed?.();
+  }, [focusProductId]);
+  useEffect(() => {
+    if (focusPhoneId == null) return;
+    try {
+      localStorage.setItem("inventory.tab", "phones");
+    } catch {
+      /* storage unavailable: the saved tab is simply not changed */
+    }
+    setProfileId(null);
+    setInnerKey((key) => key + 1);
+    onFocusUsed?.();
+  }, [focusPhoneId]);
   return (
     <>
       <div className={profileId !== null ? "hidden" : ""} data-testid="inventory-view">
         <ProfileCtx.Provider value={setProfileId}>
-          <InventoryPageInner />
+          <InventoryPageInner key={innerKey} />
         </ProfileCtx.Provider>
       </div>
       {profileId !== null && (

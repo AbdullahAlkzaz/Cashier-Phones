@@ -309,13 +309,15 @@ export function supplierStatementEvents(
 export function supplierDebts(db: Db): Array<{
   id: number;
   name: string;
+  phone: string | null;
   remaining: number;
   oldest_invoice_date: string | null;
+  next_due_date: string | null;
 }> {
   return db
     .prepare(
-      `SELECT id, name, remaining, oldest_invoice_date FROM (
-         SELECT s.id, s.name,
+      `SELECT id, name, phone, remaining, oldest_invoice_date, next_due_date FROM (
+         SELECT s.id, s.name, s.phone,
                 (SELECT COALESCE(SUM(pi.total
                                       - COALESCE((SELECT SUM(a.amount) FROM payment_allocations a WHERE a.doc_type = 'purchase_invoice' AND a.doc_id = pi.id), 0)
                                       - COALESCE((SELECT SUM(pr.debt_reduction) FROM purchase_returns pr WHERE pr.purchase_invoice_id = pi.id), 0)), 0)
@@ -325,13 +327,22 @@ export function supplierDebts(db: Db): Array<{
                  WHERE pi.supplier_id = s.id AND pi.status = 'posted'
                    AND pi.total
                        - COALESCE((SELECT SUM(a.amount) FROM payment_allocations a WHERE a.doc_type = 'purchase_invoice' AND a.doc_id = pi.id), 0)
-                       - COALESCE((SELECT SUM(pr.debt_reduction) FROM purchase_returns pr WHERE pr.purchase_invoice_id = pi.id), 0) > 0) AS oldest_invoice_date
+                       - COALESCE((SELECT SUM(pr.debt_reduction) FROM purchase_returns pr WHERE pr.purchase_invoice_id = pi.id), 0) > 0) AS oldest_invoice_date,
+                (SELECT MIN(ps.due_date) FROM supplier_payment_schedule ps
+                 WHERE ps.supplier_id = s.id AND ps.status = 'scheduled') AS next_due_date
          FROM suppliers s
          WHERE s.is_active = 1
        ) WHERE remaining > 0
        ORDER BY remaining DESC, oldest_invoice_date, id`,
     )
-    .all() as Array<{ id: number; name: string; remaining: number; oldest_invoice_date: string | null }>;
+    .all() as Array<{
+    id: number;
+    name: string;
+    phone: string | null;
+    remaining: number;
+    oldest_invoice_date: string | null;
+    next_due_date: string | null;
+  }>;
 }
 
 export type CustomerOpenDoc = {

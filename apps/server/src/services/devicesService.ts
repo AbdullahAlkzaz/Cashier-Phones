@@ -19,19 +19,32 @@ export interface SafeDevice {
   is_current: boolean;
 }
 
+interface PairFailureState {
+  count: number;
+  windowStart: number;
+  lockedUntil: number;
+}
+
 /** Pairing codes and device tokens. Raw code/token are returned once; only hashes are stored. */
 export class DevicesService {
-  private pairFails = new Map<string, { count: number; lockedUntil: number }>();
+  private pairFails = new Map<string, PairFailureState>();
+  private globalPairFails: number[] = [];
 
   constructor(
     private db: Db,
     private now: () => number = Date.now,
     private codeTtlMs = 5 * 60 * 1000,
     private maxPairFails = 5,
-    private pairLockMs = 60 * 1000,
+    private pairLockMs = 10 * 60 * 1000,
+    private pairWindowMs = 10 * 60 * 1000,
+    private globalPairFailBudget = 20,
+    private globalPairWindowMs = 10 * 60 * 1000,
   ) {}
 
-  createPairingCode(kind: DeviceKind, meta: AuthMeta): { code: string; expires_in: number } {
+  createPairingCode(
+    kind: DeviceKind,
+    meta: AuthMeta,
+  ): { code: string; expires_in: number; expires_at: string; kind: DeviceKind } {
     const code = randomInt(0, 1_000_000).toString().padStart(6, "0");
     const expiresAt = iso(this.now() + this.codeTtlMs);
     this.db.transaction(() => {
@@ -47,39 +60,98 @@ export class DevicesService {
         ...meta,
       });
     })();
-    return { code, expires_in: this.codeTtlMs / 1000 };
+    return {
+      code,
+      expires_in: this.codeTtlMs / 1000,
+      expires_at: expiresAt,
+      kind,
+    };
   }
 
-  /** Seconds remaining before this IP can try pairing again. */
-  lockedForIp(ip: string | undefined): number {
-    if (!ip) return 0;
-    const fail = this.pairFails.get(ip);
-    if (!fail || fail.lockedUntil <= this.now()) return 0;
-    return Math.ceil((fail.lockedUntil - this.now()) / 1000);
-  }
-
-  private recordPairFailure(ip: string | undefined, meta: AuthMeta): void {
-    if (!ip) return;
-    const fail = this.pairFails.get(ip) ?? { count: 0, lockedUntil: 0 };
-    fail.count += 1;
-    if (fail.count >= this.maxPairFails - 1) {
-      fail.lockedUntil = this.now() + this.pairLockMs;
-      fail.count = 0;
+  /** Drop clients whose lock and failure window are both over; prevents unbounded growth. */
+  private prunePairFails(): void {
+    const now = this.now();
+    for (const [client, fail] of this.pairFails) {
+      if (fail.lockedUntil > now) continue;
+      if (now - fail.windowStart >= this.pairWindowMs)
+        this.pairFails.delete(client);
     }
-    this.pairFails.set(ip, fail);
+  }
+
+  /** Seconds remaining before this client can try pairing again. */
+  lockedForClient(client: string | undefined): number {
+    this.prunePairFails();
+    if (!client) return 0;
+    const fail = this.pairFails.get(client);
+    if (!fail) return 0;
+    if (fail.lockedUntil > this.now())
+      return Math.ceil((fail.lockedUntil - this.now()) / 1000);
+    return 0;
+  }
+
+  /** Kept for callers that still use the old name; it is keyed by clientKey now. */
+  lockedForIp(client: string | undefined): number {
+    return this.lockedForClient(client);
+  }
+
+  private recordGlobalFailure(meta: AuthMeta): void {
+    const cutoff = this.now() - this.globalPairWindowMs;
+    this.globalPairFails = this.globalPairFails.filter((at) => at > cutoff);
+    this.globalPairFails.push(this.now());
+    if (this.globalPairFails.length < this.globalPairFailBudget) return;
+    const failures = this.globalPairFails.length;
+    this.globalPairFails = [];
+    this.db.transaction(() => {
+      const invalidated = repo.invalidateActivePairingCodes(this.db, iso(this.now()));
+      audit(this.db, {
+        action: "pairing_codes.global_invalidated",
+        entity: "pairing_code",
+        ...meta,
+        after: { failures, invalidated },
+      });
+    })();
+  }
+
+  private recordPairFailure(client: string | undefined, meta: AuthMeta): void {
+    this.prunePairFails();
+    if (client) {
+      const current = this.pairFails.get(client);
+      const fail =
+        !current || this.now() - current.windowStart >= this.pairWindowMs
+          ? { count: 0, windowStart: this.now(), lockedUntil: 0 }
+          : current;
+      fail.count += 1;
+      // Five wrong tries lock the client: the fifth is already refused as locked.
+      if (fail.count >= this.maxPairFails - 1) {
+        fail.lockedUntil = this.now() + this.pairLockMs;
+        fail.windowStart = this.now();
+        fail.count = 0;
+        this.pairFails.set(client, fail);
+        audit(this.db, {
+          action: "device.pair_locked",
+          deviceName: meta.deviceName,
+          ...meta,
+          after: { seconds: this.pairLockMs / 1000 },
+        });
+      } else {
+        this.pairFails.set(client, fail);
+      }
+    }
+    this.recordGlobalFailure(meta);
     audit(this.db, { action: "device.pair_failed", deviceName: meta.deviceName, ...meta });
   }
 
   pair(
-    input: { code: string; name: string; lanKey: string },
+    input: { code: string; name: string; lanKey?: string },
     lanKeyValid: boolean,
     meta: AuthMeta,
-    clientIp?: string,
+    clientKey?: string,
   ): { device_id: number; token: string; kind: DeviceKind; name: string } {
-    const wait = this.lockedForIp(clientIp);
+    const wait = this.lockedForClient(clientKey);
     if (wait) throw Errors.locked(wait);
     try {
-      if (!lanKeyValid) throw Errors.badLanKey();
+      // The code is the credential now; a legacy client may still send its LAN key.
+      if (input.lanKey && !lanKeyValid) throw Errors.badLanKey();
       const codeHash = sha256(input.code);
       const codeRow = repo.findPairingCodeByHash(this.db, codeHash);
       if (!codeRow) throw Errors.badPairingCode();
@@ -109,10 +181,10 @@ export class DevicesService {
         });
         return { device_id: deviceId, token, kind: codeRow.kind, name };
       })();
-      this.pairFails.delete(clientIp ?? "");
+      this.pairFails.delete(clientKey ?? "");
       return result;
     } catch (error) {
-      this.recordPairFailure(clientIp, meta);
+      this.recordPairFailure(clientKey, meta);
       throw error;
     }
   }

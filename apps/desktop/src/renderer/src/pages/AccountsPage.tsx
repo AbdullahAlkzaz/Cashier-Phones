@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { ClipboardCheck, History, Receipt, Wallet } from "lucide-react";
+import { ClipboardCheck, HandCoins, History, Landmark, PieChart, Receipt, Wallet } from "lucide-react";
 import { api } from "../lib/api";
 import { ar } from "../lib/ar";
 import { usePermissions, useVisibleTabs } from "../lib/usePermissions";
@@ -11,18 +11,35 @@ import { CashboxTab } from "./accounts/CashboxTab";
 import { ExpensesTab } from "./accounts/ExpensesTab";
 import { ClosingsLogTab } from "./accounts/ClosingsLogTab";
 import { WalletsTab } from "./accounts/WalletsTab";
+import { DebtsTab } from "./accounts/DebtsTab";
+import { FinancialPositionTab } from "./accounts/FinancialPositionTab";
 import { ErrorBox, errorText, type Account } from "./accounts/shared";
 
 const t = ar.accounts;
-const TAB_KEYS = ["closing", "cashbox", "expenses", "log", "wallets"] as const;
+const TAB_KEYS = ["closing", "cashbox", "expenses", "log", "wallets", "debts", "financial"] as const;
 type TabKey = (typeof TAB_KEYS)[number];
+const TAB_SUBTITLES: Partial<Record<TabKey, string>> = {
+  closing: "عدّ درج اليوم، واعتمد الفرق إن وجد",
+  cashbox: "أرصدة الخزائن والمحافظ وحركة كل حساب",
+  expenses: "المصروفات والمرتبات وسجلها",
+  log: "سجل التقفيلات السابقة والمراجعة",
+  wallets: "أرقام المحافظ وإنستاباي وأرصدتها",
+  debts: "لينا عند الناس وعلينا للموردين — بالأرقام وبساطة",
+  financial: "صورة سريعة للمحل: النقدية والمخزون والديون",
+};
 const isTab = (key: string): key is TabKey =>
   (TAB_KEYS as readonly string[]).includes(key);
 
 export function AccountsPage({
   onOpenSuppliers,
+  onOpenCustomers,
+  onOpenRepairs,
+  onOpenInventory,
 }: {
   onOpenSuppliers?: (supplierId?: number) => void;
+  onOpenCustomers?: (customerId?: number) => void;
+  onOpenRepairs?: () => void;
+  onOpenInventory?: () => void;
 } = {}) {
   const { can } = usePermissions();
   const pageAllowed = can("page.accounts");
@@ -66,7 +83,7 @@ export function AccountsPage({
   const tabs = useVisibleTabs<TabItem>(
     [
       { key: "closing", label: t.tabs.closing, icon: ClipboardCheck },
-      { key: "cashbox", label: t.tabs.cashbox, icon: Wallet },
+      { key: "cashbox", label: t.tabs.cashbox, icon: Landmark },
       { key: "expenses", label: t.tabs.expenses, icon: Receipt },
       {
         key: "log",
@@ -74,6 +91,8 @@ export function AccountsPage({
         icon: History,
       },
       { key: "wallets", label: t.tabs.wallets, icon: Wallet },
+      { key: "debts", label: "الديون", icon: HandCoins },
+      { key: "financial", label: "المركز المالي", icon: PieChart },
     ],
     {
       closing: "tab.accounts.closing",
@@ -81,6 +100,8 @@ export function AccountsPage({
       expenses: "tab.accounts.expenses",
       log: "tab.accounts.closings_log",
       wallets: "tab.accounts.wallets",
+      debts: "tab.accounts.debts",
+      financial: "view.cost",
     },
   );
   useEffect(() => {
@@ -106,7 +127,11 @@ export function AccountsPage({
 
   return (
     <div>
-      <PageHeader icon={Wallet} title={ar.nav.accounts} subtitle={t.subtitle} />
+      <PageHeader
+        icon={Wallet}
+        title={ar.nav.accounts}
+        subtitle={TAB_SUBTITLES[tab] ?? t.subtitle}
+      />
       <div className="mt-6 space-y-6">
         <Tabs tabs={tabs} active={tab} onChange={onTab} />
 
@@ -136,6 +161,18 @@ export function AccountsPage({
           <ExpensesTab accounts={accounts} onChanged={() => void loadMeta()} />
         ) : tab === "wallets" ? (
           <WalletsTab accounts={accounts} onChanged={() => void loadMeta()} />
+        ) : tab === "debts" ? (
+          <DebtsTab
+            onOpenCustomer={onOpenCustomers}
+            onOpenSupplier={onOpenSuppliers}
+            onOpenRepairs={onOpenRepairs}
+          />
+        ) : tab === "financial" ? (
+          <FinancialPositionTab
+            onOpenCashbox={() => setTab("cashbox")}
+            onOpenInventory={onOpenInventory}
+            onOpenDebts={() => setTab("debts")}
+          />
         ) : (
           <ClosingsLogTab onChanged={() => void loadMeta()} />
         )}

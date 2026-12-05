@@ -500,6 +500,8 @@ CREATE TABLE repair_tickets (
   fault TEXT NOT NULL,
   accessories TEXT,                            -- شريحة، كفر، شاحن...
   lock_code TEXT,                              -- optional (encrypt at rest recommended)
+  -- 0037: none (no lock) | text (PIN/password) | pattern (gesture "1-5-9-8", dots 1..9 top-right→bottom-left)
+  lock_type TEXT NOT NULL DEFAULT 'text' CHECK (lock_type IN ('none','text','pattern')),
   status TEXT NOT NULL DEFAULT 'received'
     CHECK (status IN ('received','in_progress','ready','delivered','cancelled')),
   estimated_price INTEGER, final_price INTEGER,
@@ -801,3 +803,16 @@ END;
 INSERT INTO z36_check(dummy) VALUES (1);
 DROP TABLE z36_check;
 
+
+-- 0040: idempotent sale creation (additive; keys pruned after 7 days, invoices never deleted)
+CREATE TABLE IF NOT EXISTS idempotency_keys (
+  id INTEGER PRIMARY KEY,
+  scope TEXT NOT NULL,              -- device/user scope
+  key TEXT NOT NULL,                -- client UUID
+  route TEXT NOT NULL,
+  request_hash TEXT NOT NULL,
+  response_json TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  UNIQUE(scope, key)
+);
+CREATE INDEX IF NOT EXISTS idx_idempotency_keys_created_at ON idempotency_keys(created_at);

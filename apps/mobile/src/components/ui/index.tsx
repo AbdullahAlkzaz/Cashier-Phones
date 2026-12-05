@@ -1,0 +1,737 @@
+import {
+  ActivityIndicator,
+  Modal,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text as RNText,
+  TextInput,
+  View,
+  type TextInputInstance,
+  type TextInputProps,
+  type TextProps,
+  type ViewStyle,
+} from "react-native";
+import type { ReactNode, RefObject } from "react";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useConnection } from "../../state/ConnectionProvider";
+import { colors, elevation, radii, spacing, statusColors, typeScale } from "../../theme";
+import { contentBottomPadding, layout } from "../../theme/layout";
+import { getStepperState, type StepperStep } from "../../theme/stepper";
+
+export { colors } from "../../theme";
+export { getStepperState, type StepperStep, type StepState } from "../../theme/stepper";
+
+export function AppText({ maxFontSizeMultiplier, ...props }: TextProps) {
+  return <RNText maxFontSizeMultiplier={maxFontSizeMultiplier ?? layout.maxFontSizeMultiplier} {...props} />;
+}
+
+
+export function Screen({
+  children,
+  scroll = true,
+  contentStyle,
+  extraBottomPadding = 0,
+}: {
+  children: ReactNode;
+  scroll?: boolean;
+  contentStyle?: ViewStyle;
+  extraBottomPadding?: number;
+}) {
+  const insets = useSafeAreaInsets();
+  const bottom = contentBottomPadding({
+    bottomInset: insets.bottom,
+    stickyBarHeight: extraBottomPadding,
+  });
+  if (!scroll) return <View style={[styles.screen, { paddingBottom: bottom }, contentStyle]}>{children}</View>;
+  return (
+    <ScrollView
+      style={styles.screen}
+      contentContainerStyle={[styles.screenContent, { paddingBottom: bottom }, contentStyle]}
+      keyboardShouldPersistTaps="handled"
+      showsVerticalScrollIndicator={false}
+    >
+      {children}
+    </ScrollView>
+  );
+}
+
+export function Card({
+  children,
+  style,
+}: {
+  children: ReactNode;
+  style?: ViewStyle;
+}) {
+  return <View style={[styles.card, elevation.card, style]}>{children}</View>;
+}
+
+export function Title({ children }: { children: ReactNode }) {
+  return <AppText style={styles.title}>{children}</AppText>;
+}
+
+export function Subtitle({ children }: { children: ReactNode }) {
+  return <AppText style={styles.subtitle}>{children}</AppText>;
+}
+
+type ButtonTone = "primary" | "confirm" | "quiet" | "secondary" | "destructive";
+
+export function Button({
+  label,
+  onPress,
+  loading = false,
+  tone = "primary",
+  disabled = false,
+  disabledReason,
+}: {
+  label: string;
+  onPress: () => void | Promise<void>;
+  loading?: boolean;
+  tone?: ButtonTone;
+  disabled?: boolean;
+  disabledReason?: string;
+}) {
+  const isDisabled = disabled || loading;
+  return (
+    <View style={styles.buttonWrap}>
+      <Pressable
+        style={({ pressed }) => [
+          styles.button,
+          tone === "confirm" ? styles.buttonConfirm : null,
+          tone === "quiet" || tone === "secondary" ? styles.buttonSecondary : null,
+          tone === "destructive" ? styles.buttonDestructive : null,
+          pressed && !isDisabled ? styles.buttonPressed : null,
+          isDisabled ? styles.buttonDisabled : null,
+        ]}
+        onPress={() => {
+          if (!isDisabled) void onPress();
+        }}
+        disabled={isDisabled}
+        accessibilityRole="button"
+        accessibilityLabel={label}
+      >
+        {loading ? (
+          <ActivityIndicator
+            color={tone === "quiet" || tone === "secondary" ? colors.brand : colors.white}
+            size="small"
+          />
+        ) : (
+          <AppText
+            style={[
+              styles.buttonText,
+              tone === "quiet" || tone === "secondary" ? styles.buttonTextSecondary : null,
+            ]}
+          >
+            {label}
+          </AppText>
+        )}
+      </Pressable>
+      {disabled && disabledReason ? (
+        <AppText style={styles.disabledReason}>{disabledReason}</AppText>
+      ) : null}
+    </View>
+  );
+}
+
+export function Field({
+  label,
+  value,
+  onChangeText,
+  placeholder,
+  error,
+  secureTextEntry,
+  keyboardType,
+  inputRef,
+}: {
+  label: string;
+  value: string;
+  onChangeText: (value: string) => void;
+  placeholder?: string;
+  error?: string | null;
+  secureTextEntry?: boolean;
+  keyboardType?: TextInputProps["keyboardType"];
+  inputRef?: RefObject<TextInputInstance | null>;
+}) {
+  return (
+    <View style={styles.field}>
+      <AppText style={styles.label}>{label}</AppText>
+      <TextInput
+        ref={inputRef}
+        style={[styles.input, error ? styles.inputError : null]}
+        value={value}
+        onChangeText={onChangeText}
+        placeholder={placeholder}
+        placeholderTextColor={colors.muted}
+        secureTextEntry={secureTextEntry}
+        keyboardType={keyboardType}
+        autoCapitalize="none"
+      />
+      {error ? <AppText style={styles.fieldError}>{error}</AppText> : null}
+    </View>
+  );
+}
+
+export function ScreenHeader({
+  title,
+  subtitle,
+  icon,
+  actions,
+}: {
+  title: string;
+  subtitle?: string;
+  icon?: string;
+  actions?: ReactNode;
+}) {
+  return (
+    <View style={styles.screenHeader}>
+      <View style={styles.screenHeaderBody}>
+        {icon ? (
+          <View style={styles.iconBadge}>
+            <AppText style={styles.iconBadgeText}>{icon}</AppText>
+          </View>
+        ) : null}
+        <View style={styles.screenHeaderText}>
+          <AppText style={styles.screenHeaderTitle}>{title}</AppText>
+          {subtitle ? <AppText style={styles.screenHeaderSubtitle}>{subtitle}</AppText> : null}
+        </View>
+      </View>
+      {actions ? <View style={styles.screenHeaderActions}>{actions}</View> : null}
+    </View>
+  );
+}
+
+export function StatCard({
+  label,
+  value,
+  icon,
+}: {
+  label: string;
+  value: string | number;
+  icon?: string;
+}) {
+  return (
+    <Card style={styles.statCard}>
+      <View style={styles.statTop}>
+        <AppText style={styles.statLabel}>{label}</AppText>
+        {icon ? <AppText style={styles.statIcon}>{icon}</AppText> : null}
+      </View>
+      <AppText style={styles.statValue}>{value}</AppText>
+    </Card>
+  );
+}
+
+export type StatusTone = keyof typeof statusColors;
+
+export function StatusChip({
+  tone,
+  label,
+}: {
+  tone: StatusTone;
+  label?: string;
+}) {
+  const cfg = statusColors[tone];
+  return (
+    <View style={[styles.statusChip, { backgroundColor: cfg.bg }]}>
+      <AppText style={[styles.statusChipText, { color: cfg.fg }]}>{label ?? cfg.label}</AppText>
+    </View>
+  );
+}
+
+export function SectionHeader({
+  title,
+  actionLabel,
+  onAction,
+}: {
+  title: string;
+  actionLabel?: string;
+  onAction?: () => void;
+}) {
+  return (
+    <View style={styles.sectionHeader}>
+      <AppText style={styles.sectionHeaderTitle}>{title}</AppText>
+      {actionLabel && onAction ? (
+        <Pressable onPress={onAction} accessibilityRole="button">
+          <AppText style={styles.sectionHeaderAction}>{actionLabel}</AppText>
+        </Pressable>
+      ) : null}
+    </View>
+  );
+}
+
+
+export function Stepper({
+  steps,
+  currentKey,
+}: {
+  steps: StepperStep[];
+  currentKey: string;
+}) {
+  const currentIndex = steps.findIndex((s) => s.key === currentKey);
+  return (
+    <View style={styles.stepper}>
+      {steps.map((step, idx) => {
+        const state = getStepperState(steps, currentKey, idx);
+        return (
+          <View key={step.key} style={styles.stepperItem}>
+            <View style={styles.stepperDotRow}>
+              {idx > 0 ? (
+                <View
+                  style={[
+                    styles.stepperLine,
+                    idx <= currentIndex ? styles.stepperLineDone : null,
+                  ]}
+                />
+              ) : (
+                <View style={styles.stepperLineSpacer} />
+              )}
+              <View
+                style={[
+                  styles.stepperDot,
+                  state === "done" ? styles.stepperDotDone : null,
+                  state === "current" ? styles.stepperDotCurrent : null,
+                ]}
+              >
+                {state === "done" ? <AppText style={styles.stepperCheck}>✓</AppText> : null}
+              </View>
+              {idx < steps.length - 1 ? (
+                <View
+                  style={[
+                    styles.stepperLine,
+                    idx < currentIndex ? styles.stepperLineDone : null,
+                  ]}
+                />
+              ) : (
+                <View style={styles.stepperLineSpacer} />
+              )}
+            </View>
+            <AppText
+              style={[
+                styles.stepperLabel,
+                state === "current" ? styles.stepperLabelCurrent : null,
+                state === "done" ? styles.stepperLabelDone : null,
+              ]}
+            >
+              {step.label}
+            </AppText>
+          </View>
+        );
+      })}
+    </View>
+  );
+}
+
+export function FilterChips({
+  items,
+  selected,
+  onSelect,
+}: {
+  items: Array<{ key: string; label: string }>;
+  selected: string;
+  onSelect: (key: string) => void;
+}) {
+  return (
+    <ScrollView
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      contentContainerStyle={styles.filterChips}
+    >
+      {items.map((item) => {
+        const active = item.key === selected;
+        return (
+          <Pressable
+            key={item.key}
+            onPress={() => onSelect(item.key)}
+            style={[styles.filterChip, active ? styles.filterChipActive : null]}
+            accessibilityRole="button"
+          >
+            <AppText style={[styles.filterChipText, active ? styles.filterChipTextActive : null]}>
+              {item.label}
+            </AppText>
+          </Pressable>
+        );
+      })}
+    </ScrollView>
+  );
+}
+
+export function SearchBar({
+  value,
+  onChangeText,
+  placeholder = "بحث...",
+  onFilterPress,
+}: {
+  value: string;
+  onChangeText: (value: string) => void;
+  placeholder?: string;
+  onFilterPress?: () => void;
+}) {
+  return (
+    <View style={styles.searchBar}>
+      <TextInput
+        style={styles.searchBarInput}
+        value={value}
+        onChangeText={onChangeText}
+        placeholder={placeholder}
+        placeholderTextColor={colors.muted}
+        textAlign="right"
+      />
+      {onFilterPress ? (
+        <Pressable
+          onPress={onFilterPress}
+          style={styles.searchFilterBtn}
+          accessibilityRole="button"
+          accessibilityLabel="تصفية"
+        >
+          <AppText style={styles.searchFilterIcon}>⚙</AppText>
+        </Pressable>
+      ) : null}
+    </View>
+  );
+}
+
+export function ListRow({
+  title,
+  subtitle,
+  value,
+  icon,
+  thumbnail,
+  status,
+  onPress,
+}: {
+  title: string;
+  subtitle?: string;
+  value?: string;
+  icon?: string;
+  thumbnail?: ReactNode;
+  status?: { tone: StatusTone; label?: string };
+  onPress?: () => void;
+}) {
+  const content = (
+    <View style={styles.listRow}>
+      <View style={styles.listRowLeading}>
+        {thumbnail ? (
+          thumbnail
+        ) : icon ? (
+          <View style={styles.listRowIconBox}>
+            <AppText style={styles.listRowIcon}>{icon}</AppText>
+          </View>
+        ) : null}
+        <View style={styles.listRowBody}>
+          <AppText style={styles.listRowTitle} numberOfLines={1}>{title}</AppText>
+          {subtitle ? <AppText style={styles.listRowSubtitle} numberOfLines={1}>{subtitle}</AppText> : null}
+        </View>
+      </View>
+      <View style={styles.listRowTrailing}>
+        {value ? <AppText style={styles.listRowValue}>{value}</AppText> : null}
+        {status ? <StatusChip tone={status.tone} label={status.label} /> : null}
+      </View>
+    </View>
+  );
+  if (onPress) {
+    return (
+      <Pressable onPress={onPress} accessibilityRole="button">
+        {content}
+      </Pressable>
+    );
+  }
+  return content;
+}
+
+export function BottomSheet({
+  visible,
+  onClose,
+  title,
+  children,
+}: {
+  visible: boolean;
+  onClose: () => void;
+  title?: string;
+  children: ReactNode;
+}) {
+  return (
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+      <View style={styles.sheetOverlay}>
+        <Pressable style={styles.sheetBackdrop} onPress={onClose} />
+        <View style={[styles.sheet, elevation.floating]}>
+          <View style={styles.sheetHandle} />
+          {title ? <AppText style={styles.sheetTitle}>{title}</AppText> : null}
+          {children}
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
+export function ErrorBanner({
+  message,
+  onPress,
+}: {
+  message?: string | null;
+  onPress?: () => void;
+}) {
+  if (!message) return null;
+  const content = <AppText style={styles.errorText}>{message}</AppText>;
+  return onPress ? (
+    <Pressable style={styles.errorBanner} onPress={onPress} accessibilityRole="button">
+      {content}
+    </Pressable>
+  ) : (
+    <View style={styles.errorBanner}>{content}</View>
+  );
+}
+
+export function LoadingState({ label = "جارٍ التحميل..." }: { label?: string }) {
+  return (
+    <View style={styles.state}>
+      <ActivityIndicator color={colors.brand} />
+      <AppText style={styles.stateText}>{label}</AppText>
+    </View>
+  );
+}
+
+export function EmptyState({ message }: { message: string }) {
+  return (
+    <View style={styles.state}>
+      <AppText style={styles.stateText}>{message}</AppText>
+    </View>
+  );
+}
+
+const MODE_LABEL = {
+  lan: "محلي",
+  remote: "بعيد",
+  none: "غير متصل",
+} as const;
+
+export function ConnectionChip() {
+  const { mode } = useConnection();
+  return (
+    <View
+      style={[
+        styles.chip,
+        mode === "lan" ? styles.chipLan : null,
+        mode === "remote" ? styles.chipRemote : null,
+      ]}
+    >
+      <AppText style={styles.chipText}>{MODE_LABEL[mode]}</AppText>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: colors.surface },
+  screenContent: { padding: layout.screenPaddingHorizontal, gap: spacing.sm, paddingBottom: 24 },
+  card: {
+    backgroundColor: colors.white,
+    borderRadius: radii.card,
+    borderWidth: 1,
+    borderColor: colors.line,
+    padding: layout.cardPadding,
+    gap: spacing.sm,
+  },
+  title: { color: colors.navy, ...typeScale.title, textAlign: "right" },
+  subtitle: { color: colors.muted, ...typeScale.body, textAlign: "right" },
+  buttonWrap: { gap: spacing.xs },
+  button: {
+    minHeight: 48,
+    borderRadius: radii.pill,
+    backgroundColor: colors.brand,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: spacing.lg,
+  },
+  buttonConfirm: { backgroundColor: colors.green },
+  buttonSecondary: { backgroundColor: colors.white, borderWidth: 1, borderColor: colors.line },
+  buttonDestructive: { backgroundColor: colors.red },
+  buttonPressed: { opacity: 0.88, transform: [{ scale: 0.995 }] },
+  buttonDisabled: { opacity: 0.55 },
+  buttonText: { color: colors.white, fontSize: 16, fontWeight: "700" },
+  buttonTextSecondary: { color: colors.brandDark },
+  disabledReason: { color: colors.muted, fontSize: 12, textAlign: "right" },
+  field: { gap: spacing.sm },
+  label: { color: colors.text, ...typeScale.label, textAlign: "right" },
+  input: {
+    minHeight: 44,
+    borderWidth: 1,
+    borderColor: colors.line,
+    borderRadius: radii.input,
+    backgroundColor: colors.white,
+    paddingHorizontal: spacing.md,
+    color: colors.text,
+    textAlign: "right",
+    fontSize: 14,
+  },
+  inputError: { borderColor: colors.red },
+  fieldError: { color: colors.red, fontSize: 12, textAlign: "right" },
+  screenHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: spacing.md,
+  },
+  screenHeaderBody: { flexDirection: "row", alignItems: "center", gap: spacing.md, flex: 1 },
+  iconBadge: {
+    width: 40,
+    height: 40,
+    borderRadius: 14,
+    backgroundColor: colors.brandSoft,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  iconBadgeText: { fontSize: 20, color: colors.brand },
+  screenHeaderText: { flex: 1, gap: 2 },
+  screenHeaderTitle: { color: colors.navy, ...typeScale.header, textAlign: "right" },
+  screenHeaderSubtitle: { color: colors.muted, ...typeScale.body, textAlign: "right" },
+  screenHeaderActions: { flexDirection: "row", gap: spacing.sm },
+  statCard: { gap: spacing.sm, minWidth: 140 },
+  statTop: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+  statLabel: { color: colors.muted, ...typeScale.label },
+  statIcon: { fontSize: 18 },
+  statValue: { color: colors.navy, fontSize: 22, fontWeight: "800", textAlign: "right" },
+  statusChip: {
+    borderRadius: radii.pill,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 6,
+    alignSelf: "flex-start",
+  },
+  statusChipText: { fontSize: 12, fontWeight: "700" },
+  sectionHeader: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+  },
+  sectionHeaderTitle: { color: colors.navy, ...typeScale.section, textAlign: "right" },
+  sectionHeaderAction: { color: colors.brand, ...typeScale.label },
+  stepper: { flexDirection: "row", alignItems: "flex-start" },
+  stepperItem: { flex: 1, alignItems: "center", gap: spacing.sm },
+  stepperDotRow: { flexDirection: "row", alignItems: "center", width: "100%" },
+  stepperLine: { flex: 1, height: 3, backgroundColor: colors.line, borderRadius: 2 },
+  stepperLineDone: { backgroundColor: colors.brand },
+  stepperLineSpacer: { flex: 1 },
+  stepperDot: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: colors.graySoft,
+    borderWidth: 2,
+    borderColor: colors.line,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  stepperDotDone: { backgroundColor: colors.brand, borderColor: colors.brand },
+  stepperDotCurrent: { backgroundColor: colors.white, borderColor: colors.brand },
+  stepperCheck: { color: colors.white, fontSize: 14, fontWeight: "800" },
+  stepperLabel: { color: colors.muted, fontSize: 12, textAlign: "center" },
+  stepperLabelCurrent: { color: colors.brandDark, fontWeight: "700" },
+  stepperLabelDone: { color: colors.navy, fontWeight: "600" },
+  filterChips: { gap: spacing.sm, paddingVertical: spacing.xs },
+  filterChip: {
+    borderRadius: radii.pill,
+    paddingHorizontal: spacing.md,
+    minHeight: 40,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: colors.white,
+    borderWidth: 1,
+    borderColor: colors.line,
+  },
+  filterChipActive: { backgroundColor: colors.brand, borderColor: colors.brand },
+  filterChipText: { color: colors.text, ...typeScale.label },
+  filterChipTextActive: { color: colors.white },
+  searchBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.sm,
+  },
+  searchBarInput: {
+    flex: 1,
+    minHeight: 44,
+    borderRadius: radii.input,
+    backgroundColor: colors.white,
+    borderWidth: 1,
+    borderColor: colors.line,
+    paddingHorizontal: spacing.md,
+    color: colors.text,
+    fontSize: 14,
+  },
+  searchFilterBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 14,
+    backgroundColor: colors.white,
+    borderWidth: 1,
+    borderColor: colors.line,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  searchFilterIcon: { fontSize: 18, color: colors.navy },
+  listRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: spacing.sm,
+    paddingVertical: spacing.xs,
+    minHeight: 44,
+  },
+  listRowLeading: { flexDirection: "row", alignItems: "center", gap: spacing.md, flex: 1 },
+  listRowIconBox: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    backgroundColor: colors.brandSoft,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  listRowIcon: { fontSize: 20 },
+  listRowBody: { flex: 1, gap: 2 },
+  listRowTitle: { color: colors.brandDark, fontSize: 14, fontWeight: "700", textAlign: "right" },
+  listRowSubtitle: { color: colors.muted, fontSize: 12, textAlign: "right" },
+  listRowTrailing: { alignItems: "flex-end", gap: spacing.xs },
+  listRowValue: { color: colors.navy, fontSize: 14, fontWeight: "700" },
+  sheetOverlay: { flex: 1, justifyContent: "flex-end" },
+  sheetBackdrop: {
+    position: "absolute",
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    backgroundColor: colors.navy,
+    opacity: 0.35,
+  },
+  sheet: {
+    backgroundColor: colors.white,
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
+    padding: spacing.xl,
+    gap: spacing.md,
+    maxHeight: "85%",
+  },
+  sheetHandle: {
+    width: 48,
+    height: 5,
+    borderRadius: 3,
+    backgroundColor: colors.line,
+    alignSelf: "center",
+  },
+  sheetTitle: { color: colors.navy, ...typeScale.section, textAlign: "right" },
+  errorBanner: {
+    backgroundColor: colors.redSoft,
+    borderRadius: radii.input,
+    padding: spacing.md,
+    borderWidth: 1,
+    borderColor: colors.red,
+  },
+  errorText: { color: colors.red, fontSize: 14, textAlign: "right" },
+  state: { alignItems: "center", justifyContent: "center", padding: spacing.xxxl, gap: spacing.md },
+  stateText: { color: colors.muted, fontSize: 14, textAlign: "center" },
+  chip: {
+    borderRadius: radii.pill,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 6,
+    backgroundColor: colors.line,
+  },
+  chipLan: { backgroundColor: colors.greenSoft },
+  chipRemote: { backgroundColor: colors.brandSoft },
+  chipText: { fontSize: 12, fontWeight: "700", color: colors.text },
+});

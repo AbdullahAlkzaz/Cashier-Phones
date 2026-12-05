@@ -8,10 +8,34 @@ export const pinSchema = z
 export const staffRoleSchema = z.enum(["cashier", "technician"]);
 export const deviceKindSchema = z.enum(["cashier_pc", "repair_pc", "mobile"]);
 
+/** Legacy client-side schema: existing pairing screens still collect the LAN key. */
 export const pairDeviceSchema = z.object({
   code: z.string().regex(/^\d{6}$/, "كود الربط يجب أن يكون 6 أرقام"),
   name: z.string().trim().min(1, "اسم الجهاز مطلوب").max(80),
   lan_key: z.string().min(1, "مفتاح الشبكة مطلوب").max(200),
+});
+
+/** Server request: the 6-digit code is enough; legacy clients may still send the LAN key. */
+export const pairDeviceRequestSchema = z.object({
+  code: z.string().regex(/^\d{6}$/, "كود الربط يجب أن يكون 6 أرقام"),
+  name: z.string().trim().min(1, "اسم الجهاز مطلوب").max(80),
+  lan_key: z.string().max(200).optional(),
+});
+
+/** Remote tunnel URL: https only, trimmed, no trailing slash, at most 200 chars; empty = unset. */
+export const remoteUrlUpdateSchema = z.object({
+  remote_url: z
+    .string()
+    .max(500, "الرابط البعيد طويل جدًا")
+    .transform((value) => value.trim().replace(/\/+$/, ""))
+    .refine((value) => value.length <= 200, {
+      message: "الرابط البعيد يجب ألا يتجاوز 200 حرف",
+    })
+    .refine(
+      (value) =>
+        value === "" || /^https:\/\/[^\s/?#]+(?:[/?#][^\s]*)?$/i.test(value),
+      { message: "الرابط البعيد يجب أن يبدأ بـ https://" },
+    ),
 });
 
 /** One field for staff PIN, owner PIN or owner password; the server decides which. */
@@ -68,6 +92,18 @@ export const permissionsUpdateSchema = z.object({
 });
 
 export const pairingCodeCreateSchema = z.object({ kind: deviceKindSchema });
+
+export const pairingCodeResponseSchema = z.object({
+  code: z.string().regex(/^\d{6}$/),
+  expires_in: z.number().int().positive(),
+  expires_at: z.string().min(1),
+  kind: deviceKindSchema,
+  server_id: z.string().min(1),
+  lan_url: z.string(),
+  remote_url: z.string(),
+  pair_url: z.string().min(1),
+  server_time: z.string().min(1),
+});
 
 export const deviceRenameSchema = z.object({
   name: z.string().trim().min(1, "اسم الجهاز مطلوب").max(80, "اسم الجهاز طويل جدًا"),

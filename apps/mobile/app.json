@@ -1,0 +1,29 @@
+{
+  "expo": {
+    "name": "Cashier",
+    "slug": "cashier-mobile",
+    "version": "1.0.0",
+    "orientation": "default",
+    "userInterfaceStyle": "light",
+    "android": {
+      "package": "com.cashier.mobile"
+    },
+    "plugins": [
+      "expo-dev-client",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "اسمح لكاشير باستخدام الكاميرا لمسح رمز الربط والباركود."
+        }
+      ],
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "usesCleartextTraffic": true
+          }
+        }
+      ]
+    ]
+  }
+}

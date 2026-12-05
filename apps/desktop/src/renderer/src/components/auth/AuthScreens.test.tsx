@@ -90,31 +90,75 @@ describe("app-open login", () => {
 });
 
 describe("device pairing", () => {
-  it("validates fields on the form and pairs with a 6-digit ASCII code", async () => {
+  it("pairs with an address and a 6-digit code, and never asks for the LAN key", async () => {
     const user = userEvent.setup();
     const onPair = vi.fn().mockResolvedValue(undefined);
-    render(<PairingScreen onPair={onPair} />);
+    render(<PairingScreen defaultName="جهاز الصيانة" onPair={onPair} />);
+
+    expect(screen.queryByText(/مفتاح الشبكة/)).toBeNull();
 
     await user.click(screen.getByRole("button", { name: "ربط الجهاز" }));
-    expect(await screen.findByText(/فيه 3 مشكلة لازم تتصلح/)).toBeTruthy();
+    expect(await screen.findByText(/مشكلة لازم تتصلح/)).toBeTruthy();
     expect(onPair).not.toHaveBeenCalled();
 
     fireEvent.change(screen.getByLabelText("كود الربط"), {
       target: { value: "١٢٣٤٥٦" },
     });
-    fireEvent.change(screen.getByLabelText("اسم الجهاز"), {
-      target: { value: "جهاز الصيانة" },
-    });
-    fireEvent.change(screen.getByLabelText("مفتاح الشبكة"), {
-      target: { value: "lan-key" },
+    fireEvent.change(screen.getByLabelText("عنوان جهاز الكاشير"), {
+      target: { value: "192.168.1.9:4800/" },
     });
     await user.click(screen.getByRole("button", { name: "ربط الجهاز" }));
 
     expect(onPair).toHaveBeenCalledWith({
       code: "123456",
       name: "جهاز الصيانة",
-      lan_key: "lan-key",
+      serverUrl: "http://192.168.1.9:4800",
     });
+    expect(onPair.mock.calls[0]![0]).not.toHaveProperty("lan_key");
+  });
+
+  it("fills the address and code from a pasted cashier:// link", async () => {
+    const user = userEvent.setup();
+    const onPair = vi.fn().mockResolvedValue(undefined);
+    render(<PairingScreen defaultName="جهاز الصيانة" onPair={onPair} />);
+
+    fireEvent.change(screen.getByLabelText("رابط الربط (اختياري)"), {
+      target: {
+        value:
+          "cashier://pair?v=1&code=654321&lan=http%3A%2F%2F10.0.0.5%3A4800",
+      },
+    });
+
+    expect(
+      (screen.getByLabelText("كود الربط") as HTMLInputElement).value,
+    ).toBe("654321");
+    expect(
+      (screen.getByLabelText("عنوان جهاز الكاشير") as HTMLInputElement).value,
+    ).toBe("http://10.0.0.5:4800");
+
+    await user.click(screen.getByRole("button", { name: "ربط الجهاز" }));
+    expect(onPair).toHaveBeenCalledWith({
+      code: "654321",
+      name: "جهاز الصيانة",
+      serverUrl: "http://10.0.0.5:4800",
+    });
+  });
+
+  it("shows an Arabic address error and sends nothing for a bad address", async () => {
+    const user = userEvent.setup();
+    const onPair = vi.fn().mockResolvedValue(undefined);
+    render(<PairingScreen defaultName="جهاز الصيانة" onPair={onPair} />);
+
+    fireEvent.change(screen.getByLabelText("عنوان جهاز الكاشير"), {
+      target: { value: "ftp://server" },
+    });
+    fireEvent.change(screen.getByLabelText("كود الربط"), {
+      target: { value: "123456" },
+    });
+    await user.click(screen.getByRole("button", { name: "ربط الجهاز" }));
+
+    expect((await screen.findAllByText(/يجب أن يبدأ بـ http/)).length).toBeGreaterThan(0);
+    expect(onPair).not.toHaveBeenCalled();
   });
 });
 

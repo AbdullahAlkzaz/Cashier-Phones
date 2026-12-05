@@ -52,7 +52,11 @@ describe("route permission metadata", () => {
       routeRegistry(app).map((route) => [`${route.method} ${route.url}`, route.permission]),
     );
     expect(byKey.get("GET /api/v1/health")).toBe(PUBLIC);
+    expect(byKey.get("GET /api/v1/server-info")).toBe(PUBLIC);
+    expect(byKey.get("GET /api/v1/connection-info")).toBe(PUBLIC);
     expect(byKey.get("POST /api/v1/devices/pair")).toBe(PUBLIC);
+    expect(byKey.get("GET /api/v1/settings/remote-url")).toBe("action.security.manage");
+    expect(byKey.get("PUT /api/v1/settings/remote-url")).toBe("action.security.manage");
     expect(byKey.has("GET /api/v1/auth/users")).toBe(false);
     expect(PERMISSION_CATALOG).not.toContain("action.self.changePin");
     expect(DEFAULT_TEMPLATES.cashier).not.toContain("action.self.changePin");

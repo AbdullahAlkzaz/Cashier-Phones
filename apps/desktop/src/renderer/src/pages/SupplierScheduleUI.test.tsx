@@ -178,6 +178,17 @@ describe("supplier schedule UI", () => {
     apiMock.mockImplementation(
       async (url: string, options?: { method?: string; body?: Record<string, unknown> }) => {
         const path = String(url);
+        if (path.includes("/accounts/payment-methods"))
+          return [
+            {
+              code: "shop",
+              name: "خزنة المحل",
+              type: "cash",
+              identifier: null,
+              brand: null,
+              holder_name: null,
+            },
+          ];
         if (path.includes("/schedule/overdue-alert")) return overdueAlert;
         if (path.includes("/schedule")) {
           if (options?.method === "POST" && path.endsWith("/postpone"))
@@ -232,9 +243,10 @@ describe("supplier schedule UI", () => {
     expect(screen.getByText("بعد 21 أيام")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "سدّد دفعة" }));
+    await screen.findByText("طريقة الدفع");
     const amount = screen.getByLabelText("المبلغ (ج.م)") as HTMLInputElement;
     expect(amount.value).toBe("120.50");
-    fireEvent.click(screen.getByRole("button", { name: "احسب التحصيل" }));
+    fireEvent.click(screen.getByRole("button", { name: "احسب التوزيع" }));
     await waitFor(() =>
       expect(
         apiMock.mock.calls.some(

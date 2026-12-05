@@ -27,6 +27,7 @@ const ALL_TYPES: SearchType[] = [
   "customer",
   "supplier",
   "sale",
+  "purchase",
   "repair",
 ];
 

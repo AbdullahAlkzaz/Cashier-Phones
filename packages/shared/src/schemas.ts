@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { checkLockPair, lockCodeSchema, lockTypeSchema } from "./lock";
 
 export const setupSchema = z.object({
   password: z.string().min(8, "كلمة السر يجب ألا تقل عن 8 أحرف").max(128),
@@ -670,6 +671,12 @@ export const customerPaymentResultSchema = z.object({
     }),
   ),
   transaction_id: z.number().int().optional(),
+  warning: z
+    .object({
+      code: z.enum(["SAFE_LOW", "DRAWER_LOW", "WALLET_LOW"]),
+      message_ar: z.string(),
+    })
+    .optional(),
 });
 export type CustomerStatement = z.infer<typeof customerStatementSchema>;
 export type CustomerStatementLine = z.infer<typeof customerStatementLineSchema>;
@@ -832,6 +839,7 @@ export const salePhoneItemSchema = z.object({
 });
 export const saleCreateSchema = z.object({
   request_id: z.string().trim().min(1).max(100).optional(),
+  idempotency_key: z.string().uuid().optional(),
   kind: z.enum(["products", "phones"]),
   /** Named party is required when the invoice is not paid in full. */
   customer_id: z.number().int().positive().optional(),
@@ -914,8 +922,7 @@ export const purchaseReturnCreateSchema = z.object({
 // ───────── Repairs ─────────
 const repairText = (max: number) => z.string().trim().max(max);
 const repairDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
-const repairMoney = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
-export const repairListSchema = paginationSchema.extend({
+const repairMoney = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);export const repairListSchema = paginationSchema.extend({
   search: z.string().trim().max(40).default(""),
   status: z
     .enum(["all", "open", "work", "received", "in_progress", "ready", "delivered", "cancelled"])
@@ -923,18 +930,21 @@ export const repairListSchema = paginationSchema.extend({
   date_from: repairDate.optional(),
   date_to: repairDate.optional(),
 });
-export const repairCreateSchema = z.object({
-  request_id: z.string().trim().min(1).max(100).optional(),
-  customer_name: repairText(120).min(1),
-  customer_phone: repairText(30).min(1),
-  device_model: repairText(120).min(1),
-  fault: repairText(500).min(1),
-  accessories: repairText(300).optional(),
-  lock_code: repairText(64).optional(),
-  estimated_price: repairMoney.optional(),
-  related_ticket_id: z.number().int().positive().optional(),
-  notes: repairText(500).optional(),
-});
+export const repairCreateSchema = z
+  .object({
+    request_id: z.string().trim().min(1).max(100).optional(),
+    customer_name: repairText(120).min(1),
+    customer_phone: repairText(30).min(1),
+    device_model: repairText(120).min(1),
+    fault: repairText(500).min(1),
+    accessories: repairText(300).optional(),
+    lock_type: lockTypeSchema.optional(),
+    lock_code: lockCodeSchema.optional(),
+    estimated_price: repairMoney.optional(),
+    related_ticket_id: z.number().int().positive().optional(),
+    notes: repairText(500).optional(),
+  })
+  .superRefine(checkLockPair);
 export const repairUpdateSchema = z
   .object({
     customer_name: repairText(120).min(1),
@@ -942,13 +952,15 @@ export const repairUpdateSchema = z
     device_model: repairText(120).min(1),
     fault: repairText(500).min(1),
     accessories: repairText(300).nullable(),
-    lock_code: repairText(64).nullable(),
+    lock_type: lockTypeSchema,
+    lock_code: lockCodeSchema.nullable(),
     notes: repairText(500).nullable(),
     estimated_price: repairMoney.nullable(),
     final_price: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).nullable(),
   })
   .partial()
-  .refine((value) => Object.keys(value).length > 0, "لا يوجد تغيير");
+  .refine((value) => Object.keys(value).length > 0, "لا يوجد تغيير")
+  .superRefine(checkLockPair);
 export const repairStatusSchema = z.object({
   status: z.enum(["in_progress", "ready"]),
 });
@@ -1190,6 +1202,11 @@ export const statementQuerySchema = z.object({ date: acctDate.optional() });
 /** Which activity is being paid for: decides which drawer comes first. */
 export const paymentMethodsQuerySchema = z.object({
   unit: z.enum(["shop", "repair"], { message: "النشاط غير صحيح" }).default("shop"),
+  /** Supplier payments may use the main safe; the route ignores this for non-owner sessions. */
+  include_main: z
+    .enum(["0", "1"])
+    .default("0")
+    .transform((value) => value === "1"),
 });
 /** Staff hand-over: drawer -> main safe, one direction only. */
 export const drawerDepositSchema = z.object({

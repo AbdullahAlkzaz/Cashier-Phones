@@ -6,6 +6,7 @@ import {
   ClipboardList,
   CreditCard,
   Settings,
+  UserCircle,
   Users,
   Wrench,
 } from "lucide-react";
@@ -30,6 +31,7 @@ export function HomePage({
     employees: Users,
     reports: BarChart3,
     settings: Settings,
+    account: UserCircle,
     purchases: CreditCard,
     sales: CreditCard,
     inventory: BarChart3,

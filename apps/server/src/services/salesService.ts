@@ -1,9 +1,11 @@
+import { createHash } from "node:crypto";
 import { computeInvoiceTotals } from "@cashier/shared";
 import type { Db } from "../db/index.js";
 import { AppError, Errors } from "../errors.js";
 import * as repo from "../repositories/salesRepository.js";
 import * as dashboardRepo from "../repositories/salesDashboardRepository.js";
 import * as allocationsRepo from "../repositories/paymentAllocationsRepository.js";
+import * as idempotencyRepo from "../repositories/idempotencyRepository.js";
 import { audit } from "./auditService.js";
 import { consumeFifo, lastInsertRowid, recordSaleLots } from "./fifoService.js";
 import { postCash, type PaymentSplit } from "./paymentsService.js";
@@ -22,12 +24,57 @@ type ProductItem = {
 type PhoneItem = { kind: "phone"; phone_id: number; unit_price: number };
 type SaleInput = {
   request_id?: string;
+  idempotency_key?: string;
   kind: "products" | "phones";
   customer_id?: number;
   invoice_date: string;
   items: Array<ProductItem | PhoneItem>;
   payments?: PaymentSplit[] | undefined;
 };
+
+export interface IdempotencyContext {
+  scope: string;
+  route: string;
+}
+
+function stableJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
+  if (value && typeof value === "object") {
+    const obj = value as Record<string, unknown>;
+    const keys = Object.keys(obj).sort();
+    return `{${keys.map((k) => `${JSON.stringify(k)}:${stableJson(obj[k])}`).join(",")}}`;
+  }
+  return JSON.stringify(value);
+}
+
+function hashPayload(input: unknown): string {
+  return createHash("sha256").update(stableJson(input)).digest("hex");
+}
+
+function requestHash(input: SaleInput): string {
+  const { idempotency_key: _ignored, ...rest } = input;
+  return hashPayload(rest);
+}
+
+function legacyRequestHash(input: unknown): string {
+  return hashPayload(input);
+}
+
+function idempotencyConflict(): AppError {
+  return new AppError(
+    409,
+    "IDEMPOTENCY_CONFLICT",
+    "تم إرسال نفس مفتاح منع التكرار مع بيانات مختلفة",
+  );
+}
+
+export function pruneIdempotencyKeys(db: Db, olderThanDays = 7): number {
+  const cutoff = new Date(Date.now() - olderThanDays * 24 * 60 * 60 * 1000).toISOString();
+  const info = db
+    .prepare("DELETE FROM idempotency_keys WHERE created_at < ?")
+    .run(cutoff);
+  return Number(info.changes);
+}
 
 function constraintError(error: unknown): never {
   const message = error instanceof Error ? error.message : "";
@@ -90,7 +137,11 @@ export function getSaleById(db: Db, id: number) {
   return detail(db, id);
 }
 
-export function createSale(db: Db, input: SaleInput): Record<string, unknown> {
+export function createSale(
+  db: Db,
+  input: SaleInput,
+  idem?: IdempotencyContext,
+): Record<string, unknown> {
   if (
     input.items.some((item) =>
       input.kind === "products"
@@ -104,8 +155,25 @@ export function createSale(db: Db, input: SaleInput): Record<string, unknown> {
   );
   if (new Set(keys).size !== keys.length) throw Errors.duplicateSaleItem();
 
+  const idempotencyKey = input.idempotency_key;
+  const hash = idempotencyKey ? requestHash(input) : null;
+  const idemCtx = idempotencyKey
+    ? (idem ?? { scope: "anon", route: "/api/v1/sales" })
+    : undefined;
+
   try {
     return db.transaction(() => {
+      if (idempotencyKey && idemCtx) {
+        const existingKey = idempotencyRepo.findIdempotency(db, idemCtx.scope, idempotencyKey);
+        if (existingKey) {
+          const legacyHash = legacyRequestHash(input);
+          if (existingKey.request_hash !== hash && existingKey.request_hash !== legacyHash) {
+            throw idempotencyConflict();
+          }
+          return JSON.parse(existingKey.response_json) as Record<string, unknown>;
+        }
+      }
+
       if (input.request_id) {
         const existing = repo.findSaleByRequestId(db, input.request_id);
         if (existing) return detail(db, existing.id);
@@ -273,7 +341,17 @@ export function createSale(db: Db, input: SaleInput): Record<string, unknown> {
           payments: posted.payments.map((p) => ({ account: p.account, amount: p.amount })),
         },
       });
-      return detail(db, invoiceId);
+      const result = detail(db, invoiceId);
+      if (idempotencyKey && idemCtx && hash) {
+        idempotencyRepo.insertIdempotency(db, {
+          scope: idemCtx.scope,
+          key: idempotencyKey,
+          route: idemCtx.route,
+          requestHash: hash,
+          responseJson: JSON.stringify(result),
+        });
+      }
+      return result;
     })();
   } catch (error) {
     constraintError(error);

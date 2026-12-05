@@ -9,7 +9,7 @@ export function PageHeader({
 }: {
   icon: LucideIcon;
   title: string;
-  subtitle?: string;
+  subtitle?: string | ReactNode;
   action?: ReactNode;
 }) {
   return (

@@ -62,6 +62,7 @@ const ticket = {
   ...row,
   accessories: null,
   lock_code: null,
+  lock_type: "none",
   notes: null,
   ready_at: null,
   delivered_at: null,
@@ -130,7 +131,11 @@ describe("تدفق الصيانة حسب الصلاحيات", () => {
     expect(screen.queryByText("القطع المستخدمة")).toBeNull();
     // ويسمح له بالعربون والتسليم وتعديل السعر.
     expect(screen.getByRole("button", { name: "عربون" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "تعديل السعر" })).toBeTruthy();
+    // الكاشير يراها في ترويسة التذكرة/القائمة
+    const priceButton = screen.getByRole("button", {
+      name: /تحديد السعر/,
+    });
+    expect(priceButton).toBeTruthy();
   });
 
   it("الفني لا يرى العربون ولا التسليم، ويرى طلب السعر والقطع", async () => {
@@ -144,7 +149,11 @@ describe("تدفق الصيانة حسب الصلاحيات", () => {
     await openTicket(user);
     expect(screen.queryByRole("button", { name: "عربون" })).toBeNull();
     expect(screen.queryByRole("button", { name: "تسليم للعميل" })).toBeNull();
-    expect(screen.getByRole("button", { name: "طلب تعديل السعر" })).toBeTruthy();
+    // الفني يراها حسب الصلاحيات
+    const priceButton = screen.getByRole("button", {
+      name: /تحديد السعر/,
+    });
+    expect(priceButton).toBeTruthy();
     expect(screen.getByText("القطع المستخدمة")).toBeTruthy();
   });
 
@@ -174,6 +183,30 @@ describe("تدفق الصيانة حسب الصلاحيات", () => {
       </PermissionsProvider>,
     );
     expect(await screen.findByText("3")).toBeTruthy();
+  });
+
+  it("تعديل السعر يفتح نافذة سعر مستقلة، وتعديل البيانات نافذة بيانات بلا أسعار", async () => {
+    const user = userEvent.setup();
+    renderPage(CASHIER);
+    await openTicket(user);
+
+    // «تعديل السعر» opens the price dialog only.
+    await user.click(screen.getByRole("button", {
+      name: /تحديد السعر/,
+    }));
+    const dialogs = await screen.findAllByRole("dialog");
+    expect(dialogs.length).toBeGreaterThan(0);
+    expect(screen.getByText(/السعر الحالي المتفق عليه/)).toBeTruthy();
+
+    // «تعديل البيانات» opens the data modal without any price field and without history.
+    await user.click(screen.getByRole("button", {
+      name: /تعديل البيانات/,
+    }));
+    const dataModal = await screen.findByText("تعديل بيانات التذكرة");
+    expect(dataModal).toBeTruthy();
+    expect(screen.queryByLabelText("السعر التقديري (ج)")).toBeNull();
+    expect(screen.queryByLabelText("السعر النهائي (ج)")).toBeNull();
+    expect(screen.queryByText("تذاكر سابقة لنفس الرقم")).toBeNull();
   });
 
   it("القطع تُضاف بثلاثة مصادر: مخزون، مع الجهاز، من الخارج", async () => {

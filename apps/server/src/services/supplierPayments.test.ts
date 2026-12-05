@@ -456,3 +456,80 @@ describe("purchase list read-only money fields", () => {
     ).toMatchObject({ debt_reduction: 100, cash: 0 });
   });
 });
+
+describe("Part B: supplier payment accounts", () => {
+  test("wallet-only payment posts one transaction on the wallet account", () => {
+    const db = freshDb();
+    const supplier = seedSupplier(db);
+    const product = seedProduct(db);
+    db.prepare("INSERT INTO accounts(code,name,type) VALUES ('wallet1','محفظة اختبار','wallet')").run();
+    createPurchase(db, product, supplier, { paid_now: 0 });
+    paySupplier(db, supplier, {
+      amount: 100,
+      payments: [{ account: "wallet1", amount: 100 }],
+    });
+    expect(
+      first(db, `SELECT t.amount, a.code FROM transactions t
+                JOIN accounts a ON a.id = t.account_id
+                WHERE t.ref_type = 'supplier_payment'`),
+    ).toMatchObject({ amount: 100, code: "wallet1" });
+  });
+
+  test("splitting the payment across drawer and wallet posts two rows", () => {
+    const db = freshDb();
+    const supplier = seedSupplier(db);
+    const product = seedProduct(db);
+    db.prepare("INSERT INTO accounts(code,name,type) VALUES ('wallet2','محفظة تقسيم','wallet')").run();
+    createPurchase(db, product, supplier, { paid_now: 0, qty: 2 });
+    paySupplier(db, supplier, {
+      amount: 200,
+      payments: [
+        { account: "shop", amount: 120 },
+        { account: "wallet2", amount: 80 },
+      ],
+    });
+    const rows = db
+      .prepare(
+        `SELECT t.amount, a.code FROM transactions t
+         JOIN accounts a ON a.id = t.account_id
+         WHERE t.ref_type = 'supplier_payment' ORDER BY t.id`,
+      )
+      .all() as Array<{ amount: number; code: string }>;
+    expect(rows).toEqual([
+      { amount: 120, code: "shop" },
+      { amount: 80, code: "wallet2" },
+    ]);
+  });
+
+  test("the main safe is allowed for a supplier payment (owner route)", () => {
+    const db = freshDb();
+    const supplier = seedSupplier(db);
+    const product = seedProduct(db);
+    createPurchase(db, product, supplier, { paid_now: 0 });
+    paySupplier(db, supplier, {
+      amount: 100,
+      payments: [{ account: "main", amount: 100 }],
+    });
+    expect(
+      first(db, `SELECT t.amount, a.code FROM transactions t
+                JOIN accounts a ON a.id = t.account_id
+                WHERE t.ref_type = 'supplier_payment'`),
+    ).toMatchObject({ amount: 100, code: "main" });
+  });
+
+  test("the service box is always rejected", () => {
+    const db = freshDb();
+    const supplier = seedSupplier(db);
+    const product = seedProduct(db);
+    createPurchase(db, product, supplier, { paid_now: 0 });
+    expect(() =>
+      paySupplier(db, supplier, {
+        amount: 100,
+        payments: [{ account: "services", amount: 100 }],
+      }),
+    ).toThrow(AppError);
+    expect(
+      first(db, "SELECT COUNT(*) AS n FROM transactions WHERE ref_type = 'supplier_payment'"),
+    ).toMatchObject({ n: 0 });
+  });
+});

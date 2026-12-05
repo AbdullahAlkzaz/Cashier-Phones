@@ -64,11 +64,13 @@ describe("remote access hardening", () => {
     const { app, db, ownerToken } = await setupApp();
     db.prepare("UPDATE settings SET value='1' WHERE key='auth_enforced'").run();
 
+    // A tunnel request from loopback is not trusted just because of the socket:
+    // without a device credential or the shared key it is still refused.
     for (const [name, value] of Object.entries(TUNNEL)) {
       const settings = await app.inject({
         url: "/api/v1/settings",
         remoteAddress: LOOPBACK,
-        headers: { [name]: value, "x-owner-token": ownerToken },
+        headers: { [name]: value },
       });
       expect(settings.statusCode, name).toBe(401);
       expect(settings.json(), name).toMatchObject({ code: "BAD_ACCESS_KEY" });

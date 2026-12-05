@@ -1,5 +1,6 @@
 import type { ApiError, ZodType } from "@cashier/shared";
 import { getApiBase, type ServerInfo } from "./connection";
+import { idempotencyFor } from "./idempotency";
 
 const cfg = window.cashier ?? {
   apiBase: "http://127.0.0.1:4800",
@@ -140,6 +141,8 @@ export async function api<T>(
     headers["x-cashier-local-token"] = cfg.localSetupToken;
   if (ownerToken) headers["x-owner-token"] = ownerToken;
   tokenHeaders(headers);
+  const once = idempotencyFor(init.method ?? "GET", path, init.body);
+  if (once) headers["x-idempotency-key"] = once.key;
   let res: Response;
   try {
     res = await fetch(url, {
@@ -158,6 +161,7 @@ export async function api<T>(
   }
   updateClock(res);
   const rawText = await res.text();
+  once?.answered(res.status);
   let parsed: unknown = {};
   try {
     parsed = rawText ? JSON.parse(rawText) : {};

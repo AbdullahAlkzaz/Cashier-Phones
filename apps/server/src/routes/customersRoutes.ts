@@ -1,3 +1,4 @@
+import { idempotentWrite } from "./idempotentWrite.js";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import {
   customerCreateSchema,
@@ -74,11 +75,11 @@ export function registerCustomersRoutes(
     reply
       .status(201)
       .send(
-        service.createCustomerOpening(
+        idempotentWrite(db, request, () => service.createCustomerOpening(
           db,
           id(request),
           customerOpeningCreateSchema.parse(request.body),
-        ),
+        )),
       ),
   );
   app.get("/api/v1/customers/:id/summary", guard, async (request) =>
@@ -97,11 +98,11 @@ export function registerCustomersRoutes(
   );
   app.post("/api/v1/customers/:id/collections", guard, async (request) =>
     customerPaymentResultSchema.parse(
-      service.collectCustomer(
+      idempotentWrite(db, request, () => service.collectCustomer(
         db,
         id(request),
         customerPaymentCreateSchema.parse(request.body),
-      ),
+      )),
     ),
   );
 }

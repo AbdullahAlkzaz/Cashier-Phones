@@ -26,6 +26,7 @@ import type { Db } from "../db/index.js";
 import { AppError, Errors } from "../errors.js";
 import * as service from "../services/accountsService.js";
 import * as expenseImageService from "../services/expenseReceiptImageService.js";
+import { idempotentWrite } from "./idempotentWrite.js";
 
 export interface AccountsRouteDeps {
   db: Db;
@@ -116,11 +117,11 @@ export function registerAccountsRoutes(app: FastifyInstance, deps: AccountsRoute
     reply
       .status(201)
       .send(
-        service.addExpense(db, expenseCreateSchema.parse(req.body), {
+        idempotentWrite(db, req, () => service.addExpense(db, expenseCreateSchema.parse(req.body), {
           deviceName: deviceName(req),
           isOwner: isOwner(req),
           isStaff: isStaff(req),
-        }),
+        })),
       ),
   );
   // Staff-only view: own expenses for today. No balances, no other user, no password.
@@ -174,13 +175,13 @@ export function registerAccountsRoutes(app: FastifyInstance, deps: AccountsRoute
   app.post(`${P}/adjustments`, owner, async (req, reply) =>
     reply
       .status(201)
-      .send(service.addAdjustment(db, adjustmentCreateSchema.parse(req.body), { deviceName: deviceName(req) })),
+      .send(idempotentWrite(db, req, () => service.addAdjustment(db, adjustmentCreateSchema.parse(req.body), { deviceName: deviceName(req) }))),
   );
 
   app.post(`${P}/transfers`, owner, async (req, reply) =>
     reply
       .status(201)
-      .send(service.addTransfer(db, transferCreateSchema.parse(req.body), { deviceName: deviceName(req) })),
+      .send(idempotentWrite(db, req, () => service.addTransfer(db, transferCreateSchema.parse(req.body), { deviceName: deviceName(req) }))),
   );
 
   // Staff: where a payment may go (no balances). Owner sees balances; the main safe only for suppliers.
@@ -197,7 +198,11 @@ export function registerAccountsRoutes(app: FastifyInstance, deps: AccountsRoute
   app.post(`${P}/deposits`, async (req, reply) =>
     reply
       .status(201)
-      .send(service.addDrawerDeposit(db, drawerDepositSchema.parse(req.body), { deviceName: deviceName(req) })),
+      .send(
+        idempotentWrite(db, req, () =>
+          service.addDrawerDeposit(db, drawerDepositSchema.parse(req.body), { deviceName: deviceName(req) }),
+        ),
+      ),
   );
 
   // Owner may also hand over the service drawer; staff route above still allows shop/repair only.
@@ -205,11 +210,11 @@ export function registerAccountsRoutes(app: FastifyInstance, deps: AccountsRoute
     reply
       .status(201)
       .send(
-        service.addDrawerDeposit(
+        idempotentWrite(db, req, () => service.addDrawerDeposit(
           db,
           ownerDrawerDepositSchema.parse(req.body),
           { isOwner: true, deviceName: deviceName(req) },
-        ),
+        )),
       ),
   );
 
@@ -232,10 +237,10 @@ export function registerAccountsRoutes(app: FastifyInstance, deps: AccountsRoute
     reply
       .status(201)
       .send(
-        service.countMainSafe(db, mainSafeCountSchema.parse(req.body), {
+        idempotentWrite(db, req, () => service.countMainSafe(db, mainSafeCountSchema.parse(req.body), {
           isOwner: true,
           deviceName: deviceName(req),
-        }),
+        })),
       ),
   );
 

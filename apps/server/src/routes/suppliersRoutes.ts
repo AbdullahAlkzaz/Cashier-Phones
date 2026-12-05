@@ -1,3 +1,4 @@
+import { idempotentWrite } from "./idempotentWrite.js";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import {
   supplierCreateSchema,
@@ -138,11 +139,11 @@ export function registerSuppliersRoutes(
     "/api/v1/suppliers/:id/payments",
     { preHandler: requireOwner },
     async (request) =>
-      supplierPayments.paySupplier(
+      idempotentWrite(db, request, () => supplierPayments.paySupplier(
         db,
         id(request),
         supplierPaymentCreateSchema.parse(request.body),
-      ),
+      )),
   );
   app.get(
     "/api/v1/suppliers/:id/statement",

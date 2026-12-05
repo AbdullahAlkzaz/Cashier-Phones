@@ -8,6 +8,7 @@ import {
 import type { Db } from "../db/index.js";
 import { Errors } from "../errors.js";
 import * as service from "../services/recurringExpensesService.js";
+import { idempotentWrite } from "./idempotentWrite.js";
 
 export interface RecurringExpensesRouteDeps {
   db: Db;
@@ -57,12 +58,12 @@ export function registerRecurringExpensesRoutes(
     service.deactivateRecurring(db, idParam(req), ctx(req)),
   );
   app.post(`${P}/:id/pay`, owner, async (req) =>
-    service.payRecurring(
+    idempotentWrite(db, req, () => service.payRecurring(
       db,
       idParam(req),
       recurringExpensePaySchema.parse(req.body),
       ctx(req),
-    ),
+    )),
   );
   app.post(`${P}/:id/skip`, owner, async (req) =>
     service.skipRecurring(

@@ -187,6 +187,7 @@ export async function buildApp({
       "x-device-token",
       "x-device-name",
       "x-cashier-local-token",
+      "x-idempotency-key",
     ],
   });
 

@@ -66,6 +66,23 @@ type DebtsReport = {
   };
 };
 
+type RepairsReport = {
+  period: { from: string; to: string };
+  summary: {
+    received: number;
+    ready: number;
+    delivered: number;
+    cancelled: number;
+    deposits_total: number;
+    finals_total: number;
+    refunds_total: number;
+    collected_net: number;
+    avg_ready_hours: number | null;
+  };
+  open_now: { received: number; in_progress: number; ready: number; total: number };
+  days: Array<{ date: string; received: number; delivered: number; collected_net: number }>;
+};
+
 type ReportsTab = "sales" | "profit" | "inventory" | "purchases" | "debts" | "repairs" | "cash";
 
 type PeriodPreset = "today" | "week" | "month" | "prevMonth";
@@ -277,6 +294,7 @@ export function ReportsPage() {
   const inventoryVisible = visibleTabs.some((t) => t.key === "inventory");
   const purchasesVisible = visibleTabs.some((t) => t.key === "purchases");
   const debtsVisible = visibleTabs.some((t) => t.key === "debts");
+  const repairsVisible = visibleTabs.some((t) => t.key === "repairs");
 
   const sales = usePeriodReport<SalesReport>({
     path: "/reports/sales",
@@ -298,6 +316,13 @@ export function ReportsPage() {
     from: dateFrom,
     to: dateTo,
     errorMessage: ar.reports.purchases.loadError,
+  });
+  const repairsReport = usePeriodReport<RepairsReport>({
+    path: "/reports/repairs",
+    enabled: activeTab === "repairs" && repairsVisible,
+    from: dateFrom,
+    to: dateTo,
+    errorMessage: ar.reports.repairs.loadError,
   });
 
   const debtsSeq = useRef(0);
@@ -971,7 +996,113 @@ export function ReportsPage() {
             </div>
           ) : null}
 
-          {activeTab !== "sales" && activeTab !== "profit" && activeTab !== "inventory" && activeTab !== "purchases" && activeTab !== "debts" ? (
+          {activeTab === "repairs" && repairsVisible ? (
+            <div className="space-y-4">
+              <p className="text-xs text-slate-500">{ar.reports.repairs.note}</p>
+              {repairsReport.error ? (
+                <div
+                  role="alert"
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
+                >
+                  <span>{repairsReport.error}</span>
+                  <Button variant="ghost" onClick={() => void repairsReport.reload()} disabled={repairsReport.loading}>
+                    {ar.reports.retry}
+                  </Button>
+                </div>
+              ) : null}
+
+              {repairsReport.loading ? (
+                <div className="text-sm text-slate-500">{ar.common.loading}</div>
+              ) : repairsReport.data ? (
+                <>
+                  <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                    <StatCard
+                      label={ar.reports.repairs.received}
+                      value={formatCount(repairsReport.data.summary.received)}
+                      icon={ReceiptText}
+                    />
+                    <StatCard
+                      label={ar.reports.repairs.delivered}
+                      value={formatCount(repairsReport.data.summary.delivered)}
+                      icon={Wrench}
+                    />
+                    <StatCard
+                      label={ar.reports.repairs.cancelled}
+                      value={formatCount(repairsReport.data.summary.cancelled)}
+                      icon={RotateCcw}
+                    />
+                    <StatCard
+                      label={ar.reports.repairs.avgReady}
+                      value={
+                        repairsReport.data.summary.avg_ready_hours === null
+                          ? "—"
+                          : `${repairsReport.data.summary.avg_ready_hours} ${ar.reports.repairs.hoursUnit}`
+                      }
+                      icon={BarChart3}
+                    />
+                  </div>
+                  <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                    <StatCard
+                      label={ar.reports.repairs.collected}
+                      value={<Money value={repairsReport.data.summary.collected_net} tone="inherit" />}
+                      note={ar.reports.repairs.collectedNote}
+                      featured
+                      icon={Wallet}
+                    />
+                    <StatCard
+                      label={ar.reports.repairs.deposits}
+                      value={<Money value={repairsReport.data.summary.deposits_total} tone="inherit" />}
+                      icon={Wallet}
+                    />
+                    <StatCard
+                      label={ar.reports.repairs.finals}
+                      value={<Money value={repairsReport.data.summary.finals_total} tone="inherit" />}
+                      icon={Wallet}
+                    />
+                    <StatCard
+                      label={ar.reports.repairs.refunds}
+                      value={<Money value={repairsReport.data.summary.refunds_total} tone="inherit" />}
+                      icon={RotateCcw}
+                    />
+                  </div>
+
+                  <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-700">
+                    <span className="font-semibold">{ar.reports.repairs.openNow}: </span>
+                    {`${ar.reports.repairs.received} ${formatCount(repairsReport.data.open_now.received)} · ${ar.reports.repairs.inProgress} ${formatCount(repairsReport.data.open_now.in_progress)} · ${ar.reports.repairs.readyNow} ${formatCount(repairsReport.data.open_now.ready)} · ${ar.reports.repairs.total} ${formatCount(repairsReport.data.open_now.total)}`}
+                  </div>
+
+                  {repairsReport.data.days.length === 0 ? (
+                    <div className="rounded-2xl border border-dashed border-slate-300 p-8 text-center text-slate-500">
+                      {ar.reports.repairs.empty}
+                    </div>
+                  ) : (
+                    <Table>
+                      <thead>
+                        <tr>
+                          <th className="p-3">{ar.reports.repairs.date}</th>
+                          <th className="p-3">{ar.reports.repairs.received}</th>
+                          <th className="p-3">{ar.reports.repairs.delivered}</th>
+                          <th className="p-3">{ar.reports.repairs.collected}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {repairsReport.data.days.map((day) => (
+                          <tr key={day.date} className="border-t border-slate-100">
+                            <td className="p-3"><span dir="ltr">{day.date}</span></td>
+                            <td className="p-3">{formatCount(day.received)}</td>
+                            <td className="p-3">{formatCount(day.delivered)}</td>
+                            <td className="p-3"><Money value={day.collected_net} tone="auto" /></td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </Table>
+                  )}
+                </>
+              ) : null}
+            </div>
+          ) : null}
+
+          {activeTab !== "sales" && activeTab !== "profit" && activeTab !== "inventory" && activeTab !== "purchases" && activeTab !== "debts" && activeTab !== "repairs" ? (
             <div className="rounded-2xl border border-dashed border-slate-300 p-8 text-center text-slate-500">
               {ar.common.soon}
             </div>

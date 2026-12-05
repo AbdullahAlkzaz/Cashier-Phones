@@ -11,6 +11,7 @@ import {
   getInventoryReport,
   getProfitReport,
   getPurchasesReport,
+  getRepairsReport,
   getReportsContext,
   getSalesReport,
   resolvePeriod,
@@ -80,6 +81,12 @@ export function registerReportsRoutes(
       pageSize,
       includeSuppliers: deps.canViewSupplierBalances?.(request) ?? false,
     });
+  });
+
+  app.get("/api/v1/reports/repairs", async (request) => {
+    const query = periodQuery(request);
+    const period = resolvePeriod(query.date_from ?? "", query.date_to ?? "");
+    return getRepairsReport(deps.db, period);
   });
 
   app.get("/api/v1/reports/inventory", async (request) => {

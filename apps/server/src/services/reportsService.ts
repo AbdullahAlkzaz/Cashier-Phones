@@ -295,3 +295,108 @@ export function getDebtsReport(
     },
   };
 }
+
+export interface RepairsReportDay {
+  date: string;
+  received: number;
+  delivered: number;
+  collected_net: number;
+}
+
+export interface RepairsReport {
+  period: { from: string; to: string };
+  summary: {
+    received: number;
+    ready: number;
+    delivered: number;
+    cancelled: number;
+    deposits_total: number;
+    finals_total: number;
+    refunds_total: number;
+    /** deposits + finals − refunds, by payment date. */
+    collected_net: number;
+    avg_ready_hours: number | null;
+  };
+  /** Snapshot at request time, not limited to the period. */
+  open_now: { received: number; in_progress: number; ready: number; total: number };
+  days: RepairsReportDay[];
+}
+
+function parseUtc(text: string): Date | null {
+  const iso = /(Z|[+-]\d{2}:\d{2})$/.test(text) ? text : `${text.replace(" ", "T")}Z`;
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+/**
+ * Read-only repairs report for one period. Events are bucketed by their own timestamp
+ * (received_at, delivered_at, paid_at) on the Cairo calendar day. Money is integer piastres.
+ * Repair parts cost and margin are intentionally not included.
+ */
+export function getRepairsReport(db: Db, period: Period): RepairsReport {
+  const rows = repo.repairsReportRows(db, period.fromUtc, period.toUtc);
+  const days = new Map<string, RepairsReportDay>();
+  const dayOf = (text: string): RepairsReportDay | null => {
+    const at = parseUtc(text);
+    if (!at) return null;
+    const date = cairoDate(at);
+    let entry = days.get(date);
+    if (!entry) {
+      entry = { date, received: 0, delivered: 0, collected_net: 0 };
+      days.set(date, entry);
+    }
+    return entry;
+  };
+
+  for (const at of rows.received) {
+    const d = dayOf(at);
+    if (d) d.received += 1;
+  }
+  for (const at of rows.delivered) {
+    const d = dayOf(at);
+    if (d) d.delivered += 1;
+  }
+
+  let deposits = 0;
+  let finals = 0;
+  let refunds = 0;
+  for (const p of rows.payments) {
+    if (p.type === "deposit") deposits += p.amount;
+    else if (p.type === "final") finals += p.amount;
+    else refunds += p.amount;
+    const d = dayOf(p.paid_at);
+    if (d) d.collected_net += p.type === "refund" ? -p.amount : p.amount;
+  }
+
+  let readyMs = 0;
+  let readyCount = 0;
+  for (const r of rows.ready) {
+    const a = parseUtc(r.received_at);
+    const b = parseUtc(r.ready_at);
+    if (!a || !b) continue;
+    const ms = b.getTime() - a.getTime();
+    if (ms < 0) continue;
+    readyMs += ms;
+    readyCount += 1;
+  }
+
+  return {
+    period: { from: period.from, to: period.to },
+    summary: {
+      received: rows.received.length,
+      ready: rows.ready.length,
+      delivered: rows.delivered.length,
+      cancelled: rows.cancelled.length,
+      deposits_total: deposits,
+      finals_total: finals,
+      refunds_total: refunds,
+      collected_net: deposits + finals - refunds,
+      avg_ready_hours: readyCount === 0 ? null : Math.round(readyMs / readyCount / 360_000) / 10,
+    },
+    open_now: {
+      ...rows.open,
+      total: rows.open.received + rows.open.in_progress + rows.open.ready,
+    },
+    days: [...days.values()].sort((a, b) => a.date.localeCompare(b.date)),
+  };
+}

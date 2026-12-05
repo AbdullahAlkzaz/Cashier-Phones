@@ -461,3 +461,70 @@ export function purchasesReport(
 
   return { summary, days, suppliers };
 }
+
+export interface RepairsReportRows {
+  received: string[];
+  ready: Array<{ received_at: string; ready_at: string }>;
+  delivered: string[];
+  cancelled: string[];
+  payments: Array<{ type: "deposit" | "final" | "refund"; amount: number; paid_at: string }>;
+  open: { received: number; in_progress: number; ready: number };
+}
+
+/**
+ * Repairs report source. Timestamps are SQLite UTC text, so every range is the half-open
+ * Cairo-day range [fromUtc, toUtc) from resolvePeriod. datetime() normalises the stored
+ * text, so "YYYY-MM-DD HH:MM:SS" and ISO strings both compare correctly.
+ * Delivered and cancelled count only tickets whose current status is that one.
+ */
+export function repairsReportRows(db: Db, fromUtc: string, toUtc: string): RepairsReportRows {
+  const params = { fromUtc, toUtc };
+  const received = (
+    db
+      .prepare(
+        `SELECT received_at AS at FROM repair_tickets
+          WHERE datetime(received_at) >= @fromUtc AND datetime(received_at) < @toUtc`,
+      )
+      .all(params) as Array<{ at: string }>
+  ).map((r) => r.at);
+  const ready = db
+    .prepare(
+      `SELECT received_at, ready_at FROM repair_tickets
+        WHERE ready_at IS NOT NULL
+          AND datetime(ready_at) >= @fromUtc AND datetime(ready_at) < @toUtc`,
+    )
+    .all(params) as Array<{ received_at: string; ready_at: string }>;
+  const delivered = (
+    db
+      .prepare(
+        `SELECT delivered_at AS at FROM repair_tickets
+          WHERE status = 'delivered' AND delivered_at IS NOT NULL
+            AND datetime(delivered_at) >= @fromUtc AND datetime(delivered_at) < @toUtc`,
+      )
+      .all(params) as Array<{ at: string }>
+  ).map((r) => r.at);
+  const cancelled = (
+    db
+      .prepare(
+        `SELECT cancelled_at AS at FROM repair_tickets
+          WHERE status = 'cancelled' AND cancelled_at IS NOT NULL
+            AND datetime(cancelled_at) >= @fromUtc AND datetime(cancelled_at) < @toUtc`,
+      )
+      .all(params) as Array<{ at: string }>
+  ).map((r) => r.at);
+  const payments = db
+    .prepare(
+      `SELECT type, amount, paid_at FROM repair_payments
+        WHERE datetime(paid_at) >= @fromUtc AND datetime(paid_at) < @toUtc`,
+    )
+    .all(params) as RepairsReportRows["payments"];
+  const openRows = db
+    .prepare(
+      `SELECT status, COUNT(*) AS n FROM repair_tickets
+        WHERE status IN ('received','in_progress','ready') GROUP BY status`,
+    )
+    .all() as Array<{ status: "received" | "in_progress" | "ready"; n: number }>;
+  const open = { received: 0, in_progress: 0, ready: 0 };
+  for (const row of openRows) open[row.status] = row.n;
+  return { received, ready, delivered, cancelled, payments, open };
+}

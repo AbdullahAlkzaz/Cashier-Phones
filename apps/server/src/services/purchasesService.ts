@@ -456,6 +456,14 @@ export function voidPurchase(db: Db, id: number): Record<string, unknown> {
     if (!invoice) throw Errors.purchaseNotFound();
     const invId = Number(invoice.id);
     if (invoice.status !== "posted") throw Errors.purchaseVoided();
+    // A purchase return keeps counting after a void (reports and supplier debt), so a
+    // returned invoice must stay posted. Same rule as voidSale.
+    if (repo.purchaseReturnCount(db, invId) > 0)
+      throw new AppError(
+        409,
+        "PURCHASE_HAS_RETURNS",
+        "الفاتورة لها مرتجع — لا يمكن إلغاؤها",
+      );
     // Blocked while allocations exist beyond the first payment (e.g., supplier payments).
     if (allocationsRepo.hasLaterAllocations(db, "purchase_invoice", invId))
       throw Errors.purchasePaymentsExist();

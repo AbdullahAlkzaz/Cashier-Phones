@@ -493,3 +493,13 @@ export function setInvoiceSeller(
     "UPDATE purchase_invoices SET seller_name = ?, seller_phone = ?, seller_national_id = ? WHERE id = ?",
   ).run(seller.name, seller.phone, seller.national_id, invoiceId);
 }
+
+export function purchaseReturnCount(db: Db, invoiceId: number): number {
+  return (
+    db
+      .prepare(
+        "SELECT COUNT(*) AS n FROM purchase_returns WHERE purchase_invoice_id = ?",
+      )
+      .get(invoiceId) as { n: number }
+  ).n;
+}

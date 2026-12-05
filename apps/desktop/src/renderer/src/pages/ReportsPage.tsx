@@ -29,6 +29,8 @@ import { usePermissions, useVisibleTabs } from "../lib/usePermissions";
 
 type ReportsTab = "sales" | "profit" | "inventory" | "purchases" | "debts" | "repairs" | "cash";
 
+type PeriodPreset = "today" | "week" | "month" | "prevMonth";
+
 type ReportsContext = {
   today: string;
   current_month: { from: string; to: string };
@@ -190,6 +192,8 @@ export function ReportsPage() {
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
   const [inventoryPage, setInventoryPage] = useState(1);
+  // Which quick period is selected; null once the dates are edited by hand.
+  const [preset, setPreset] = useState<PeriodPreset | null>("month");
 
   const loadContext = useCallback(async () => {
     setLoading(true);
@@ -284,21 +288,25 @@ export function ReportsPage() {
 
   function applyToday() {
     if (!context) return;
+    setPreset("today");
     setDateFrom(context.today);
     setDateTo(context.today);
   }
   function applyWeek() {
     if (!context) return;
+    setPreset("week");
     setDateFrom(addDays(context.today, -6));
     setDateTo(context.today);
   }
   function applyMonth() {
     if (!context) return;
+    setPreset("month");
     setDateFrom(context.current_month.from);
     setDateTo(context.today);
   }
   function applyPrevMonth() {
     if (!context) return;
+    setPreset("prevMonth");
     setDateFrom(context.previous_month.from);
     setDateTo(context.previous_month.to);
   }
@@ -337,19 +345,19 @@ export function ReportsPage() {
               <div className="flex flex-wrap items-end gap-3">
                 <div className="w-44">
                   <Field label={ar.reports.period.from}>
-                    <Input type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} />
+                    <Input type="date" value={dateFrom} onChange={(e) => { setPreset(null); setDateFrom(e.target.value); }} />
                   </Field>
                 </div>
                 <div className="w-44">
                   <Field label={ar.reports.period.to}>
-                    <Input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} />
+                    <Input type="date" value={dateTo} onChange={(e) => { setPreset(null); setDateTo(e.target.value); }} />
                   </Field>
                 </div>
                 <div className="flex flex-wrap gap-2">
-                  <Button variant="ghost" onClick={applyToday} disabled={periodDisabled || loading}>{ar.reports.period.today}</Button>
-                  <Button variant="ghost" onClick={applyWeek} disabled={periodDisabled || loading}>{ar.reports.period.week}</Button>
-                  <Button variant="ghost" onClick={applyMonth} disabled={periodDisabled || loading}>{ar.reports.period.month}</Button>
-                  <Button variant="ghost" onClick={applyPrevMonth} disabled={periodDisabled || loading}>{ar.reports.period.prevMonth}</Button>
+                  <Button variant={preset === "today" ? "primary" : "ghost"} aria-pressed={preset === "today"} onClick={applyToday} disabled={periodDisabled || loading}>{ar.reports.period.today}</Button>
+                  <Button variant={preset === "week" ? "primary" : "ghost"} aria-pressed={preset === "week"} onClick={applyWeek} disabled={periodDisabled || loading}>{ar.reports.period.week}</Button>
+                  <Button variant={preset === "month" ? "primary" : "ghost"} aria-pressed={preset === "month"} onClick={applyMonth} disabled={periodDisabled || loading}>{ar.reports.period.month}</Button>
+                  <Button variant={preset === "prevMonth" ? "primary" : "ghost"} aria-pressed={preset === "prevMonth"} onClick={applyPrevMonth} disabled={periodDisabled || loading}>{ar.reports.period.prevMonth}</Button>
                 </div>
               </div>
               {loading && !context ? (

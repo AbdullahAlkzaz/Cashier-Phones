@@ -429,3 +429,31 @@ describe("ReportsPage purchases tab", () => {
     expect(screen.queryByText("المشتريات")).toBeNull();
   });
 });
+
+describe("ReportsPage period presets", () => {
+  it("marks the selected preset and clears it when the dates are edited", async () => {
+    mockReports(salesReport);
+    renderPage();
+    const pressed = (name: string) =>
+      screen.getByRole("button", { name }).getAttribute("aria-pressed");
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "اليوم" })).toHaveProperty("disabled", false);
+    });
+    expect(pressed("الشهر")).toBe("true");
+    expect(pressed("اليوم")).toBe("false");
+
+    fireEvent.click(screen.getByRole("button", { name: "الأسبوع" }));
+    expect(pressed("الأسبوع")).toBe("true");
+    expect(pressed("الشهر")).toBe("false");
+
+    fireEvent.click(screen.getByRole("button", { name: "الشهر السابق" }));
+    expect(pressed("الشهر السابق")).toBe("true");
+    expect(pressed("الأسبوع")).toBe("false");
+
+    fireEvent.change(screen.getByLabelText("من"), { target: { value: "2026-11-05" } });
+    for (const name of ["اليوم", "الأسبوع", "الشهر", "الشهر السابق"]) {
+      expect(pressed(name)).toBe("false");
+    }
+  });
+});

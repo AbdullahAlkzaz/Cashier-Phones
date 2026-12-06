@@ -32,6 +32,7 @@ export const colors = {
   blueSoft: "#DBEAFE",
   gray: "#6B7280",
   graySoft: "#F3F4F6",
+  lineSoft: "#E4E9F2",
 } as const;
 
 export const statusColors = {

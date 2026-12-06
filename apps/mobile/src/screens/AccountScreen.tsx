@@ -31,7 +31,7 @@ export function AccountScreen() {
 
   return (
     <Screen>
-      <ScreenHeader icon="●" title="حسابي" subtitle="بيانات الحساب والجهاز" />
+      <ScreenHeader icon="user" title="حسابي" subtitle="بيانات الحساب والجهاز" />
       <Card>
         <Title>{user?.name ?? "مستخدم"}</Title>
         <Subtitle>الدور: {roleLabel(user?.role)}</Subtitle>
@@ -46,5 +46,5 @@ export function AccountScreen() {
 }
 
 const styles = StyleSheet.create({
-  sectionLabel: { color: colors.muted, fontSize: 12, fontWeight: "700", textAlign: "right" },
+  sectionLabel: { color: colors.muted, fontSize: 12, fontWeight: "700" },
 });

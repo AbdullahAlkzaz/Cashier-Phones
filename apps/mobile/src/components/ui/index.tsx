@@ -16,7 +16,9 @@ import {
 import type { ReactNode, RefObject } from "react";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useConnection } from "../../state/ConnectionProvider";
+import { Icon } from "../Icon";
 import { colors, elevation, radii, spacing, statusColors, typeScale } from "../../theme";
+import { useTabBarHidden } from "../../navigation/TabBarVisibility";
 import { contentBottomPadding, layout } from "../../theme/layout";
 import { getStepperState, type StepperStep } from "../../theme/stepper";
 
@@ -33,19 +35,25 @@ export function Screen({
   scroll = true,
   contentStyle,
   extraBottomPadding = 0,
+  header,
 }: {
   children: ReactNode;
   scroll?: boolean;
   contentStyle?: ViewStyle;
   extraBottomPadding?: number;
+  /** Fixed above the scrolling content (an AppBar). */
+  header?: ReactNode;
 }) {
   const insets = useSafeAreaInsets();
-  const bottom = contentBottomPadding({
-    bottomInset: insets.bottom,
-    stickyBarHeight: extraBottomPadding,
-  });
-  if (!scroll) return <View style={[styles.screen, { paddingBottom: bottom }, contentStyle]}>{children}</View>;
-  return (
+  const barHidden = useTabBarHidden();
+  // With the bottom bar hidden there is nothing to clear: keep only the phone's safe area.
+  const bottom = barHidden
+    ? insets.bottom + spacing.xxl + extraBottomPadding
+    : contentBottomPadding({
+        bottomInset: insets.bottom,
+        stickyBarHeight: extraBottomPadding,
+      });
+  const body = scroll ? (
     <ScrollView
       style={styles.screen}
       contentContainerStyle={[styles.screenContent, { paddingBottom: bottom }, contentStyle]}
@@ -54,6 +62,55 @@ export function Screen({
     >
       {children}
     </ScrollView>
+  ) : (
+    <View style={[styles.screen, { paddingBottom: bottom }, contentStyle]}>{children}</View>
+  );
+  if (!header) return body;
+  return (
+    <View style={styles.screenWithHeader}>
+      {header}
+      {body}
+    </View>
+  );
+}
+
+/** Top bar of a full-screen page: back arrow, title and optional actions. */
+export function AppBar({
+  title,
+  subtitle,
+  onBack,
+  actions,
+}: {
+  title: string;
+  subtitle?: string;
+  onBack?: () => void;
+  actions?: ReactNode;
+}) {
+  return (
+    <View style={styles.appBar}>
+      {onBack ? (
+        <Pressable
+          onPress={onBack}
+          accessibilityRole="button"
+          accessibilityLabel="رجوع"
+          hitSlop={8}
+          style={styles.appBarBack}
+        >
+          <Icon name="arrow-right" size={20} color={colors.navy} />
+        </Pressable>
+      ) : null}
+      <View style={styles.appBarText}>
+        <AppText style={styles.appBarTitle} numberOfLines={1}>
+          {title}
+        </AppText>
+        {subtitle ? (
+          <AppText style={styles.appBarSubtitle} numberOfLines={1}>
+            {subtitle}
+          </AppText>
+        ) : null}
+      </View>
+      {actions ? <View style={styles.appBarActions}>{actions}</View> : null}
+    </View>
   );
 }
 
@@ -84,8 +141,10 @@ export function Button({
   tone = "primary",
   disabled = false,
   disabledReason,
+  icon,
 }: {
   label: string;
+  icon?: string;
   onPress: () => void | Promise<void>;
   loading?: boolean;
   tone?: ButtonTone;
@@ -117,14 +176,23 @@ export function Button({
             size="small"
           />
         ) : (
-          <AppText
-            style={[
-              styles.buttonText,
-              tone === "quiet" || tone === "secondary" ? styles.buttonTextSecondary : null,
-            ]}
-          >
-            {label}
-          </AppText>
+          <View style={styles.buttonContent}>
+            {icon ? (
+              <Icon
+                name={icon}
+                size={18}
+                color={tone === "quiet" || tone === "secondary" ? colors.brandDark : colors.white}
+              />
+            ) : null}
+            <AppText
+              style={[
+                styles.buttonText,
+                tone === "quiet" || tone === "secondary" ? styles.buttonTextSecondary : null,
+              ]}
+            >
+              {label}
+            </AppText>
+          </View>
         )}
       </Pressable>
       {disabled && disabledReason ? (
@@ -143,6 +211,8 @@ export function Field({
   secureTextEntry,
   keyboardType,
   inputRef,
+  multiline,
+  maxLength,
 }: {
   label: string;
   value: string;
@@ -152,19 +222,23 @@ export function Field({
   secureTextEntry?: boolean;
   keyboardType?: TextInputProps["keyboardType"];
   inputRef?: RefObject<TextInputInstance | null>;
+  multiline?: boolean;
+  maxLength?: number;
 }) {
   return (
     <View style={styles.field}>
       <AppText style={styles.label}>{label}</AppText>
       <TextInput
         ref={inputRef}
-        style={[styles.input, error ? styles.inputError : null]}
+        style={[styles.input, multiline ? styles.inputMultiline : null, error ? styles.inputError : null]}
         value={value}
         onChangeText={onChangeText}
         placeholder={placeholder}
         placeholderTextColor={colors.muted}
         secureTextEntry={secureTextEntry}
         keyboardType={keyboardType}
+        multiline={multiline}
+        maxLength={maxLength}
         autoCapitalize="none"
       />
       {error ? <AppText style={styles.fieldError}>{error}</AppText> : null}
@@ -188,7 +262,7 @@ export function ScreenHeader({
       <View style={styles.screenHeaderBody}>
         {icon ? (
           <View style={styles.iconBadge}>
-            <AppText style={styles.iconBadgeText}>{icon}</AppText>
+            <Icon name={icon} size={22} color={colors.brand} />
           </View>
         ) : null}
         <View style={styles.screenHeaderText}>
@@ -214,7 +288,7 @@ export function StatCard({
     <Card style={styles.statCard}>
       <View style={styles.statTop}>
         <AppText style={styles.statLabel}>{label}</AppText>
-        {icon ? <AppText style={styles.statIcon}>{icon}</AppText> : null}
+        {icon ? <Icon name={icon} size={20} color={colors.brand} /> : null}
       </View>
       <AppText style={styles.statValue}>{value}</AppText>
     </Card>
@@ -326,14 +400,17 @@ export function FilterChips({
   selected,
   onSelect,
 }: {
-  items: Array<{ key: string; label: string }>;
+  items: Array<{ key: string; label: string; icon?: string | undefined }>;
   selected: string;
   onSelect: (key: string) => void;
 }) {
   return (
     <ScrollView
       horizontal
+      nestedScrollEnabled
+      directionalLockEnabled
       showsHorizontalScrollIndicator={false}
+      style={styles.filterScroll}
       contentContainerStyle={styles.filterChips}
     >
       {items.map((item) => {
@@ -345,6 +422,9 @@ export function FilterChips({
             style={[styles.filterChip, active ? styles.filterChipActive : null]}
             accessibilityRole="button"
           >
+            {item.icon ? (
+              <Icon name={item.icon} size={16} color={active ? colors.white : colors.muted} />
+            ) : null}
             <AppText style={[styles.filterChipText, active ? styles.filterChipTextActive : null]}>
               {item.label}
             </AppText>
@@ -352,6 +432,30 @@ export function FilterChips({
         );
       })}
     </ScrollView>
+  );
+}
+
+export function IconButton({
+  icon,
+  label,
+  onPress,
+  disabled = false,
+}: {
+  icon: string;
+  label: string;
+  onPress: () => void;
+  disabled?: boolean;
+}) {
+  return (
+    <Pressable
+      onPress={onPress}
+      disabled={disabled}
+      style={[styles.searchFilterBtn, disabled ? { opacity: 0.5 } : null]}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+    >
+      <Icon name={icon} size={20} color={colors.navy} />
+    </Pressable>
   );
 }
 
@@ -368,14 +472,17 @@ export function SearchBar({
 }) {
   return (
     <View style={styles.searchBar}>
-      <TextInput
-        style={styles.searchBarInput}
-        value={value}
-        onChangeText={onChangeText}
-        placeholder={placeholder}
-        placeholderTextColor={colors.muted}
-        textAlign="right"
-      />
+      <View style={styles.searchBox}>
+        <Icon name="search" size={18} color={colors.muted} />
+        <TextInput
+          style={styles.searchBarInput}
+          value={value}
+          onChangeText={onChangeText}
+          placeholder={placeholder}
+          placeholderTextColor={colors.muted}
+
+        />
+      </View>
       {onFilterPress ? (
         <Pressable
           onPress={onFilterPress}
@@ -383,7 +490,7 @@ export function SearchBar({
           accessibilityRole="button"
           accessibilityLabel="تصفية"
         >
-          <AppText style={styles.searchFilterIcon}>⚙</AppText>
+          <Icon name="sliders-horizontal" size={20} color={colors.navy} />
         </Pressable>
       ) : null}
     </View>
@@ -414,7 +521,7 @@ export function ListRow({
           thumbnail
         ) : icon ? (
           <View style={styles.listRowIconBox}>
-            <AppText style={styles.listRowIcon}>{icon}</AppText>
+            <Icon name={icon} size={20} color={colors.brand} />
           </View>
         ) : null}
         <View style={styles.listRowBody}>
@@ -521,21 +628,45 @@ export function ConnectionChip() {
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.surface },
+  screenWithHeader: { flex: 1, backgroundColor: colors.surface },
+  appBar: {
+    minHeight: 52,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.md,
+    paddingHorizontal: layout.screenPaddingHorizontal,
+    paddingVertical: spacing.sm,
+    backgroundColor: colors.white,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.lineSoft,
+  },
+  appBarBack: {
+    width: 36,
+    height: 36,
+    borderRadius: 12,
+    backgroundColor: colors.surface,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  appBarText: { flex: 1, gap: 1 },
+  appBarTitle: { color: colors.navy, ...typeScale.section },
+  appBarSubtitle: { color: colors.muted, ...typeScale.secondary },
+  appBarActions: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
   screenContent: { padding: layout.screenPaddingHorizontal, gap: spacing.sm, paddingBottom: 24 },
   card: {
     backgroundColor: colors.white,
-    borderRadius: radii.card,
+    borderRadius: 16,
     borderWidth: 1,
-    borderColor: colors.line,
+    borderColor: colors.lineSoft,
     padding: layout.cardPadding,
     gap: spacing.sm,
   },
-  title: { color: colors.navy, ...typeScale.title, textAlign: "right" },
-  subtitle: { color: colors.muted, ...typeScale.body, textAlign: "right" },
+  title: { color: colors.navy, ...typeScale.title },
+  subtitle: { color: colors.muted, ...typeScale.body },
   buttonWrap: { gap: spacing.xs },
   button: {
-    minHeight: 48,
-    borderRadius: radii.pill,
+    minHeight: 44,
+    borderRadius: 12,
     backgroundColor: colors.brand,
     alignItems: "center",
     justifyContent: "center",
@@ -546,11 +677,12 @@ const styles = StyleSheet.create({
   buttonDestructive: { backgroundColor: colors.red },
   buttonPressed: { opacity: 0.88, transform: [{ scale: 0.995 }] },
   buttonDisabled: { opacity: 0.55 },
-  buttonText: { color: colors.white, fontSize: 16, fontWeight: "700" },
+  buttonContent: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: spacing.sm },
+  buttonText: { color: colors.white, fontSize: 15, fontWeight: "700" },
   buttonTextSecondary: { color: colors.brandDark },
-  disabledReason: { color: colors.muted, fontSize: 12, textAlign: "right" },
+  disabledReason: { color: colors.muted, fontSize: 12 },
   field: { gap: spacing.sm },
-  label: { color: colors.text, ...typeScale.label, textAlign: "right" },
+  label: { color: colors.text, ...typeScale.label },
   input: {
     minHeight: 44,
     borderWidth: 1,
@@ -559,11 +691,11 @@ const styles = StyleSheet.create({
     backgroundColor: colors.white,
     paddingHorizontal: spacing.md,
     color: colors.text,
-    textAlign: "right",
     fontSize: 14,
   },
   inputError: { borderColor: colors.red },
-  fieldError: { color: colors.red, fontSize: 12, textAlign: "right" },
+  inputMultiline: { minHeight: 96, paddingTop: spacing.md, textAlignVertical: "top" },
+  fieldError: { color: colors.red, fontSize: 12 },
   screenHeader: {
     flexDirection: "row",
     alignItems: "center",
@@ -581,18 +713,18 @@ const styles = StyleSheet.create({
   },
   iconBadgeText: { fontSize: 20, color: colors.brand },
   screenHeaderText: { flex: 1, gap: 2 },
-  screenHeaderTitle: { color: colors.navy, ...typeScale.header, textAlign: "right" },
-  screenHeaderSubtitle: { color: colors.muted, ...typeScale.body, textAlign: "right" },
+  screenHeaderTitle: { color: colors.navy, ...typeScale.header },
+  screenHeaderSubtitle: { color: colors.muted, ...typeScale.body },
   screenHeaderActions: { flexDirection: "row", gap: spacing.sm },
   statCard: { gap: spacing.sm, minWidth: 140 },
   statTop: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
   statLabel: { color: colors.muted, ...typeScale.label },
   statIcon: { fontSize: 18 },
-  statValue: { color: colors.navy, fontSize: 22, fontWeight: "800", textAlign: "right" },
+  statValue: { color: colors.navy, fontSize: 22, fontWeight: "800" },
   statusChip: {
     borderRadius: radii.pill,
     paddingHorizontal: spacing.md,
-    paddingVertical: 6,
+    paddingVertical: 4,
     alignSelf: "flex-start",
   },
   statusChipText: { fontSize: 12, fontWeight: "700" },
@@ -601,7 +733,7 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     alignItems: "center",
   },
-  sectionHeaderTitle: { color: colors.navy, ...typeScale.section, textAlign: "right" },
+  sectionHeaderTitle: { color: colors.navy, ...typeScale.section },
   sectionHeaderAction: { color: colors.brand, ...typeScale.label },
   stepper: { flexDirection: "row", alignItems: "flex-start" },
   stepperItem: { flex: 1, alignItems: "center", gap: spacing.sm },
@@ -625,11 +757,14 @@ const styles = StyleSheet.create({
   stepperLabel: { color: colors.muted, fontSize: 12, textAlign: "center" },
   stepperLabelCurrent: { color: colors.brandDark, fontWeight: "700" },
   stepperLabelDone: { color: colors.navy, fontWeight: "600" },
+  filterScroll: { flexGrow: 0 },
   filterChips: { gap: spacing.sm, paddingVertical: spacing.xs },
   filterChip: {
+    flexDirection: "row",
+    gap: 6,
     borderRadius: radii.pill,
     paddingHorizontal: spacing.md,
-    minHeight: 40,
+    minHeight: 36,
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: colors.white,
@@ -644,14 +779,22 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: spacing.sm,
   },
-  searchBarInput: {
+  searchBox: {
     flex: 1,
-    minHeight: 44,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.sm,
+    minHeight: 46,
     borderRadius: radii.input,
     backgroundColor: colors.white,
     borderWidth: 1,
     borderColor: colors.line,
     paddingHorizontal: spacing.md,
+  },
+  searchBarInput: {
+    flex: 1,
+    minHeight: 44,
+    padding: 0,
     color: colors.text,
     fontSize: 14,
   },
@@ -685,8 +828,8 @@ const styles = StyleSheet.create({
   },
   listRowIcon: { fontSize: 20 },
   listRowBody: { flex: 1, gap: 2 },
-  listRowTitle: { color: colors.brandDark, fontSize: 14, fontWeight: "700", textAlign: "right" },
-  listRowSubtitle: { color: colors.muted, fontSize: 12, textAlign: "right" },
+  listRowTitle: { color: colors.brandDark, fontSize: 14, fontWeight: "700" },
+  listRowSubtitle: { color: colors.muted, fontSize: 12 },
   listRowTrailing: { alignItems: "flex-end", gap: spacing.xs },
   listRowValue: { color: colors.navy, fontSize: 14, fontWeight: "700" },
   sheetOverlay: { flex: 1, justifyContent: "flex-end" },
@@ -701,8 +844,8 @@ const styles = StyleSheet.create({
   },
   sheet: {
     backgroundColor: colors.white,
-    borderTopLeftRadius: 28,
-    borderTopRightRadius: 28,
+    borderTopLeftRadius: 22,
+    borderTopRightRadius: 22,
     padding: spacing.xl,
     gap: spacing.md,
     maxHeight: "85%",
@@ -714,7 +857,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.line,
     alignSelf: "center",
   },
-  sheetTitle: { color: colors.navy, ...typeScale.section, textAlign: "right" },
+  sheetTitle: { color: colors.navy, ...typeScale.section },
   errorBanner: {
     backgroundColor: colors.redSoft,
     borderRadius: radii.input,
@@ -722,7 +865,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.red,
   },
-  errorText: { color: colors.red, fontSize: 14, textAlign: "right" },
+  errorText: { color: colors.red, fontSize: 14 },
   state: { alignItems: "center", justifyContent: "center", padding: spacing.xxxl, gap: spacing.md },
   stateText: { color: colors.muted, fontSize: 14, textAlign: "center" },
   chip: {

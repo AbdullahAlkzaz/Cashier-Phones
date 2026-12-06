@@ -3,14 +3,18 @@ import { Pressable, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppText, Card, ErrorBanner, Screen, Subtitle, Title } from "../components/ui";
 import { colors, contentBottomPadding, layout, radii, spacing } from "../theme";
+import { Icon } from "../components/Icon";
 import { SalesCartProvider } from "../sales/SalesCartContext";
 import { useAuth } from "../state/AuthProvider";
 import { AccountScreen } from "../screens/AccountScreen";
 import { ForbiddenScreen } from "../screens/ForbiddenScreen";
 import { PlaceholderScreen } from "../screens/PlaceholderScreen";
-import { SalesScreen } from "../screens/SalesScreen";
+import { RepairsScreen } from "../screens/RepairsScreen";
+import { SalesHome as SalesScreen } from "../sales/SalesHome";
 import { SearchScreen } from "../screens/SearchScreen";
+import { AppHeader, OfflineBanner } from "../components/AppHeader";
 import { TabBar } from "./TabBar";
+import { TabBarVisibilityProvider, useTabBarHidden } from "./TabBarVisibility";
 import { MORE_ROUTE } from "./nav";
 import { useNavigation } from "./NavigationProvider";
 
@@ -30,7 +34,9 @@ function MoreScreen() {
               onPress={() => navigate(screen.route)}
               style={styles.moreItem}
             >
-              <AppText style={styles.moreIcon}>{screen.icon}</AppText>
+              <View style={styles.moreIcon}>
+                <Icon name={screen.icon} size={20} color={colors.navy} />
+              </View>
               <AppText style={styles.moreLabel}>{screen.title}</AppText>
             </Pressable>
           ))}
@@ -48,8 +54,9 @@ function CurrentScreen() {
   if (!currentScreen) return <ForbiddenScreen />;
   if (!canAccessCurrent) return <ForbiddenScreen />;
 
-  if (currentScreen.route === "search") return <SearchScreen />;
+  if (currentScreen.route === "dashboard") return <SearchScreen />;
   if (currentScreen.route === "sales") return <SalesScreen />;
+  if (currentScreen.route === "repairs") return <RepairsScreen />;
   if (currentScreen.route === "account") return <AccountScreen />;
   if (currentScreen.placeholder) {
     return <PlaceholderScreen title={currentScreen.title} />;
@@ -57,10 +64,11 @@ function CurrentScreen() {
   return <PlaceholderScreen title={currentScreen.title} />;
 }
 
-export function AppShell() {
+function ShellBody() {
   const { forbiddenMessage, clearForbidden } = useAuth();
   const { currentRoute } = useNavigation();
   const insets = useSafeAreaInsets();
+  const tabBarHidden = useTabBarHidden();
 
   useEffect(() => {
     clearForbidden();
@@ -69,6 +77,8 @@ export function AppShell() {
   return (
     <SalesCartProvider>
       <View style={styles.container}>
+        {tabBarHidden ? null : <AppHeader />}
+        <OfflineBanner />
         {forbiddenMessage ? (
           <View style={styles.bannerWrap}>
             <ErrorBanner message={forbiddenMessage} onPress={clearForbidden} />
@@ -77,9 +87,17 @@ export function AppShell() {
         <View style={styles.content}>
           <CurrentScreen />
         </View>
-        <TabBar />
+        {tabBarHidden ? null : <TabBar />}
       </View>
     </SalesCartProvider>
+  );
+}
+
+export function AppShell() {
+  return (
+    <TabBarVisibilityProvider>
+      <ShellBody />
+    </TabBarVisibilityProvider>
   );
 }
 
@@ -99,12 +117,11 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: spacing.md,
   },
-  moreIcon: { fontSize: 18, color: colors.navy, width: 24, textAlign: "center" },
+  moreIcon: { width: 24, alignItems: "center", justifyContent: "center" },
   moreLabel: {
     flex: 1,
     color: colors.text,
     fontSize: 16,
     fontWeight: "600",
-    textAlign: "right",
   },
 });

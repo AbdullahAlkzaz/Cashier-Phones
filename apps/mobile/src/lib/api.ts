@@ -1,3 +1,4 @@
+import { repairQuery, type RepairDetail, type RepairPage, type RepairStats } from "../repairs/logic";
 import type { FetchLike, FetchResponseLike } from "./connection";
 
 export interface Secrets {
@@ -166,6 +167,51 @@ export interface CustomerListResponse {
   page: number;
   page_size: number;
   total: number;
+}
+
+export interface SaleListItem {
+  id: number;
+  number: number;
+  kind: string;
+  customer_id: number | null;
+  customer_name: string | null;
+  customer_phone: string | null;
+  invoice_date: string;
+  subtotal: number;
+  tax: number;
+  total: number;
+  status: string;
+  created_at: string;
+  returned_qty: number;
+  returned_total: number;
+  return_status: "none" | "partial" | "full";
+}
+
+export interface SalePage {
+  items: SaleListItem[];
+  page: number;
+  page_size: number;
+  total: number;
+}
+
+export interface SaleDetailItem {
+  id: number;
+  qty: number;
+  unit_price: number;
+  line_total: number;
+  product_name: string | null;
+  phone_brand: string | null;
+  phone_model: string | null;
+  imei: string | null;
+}
+
+export interface SaleDetail extends SaleListItem {
+  seller_name?: string | null;
+  paid?: number;
+  remaining?: number;
+  payment_status?: "paid" | "partial" | "unpaid";
+  items: SaleDetailItem[];
+  payments: Array<{ account: string; name: string; type: string; amount: number }>;
 }
 
 export interface SaleCreateResponse {
@@ -414,4 +460,26 @@ export const api = {
     request<CustomerListItem>("/customers", { method: "POST", body }),
   createSale: (body: unknown) =>
     request<SaleCreateResponse>("/sales", { method: "POST", body }),
+  listSales: (params: { search?: string; return_filter?: string; page?: number; page_size?: number }) => {
+    const qs = new URLSearchParams();
+    if (params.search) qs.set("search", params.search);
+    if (params.return_filter && params.return_filter !== "all") qs.set("return_filter", params.return_filter);
+    if (params.page) qs.set("page", String(params.page));
+    if (params.page_size) qs.set("page_size", String(params.page_size));
+    const suffix = qs.toString();
+    return request<SalePage>(`/sales${suffix ? `?${suffix}` : ""}`);
+  },
+  getSale: (id: number) => request<SaleDetail>(`/sales/${id}`),
+  /** Asks the server to print the sale receipt. Never retried automatically (it would print twice). */
+  printSale: (id: number) =>
+    request<{ ok: true; bytes: number }>(`/print/sales/${id}`, { method: "POST" }),
+  listRepairs: (params: { status: string; search: string; page: number }) =>
+    request<RepairPage>(`/repairs?${repairQuery(params)}`),
+  repairStats: (params: { status: string; search: string }) =>
+    request<RepairStats>(`/repairs/stats?${repairQuery(params)}`),
+  getRepair: (id: number) => request<RepairDetail>(`/repairs/${id}`),
+  createRepair: (body: unknown) =>
+    request<RepairDetail>("/repairs", { method: "POST", body }),
+  addRepairDeposit: (id: number, body: unknown) =>
+    request<RepairDetail>(`/repairs/${id}/deposit`, { method: "POST", body }),
 };

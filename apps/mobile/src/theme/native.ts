@@ -15,7 +15,7 @@ export const elevation = {
       shadowRadius: 16,
       shadowOffset: { width: 0, height: 4 },
     },
-    android: { elevation: 2 },
+    android: { elevation: 1 },
     default: {},
   }),
   floating: Platform.select({

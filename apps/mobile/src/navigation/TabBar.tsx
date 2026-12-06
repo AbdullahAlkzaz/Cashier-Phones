@@ -1,18 +1,42 @@
-import { Pressable, StyleSheet, View } from "react-native";
+import { useState } from "react";
+import { Alert, Image, Pressable, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { AppText } from "../components/ui";
-import { colors, elevation, layout, radii, spacing } from "../theme";
+import { Icon } from "../components/Icon";
+import { NOTCH_DATA } from "./notchShape";
+import { AppText, BottomSheet } from "../components/ui";
+import { requestNewSale } from "../sales/intent";
+import { usePermissions } from "../state/PermissionsProvider";
+import { colors, layout, radii, spacing } from "../theme";
+import { requestRepairIntake } from "../repairs/intent";
 import { MORE_ROUTE } from "./nav";
 import { useNavigation } from "./NavigationProvider";
+import { contextAction, splitTabs, visibleQuickActions, type QuickAction } from "./quickActions";
+
+const BAR_HEIGHT = 60;
+const NOTCH_WIDTH = 112;
+const FAB_SIZE = 52;
+const FAB_RISE = 28;
+
+interface TabItem {
+  key: string;
+  route: string;
+  icon: string;
+  label: string;
+  active: boolean;
+}
 
 export function TabBar() {
   const { currentRoute, navigate, layout: navLayout } = useNavigation();
+  const { can } = usePermissions();
   const insets = useSafeAreaInsets();
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const actions = visibleQuickActions(can);
+  const current = contextAction(currentRoute, can);
   const moreActive =
     currentRoute === MORE_ROUTE ||
     navLayout.more.some((screen) => screen.route === currentRoute);
 
-  const items = [
+  const items: TabItem[] = [
     ...navLayout.tabs.map((screen) => ({
       key: screen.id,
       route: screen.route,
@@ -21,79 +45,163 @@ export function TabBar() {
       active: screen.route === currentRoute,
     })),
     ...(navLayout.more.length > 0
-      ? [
-          {
-            key: "__more__",
-            route: MORE_ROUTE,
-            icon: "⋯",
-            label: "المزيد",
-            active: moreActive,
-          },
-        ]
+      ? [{ key: "__more__", route: MORE_ROUTE, icon: "menu", label: "المزيد", active: moreActive }]
       : []),
   ];
+  const hasFab = actions.length > 0;
+  const { start, end } = splitTabs(items, hasFab);
+
+  function run(action: QuickAction) {
+    if (!action.available) {
+      Alert.alert(action.label, "الشاشة دي لسه قيد التجهيز وهتتفعّل في التحديث القادم.");
+      return;
+    }
+    if (action.key === "new-sale") requestNewSale();
+    if (action.key === "repair-intake") requestRepairIntake();
+    navigate(action.route);
+  }
+
+  const renderTab = (item: TabItem) => (
+    <Pressable
+      key={item.key}
+      accessibilityRole="tab"
+      accessibilityState={{ selected: item.active }}
+      accessibilityLabel={item.label}
+      onPress={() => navigate(item.route)}
+      style={styles.tab}
+    >
+      <Icon name={item.icon} size={layout.tabBarIconSize + 2} color={item.active ? colors.brand : colors.muted} />
+      <AppText numberOfLines={1} style={[styles.label, item.active ? styles.labelActive : null]}>
+        {item.label}
+      </AppText>
+    </Pressable>
+  );
+
+  const groupHeight = BAR_HEIGHT + insets.bottom;
 
   return (
-    <View style={[styles.wrap, { bottom: layout.tabBarBottomMargin + insets.bottom }]} pointerEvents="box-none">
-      <View style={[styles.bar, elevation.floating]} accessibilityRole="tablist">
-        {items.map((item) => (
-          <Pressable
-            key={item.key}
-            accessibilityRole="tab"
-            accessibilityState={{ selected: item.active }}
-            accessibilityLabel={item.label}
-            onPress={() => navigate(item.route)}
-            style={[styles.tab, item.active ? styles.tabActive : null]}
+    <>
+      <View style={styles.wrap} pointerEvents="box-none">
+        <View style={styles.row} accessibilityRole="tablist">
+          <View
+            style={[
+              styles.group,
+              { height: groupHeight },
+              styles.groupStart,
+              hasFab ? null : styles.groupEnd,
+            ]}
           >
-            <AppText style={[styles.icon, item.active ? styles.iconActive : null]}>
-              {item.icon}
-            </AppText>
-            {item.active ? (
-              <AppText numberOfLines={1} style={styles.labelActive}>
-                {item.label}
-              </AppText>
-            ) : null}
+            {start.map(renderTab)}
+          </View>
+          {hasFab ? (
+            <>
+              <View style={{ width: NOTCH_WIDTH }}>
+                <Image
+                  source={{ uri: NOTCH_DATA }}
+                  style={{ width: NOTCH_WIDTH, height: BAR_HEIGHT }}
+                  resizeMode="stretch"
+                  fadeDuration={0}
+                  accessible={false}
+                />
+                <View style={{ height: insets.bottom, backgroundColor: colors.white }} />
+              </View>
+              <View style={[styles.group, { height: groupHeight }, styles.groupEnd]}>
+                {end.map(renderTab)}
+              </View>
+            </>
+          ) : null}
+        </View>
+        {hasFab ? (
+          <View style={styles.fabLayer} pointerEvents="box-none">
+            <Pressable
+              onPress={() => (current ? run(current) : setSheetOpen(true))}
+              accessibilityRole="button"
+              accessibilityLabel={current?.label ?? "إضافة سريعة"}
+              style={({ pressed }) => [styles.fab, pressed ? styles.fabPressed : null]}
+            >
+              <Icon name="plus" size={24} color={colors.white} />
+            </Pressable>
+          </View>
+        ) : null}
+      </View>
+
+      <BottomSheet visible={sheetOpen} onClose={() => setSheetOpen(false)} title="إضافة سريعة">
+        {actions.map((action) => (
+          <Pressable
+            key={action.key}
+            accessibilityRole="button"
+            accessibilityLabel={action.label}
+            onPress={() => {
+              setSheetOpen(false);
+              run(action);
+            }}
+            style={[styles.actionRow, !action.available ? styles.actionRowOff : null]}
+          >
+            <View style={styles.actionIcon}>
+              <Icon name={action.icon} size={22} color={colors.brand} />
+            </View>
+            <AppText style={styles.actionLabel}>{action.label}</AppText>
+            {!action.available ? <AppText style={styles.soon}>قريبًا</AppText> : null}
           </Pressable>
         ))}
-      </View>
-    </View>
+      </BottomSheet>
+    </>
   );
 }
 
 export const TAB_BAR_HEIGHT = layout.tabBarHeight;
 
 const styles = StyleSheet.create({
-  wrap: {
-    position: "absolute",
-    left: layout.tabBarHorizontalMargin,
-    right: layout.tabBarHorizontalMargin,
-  },
-  bar: {
-    minHeight: layout.tabBarHeight,
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: colors.white,
-    borderRadius: radii.pill,
-    padding: spacing.xs,
-    gap: spacing.xs,
-    borderWidth: 1,
-    borderColor: colors.line,
-  },
-  tab: {
+  wrap: { position: "absolute", left: 0, right: 0, bottom: 0, paddingTop: FAB_RISE },
+  row: { flexDirection: "row", alignItems: "flex-end" },
+  group: {
     flex: 1,
-    minHeight: 44,
-    borderRadius: radii.pill,
+    flexDirection: "row",
+    alignItems: "flex-start",
+    backgroundColor: colors.white,
+    borderTopWidth: 1,
+    borderColor: colors.line,
+    paddingTop: spacing.sm,
+  },
+  groupStart: { borderTopStartRadius: 26 },
+  groupEnd: { borderTopEndRadius: 26 },
+  tab: { flex: 1, alignItems: "center", gap: 3, paddingVertical: 2 },
+  label: { color: colors.muted, fontSize: 11, fontWeight: "600" },
+  labelActive: { color: colors.brand, fontWeight: "800" },
+  fabLayer: { position: "absolute", top: 0, left: 0, right: 0, alignItems: "center" },
+  fab: {
+    width: FAB_SIZE,
+    height: FAB_SIZE,
+    borderRadius: FAB_SIZE / 2,
+    backgroundColor: colors.brand,
     alignItems: "center",
     justifyContent: "center",
-    flexDirection: "row",
-    gap: 4,
-    paddingHorizontal: spacing.sm,
+    shadowColor: colors.navy,
+    shadowOpacity: 0.22,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 5,
   },
-  tabActive: {
-    backgroundColor: colors.brand,
+  fabPressed: { backgroundColor: colors.brandDark },
+  actionRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.md,
+    minHeight: 56,
+    borderRadius: radii.input,
+    borderWidth: 1,
+    borderColor: colors.line,
     paddingHorizontal: spacing.md,
   },
-  icon: { fontSize: layout.tabBarIconSize, color: colors.muted },
-  iconActive: { color: colors.white },
-  labelActive: { color: colors.white, fontSize: 12, fontWeight: "700" },
+  actionRowOff: { opacity: 0.55 },
+  actionIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    backgroundColor: colors.brandSoft,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  actionLabel: { flex: 1, color: colors.text, fontSize: 15, fontWeight: "700" },
+  soon: { color: colors.muted, fontSize: 12, fontWeight: "600" },
 });

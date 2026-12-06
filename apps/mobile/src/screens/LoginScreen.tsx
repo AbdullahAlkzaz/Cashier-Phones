@@ -58,7 +58,7 @@ export function LoginScreen() {
 
   return (
     <Screen>
-      <ScreenHeader icon="🔐" title="تسجيل الدخول" subtitle="ادخل إلى حسابك للمتابعة" />
+      <ScreenHeader icon="lock" title="تسجيل الدخول" subtitle="ادخل إلى حسابك للمتابعة" />
       <Card>
         <Subtitle>
           استخدم رمز دخول الكاشير أو كلمة سر المالك. يتم تسجيل الخروج تلقائيًا

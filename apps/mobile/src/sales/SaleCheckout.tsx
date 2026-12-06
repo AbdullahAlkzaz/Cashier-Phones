@@ -1,9 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { buildWhatsAppUrl, formatEGP } from "@cashier/shared";
 import { api, ApiError, type PaymentMethod, type SaleCreateResponse } from "../lib/api";
 import { useAuth } from "../state/AuthProvider";
+import { usePermissions } from "../state/PermissionsProvider";
+import { Icon } from "../components/Icon";
 import {
+  AppBar,
   AppText,
   Button,
   Card,
@@ -11,12 +15,11 @@ import {
   ErrorBanner,
   Field,
   LoadingState,
-  ScreenHeader,
-  Subtitle,
-  Title,
+  SearchBar,
   colors,
 } from "../components/ui";
-import { radii, spacing, typeScale } from "../theme";
+import { radii, spacing } from "../theme";
+import { parseAmountInput, piastersToInput } from "./amountInput";
 import type { CartState } from "./cart";
 import {
   buildSaleBody,
@@ -28,8 +31,21 @@ import {
   type PayRow,
   type SaleCustomer,
 } from "./checkout";
+import { balanceNote, creditLimitNote } from "./customerInfo";
 
 type CustomerRow = { id: number; name: string; phone: string | null; credit_limit: number | null; remaining?: number };
+
+const MODES: ReadonlyArray<{ key: CheckoutMode; label: string; icon: string }> = [
+  { key: "cash", label: "نقدي كامل", icon: "banknote" },
+  { key: "partial", label: "دفع جزئي", icon: "coins" },
+  { key: "full", label: "آجل بالكامل", icon: "clock" },
+];
+
+function methodIcon(type: string): string {
+  if (type === "cash") return "banknote";
+  if (type === "wallet") return "wallet";
+  return "credit-card";
+}
 
 function makePayRow(account = ""): PayRow {
   return { id: `${Date.now()}-${Math.random()}`, account, amount: null };
@@ -48,18 +64,25 @@ export interface SaleCheckoutProps {
   onSavingChange?: (saving: boolean) => void;
 }
 
+/** New sale, step 2 of 2: settlement type, customer, payment methods, confirm. The sale logic is unchanged. */
 export function SaleCheckout({ cart, total, idempotencyKey, onCancel, onSuccess, onSavingChange }: SaleCheckoutProps) {
   const auth = useAuth();
+  const { can } = usePermissions();
+  const insets = useSafeAreaInsets();
+  const canCredit = can("action.sale.credit");
+  const canManageCustomers = can("action.customer.manage");
   const [methods, setMethods] = useState<PaymentMethod[]>([]);
   const [methodsLoading, setMethodsLoading] = useState(true);
   const [methodsError, setMethodsError] = useState<string | null>(null);
   const [mode, setMode] = useState<CheckoutMode>("cash");
   const [rows, setRows] = useState<PayRow[]>([makePayRow("")]);
+  const [amountText, setAmountText] = useState<Record<string, string>>({});
   const [customer, setCustomer] = useState<SaleCustomer | null>(null);
   const [customerQuery, setCustomerQuery] = useState("");
   const [customers, setCustomers] = useState<CustomerRow[]>([]);
   const [customersLoading, setCustomersLoading] = useState(false);
   const [customerError, setCustomerError] = useState<string | null>(null);
+  const [newCustomerOpen, setNewCustomerOpen] = useState(false);
   const [newCustomerName, setNewCustomerName] = useState("");
   const [newCustomerPhone, setNewCustomerPhone] = useState("");
   const [creatingCustomer, setCreatingCustomer] = useState(false);
@@ -146,6 +169,12 @@ export function SaleCheckout({ cart, total, idempotencyKey, onCancel, onSuccess,
     setRows((prev) => prev.map((r) => (r.id === id ? { ...r, ...patch } : r)));
   };
 
+  const onAmountChange = (id: string, raw: string) => {
+    const parsed = parseAmountInput(raw);
+    setAmountText((prev) => ({ ...prev, [id]: parsed.text }));
+    setRow(id, { amount: parsed.amount });
+  };
+
   const removeRow = (id: string) => {
     setRows((prev) => {
       const next = prev.filter((r) => r.id !== id);
@@ -171,6 +200,7 @@ export function SaleCheckout({ cart, total, idempotencyKey, onCancel, onSuccess,
   };
 
   const selectMode = (next: CheckoutMode) => {
+    if (next !== "cash" && !canCredit) return;
     setFieldErrors({});
     setSubmitError(null);
     setMode(next);
@@ -273,6 +303,7 @@ export function SaleCheckout({ cart, total, idempotencyKey, onCancel, onSuccess,
       setCustomerQuery(created.name);
       setNewCustomerName("");
       setNewCustomerPhone("");
+      setNewCustomerOpen(false);
     } catch (e) {
       const view = await auth.handleError(e);
       setCustomerError(view.message);
@@ -281,273 +312,372 @@ export function SaleCheckout({ cart, total, idempotencyKey, onCancel, onSuccess,
     }
   };
 
+  const openWhatsApp = (phone: string | null) => {
+    const url = buildWhatsAppUrl(phone);
+    if (url) void Linking.openURL(url);
+  };
+
   const showCustomer = mode === "partial" || mode === "full";
   const paidLabel = mode === "full" ? 0 : evaluation.paid;
   const remainingLabel = mode === "full" ? total : evaluation.remaining;
+  const owes = remainingLabel > 0;
+  const balance = customer ? balanceNote(customer.remaining) : null;
+  const limit = customer ? creditLimitNote(customer.credit_limit) : null;
+  const customerLabel = mode === "cash" ? "عميل نقدي" : customer ? customer.name : "لم يُختر بعد";
 
   return (
-    <KeyboardAvoidingView style={styles.root} behavior={Platform.OS === "ios" ? "padding" : undefined}>
-      <ScrollView
-        style={styles.scroll}
-        contentContainerStyle={styles.scrollContent}
-        keyboardShouldPersistTaps="handled"
-        showsVerticalScrollIndicator={false}
-      >
-        <ScreenHeader icon="✓" title="إتمام البيع" subtitle="راجع المبلغ وحدد طريقة الدفع" />
-        <Card>
-          <View style={styles.totalRow}>
-            <AppText style={styles.totalLabel}>الإجمالي</AppText>
-            <AppText style={styles.totalValue}>{formatEGP(total)}</AppText>
-          </View>
-          <View style={styles.totalRow}>
-            <AppText style={styles.totalLabel}>المدفوع الآن</AppText>
-            <AppText style={styles.totalValue}>{formatEGP(paidLabel)}</AppText>
-          </View>
-          <View style={styles.totalRow}>
-            <AppText style={[styles.totalLabel, remainingLabel > 0 ? styles.debtText : null]}>
-              {remainingLabel > 0 ? "باقي عليه" : "المتبقي"}
-            </AppText>
-            <AppText style={[styles.totalValue, remainingLabel > 0 ? styles.debtText : null]}>
-              {formatEGP(Math.max(0, remainingLabel))}
-            </AppText>
-          </View>
-        </Card>
-
-        <Card>
-          <Title>طريقة السداد</Title>
-          <View style={styles.modeRow}>
-            {([
-              ["cash", "نقدي كامل"],
-              ["partial", "دفع جزئي"],
-              ["full", "آجل بالكامل"],
-            ] as const).map(([key, label]) => (
-              <Pressable
-                key={key}
-                style={[styles.modeBtn, mode === key ? styles.modeBtnActive : null]}
-                onPress={() => selectMode(key)}
-                accessibilityRole="button"
-              >
-                <AppText style={[styles.modeText, mode === key ? styles.modeTextActive : null]}>{label}</AppText>
-              </Pressable>
-            ))}
-          </View>
-        </Card>
-
-        {showCustomer ? (
-          <Card>
-            <Title>العميل</Title>
-            <Subtitle>مطلوب عند وجود باقي على العميل.</Subtitle>
-            {customer ? (
-              <View style={styles.selectedCustomer}>
-                <AppText style={styles.customerName}>{customer.name}</AppText>
-                {customer.phone ? (
-                  <Pressable
-                    onPress={() => {
-                      const url = buildWhatsAppUrl(customer.phone);
-                      if (url) void Linking.openURL(url);
-                    }}
-                    accessibilityRole="link"
-                    accessibilityLabel={`فتح واتساب للرقم ${customer.phone}`}
-                  >
-                    <AppText style={[styles.customerMeta, styles.phoneLink]}>{customer.phone} · واتساب</AppText>
-                  </Pressable>
-                ) : (
-                  <AppText style={styles.customerMeta}>بدون رقم</AppText>
-                )}
-                {typeof customer.remaining === "number" ? (
-                  <AppText style={[styles.customerMeta, customer.remaining > 0 ? styles.debtText : styles.creditText]}>
-                    {customer.remaining > 0 ? `عليه ${formatEGP(customer.remaining)}` : customer.remaining < 0 ? `له ${formatEGP(Math.abs(customer.remaining))}` : "لا يوجد رصيد"}
-                  </AppText>
-                ) : null}
-                <Button label="تغيير العميل" onPress={() => setCustomer(null)} tone="quiet" />
+    <View style={styles.root}>
+      <AppBar
+        title="إتمام البيع"
+        subtitle={`${cart.items.length} صنف`}
+        onBack={() => {
+          if (!saving) onCancel();
+        }}
+      />
+      <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+        <ScrollView
+          style={styles.flex}
+          contentContainerStyle={styles.scrollContent}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+        >
+          <View style={styles.column}>
+            <Card>
+              <View style={styles.totalRow}>
+                <AppText style={styles.finalLabel}>الإجمالي</AppText>
+                <AppText style={styles.finalValue}>{formatEGP(total)}</AppText>
               </View>
-            ) : (
-              <>
-                <Field label="بحث عن عميل" value={customerQuery} onChangeText={setCustomerQuery} placeholder="اسم العميل أو رقم الهاتف" error={fieldErrors.customer ?? null} />
-                {customersLoading ? <LoadingState label="جارٍ البحث..." /> : null}
-                {customerError ? <ErrorBanner message={customerError} /> : null}
-                {customerQuery.trim() && !customersLoading ? (
-                  <View style={styles.customerList}>
-                    {customers.map((c) => (
-                      <Pressable key={c.id} style={styles.customerRow} onPress={() => setCustomer(toSaleCustomer(c))} accessibilityRole="button">
-                        <AppText style={styles.customerName}>{c.name}</AppText>
-                        {c.phone ? (
-                          <Pressable
-                            onPress={(e) => {
-                              e.stopPropagation?.();
-                              const url = buildWhatsAppUrl(c.phone);
-                              if (url) void Linking.openURL(url);
-                            }}
-                            accessibilityRole="link"
-                            accessibilityLabel={`فتح واتساب للرقم ${c.phone}`}
-                          >
-                            <AppText style={[styles.customerMeta, styles.phoneLink]}>{c.phone}</AppText>
-                          </Pressable>
-                        ) : null}
-                      </Pressable>
-                    ))}
-                    {customers.length === 0 ? <EmptyState message="لا يوجد عميل بهذا الاسم" /> : null}
-                  </View>
-                ) : null}
-                <View style={styles.newCustomerBox}>
-                  <AppText style={styles.sectionLabel}>عميل جديد</AppText>
-                  <Field label="اسم العميل" value={newCustomerName} onChangeText={setNewCustomerName} />
-                  <Field label="رقم الهاتف (اختياري)" value={newCustomerPhone} onChangeText={setNewCustomerPhone} keyboardType="phone-pad" />
-                  {buildWhatsAppUrl(newCustomerPhone) ? (
+              <View style={styles.divider} />
+              <View style={styles.totalRow}>
+                <AppText style={styles.totalLabel}>العميل</AppText>
+                <AppText style={styles.totalValueSmall} numberOfLines={1}>{customerLabel}</AppText>
+              </View>
+              <View style={styles.totalRow}>
+                <AppText style={styles.totalLabel}>المدفوع الآن</AppText>
+                <AppText style={styles.totalValueSmall}>{formatEGP(paidLabel)}</AppText>
+              </View>
+              <View style={styles.totalRow}>
+                <AppText style={[styles.totalLabel, owes ? styles.debtText : null]}>{owes ? "باقي عليه" : "المتبقي"}</AppText>
+                <AppText style={[styles.totalValueSmall, owes ? styles.debtText : null]}>{formatEGP(Math.max(0, remainingLabel))}</AppText>
+              </View>
+            </Card>
+
+            <Card>
+              <AppText style={styles.sectionLabel}>نوع السداد</AppText>
+              <View style={styles.modeRow}>
+                {MODES.map((m) => {
+                  const active = mode === m.key;
+                  const locked = m.key !== "cash" && !canCredit;
+                  return (
                     <Pressable
-                      onPress={() => {
-                        const url = buildWhatsAppUrl(newCustomerPhone);
-                        if (url) void Linking.openURL(url);
-                      }}
-                      accessibilityRole="link"
-                      accessibilityLabel="فتح واتساب لهذا الرقم"
+                      key={m.key}
+                      style={[styles.modeBtn, active ? styles.modeBtnActive : null, locked ? styles.modeBtnLocked : null]}
+                      onPress={() => selectMode(m.key)}
+                      disabled={locked || saving}
+                      accessibilityRole="button"
+                      accessibilityLabel={m.label}
+                      accessibilityState={{ selected: active, disabled: locked }}
                     >
-                      <AppText style={styles.phoneLink}>فتح واتساب لهذا الرقم</AppText>
+                      <Icon name={m.icon} size={20} color={active ? colors.brandDark : colors.muted} />
+                      <AppText style={[styles.modeText, active ? styles.modeTextActive : null]}>{m.label}</AppText>
                     </Pressable>
-                  ) : null}
-                  <Button label="إضافة العميل" onPress={createCustomer} loading={creatingCustomer} tone="secondary" />
-                </View>
-              </>
-            )}
-          </Card>
-        ) : null}
-
-        {mode !== "full" ? (
-          <Card>
-            <Title>الدفع</Title>
-            {methodsLoading ? <LoadingState label="جارٍ تحميل وسائل الدفع..." /> : null}
-            {methodsError ? <ErrorBanner message={methodsError} /> : null}
-            {!methodsLoading && !methodsError && methods.length === 0 ? (
-              <EmptyState message="لا توجد وسيلة دفع متاحة" />
-            ) : null}
-            {rows.map((row, idx) => (
-              <View key={row.id} style={styles.payRow}>
-                <AppText style={styles.sectionLabel}>وسيلة {idx + 1}</AppText>
-                <View style={styles.methodList}>
-                  {methods.map((m) => {
-                    const active = row.account === m.code;
-                    return (
-                      <Pressable
-                        key={m.code}
-                        style={[styles.methodChip, active ? styles.methodChipActive : null]}
-                        onPress={() => setRow(row.id, { account: m.code })}
-                        accessibilityRole="button"
-                      >
-                        <AppText style={[styles.methodChipText, active ? styles.methodChipTextActive : null]}>
-                          {m.identifier ? `${m.name} — ${m.identifier}` : m.name}
-                        </AppText>
-                      </Pressable>
-                    );
-                  })}
-                </View>
-                <Field
-                  label="المبلغ (ج.م)"
-                  value={row.amount === null ? "" : String(row.amount / 100)}
-                  onChangeText={(v) => {
-                    const clean = v.replace(/[^\d.]/g, "");
-                    if (!clean) { setRow(row.id, { amount: null }); return; }
-                    const n = Number(clean);
-                    if (!Number.isFinite(n)) return;
-                    setRow(row.id, { amount: Math.round(n * 100) });
-                  }}
-                  keyboardType="decimal-pad"
-                  placeholder={mode === "cash" && rows.length === 1 ? formatEGP(total).replace(" ج.م", "") : "0"}
-                />
-                {rows.length > 1 ? (
-                  <Button label="حذف الوسيلة" onPress={() => removeRow(row.id)} tone="quiet" />
-                ) : null}
+                  );
+                })}
               </View>
-            ))}
-            <Button label="إضافة وسيلة دفع" onPress={addRow} tone="secondary" disabled={methods.every((m) => rows.some((r) => r.account === m.code))} />
-            {mode === "partial" ? (
-              <AppText style={styles.hint}>المدفوع يجب أن يكون أقل من الإجمالي، والباقي يُسجل على العميل.</AppText>
+              {!canCredit ? <AppText style={styles.hint}>الدفع الآجل يحتاج صلاحية من المالك.</AppText> : null}
+            </Card>
+
+            {showCustomer ? (
+              <Card>
+                <View style={styles.cardHead}>
+                  <Icon name="user" size={18} color={colors.brandDark} />
+                  <AppText style={styles.cardTitle}>العميل</AppText>
+                  <AppText style={styles.required}>مطلوب</AppText>
+                </View>
+                {customer ? (
+                  <>
+                    <View style={styles.customerBox}>
+                      <View style={styles.avatar}>
+                        <Icon name="user" size={20} color={colors.brand} />
+                      </View>
+                      <View style={styles.customerBody}>
+                        <AppText style={styles.customerName}>{customer.name}</AppText>
+                        {customer.phone ? (
+                          <Pressable
+                            style={styles.phoneRow}
+                            onPress={() => openWhatsApp(customer.phone)}
+                            accessibilityRole="link"
+                            accessibilityLabel={`فتح واتساب للرقم ${customer.phone}`}
+                          >
+                            <Icon name="message-circle" size={14} color={colors.green} />
+                            <AppText style={styles.phoneLink}>{customer.phone}</AppText>
+                          </Pressable>
+                        ) : (
+                          <AppText style={styles.customerMeta}>بدون رقم</AppText>
+                        )}
+                        {balance ? (
+                          <AppText
+                            style={[
+                              styles.customerMeta,
+                              balance.tone === "debt" ? styles.debtText : balance.tone === "credit" ? styles.creditText : null,
+                            ]}
+                          >
+                            {balance.text}
+                          </AppText>
+                        ) : null}
+                        {limit ? (
+                          <AppText style={[styles.customerMeta, limit.blocked ? styles.debtText : null]}>{limit.text}</AppText>
+                        ) : null}
+                      </View>
+                    </View>
+                    <Button label="تغيير العميل" icon="user" onPress={() => setCustomer(null)} tone="quiet" />
+                  </>
+                ) : (
+                  <>
+                    <SearchBar value={customerQuery} onChangeText={setCustomerQuery} placeholder="اسم العميل أو رقم الهاتف" />
+                    {fieldErrors.customer ? <AppText style={styles.fieldError}>{fieldErrors.customer}</AppText> : null}
+                    {customersLoading ? <LoadingState label="جارٍ البحث..." /> : null}
+                    {customerError ? <ErrorBanner message={customerError} /> : null}
+                    {customerQuery.trim() && !customersLoading ? (
+                      <View style={styles.customerList}>
+                        {customers.map((c) => (
+                          <Pressable
+                            key={c.id}
+                            style={styles.customerRow}
+                            onPress={() => setCustomer(toSaleCustomer(c))}
+                            accessibilityRole="button"
+                            accessibilityLabel={c.name}
+                          >
+                            <View style={styles.avatar}>
+                              <Icon name="user" size={18} color={colors.brand} />
+                            </View>
+                            <View style={styles.customerBody}>
+                              <AppText style={styles.customerName}>{c.name}</AppText>
+                              <AppText style={styles.customerMeta}>{c.phone ?? "بدون رقم"}</AppText>
+                            </View>
+                          </Pressable>
+                        ))}
+                        {customers.length === 0 ? <EmptyState message="لا يوجد عميل بهذا الاسم" /> : null}
+                      </View>
+                    ) : null}
+                    {canManageCustomers ? (
+                      newCustomerOpen ? (
+                        <View style={styles.newCustomerBox}>
+                          <AppText style={styles.sectionLabel}>عميل جديد</AppText>
+                          <Field label="اسم العميل" value={newCustomerName} onChangeText={setNewCustomerName} />
+                          <Field label="رقم الهاتف (اختياري)" value={newCustomerPhone} onChangeText={setNewCustomerPhone} keyboardType="phone-pad" />
+                          <Button label="إضافة العميل" icon="user-plus" onPress={createCustomer} loading={creatingCustomer} tone="secondary" />
+                        </View>
+                      ) : (
+                        <Button label="عميل جديد" icon="user-plus" onPress={() => setNewCustomerOpen(true)} tone="secondary" />
+                      )
+                    ) : null}
+                  </>
+                )}
+              </Card>
             ) : null}
-          </Card>
-        ) : null}
 
-        {submitError ? <ErrorBanner message={submitError} /> : null}
-        {saveMessage ? <Card><AppText style={styles.saveMsg}>{saveMessage}</AppText></Card> : null}
-      </ScrollView>
+            {mode === "full" ? (
+              <Card>
+                <View style={styles.cardHead}>
+                  <Icon name="clock" size={18} color={colors.amber} />
+                  <AppText style={styles.cardTitle}>بيع آجل بالكامل</AppText>
+                </View>
+                <AppText style={styles.hint}>
+                  {`سيُسجّل كامل المبلغ على ${customer?.name ?? "العميل"}، ويمكن استلامه لاحقًا من كشف حسابه.`}
+                </AppText>
+              </Card>
+            ) : (
+              <Card>
+                <View style={styles.cardHead}>
+                  <Icon name="wallet" size={18} color={colors.brandDark} />
+                  <AppText style={styles.cardTitle}>طريقة الدفع</AppText>
+                </View>
+                {methodsLoading ? <LoadingState label="جارٍ تحميل وسائل الدفع..." /> : null}
+                {methodsError ? <ErrorBanner message={methodsError} /> : null}
+                {!methodsLoading && !methodsError && methods.length === 0 ? (
+                  <EmptyState message="لا توجد وسيلة دفع متاحة" />
+                ) : null}
+                {rows.map((row, idx) => (
+                  <View key={row.id} style={[styles.payRow, idx > 0 ? styles.payRowSplit : null]}>
+                    <View style={styles.payRowHead}>
+                      <AppText style={styles.sectionLabel}>{`وسيلة ${idx + 1}`}</AppText>
+                      {rows.length > 1 ? (
+                        <Pressable
+                          style={styles.removeBtn}
+                          onPress={() => removeRow(row.id)}
+                          accessibilityRole="button"
+                          accessibilityLabel="حذف وسيلة الدفع"
+                          hitSlop={8}
+                        >
+                          <Icon name="trash-2" size={18} color={colors.red} />
+                        </Pressable>
+                      ) : null}
+                    </View>
+                    <View style={styles.methodList}>
+                      {methods.map((m) => {
+                        const active = row.account === m.code;
+                        return (
+                          <Pressable
+                            key={m.code}
+                            style={[styles.methodChip, active ? styles.methodChipActive : null]}
+                            onPress={() => setRow(row.id, { account: m.code })}
+                            accessibilityRole="button"
+                            accessibilityState={{ selected: active }}
+                          >
+                            <Icon name={methodIcon(m.type)} size={16} color={active ? colors.brandDark : colors.muted} />
+                            <AppText style={[styles.methodChipText, active ? styles.methodChipTextActive : null]}>
+                              {m.identifier ? `${m.name} — ${m.identifier}` : m.name}
+                            </AppText>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                    <Field
+                      label="المبلغ (ج.م)"
+                      value={amountText[row.id] ?? (row.amount === null ? "" : piastersToInput(row.amount))}
+                      onChangeText={(v) => onAmountChange(row.id, v)}
+                      keyboardType="decimal-pad"
+                      placeholder={mode === "cash" && rows.length === 1 ? formatEGP(total).replace(" ج.م", "") : "0"}
+                    />
+                  </View>
+                ))}
+                <Button
+                  label="إضافة وسيلة دفع"
+                  icon="plus"
+                  onPress={addRow}
+                  tone="secondary"
+                  disabled={methods.every((m) => rows.some((r) => r.account === m.code))}
+                />
+                {mode === "partial" ? (
+                  <AppText style={styles.hint}>المدفوع يجب أن يكون أقل من الإجمالي، والباقي يُسجل على العميل.</AppText>
+                ) : null}
+              </Card>
+            )}
 
-      <View style={styles.stickyFooter}>
-        <View style={styles.footerRow}>
-          <AppText style={styles.footerLabel}>المتبقي</AppText>
-          <AppText style={[styles.footerValue, remainingLabel > 0 ? styles.debtText : null]}>{formatEGP(Math.max(0, remainingLabel))}</AppText>
+            {submitError ? <ErrorBanner message={submitError} /> : null}
+            {saveMessage ? <Card><AppText style={styles.saveMsg}>{saveMessage}</AppText></Card> : null}
+          </View>
+        </ScrollView>
+
+        <View style={[styles.footer, { paddingBottom: insets.bottom + spacing.sm }]}>
+          <View style={styles.column}>
+            <View style={styles.footerRow}>
+              <AppText style={styles.footerLabel}>{owes ? "باقي عليه" : "المتبقي"}</AppText>
+              <AppText style={[styles.footerValue, owes ? styles.debtText : null]}>{formatEGP(Math.max(0, remainingLabel))}</AppText>
+            </View>
+            <Button
+              label={saving ? "جارٍ الحفظ..." : "تأكيد البيع"}
+              icon="circle-check"
+              tone="confirm"
+              onPress={submit}
+              loading={saving}
+              disabled={saving || methodsLoading || (!methodsError && methods.length === 0)}
+              disabledReason={saving ? "انتظر حتى اكتمال حفظ الفاتورة" : undefined}
+            />
+          </View>
         </View>
-        <Button
-          label={saving ? "جارٍ الحفظ..." : "تأكيد البيع"}
-          onPress={submit}
-          loading={saving}
-          disabled={saving || methodsLoading || (!methodsError && methods.length === 0)}
-          disabledReason={saving ? "انتظر حتى اكتمال حفظ الفاتورة" : undefined}
-        />
-        <Button label="رجوع للسلة" onPress={onCancel} tone="secondary" disabled={saving} disabledReason={saving ? "انتظر حتى اكتمال حفظ الفاتورة" : undefined} />
-      </View>
-    </KeyboardAvoidingView>
+      </KeyboardAvoidingView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1 },
-  scroll: { flex: 1 },
-  scrollContent: { gap: spacing.sm, paddingBottom: spacing.md },
-  totalRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
-  totalLabel: { color: colors.text, fontSize: 14, fontWeight: "600" },
-  totalValue: { color: colors.navy, fontSize: 16, fontWeight: "800" },
+  root: { flex: 1, backgroundColor: colors.surface },
+  flex: { flex: 1 },
+  scrollContent: { padding: spacing.lg, paddingBottom: spacing.xxl },
+  column: { width: "100%", maxWidth: 720, alignSelf: "center", gap: spacing.md },
+  totalRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: spacing.md },
+  totalLabel: { color: colors.muted, fontSize: 14, fontWeight: "600" },
+  totalValueSmall: { color: colors.navy, fontSize: 15, fontWeight: "800", flexShrink: 1 },
+  finalLabel: { color: colors.navy, fontSize: 15, fontWeight: "700" },
+  finalValue: { color: colors.brandDark, fontSize: 22, fontWeight: "800" },
+  divider: { height: 1, backgroundColor: colors.lineSoft },
   debtText: { color: colors.red },
   creditText: { color: colors.green },
-  modeRow: { flexDirection: "row", gap: spacing.sm, flexWrap: "wrap" },
+  sectionLabel: { color: colors.navy, fontSize: 14, fontWeight: "700" },
+  modeRow: { flexDirection: "row", gap: spacing.sm },
   modeBtn: {
     flex: 1,
-    minHeight: 44,
-    borderRadius: radii.pill,
+    minHeight: 72,
+    borderRadius: 12,
     borderWidth: 1,
     borderColor: colors.line,
     alignItems: "center",
     justifyContent: "center",
-    paddingHorizontal: spacing.md,
+    gap: spacing.xs,
+    paddingHorizontal: spacing.sm,
     backgroundColor: colors.white,
   },
   modeBtnActive: { backgroundColor: colors.brandSoft, borderColor: colors.brand },
-  modeText: { color: colors.text, fontSize: 12, fontWeight: "700" },
+  modeBtnLocked: { opacity: 0.45 },
+  modeText: { color: colors.muted, fontSize: 13, fontWeight: "700", textAlign: "center" },
   modeTextActive: { color: colors.brandDark },
-  selectedCustomer: { gap: spacing.xs },
-  customerList: { gap: spacing.sm },
-  customerRow: {
-    borderWidth: 1,
-    borderColor: colors.line,
-    borderRadius: radii.input,
-    padding: spacing.md,
-    minHeight: 44,
+  hint: { color: colors.muted, fontSize: 12 },
+  cardHead: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
+  cardTitle: { flex: 1, color: colors.navy, fontSize: 15, fontWeight: "700" },
+  required: { color: colors.red, fontSize: 12, fontWeight: "700" },
+  fieldError: { color: colors.red, fontSize: 12 },
+  customerBox: { flexDirection: "row", alignItems: "center", gap: spacing.md },
+  avatar: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    backgroundColor: colors.brandSoft,
+    alignItems: "center",
     justifyContent: "center",
   },
-  customerName: { color: colors.navy, fontSize: 14, fontWeight: "700", textAlign: "right" },
-  customerMeta: { color: colors.muted, fontSize: 12, textAlign: "right" },
-  phoneLink: { color: colors.green, textDecorationLine: "underline" },
-  newCustomerBox: { gap: spacing.sm, borderTopWidth: 1, borderTopColor: colors.line, paddingTop: spacing.md },
-  sectionLabel: { color: colors.navy, ...typeScale.label, textAlign: "right" },
-  payRow: { gap: spacing.sm, borderTopWidth: 1, borderTopColor: colors.line, paddingTop: spacing.md },
+  customerBody: { flex: 1, gap: 2 },
+  customerName: { color: colors.navy, fontSize: 14, fontWeight: "700" },
+  customerMeta: { color: colors.muted, fontSize: 12 },
+  phoneRow: { flexDirection: "row", alignItems: "center", gap: spacing.xs },
+  phoneLink: { color: colors.green, fontSize: 12, textDecorationLine: "underline" },
+  customerList: { gap: spacing.sm },
+  customerRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.md,
+    borderWidth: 1,
+    borderColor: colors.lineSoft,
+    borderRadius: 12,
+    backgroundColor: colors.white,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    minHeight: 56,
+  },
+  newCustomerBox: { gap: spacing.sm, borderTopWidth: 1, borderTopColor: colors.lineSoft, paddingTop: spacing.md },
+  payRow: { gap: spacing.sm },
+  payRowSplit: { borderTopWidth: 1, borderTopColor: colors.lineSoft, paddingTop: spacing.md },
+  payRowHead: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  removeBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 12,
+    backgroundColor: colors.redSoft,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   methodList: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
   methodChip: {
-    minHeight: 40,
+    minHeight: 44,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.sm,
     paddingHorizontal: spacing.md,
     borderRadius: radii.pill,
     borderWidth: 1,
     borderColor: colors.line,
-    alignItems: "center",
-    justifyContent: "center",
     backgroundColor: colors.white,
   },
   methodChipActive: { backgroundColor: colors.brandSoft, borderColor: colors.brand },
-  methodChipText: { color: colors.text, fontSize: 12, fontWeight: "600" },
+  methodChipText: { color: colors.text, fontSize: 13, fontWeight: "600" },
   methodChipTextActive: { color: colors.brandDark },
-  hint: { color: colors.muted, fontSize: 12, textAlign: "right" },
   saveMsg: { color: colors.brandDark, fontSize: 14, fontWeight: "700", textAlign: "center" },
-  stickyFooter: {
+  footer: {
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.sm,
     borderTopWidth: 1,
     borderTopColor: colors.line,
-    paddingTop: spacing.sm,
-    gap: spacing.sm,
     backgroundColor: colors.surface,
   },
   footerRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },

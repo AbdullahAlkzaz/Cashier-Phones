@@ -50,7 +50,6 @@ describe("visible screens by role template", () => {
     const perms = DEFAULT_TEMPLATES.cashier;
     expect(ids(visibleScreens(MOBILE_SCREENS, perms, false))).toEqual([
       "dashboard",
-      "search",
       "sales",
       "repairs",
       "inventory",
@@ -63,7 +62,6 @@ describe("visible screens by role template", () => {
     const perms = DEFAULT_TEMPLATES.technician;
     expect(ids(visibleScreens(MOBILE_SCREENS, perms, false))).toEqual([
       "dashboard",
-      "search",
       "repairs",
       "account",
     ]);
@@ -103,10 +101,10 @@ describe("tab layout", () => {
     expect(layout.more).toHaveLength(0);
   });
 
-  it("splits into 4 tabs plus more when more than 5 are visible", () => {
+  it("splits into 3 tabs plus more when more than 4 are visible", () => {
     const layout = tabLayout(MOBILE_SCREENS.slice(0, 6));
-    expect(layout.tabs).toHaveLength(4);
-    expect(layout.more).toHaveLength(2);
+    expect(layout.tabs).toHaveLength(3);
+    expect(layout.more).toHaveLength(3);
     expect(layout.tabs.length + layout.more.length).toBe(6);
   });
 

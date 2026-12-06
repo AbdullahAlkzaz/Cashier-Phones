@@ -7,11 +7,10 @@ import {
   Card,
   EmptyState,
   ErrorBanner,
-  Field,
   LoadingState,
   Screen,
   ScreenHeader,
-  Subtitle,
+  SearchBar,
 } from "../components/ui";
 import { colors, spacing, typeScale } from "../theme";
 
@@ -48,6 +47,7 @@ function groupResults(items: SearchResult[]) {
   }));
 }
 
+/** The home screen: search sits at the top, as in any ordinary app. */
 export function SearchScreen() {
   const { handleError } = useAuth();
   const [query, setQuery] = useState("");
@@ -98,30 +98,31 @@ export function SearchScreen() {
   }, [query, handleError]);
 
   const groups = useMemo(() => groupResults(items), [items]);
+  const hasQuery = query.trim().length > 0;
 
   return (
     <Screen>
-      <ScreenHeader icon="⌕" title="البحث" subtitle="ابحث بالاسم أو رقم الهاتف أو رقم الفاتورة" />
-      <Card>
-        <Subtitle>النتائج للعرض فقط.</Subtitle>
-        <Field
-          label="بحث"
-          value={query}
-          onChangeText={setQuery}
-          placeholder="اكتب للبحث..."
-        />
-        {loading ? <LoadingState label="جارٍ البحث..." /> : null}
-        {error ? <ErrorBanner message={error} /> : null}
-        {!loading && !error && !query.trim() ? (
-          <EmptyState message="اكتب رقم الهاتف أو اسم الصنف للبحث" />
-        ) : null}
-        {!loading && !error && query.trim() && items.length === 0 ? (
+      <SearchBar
+        value={query}
+        onChangeText={setQuery}
+        placeholder="ابحث بالاسم أو الباركود أو رقم الهاتف أو الفاتورة"
+      />
+      <ScreenHeader icon="house" title="الرئيسية" subtitle="ابحث عن أي منتج أو عميل أو فاتورة أو تذكرة" />
+      {loading ? <LoadingState label="جارٍ البحث..." /> : null}
+      {error ? <ErrorBanner message={error} /> : null}
+      {!loading && !error && !hasQuery ? (
+        <Card>
+          <EmptyState message="اكتب في البحث بالأعلى للوصول لأي شيء بسرعة" />
+        </Card>
+      ) : null}
+      {!loading && !error && hasQuery && items.length === 0 ? (
+        <Card>
           <EmptyState message="لا توجد نتائج مطابقة" />
-        ) : null}
-        {!loading && !error && items.length > 0 ? (
-          <AppText style={styles.total}>عدد النتائج: {items.length}</AppText>
-        ) : null}
-      </Card>
+        </Card>
+      ) : null}
+      {!loading && !error && items.length > 0 ? (
+        <AppText style={styles.total}>عدد النتائج: {items.length}</AppText>
+      ) : null}
 
       {groups.map((group) => (
         <View key={group.type} style={styles.group}>
@@ -140,15 +141,14 @@ export function SearchScreen() {
 }
 
 const styles = StyleSheet.create({
-  total: { color: colors.muted, fontSize: 13, textAlign: "right" },
+  total: { color: colors.muted, fontSize: 13 },
   group: { gap: spacing.sm },
   groupTitle: {
     color: colors.navy,
     ...typeScale.section,
-    textAlign: "right",
     marginTop: spacing.xs,
   },
-  resultTitle: { color: colors.text, fontSize: 15, fontWeight: "700", textAlign: "right" },
-  resultSubtitle: { color: colors.muted, fontSize: 13, textAlign: "right" },
-  resultNumber: { color: colors.brand, fontSize: 13, textAlign: "right" },
+  resultTitle: { color: colors.text, fontSize: 15, fontWeight: "700" },
+  resultSubtitle: { color: colors.muted, fontSize: 13 },
+  resultNumber: { color: colors.brand, fontSize: 13 },
 });

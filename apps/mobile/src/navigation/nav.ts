@@ -1,7 +1,7 @@
 import { can as hasPermission } from "@cashier/shared";
 import type { MobileScreenDef } from "./screens";
 
-export const MAX_VISIBLE_TABS = 5;
+export const MAX_VISIBLE_TABS = 4;
 export const MORE_ROUTE = "__more__";
 
 export interface TabLayout {

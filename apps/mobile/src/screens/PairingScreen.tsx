@@ -113,7 +113,7 @@ export function PairingScreen() {
 
   return (
     <Screen>
-      <ScreenHeader icon="🔗" title="ربط الجهاز" subtitle="امسح QR أو أدخل الكود يدويًا" />
+      <ScreenHeader icon="link" title="ربط الجهاز" subtitle="امسح QR أو أدخل الكود يدويًا" />
       <Card>
         <Subtitle>
           امسح رمز QR من جهاز الكاشير، أو أدخل العنوان والكود يدويًا.
@@ -245,7 +245,7 @@ const styles = StyleSheet.create({
   },
   camera: { width: "100%", height: 280 },
   cameraFallback: { gap: spacing.md, paddingVertical: spacing.sm },
-  fallbackText: { color: colors.muted, fontSize: 14, textAlign: "right", lineHeight: 22 },
+  fallbackText: { color: colors.muted, fontSize: 14, lineHeight: 22 },
   scanMessage: { color: colors.red, fontSize: 14, textAlign: "center", fontWeight: "600" },
   pairingState: {
     backgroundColor: colors.brandSoft,

@@ -13,12 +13,13 @@ import {
   api,
   buildHeaders,
   pairBody,
+  request,
   type LoginResponse,
   type Me,
   type PairResult,
   type Secrets,
 } from "../lib/api";
-import { loadConnectionMode, saveConnectionUrls } from "../lib/connection";
+import { loadConnectionMode, loadConnectionUrls, mergeTailscaleUrlFromConnectionInfo, saveConnectionUrls } from "../lib/connection";
 import { FORBIDDEN_SCREEN_MESSAGE, mapApiError, type ApiErrorView } from "../lib/errors";
 import { pairFromScannedLink } from "../lib/pairingFlow";
 import {
@@ -45,7 +46,9 @@ interface AuthValue {
   pairingNeeded: boolean;
   startupError: string | null;
   forbiddenMessage: string | null;
+  remoteOwnerOnlyMessage: string | null;
   clearForbidden: () => void;
+  clearRemoteOwnerOnly: () => void;
   refresh: () => Promise<void>;
   pairManual: (input: ManualPairInput) => Promise<void>;
   pairScanned: (link: PairLink) => Promise<void>;
@@ -112,11 +115,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [pairingNeeded, setPairingNeeded] = useState(true);
   const [startupError, setStartupError] = useState<string | null>(null);
   const [forbiddenMessage, setForbiddenMessage] = useState<string | null>(null);
+  const [remoteOwnerOnlyMessage, setRemoteOwnerOnlyMessage] = useState<string | null>(null);
 
   const handleError = useCallback(async (error: unknown): Promise<ApiErrorView> => {
     const view = mapApiError(error);
     if (view.message === FORBIDDEN_SCREEN_MESSAGE) {
       setForbiddenMessage(FORBIDDEN_SCREEN_MESSAGE);
+    }
+    if (view.action === "remoteOwnerOnly") {
+      setRemoteOwnerOnlyMessage(view.message);
     }
     if (view.action === "clearSession") {
       await clearSession();
@@ -133,6 +140,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const clearForbidden = useCallback(() => setForbiddenMessage(null), []);
+  const clearRemoteOwnerOnly = useCallback(() => setRemoteOwnerOnlyMessage(null), []);
 
   const refresh = useCallback(async () => {
     setStartupError(null);
@@ -147,7 +155,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setMe(null);
       setPairingNeeded(false);
       const urls = connection.urls;
-      const hasRemote = Boolean(urls.remote);
+      const hasRemote = Boolean(urls.remote || urls.tailscale);
       setStartupError(
         hasRemote
           ? "لا يوجد اتصال بالخادم. تحقق من الواي فاي أو الرابط البعيد"
@@ -160,6 +168,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setMe(nextMe);
       setPairingNeeded(!nextMe.device);
       if (!nextMe.user && secrets.sessionToken) await clearSession();
+      // LAN only: update tailscale_url from verified server response. Do not clear on transient failure.
+      if (mode === "lan") {
+        try {
+          const info = await request<{ tailscale_url?: string }>("/connection-info");
+          await mergeTailscaleUrlFromConnectionInfo(secureStore, info.tailscale_url);
+        } catch {
+          // transient / not confirmed => keep existing tailscale_url
+        }
+      }
     } catch (error) {
       const view = await handleError(error);
       setMe(null);
@@ -185,8 +202,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       deviceName: DEFAULT_DEVICE_NAME,
       server: result.server,
     });
+    const prev = await loadConnectionUrls(secureStore);
     await saveConnectionUrls(secureStore, {
       lan: result.server.lan_url || "",
+      ...(prev.tailscale ? { tailscale: prev.tailscale } : {}),
       ...(result.server.remote_url ? { remote: result.server.remote_url } : {}),
     });
     await connection.refresh();
@@ -232,6 +251,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // Local logout must still succeed when the server is unreachable.
     }
     await clearSession();
+    setRemoteOwnerOnlyMessage(null);
     await refresh();
   }, [refresh]);
 
@@ -242,6 +262,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setMe(null);
     setPairingNeeded(true);
     setStartupError(null);
+    setRemoteOwnerOnlyMessage(null);
   }, [connection]);
 
   const value = useMemo<AuthValue>(
@@ -251,7 +272,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       pairingNeeded,
       startupError,
       forbiddenMessage,
+      remoteOwnerOnlyMessage,
       clearForbidden,
+      clearRemoteOwnerOnly,
       refresh,
       pairManual,
       pairScanned,
@@ -266,7 +289,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       pairingNeeded,
       startupError,
       forbiddenMessage,
+      remoteOwnerOnlyMessage,
       clearForbidden,
+      clearRemoteOwnerOnly,
       refresh,
       pairManual,
       pairScanned,

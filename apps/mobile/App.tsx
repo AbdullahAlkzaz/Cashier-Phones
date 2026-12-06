@@ -7,6 +7,7 @@ import { AppShell } from "./src/navigation/AppShell";
 import { NavigationProvider } from "./src/navigation/NavigationProvider";
 import { LoginScreen } from "./src/screens/LoginScreen";
 import { PairingScreen } from "./src/screens/PairingScreen";
+import { RemoteOwnerOnlyScreen } from "./src/screens/RemoteOwnerOnlyScreen";
 import { AuthProvider, useAuth } from "./src/state/AuthProvider";
 import { ConnectionProvider, useConnection } from "./src/state/ConnectionProvider";
 import { PermissionsProvider } from "./src/state/PermissionsProvider";
@@ -35,6 +36,11 @@ function Root() {
         <>
           <AppHeader />
           <PairingScreen />
+        </>
+      ) : auth.remoteOwnerOnlyMessage ? (
+        <>
+          <AppHeader />
+          <RemoteOwnerOnlyScreen />
         </>
       ) : auth.me?.user ? (
         <PermissionsProvider me={auth.me}>

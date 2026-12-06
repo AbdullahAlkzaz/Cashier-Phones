@@ -607,6 +607,7 @@ export function EmptyState({ message }: { message: string }) {
 
 const MODE_LABEL = {
   lan: "محلي",
+  tailscale: "Tailscale",
   remote: "بعيد",
   none: "غير متصل",
 } as const;
@@ -618,7 +619,7 @@ export function ConnectionChip() {
       style={[
         styles.chip,
         mode === "lan" ? styles.chipLan : null,
-        mode === "remote" ? styles.chipRemote : null,
+        mode === "remote" || mode === "tailscale" ? styles.chipRemote : null,
       ]}
     >
       <AppText style={styles.chipText}>{MODE_LABEL[mode]}</AppText>

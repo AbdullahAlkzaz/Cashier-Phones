@@ -1,12 +1,14 @@
 import { verifyServer } from "./identity";
+import { normalizeTailscaleBaseUrl } from "./tailscale";
 
-export type ConnectionMode = "lan" | "remote" | "none";
+export type ConnectionMode = "lan" | "tailscale" | "remote" | "none";
 
 /** Same key as STORAGE_KEYS.deviceToken; repeated here so this file stays free of native imports. */
 const DEVICE_TOKEN_KEY = "cashier.secret.deviceToken";
 
 export interface ConnectionUrls {
   lan: string;
+  tailscale?: string;
   remote?: string;
 }
 
@@ -29,13 +31,15 @@ export type FetchLike = (
 
 export const CONNECTION_KEYS = {
   lan: "cashier.connection.lan",
+  tailscale: "cashier.connection.tailscale",
   remote: "cashier.connection.remote",
   mode: "cashier.connection.mode",
 } as const;
 
-export function normalizeBaseUrl(input: string, kind: "lan" | "remote"): string {
+export function normalizeBaseUrl(input: string, kind: "lan" | "remote" | "tailscale"): string {
   const value = input.trim().replace(/\/+$/, "");
   if (!value) return "";
+  if (kind === "tailscale") return normalizeTailscaleBaseUrl(value);
   const match = /^(https?):\/\/([^\s/?#]+)(?:\/[^\s]*)?$/.exec(value);
   if (!match) throw new Error("أدخل رابطًا صحيحًا يبدأ ب http أو https");
   const protocol = match[1];
@@ -48,11 +52,14 @@ export function normalizeBaseUrl(input: string, kind: "lan" | "remote"): string 
 
 export async function loadConnectionUrls(store: KeyValueStore): Promise<ConnectionUrls> {
   const lan = await store.getItem(CONNECTION_KEYS.lan);
+  const tailscale = await store.getItem(CONNECTION_KEYS.tailscale);
   const remote = await store.getItem(CONNECTION_KEYS.remote);
-  return {
-    lan: lan ? normalizeBaseUrl(lan, "lan") : "",
-    ...(remote ? { remote: normalizeBaseUrl(remote, "remote") } : {}),
-  };
+  const out: ConnectionUrls = { lan: lan ? normalizeBaseUrl(lan, "lan") : "" };
+  if (tailscale) {
+    try { out.tailscale = normalizeBaseUrl(tailscale, "tailscale"); } catch { /* ignore invalid stored value */ }
+  }
+  if (remote) out.remote = normalizeBaseUrl(remote, "remote");
+  return out;
 }
 
 export async function saveConnectionUrls(
@@ -61,9 +68,12 @@ export async function saveConnectionUrls(
 ): Promise<ConnectionUrls> {
   const saved: ConnectionUrls = {
     lan: normalizeBaseUrl(urls.lan, "lan"),
+    ...(urls.tailscale ? { tailscale: normalizeBaseUrl(urls.tailscale, "tailscale") } : {}),
     ...(urls.remote ? { remote: normalizeBaseUrl(urls.remote, "remote") } : {}),
   };
   await store.setItem(CONNECTION_KEYS.lan, saved.lan);
+  if (saved.tailscale) await store.setItem(CONNECTION_KEYS.tailscale, saved.tailscale);
+  else await store.removeItem?.(CONNECTION_KEYS.tailscale);
   if (saved.remote) await store.setItem(CONNECTION_KEYS.remote, saved.remote);
   else await store.removeItem?.(CONNECTION_KEYS.remote);
   return saved;
@@ -74,6 +84,7 @@ export function activeBaseUrl(
   urls: ConnectionUrls,
 ): string | undefined {
   if (mode === "lan") return urls.lan || undefined;
+  if (mode === "tailscale") return urls.tailscale || undefined;
   if (mode === "remote") return urls.remote || undefined;
   return undefined;
 }
@@ -110,7 +121,7 @@ async function healthOk(
   }
 }
 
-/** LAN first; a ~1s failure falls back to the HTTPS tunnel. */
+/** LAN first; then Tailscale (owner-only remote); then public HTTPS remote. */
 export async function selectConnection(
   fetcher: FetchLike,
   urls: ConnectionUrls,
@@ -122,6 +133,7 @@ export async function selectConnection(
     (await healthOk(fetcher, url, timeoutMs)) &&
     (!deviceToken || (await verifyServer(fetcher, url, deviceToken)));
   if (await usable(urls.lan)) return "lan";
+  if (urls.tailscale && (await usable(urls.tailscale))) return "tailscale";
   if (urls.remote && (await usable(urls.remote))) return "remote";
   return "none";
 }
@@ -189,7 +201,32 @@ export async function loadConnectionMode(
   store: KeyValueStore,
 ): Promise<ConnectionMode> {
   const value = await store.getItem(CONNECTION_KEYS.mode);
-  return value === "lan" || value === "remote" || value === "none"
+  return value === "lan" || value === "tailscale" || value === "remote" || value === "none"
     ? value
     : "none";
+}
+
+/**
+ * Merge tailscale_url from a VERIFIED server response (LAN only).
+ * - successful response with tailscale_url => save normalized value
+ * - successful response without tailscale_url => confirmed absent => clear stored tailscale
+ * - failed request => caller must NOT call this (keeps existing value)
+ */
+export async function mergeTailscaleUrlFromConnectionInfo(
+  store: KeyValueStore,
+  tailscaleUrl: string | undefined,
+): Promise<ConnectionUrls> {
+  const current = await loadConnectionUrls(store);
+  if (!tailscaleUrl) {
+    if (!current.tailscale) return current;
+    const next: ConnectionUrls = { lan: current.lan, ...(current.remote ? { remote: current.remote } : {}) };
+    return saveConnectionUrls(store, next);
+  }
+  try {
+    const normalized = normalizeBaseUrl(tailscaleUrl, "tailscale");
+    if (current.tailscale === normalized) return current;
+    return saveConnectionUrls(store, { ...current, tailscale: normalized });
+  } catch {
+    return current;
+  }
 }

@@ -1,11 +1,17 @@
 import { ApiError } from "./api";
+import {
+  REMOTE_ACTION_BLOCKED_MESSAGE,
+  REMOTE_OWNER_ONLY_MESSAGE,
+  REMOTE_PASSWORD_ONLY_MESSAGE,
+} from "./remoteAccess";
 
 export type ApiErrorAction =
   | "none"
   | "clearSession"
   | "pairing"
   | "reenterKey"
-  | "remoteAuthOff";
+  | "remoteAuthOff"
+  | "remoteOwnerOnly";
 
 export interface ApiErrorView {
   message: string;
@@ -76,6 +82,12 @@ export function mapApiError(error: unknown): ApiErrorView {
         message: `${message}. فعّل نظام الدخول من جهاز الكاشير قبل الوصول البعيد`,
         action: "remoteAuthOff",
       };
+    case "REMOTE_OWNER_ONLY":
+      return { message: REMOTE_OWNER_ONLY_MESSAGE, action: "remoteOwnerOnly" };
+    case "REMOTE_PASSWORD_ONLY":
+      return { message: REMOTE_PASSWORD_ONLY_MESSAGE, action: "none" };
+    case "REMOTE_ACTION_BLOCKED":
+      return { message: REMOTE_ACTION_BLOCKED_MESSAGE, action: "none" };
     default:
       if (error.status === 403) {
         return { message: FORBIDDEN_SCREEN_MESSAGE, action: "none" };

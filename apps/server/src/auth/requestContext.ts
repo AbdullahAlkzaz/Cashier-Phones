@@ -82,8 +82,10 @@ export interface RequestContextDeps {
   localSetupToken?: string;
   isLoopback: (ip: string) => boolean;
   hasLocalToken: (req: FastifyRequest, token?: string) => boolean;
-  /** Listener addresses that classify a request as coming from Tailscale. */
-  tailscaleListeners?: ReadonlyArray<Pick<ListenerSource, "host" | "port">>;
+  /** Actual LAN listener(s) the server is bound to (for fail-closed classification). */
+  lanListeners?: Array<Pick<ListenerSource, "host" | "port">>;
+  /** Tailscale listener(s); mutable so runtime retry can update after startup. */
+  tailscaleListeners?: Array<Pick<ListenerSource, "host" | "port">>;
   /** Phase 2: enforce owner-only policy on tailscale-classified requests. */
   remoteOwnerOnlyEnabled?: boolean;
 }
@@ -97,13 +99,24 @@ export class RequestContext {
   constructor(readonly deps: RequestContextDeps) {}
 
   source(req: FastifyRequest): RequestSource {
-    const source = classifyRequestSource(req, this.deps.tailscaleListeners ?? []);
+    const source = classifyRequestSource(req, {
+      lanListeners: this.deps.lanListeners ?? [],
+      tailscaleListeners: this.deps.tailscaleListeners ?? [],
+    });
     setRequestSource(req, source);
     return source;
   }
 
   isRemoteOwnerOnlyActive(req: FastifyRequest): boolean {
-    return this.deps.remoteOwnerOnlyEnabled === true && requestSource(req) === "tailscale";
+    return this.deps.remoteOwnerOnlyEnabled === true && requestSource(req) === "remote";
+  }
+
+  /** Mutable refs for runtime listener updates (tailscale retry/rebind). */
+  getLanListeners(): Array<Pick<ListenerSource, "host" | "port">> {
+    return (this.deps.lanListeners ??= []);
+  }
+  getTailscaleListeners(): Array<Pick<ListenerSource, "host" | "port">> {
+    return (this.deps.tailscaleListeners ??= []);
   }
 
   resolveDevice(req: FastifyRequest, required: boolean): DeviceRow | undefined {

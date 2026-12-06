@@ -15,10 +15,10 @@ export function isViaTunnel(req: FastifyRequest): boolean {
   return TUNNEL_HEADERS.some((name) => req.headers[name] !== undefined);
 }
 
-export type RequestSource = "lan" | "tailscale";
+export type RequestSource = "lan" | "remote";
 
 export interface ListenerSource {
-  kind: RequestSource;
+  kind: "lan" | "tailscale";
   host: string;
   port: number;
 }
@@ -29,25 +29,44 @@ function normalizeHost(value: string | undefined): string | undefined {
   return normalized === "" ? undefined : normalized;
 }
 
+function sameListener(
+  localAddress: string | undefined,
+  localPort: number | undefined,
+  listener: Pick<ListenerSource, "host" | "port">,
+): boolean {
+  const host = normalizeHost(listener.host);
+  if (!host || !localAddress) return false;
+  return host === localAddress && listener.port === localPort;
+}
+
 /**
- * Classifies the request by the actual listener that accepted it (socket local
- * address/port), not by client-controlled headers. Unknown listeners default to
- * "lan" so the default/flag-off path keeps existing behavior.
+ * Fail-closed source classification by actual listener localAddress/localPort.
+ * - Loopback => lan (exception for local desktop/tests, as before).
+ * - Configured LAN bind listener => lan.
+ * - Anything else (including tailscale, unknown non-loopback, mismatched bind) => remote.
  */
 export function classifyRequestSource(
   req: FastifyRequest,
-  tailscaleListeners: ReadonlyArray<Pick<ListenerSource, "host" | "port">>,
+  options: {
+    lanListeners: ReadonlyArray<Pick<ListenerSource, "host" | "port">>;
+    tailscaleListeners: ReadonlyArray<Pick<ListenerSource, "host" | "port">>;
+  },
 ): RequestSource {
-  if (tailscaleListeners.length === 0) return "lan";
   const localAddress = normalizeHost(req.socket.localAddress);
   const localPort = req.socket.localPort;
-  for (const listener of tailscaleListeners) {
-    const host = normalizeHost(listener.host);
-    if (!host || !localAddress) continue;
-    if (host !== localAddress) continue;
-    if (listener.port === localPort) return "tailscale";
+  const remoteIp = normalizeHost(req.socket.remoteAddress) ?? normalizeHost(req.ip);
+  // Loopback exception (local desktop/tests) always stays lan.
+  if (localAddress && isLoopback(localAddress)) return "lan";
+  if (!localAddress) {
+    // Inject/synthetic requests may not expose localAddress; preserve loopback behavior.
+    return remoteIp && isLoopback(remoteIp) ? "lan" : "remote";
   }
-  return "lan";
+  for (const listener of options.lanListeners) {
+    if (sameListener(localAddress, localPort, listener)) return "lan";
+  }
+  // Tailscale listeners and any unknown non-loopback listener are treated as remote.
+  void options.tailscaleListeners;
+  return "remote";
 }
 
 export const LOCAL_ONLY_PATHS = new Set([
@@ -70,21 +89,36 @@ export function isLocalOnlyRequest(
 }
 
 /**
- * Paths that remain reachable on the Tailscale remote listener when
+ * Paths that remain reachable on remote listeners when
  * CASHIER_REMOTE_OWNER_ONLY=1. Everything else is either explicitly blocked or
  * requires an authenticated owner session.
  *
  * Decision (phase 2): /health and /setup/status are harmless liveness/state
  * probes; /server-info is public identity. /setup and /server-proof are denied
- * on tailscale (sensitive/bootstrap paths; pairing is LAN-only).
+ * on remote (sensitive/bootstrap paths; pairing is LAN-only).
  */
-export const TAILSCALE_ALLOWED_PUBLIC_PATHS = new Set([
+export const REMOTE_ALLOWED_PUBLIC_PATHS = new Set([
   "/api/v1/health",
   "/api/v1/setup/status",
   "/api/v1/server-info",
 ]);
 
-/** Explicitly blocked on tailscale (even before auth), in addition to LOCAL_ONLY_PATHS. */
+/** Paths that may proceed on remote (after allowlist) for owner auth flows. */
+export const REMOTE_ALLOWED_AUTH_PATHS = new Set([
+  "/api/v1/auth/login",
+  "/api/v1/auth/owner-login",
+  "/api/v1/auth/logout",
+  "/api/v1/auth/lock",
+  "/api/v1/auth/unlock",
+  "/api/v1/auth/me",
+  "/api/v1/connection-info",
+]);
+
+export function isRemoteAllowedPath(path: string): boolean {
+  return REMOTE_ALLOWED_PUBLIC_PATHS.has(path) || REMOTE_ALLOWED_AUTH_PATHS.has(path);
+}
+
+/** Explicitly blocked on remote (even before auth), in addition to LOCAL_ONLY_PATHS. */
 export const TAILSCALE_BLOCKED_PATH_PREFIXES = ["/api/v1/devices"];
 
 export function isTailscaleBlockedPath(
@@ -96,6 +130,38 @@ export function isTailscaleBlockedPath(
   return TAILSCALE_BLOCKED_PATH_PREFIXES.some(
     (prefix) => path === prefix || path.startsWith(`${prefix}/`),
   );
+}
+
+/**
+ * Safe path normalization for security guards. Returns null when the path is
+ * malformed or contains encoded separators / invalid percent-encoding.
+ */
+export function normalizeRequestPath(rawUrl: string): string | null {
+  const pathOnly = rawUrl.split("?")[0] ?? "/";
+  if (pathOnly.includes("\\")) return null;
+  if (pathOnly.includes("\0")) return null;
+  const segments = pathOnly.split("/");
+  const out: string[] = [];
+  for (const segment of segments) {
+    if (segment === "") {
+      out.push(segment);
+      continue;
+    }
+    // Reject encoded separators / percent signs that would hide separators.
+    if (/%2f|%5c|%25/i.test(segment)) return null;
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(segment);
+    } catch {
+      return null;
+    }
+    if (decoded.includes("/") || decoded.includes("\\") || decoded.includes("\0")) return null;
+    out.push(decoded);
+  }
+  // Collapse duplicate slashes while preserving leading slash.
+  const normalized = out.join("/").replace(/\/{2,}/g, "/");
+  if (!normalized.startsWith("/")) return `/${normalized}`;
+  return normalized;
 }
 
 const normalizeIp = (ip: string): string =>

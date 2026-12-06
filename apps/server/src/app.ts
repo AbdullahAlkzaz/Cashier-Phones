@@ -29,7 +29,7 @@ import {
   routePermission,
 } from "./auth/requestContext.js";
 import { registerRoutePermissions } from "./auth/routePermissions.js";
-import { clientKey, isLocalOnlyRequest, isTailscaleBlockedPath, isViaTunnel, TAILSCALE_ALLOWED_PUBLIC_PATHS } from "./auth/tunnel.js";
+import { clientKey, isLocalOnlyRequest, isRemoteAllowedPath, isTailscaleBlockedPath, isViaTunnel, normalizeRequestPath, REMOTE_ALLOWED_PUBLIC_PATHS } from "./auth/tunnel.js";
 import type { ListenerSource } from "./auth/tunnel.js";
 import { isRemoteOwnerOnlyEnabled } from "./config.js";
 import { createCostRedactionHook } from "./auth/responseRedaction.js";
@@ -80,8 +80,10 @@ export interface AppDeps {
   authClock?: () => number;
   /** LAN base URL clients can reach this server on (e.g. http://192.168.1.2:3000). */
   lanUrl?: string;
-  /** Tailscale listeners for source classification only (no policy change in phase 1). */
-  tailscaleListeners?: ReadonlyArray<Pick<ListenerSource, "host" | "port">>;
+  /** Actual LAN listener(s) the server is bound to (for fail-closed classification). */
+  lanListeners?: Array<Pick<ListenerSource, "host" | "port">>;
+  /** Tailscale listeners; mutable ref updated by runtime retry when interface appears. */
+  tailscaleListeners?: Array<Pick<ListenerSource, "host" | "port">>;
 }
 
 const isLoopback = (ip: string) =>
@@ -138,6 +140,7 @@ export async function buildApp({
   reloadDatabase,
   authClock = Date.now,
   lanUrl,
+  lanListeners = [],
   tailscaleListeners = [],
 }: AppDeps): Promise<FastifyInstance> {
   if (dataDir) assertNotAppDataPath(dataDir, "مجلد البيانات");
@@ -163,6 +166,7 @@ export async function buildApp({
     localSetupToken,
     isLoopback,
     hasLocalToken,
+    lanListeners,
     tailscaleListeners,
     remoteOwnerOnlyEnabled,
   });
@@ -246,29 +250,52 @@ export async function buildApp({
     context.source(req);
   });
 
-  // Phase 2 (flagged): tailscale remote is owner-only. Block disallowed paths
-  // before any auth logic. LAN is unaffected; flag off => no behavior change.
+  // Phase 2 (flagged): remote is owner-only. Deny-by-default on remote with
+  // explicit allowlist. LAN is unaffected; flag off => no behavior change.
+  const remoteDenyAudit = new Map<string, number>();
+  const REMOTE_DENY_AUDIT_WINDOW_MS = 30_000;
+  const auditRemoteDeny = (req: FastifyRequest, path: string, reason: string) => {
+    const key = `${path}\0${reason}`;
+    const now = Date.now();
+    const last = remoteDenyAudit.get(key) ?? 0;
+    if (now - last < REMOTE_DENY_AUDIT_WINDOW_MS) return;
+    remoteDenyAudit.set(key, now);
+    // prune occasionally
+    if (remoteDenyAudit.size > 500) {
+      for (const [k, ts] of remoteDenyAudit) if (now - ts >= REMOTE_DENY_AUDIT_WINDOW_MS) remoteDenyAudit.delete(k);
+    }
+    audit(db, {
+      action: "remote.access_denied_non_owner",
+      deviceName: deviceName(req),
+      ...requestActor(req),
+      after: { path, reason, source: "remote" },
+    });
+  };
+
   app.addHook("onRequest", async (req) => {
     if (!context.isRemoteOwnerOnlyActive(req)) return;
-    const path = req.url.split("?")[0]!;
-    if (!path.startsWith("/api/v1")) return;
-    if (TAILSCALE_ALLOWED_PUBLIC_PATHS.has(path)) return;
-    if (isTailscaleBlockedPath(path)) {
-      audit(db, {
-        action: "remote.access_denied_non_owner",
-        deviceName: deviceName(req),
-        ...requestActor(req),
-        after: { path, reason: "blocked_path", source: "tailscale" },
-      });
+    const rawPath = req.url ?? "/";
+    const normalized = normalizeRequestPath(rawPath);
+    if (!normalized) {
+      auditRemoteDeny(req, rawPath.split("?")[0] ?? "/", "invalid_path");
       throw Errors.remoteActionBlocked();
     }
-    if (PUBLIC_PATHS.has(path)) {
-      audit(db, {
-        action: "remote.access_denied_non_owner",
-        deviceName: deviceName(req),
-        ...requestActor(req),
-        after: { path, reason: "public_path_not_allowed_on_tailscale", source: "tailscale" },
-      });
+    const path = normalized;
+    if (!path.startsWith("/api/v1")) return;
+
+    // When auth is not enforced on a remote source, reject everything outside the
+    // public allowlist. Do not rely on loopback exceptions (remote classification
+    // is already fail-closed; loopback is classified lan).
+    if (!isAuthEnforced(db)) {
+      if (REMOTE_ALLOWED_PUBLIC_PATHS.has(path)) return;
+      auditRemoteDeny(req, path, "auth_not_enforced_remote");
+      throw Errors.remoteActionBlocked();
+    }
+
+    if (REMOTE_ALLOWED_PUBLIC_PATHS.has(path)) return;
+    // Deny-by-default on remote: only explicitly allowlisted paths proceed.
+    if (!isRemoteAllowedPath(path) || isTailscaleBlockedPath(path)) {
+      auditRemoteDeny(req, path, isTailscaleBlockedPath(path) ? "blocked_path" : "not_allowlisted");
       throw Errors.remoteActionBlocked();
     }
   });
@@ -328,11 +355,11 @@ export async function buildApp({
   app.addHook("preHandler", context.preHandler());
   app.addHook("preHandler", async (req) => enterActor(requestActor(req)));
 
-  // Phase 2 (flagged): any authenticated non-owner session is denied on tailscale.
+  // Phase 2 (flagged): any authenticated non-owner session is denied on remote.
   app.addHook("preHandler", async (req) => {
     if (!context.isRemoteOwnerOnlyActive(req)) return;
-    const path = req.url.split("?")[0]!;
-    if (TAILSCALE_ALLOWED_PUBLIC_PATHS.has(path)) return;
+    const path = normalizeRequestPath(req.url ?? "/") ?? (req.url.split("?")[0] ?? "/");
+    if (REMOTE_ALLOWED_PUBLIC_PATHS.has(path)) return;
     if (path === "/api/v1/auth/login" || path === "/api/v1/auth/owner-login") return;
     const ctx = requestAuth(req);
     if (!ctx) return;
@@ -341,7 +368,7 @@ export async function buildApp({
         action: "remote.access_denied_non_owner",
         deviceName: deviceName(req),
         ...requestActor(req),
-        after: { path, reason: "non_owner_session", source: "tailscale" },
+        after: { path, reason: "non_owner_session", source: "remote" },
       });
       throw Errors.remoteOwnerOnly();
     }

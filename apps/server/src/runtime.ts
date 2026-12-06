@@ -27,6 +27,7 @@ let starting: Promise<ServerRuntime> | undefined;
 let stopping: Promise<void> | undefined;
 let extraTailscaleServer: http.Server | undefined;
 let tailscaleRetryTimer: ReturnType<typeof setInterval> | undefined;
+let activeTailscaleListeners: Array<{ host: string; port: number }> = [];
 
 const TAILSCALE_RETRY_MS = 30_000;
 
@@ -76,7 +77,11 @@ function stopTailscaleRetry(): void {
   tailscaleRetryTimer = undefined;
 }
 
-function startTailscaleRetry(app: FastifyInstance, config: Config): void {
+function startTailscaleRetry(
+  app: FastifyInstance,
+  config: Config,
+  tailscaleListeners: Array<{ host: string; port: number }>,
+): void {
   if (process.env.CASHIER_TAILSCALE_ENABLED !== "1") return;
   if (tailscaleRetryTimer) return;
   tailscaleRetryTimer = setInterval(() => {
@@ -91,6 +96,11 @@ function startTailscaleRetry(app: FastifyInstance, config: Config): void {
           port: config.tailscale?.port ?? Number(process.env.CASHIER_TAILSCALE_PORT ?? config.port),
         };
         extraTailscaleServer = await listenExtraTailscale(app, target);
+        const actual = extraTailscaleServer.address();
+        tailscaleListeners.splice(0, tailscaleListeners.length, {
+          host: actual && typeof actual === "object" ? actual.address : target.host,
+          port: actual && typeof actual === "object" ? actual.port : target.port,
+        });
         active.tailscaleAddress = formatHttpAddress(extraTailscaleServer);
         console.log(`[cashier] Tailscale listener attached on ${active.tailscaleAddress}`);
       } catch (error) {
@@ -118,15 +128,20 @@ async function createRuntime(
     const applied = migrate(db);
     if (applied.length) console.log("migrations applied:", applied.join(", "));
     const targets = bindTargets(config);
-    const tailscaleListeners = targets
+    const lanListeners: Array<{ host: string; port: number }> = [
+      { host: config.host, port: config.port },
+    ];
+    const tailscaleListeners: Array<{ host: string; port: number }> = targets
       .filter((target) => target.kind === "tailscale")
       .map((target) => ({ host: target.host, port: target.port }));
+    activeTailscaleListeners = tailscaleListeners;
     app = await buildApp({
       db,
       localSetupToken: config.localSetupToken,
       dataDir: config.dataDir,
       reloadDatabase: live.replaceFromFile,
       lanUrl: `http://${config.host}:${config.port}`,
+      lanListeners,
       tailscaleListeners,
       imageDir:
         config.dataDir === ":memory:"
@@ -137,12 +152,22 @@ async function createRuntime(
           : path.join(config.dataDir, "images"),
     });
     await listen(app, config);
+    // Use actual bound LAN address for fail-closed source classification.
+    const bound = app.server.address();
+    if (bound && typeof bound === "object") {
+      lanListeners.splice(0, lanListeners.length, { host: bound.address, port: bound.port });
+    }
 
     let tailscaleAddress: string | undefined;
     const tailscaleTarget = targets.find((target) => target.kind === "tailscale");
     if (tailscaleTarget) {
       try {
         extraTailscaleServer = await listenExtraTailscale(app, tailscaleTarget);
+        const actual = extraTailscaleServer.address();
+        tailscaleListeners.splice(0, tailscaleListeners.length, {
+          host: actual && typeof actual === "object" ? actual.address : tailscaleTarget.host,
+          port: actual && typeof actual === "object" ? actual.port : tailscaleTarget.port,
+        });
         tailscaleAddress = formatHttpAddress(extraTailscaleServer);
         console.log(`[cashier] Tailscale listener on ${tailscaleAddress}`);
       } catch (error) {
@@ -183,7 +208,7 @@ export function startServer(
   starting = createRuntime(overrides, listen).then((runtime) => {
     active = runtime;
     if (process.env.CASHIER_TAILSCALE_ENABLED === "1" && !runtime.tailscaleAddress)
-      startTailscaleRetry(runtime.app, runtime.config);
+      startTailscaleRetry(runtime.app, runtime.config, activeTailscaleListeners);
     return runtime;
   });
   const result = starting.finally(() => {

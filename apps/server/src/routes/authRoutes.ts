@@ -203,18 +203,18 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): v
           action: "remote.access_denied_non_owner",
           deviceName: deviceName(req),
           deviceId,
-          after: { reason: "pin_not_allowed_on_remote", source: "tailscale" },
+          after: { reason: "pin_not_allowed_on_remote", source: "remote" },
         });
         throw Errors.remotePasswordOnly();
       }
 
-      const remoteWait = remoteLoginGuard.lockedFor("tailscale", remoteLoginAccount);
+      const remoteWait = remoteLoginGuard.lockedFor("remote", remoteLoginAccount);
       if (remoteWait) {
         audit(db, {
           action: "remote.rate_limited",
           deviceName: deviceName(req),
           deviceId,
-          after: { source: "tailscale", account: remoteLoginAccount },
+          after: { source: "remote", account: remoteLoginAccount },
         });
         throw Errors.locked(remoteWait);
       }
@@ -224,14 +224,14 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): v
       if (ipWait) throw Errors.locked(ipWait);
 
       if (!(await authService.verifyOwnerPassword(db, secret))) {
-        const remoteFailure = remoteLoginGuard.recordFailure("tailscale", remoteLoginAccount);
+        const remoteFailure = remoteLoginGuard.recordFailure("remote", remoteLoginAccount);
         const deviceResult = loginGuard.recordFailure(deviceId);
         const ownerResult = ownerSessions.recordFailure(client);
         audit(db, {
           action: "remote.login_failed",
           deviceName: deviceName(req),
           deviceId,
-          after: { source: "tailscale", account: remoteLoginAccount, reason: "bad_password" },
+          after: { source: "remote", account: remoteLoginAccount, reason: "bad_password" },
         });
         audit(db, { action: "auth.login_failed", deviceName: deviceName(req), deviceId });
         if (remoteFailure.locked || deviceResult.locked || ownerResult.locked) {
@@ -239,14 +239,14 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): v
             action: "remote.rate_limited",
             deviceName: deviceName(req),
             deviceId,
-            after: { source: "tailscale", account: remoteLoginAccount },
+            after: { source: "remote", account: remoteLoginAccount },
           });
           throw Errors.locked(Math.max(remoteWait, remoteFailure.locked ? 300 : 60));
         }
         throw Errors.badSecret(deviceResult.remaining);
       }
 
-      remoteLoginGuard.recordSuccess("tailscale", remoteLoginAccount);
+      remoteLoginGuard.recordSuccess("remote", remoteLoginAccount);
       loginGuard.recordSuccess(deviceId);
       ownerSessions.recordSuccess(client);
       const result = ownerSession(req, deviceId);
@@ -255,7 +255,7 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): v
         deviceName: deviceName(req),
         deviceId,
         userId: result.user.id,
-        after: { source: "tailscale", account: remoteLoginAccount },
+        after: { source: "remote", account: remoteLoginAccount },
       });
       return result;
     }
@@ -360,29 +360,29 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): v
             action: "remote.access_denied_non_owner",
             deviceName: deviceName(req),
             deviceId: session.device_id,
-            after: { reason: "pin_not_allowed_on_remote", source: "tailscale" },
+            after: { reason: "pin_not_allowed_on_remote", source: "remote" },
           });
           throw Errors.remotePasswordOnly();
         }
-        const remoteWait = remoteLoginGuard.lockedFor("tailscale", remoteLoginAccount);
+        const remoteWait = remoteLoginGuard.lockedFor("remote", remoteLoginAccount);
         if (remoteWait) {
           audit(db, {
             action: "remote.rate_limited",
             deviceName: deviceName(req),
             deviceId: session.device_id,
-            after: { source: "tailscale", account: remoteLoginAccount },
+            after: { source: "remote", account: remoteLoginAccount },
           });
           throw Errors.locked(remoteWait);
         }
       }
       await verifyOwnerSecret(req, secret, session.device_id, "auth.unlock_failed");
       if (remoteOwnerOnly) {
-        remoteLoginGuard.recordSuccess("tailscale", remoteLoginAccount);
+        remoteLoginGuard.recordSuccess("remote", remoteLoginAccount);
         audit(db, {
           action: "remote.login_success",
           deviceName: deviceName(req),
           deviceId: session.device_id,
-          after: { source: "tailscale", account: remoteLoginAccount, reason: "unlock" },
+          after: { source: "remote", account: remoteLoginAccount, reason: "unlock" },
         });
       }
       staffSessions.unlock(token);

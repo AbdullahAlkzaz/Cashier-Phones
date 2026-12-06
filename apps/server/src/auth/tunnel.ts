@@ -111,7 +111,6 @@ export const REMOTE_ALLOWED_AUTH_PATHS = new Set([
   "/api/v1/auth/lock",
   "/api/v1/auth/unlock",
   "/api/v1/auth/me",
-  "/api/v1/connection-info",
 ]);
 
 export function isRemoteAllowedPath(path: string): boolean {

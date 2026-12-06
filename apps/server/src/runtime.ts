@@ -29,6 +29,14 @@ let extraTailscaleServer: http.Server | undefined;
 let tailscaleRetryTimer: ReturnType<typeof setInterval> | undefined;
 let activeTailscaleListeners: Array<{ host: string; port: number }> = [];
 
+function currentTailscaleUrl(): string | undefined {
+  if (!extraTailscaleServer?.listening) return undefined;
+  const addr = extraTailscaleServer.address();
+  if (!addr || typeof addr !== "object") return undefined;
+  const host = addr.address.includes(":") ? `[${addr.address}]` : addr.address;
+  return `http://${host}:${addr.port}`;
+}
+
 const TAILSCALE_RETRY_MS = 30_000;
 
 function dbFile(dataDir: string): string {
@@ -143,6 +151,7 @@ async function createRuntime(
       lanUrl: `http://${config.host}:${config.port}`,
       lanListeners,
       tailscaleListeners,
+      getTailscaleUrl: currentTailscaleUrl,
       imageDir:
         config.dataDir === ":memory:"
           ? path.join(

@@ -84,6 +84,8 @@ export interface AppDeps {
   lanListeners?: Array<Pick<ListenerSource, "host" | "port">>;
   /** Tailscale listeners; mutable ref updated by runtime retry when interface appears. */
   tailscaleListeners?: Array<Pick<ListenerSource, "host" | "port">>;
+  /** Actual tailscale URL (http://100.x:port) only while listener is running; undefined otherwise. */
+  getTailscaleUrl?: () => string | undefined;
 }
 
 const isLoopback = (ip: string) =>
@@ -142,6 +144,7 @@ export async function buildApp({
   lanUrl,
   lanListeners = [],
   tailscaleListeners = [],
+  getTailscaleUrl,
 }: AppDeps): Promise<FastifyInstance> {
   if (dataDir) assertNotAppDataPath(dataDir, "مجلد البيانات");
   if (imageDir) assertNotAppDataPath(imageDir, "مجلد الصور");
@@ -855,6 +858,7 @@ export async function buildApp({
     deviceName,
     authClock,
     lanUrl,
+    getTailscaleUrl,
   });
 
   return app;

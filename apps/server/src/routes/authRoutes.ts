@@ -60,6 +60,8 @@ export interface AuthRouteDeps {
   authClock?: () => number;
   /** The LAN base URL this server is reachable on, when known. */
   lanUrl?: string;
+  /** Actual tailscale URL only while listener is running; undefined otherwise. */
+  getTailscaleUrl?: () => string | undefined;
 }
 
 const header = (req: FastifyRequest, name: string): string | undefined => {
@@ -69,7 +71,7 @@ const header = (req: FastifyRequest, name: string): string | undefined => {
 
 /** New routes only. Existing routes and guards are not touched here. */
 export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): void {
-  const { db, ownerSessions, staffSessions, context, requireOwner, deviceName, lanUrl } = deps;
+  const { db, ownerSessions, staffSessions, context, requireOwner, deviceName, lanUrl, getTailscaleUrl } = deps;
   const clock = deps.authClock ?? Date.now;
   const users = new UsersService(db, clock);
   const devices = deps.devices;
@@ -293,7 +295,9 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): v
   /** Full connection info for an already paired device (LAN and remote URLs). */
   app.get(`${P}/connection-info`, async (req) => {
     context.resolveDevice(req, true);
-    return getServerInfo(db, lanUrl);
+    const info = getServerInfo(db, lanUrl);
+    const tailscaleUrl = getTailscaleUrl?.();
+    return tailscaleUrl ? { ...info, tailscale_url: tailscaleUrl } : info;
   });
 
   app.post(`${P}/devices/pair`, async (req, reply) => {

@@ -130,3 +130,14 @@ export const idParamSchema = z.object({
 export const authUnlockSchema = z.object({
   secret: z.string().min(1, "اكتب رمز الفتح").max(128),
 });
+
+/** Full connection info for an already paired device. tailscale_url is optional and
+ *  only present when a Tailscale listener is actually running. */
+export const connectionInfoSchema = z.object({
+  server_id: z.string().min(1),
+  name: z.string().min(1),
+  lan_url: z.string(),
+  remote_url: z.string(),
+  tailscale_url: z.string().optional(),
+});
+export type ConnectionInfo = z.infer<typeof connectionInfoSchema>;

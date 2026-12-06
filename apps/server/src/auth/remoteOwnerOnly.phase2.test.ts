@@ -1,4 +1,5 @@
 import http from "node:http";
+import { createHash, createHmac } from "node:crypto";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { buildApp } from "../app.js";
 import { requestSource } from "./requestContext.js";
@@ -8,6 +9,13 @@ import { REMOTE_ALLOWED_PUBLIC_PATHS } from "./tunnel.js";
 const LOCAL_TOKEN = "c".repeat(64);
 const OWNER_PASSWORD = "owner-pass-123";
 const STAFF_PIN = "1234";
+
+function sha256Hex(value: string): string {
+  return createHash("sha256").update(value).digest("hex");
+}
+function hmacSha256Hex(key: string, message: string): string {
+  return createHmac("sha256", key).update(message).digest("hex");
+}
 
 async function listen(server: http.Server, host: string, port = 0): Promise<number> {
   await new Promise<void>((resolve, reject) => {
@@ -150,11 +158,11 @@ describe("phase 2: remote owner-only policy on tailscale listener (flagged)", ()
     return pair;
   }
 
-  test("PUBLIC_PATHS decision on tailscale (documented): /health, /setup/status, /server-info allowed; /setup and /server-proof blocked", async () => {
+  test("PUBLIC_PATHS decision on remote (documented): /health,/setup/status,/server-info,/server-proof allowed; /setup blocked", async () => {
     const { tsBase, lanBase } = await buildDualListenerApp({ remoteOwnerOnly: true });
     await setupOwner(lanBase);
 
-    // Allowed
+    // Allowed public paths on remote
     const health = await getJson(`${tsBase}/api/v1/health`);
     expect(health.status).toBe(200);
     const setupStatus = await getJson(`${tsBase}/api/v1/setup/status`);
@@ -162,20 +170,21 @@ describe("phase 2: remote owner-only policy on tailscale listener (flagged)", ()
     const serverInfo = await getJson(`${tsBase}/api/v1/server-info`);
     expect(serverInfo.status).toBe(200);
 
-    // Blocked on tailscale (sensitive/bootstrap, LAN-only)
+    // /server-proof is allowed on remote (challenge/response HMAC only; no token/hash leaked).
+    // Unknown hint still reaches handler and returns the normal 404 shape.
+    const proofUnknown = await postJson(`${tsBase}/api/v1/server-proof`, { nonce: "0".repeat(32), hint: "0".repeat(64) });
+    expect(proofUnknown.status).toBe(404);
+    expect(proofUnknown.body).toMatchObject({ code: "DEVICE_NOT_FOUND" });
+
+    // Blocked on remote (sensitive/bootstrap, LAN-only)
     const setup = await postJson(`${tsBase}/api/v1/setup`, { password: OWNER_PASSWORD, shop_name: "x" });
     expect(setup.status).toBe(403);
     expect(setup.body).toMatchObject({ code: "REMOTE_ACTION_BLOCKED" });
 
-    const proof = await postJson(`${tsBase}/api/v1/server-proof`, { nonce: "0".repeat(32), hint: "0".repeat(64) });
-    expect(proof.status).toBe(403);
-    expect(proof.body).toMatchObject({ code: "REMOTE_ACTION_BLOCKED" });
-
-    // Sanity: the same endpoints still work on LAN.
+    // Sanity: LAN still works as before.
     const lanHealth = await getJson(`${lanBase}/api/v1/health`);
     expect(lanHealth.status).toBe(200);
     const lanProof = await postJson(`${lanBase}/api/v1/server-proof`, { nonce: "0".repeat(32), hint: "0".repeat(64) });
-    // reaches handler on LAN (not blocked by tailscale policy); unknown proof => DEVICE_NOT_FOUND
     expect(lanProof.status).toBe(404);
     expect(lanProof.body).toMatchObject({ code: "DEVICE_NOT_FOUND" });
 
@@ -183,8 +192,74 @@ describe("phase 2: remote owner-only policy on tailscale listener (flagged)", ()
     expect([...REMOTE_ALLOWED_PUBLIC_PATHS].sort()).toEqual([
       "/api/v1/health",
       "/api/v1/server-info",
+      "/api/v1/server-proof",
       "/api/v1/setup/status",
     ]);
+  });
+
+  test("remote allows /server-proof (valid proof) when auth_enforced is off and on; /setup and /connection-info stay blocked; invalid proof keeps same shape", async () => {
+    const { tsBase, lanBase } = await buildDualListenerApp({ remoteOwnerOnly: true });
+    await setupOwner(lanBase);
+    const owner = await loginOwnerLan(lanBase);
+
+    // Pair a real device on LAN to get a token (needed for a valid proof).
+    const codeRes = await postJson(`${lanBase}/api/v1/pairing-codes`, { kind: "mobile" }, { "x-cashier-local-token": LOCAL_TOKEN, "x-owner-token": owner.owner_token });
+    expect(codeRes.status).toBe(201);
+    const pair = await postJson(`${lanBase}/api/v1/devices/pair`, { code: (codeRes.body as any).code, name: "جوال" });
+    expect(pair.status).toBe(201);
+    const token = (pair.body as any).token as string;
+    const tokenHash = sha256Hex(token);
+
+    const makeProofReq = () => {
+      const nonce = "a".repeat(32);
+      const hint = hmacSha256Hex(tokenHash, `client:${nonce}`);
+      const expectedProof = hmacSha256Hex(tokenHash, `server:${nonce}`);
+      return { nonce, hint, expectedProof };
+    };
+
+    // auth_enforced OFF: server-proof works on remote and returns valid proof.
+    const p1 = makeProofReq();
+    const okOff = await postJson(`${tsBase}/api/v1/server-proof`, { nonce: p1.nonce, hint: p1.hint });
+    expect(okOff.status).toBe(200);
+    expect(okOff.body).toEqual({ proof: p1.expectedProof });
+
+    // invalid/unknown hint on remote returns same shape as LAN (404 DEVICE_NOT_FOUND), not a leak.
+    const bad = await postJson(`${tsBase}/api/v1/server-proof`, { nonce: "b".repeat(32), hint: "0".repeat(64) });
+    expect(bad.status).toBe(404);
+    expect(bad.body).toMatchObject({ code: "DEVICE_NOT_FOUND" });
+
+    // invalid shape returns validation error (same as normal handler behavior).
+    const malformed = await postJson(`${tsBase}/api/v1/server-proof`, { nonce: "short", hint: "bad" });
+    expect(malformed.status).toBe(400);
+    expect(malformed.body).toMatchObject({ code: "VALIDATION" });
+
+    // /setup and /connection-info remain blocked on remote while auth_enforced off.
+    const setupOff = await postJson(`${tsBase}/api/v1/setup`, { password: OWNER_PASSWORD, shop_name: "x" });
+    expect(setupOff.status).toBe(403);
+    expect(setupOff.body).toMatchObject({ code: "REMOTE_ACTION_BLOCKED" });
+    const connOff = await getJson(`${tsBase}/api/v1/connection-info`, { "x-device-token": token });
+    expect(connOff.status).toBe(403);
+    expect(connOff.body).toMatchObject({ code: "REMOTE_ACTION_BLOCKED" });
+
+    // Enable auth_enforced.
+    const staff = await createStaff(lanBase, owner.owner_token);
+    await fetch(`${lanBase}/api/v1/users/${staff.id}/permissions`, { method:"PUT", headers:{ "content-type":"application/json", "x-cashier-local-token": LOCAL_TOKEN, "x-owner-token": owner.owner_token }, body: JSON.stringify({ permissions:["page.home"] }) });
+    const enforce = await fetch(`${lanBase}/api/v1/settings/auth-enforced`, { method:"PUT", headers:{ "content-type":"application/json", "x-cashier-local-token": LOCAL_TOKEN, "x-owner-token": owner.owner_token }, body: JSON.stringify({ enabled:true }) });
+    expect(enforce.status).toBe(200);
+
+    // auth_enforced ON: server-proof still works on remote and returns valid proof.
+    const p2 = makeProofReq();
+    const okOn = await postJson(`${tsBase}/api/v1/server-proof`, { nonce: p2.nonce, hint: p2.hint });
+    expect(okOn.status).toBe(200);
+    expect(okOn.body).toEqual({ proof: p2.expectedProof });
+
+    // still blocked on remote with auth_enforced ON.
+    const setupOn = await postJson(`${tsBase}/api/v1/setup`, { password: OWNER_PASSWORD, shop_name: "x" });
+    expect(setupOn.status).toBe(403);
+    expect(setupOn.body).toMatchObject({ code: "REMOTE_ACTION_BLOCKED" });
+    const connOn = await getJson(`${tsBase}/api/v1/connection-info`, { "x-device-token": token });
+    expect(connOn.status).toBe(403);
+    expect(connOn.body).toMatchObject({ code: "REMOTE_ACTION_BLOCKED" });
   });
 
   test("listener metadata is real: socket.localAddress/localPort differ by listener and are exposed correctly", async () => {

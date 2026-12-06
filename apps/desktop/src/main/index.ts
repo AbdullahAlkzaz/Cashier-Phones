@@ -1,7 +1,15 @@
 import { app, BrowserWindow, dialog, shell, utilityProcess } from "electron";
-import type { UtilityProcess } from "electron";
+import type { UtilityProcess, WebContents } from "electron";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { CHANNELS, type AuthState } from "../shared/bridge.js";
+import { ApiBridge } from "./apiBridge.js";
+import { electronCipher } from "./electronCipher.js";
+import { registerCashierIpc } from "./ipc.js";
+import { createTrustedUrlMatcher } from "./ipcGuard.js";
+import { migrateLegacyRendererTokens, type LegacyStorage } from "./legacyMigration.js";
 import { loadOrCreateLocalSetupToken } from "./localToken.js";
+import { createSecretStore, SecretStoreError, type SecretStore } from "./secretStore.js";
 import {
   describeServerExit,
   MAX_SERVER_RESTARTS,
@@ -17,12 +25,20 @@ let serverProcess: UtilityProcess | undefined;
 let serverAddress = "";
 let dataDir = "";
 let localSetupToken = "";
+let secretStore: SecretStore | undefined;
+let bridge: ApiBridge | undefined;
 let quitting = false;
 let quitPromise: Promise<void> | undefined;
 let intentionalServerStop = false;
 let restartAttempts = 0;
 let lastServerError = "";
 let restartTimer: ReturnType<typeof setTimeout> | undefined;
+
+/** The Renderer is trusted only at the Vite dev origin (development) or the bundled index.html. */
+const isTrustedRendererUrl = createTrustedUrlMatcher({
+  devServerUrl: process.env.ELECTRON_RENDERER_URL,
+  indexFileUrl: pathToFileURL(path.join(__dirname, "../renderer/index.html")).href,
+});
 
 function createBrowserWindow(onClosed?: () => void): BrowserWindow {
   const win = new BrowserWindow({
@@ -37,10 +53,8 @@ function createBrowserWindow(onClosed?: () => void): BrowserWindow {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
-      additionalArguments: [
-        `--cashier-api=${process.env.CASHIER_API ?? ""}`,
-        `--cashier-local-setup-token=${localSetupToken}`,
-      ],
+      // Only the non-secret server address. No token or key is ever passed on the command line.
+      additionalArguments: [`--cashier-api=${process.env.CASHIER_API ?? ""}`],
     },
   });
   win.on("closed", () => onClosed?.());
@@ -61,6 +75,53 @@ function createBrowserWindow(onClosed?: () => void): BrowserWindow {
   return win;
 }
 
+function emitAuthState(state: AuthState): void {
+  const contents = mainWindow?.webContents;
+  if (contents && !contents.isDestroyed()) contents.send(CHANNELS.authStateEvent, state);
+}
+
+/** Reads/removes the old Renderer-side token copies through fixed, constant scripts. */
+function rendererStorage(contents: WebContents): LegacyStorage {
+  const areaName = (area: "local" | "session"): string =>
+    area === "local" ? "localStorage" : "sessionStorage";
+  return {
+    read: async (key, area) => {
+      const value: unknown = await contents.executeJavaScript(
+        `(() => { try { return ${areaName(area)}.getItem(${JSON.stringify(key)}); } catch (e) { return null; } })()`,
+      );
+      return typeof value === "string" ? value : null;
+    },
+    remove: async (key, area) => {
+      await contents.executeJavaScript(
+        `(() => { try { ${areaName(area)}.removeItem(${JSON.stringify(key)}); } catch (e) {} return true; })()`,
+      );
+    },
+  };
+}
+
+/**
+ * API requests wait until the device token has been moved out of localStorage,
+ * so the first request after an upgrade cannot look "unpaired".
+ */
+function holdBridgeUntilMigrated(win: BrowserWindow): void {
+  const contents = win.webContents;
+  const store = secretStore;
+  if (!bridge || !store) return;
+  const gate = new Promise<void>((resolve, reject) => {
+    contents.once("dom-ready", () => {
+      if (!isTrustedRendererUrl(contents.getURL())) {
+        resolve();
+        return;
+      }
+      void migrateLegacyRendererTokens(store, rendererStorage(contents))
+        .then(() => bridge?.reloadDevice())
+        .then(() => resolve(), reject);
+    });
+    contents.once("did-fail-load", () => resolve());
+  });
+  bridge.holdUntil(gate);
+}
+
 function showWaitingWindow(): void {
   if (mainWindow) {
     mainWindow.close();
@@ -78,16 +139,17 @@ function showWaitingWindow(): void {
 
 function showAppWindow(address: string): void {
   serverAddress = address;
-  process.env.CASHIER_API = address;
-  process.env.CASHIER_LOCAL_SETUP_TOKEN = localSetupToken;
+  process.env.CASHIER_API = address; // non-secret; the preload reads it from argv
   if (waitingWindow) {
     waitingWindow.close();
     waitingWindow = undefined;
   }
-  if (!mainWindow)
+  if (!mainWindow) {
     mainWindow = createBrowserWindow(() => {
       mainWindow = undefined;
     });
+    holdBridgeUntilMigrated(mainWindow);
+  }
   if (process.env.ELECTRON_RENDERER_URL)
     void mainWindow.loadURL(process.env.ELECTRON_RENDERER_URL);
   else void mainWindow.loadFile(path.join(__dirname, "../renderer/index.html"));
@@ -103,6 +165,15 @@ function handleStartupFailure(error: unknown): void {
   app.exit(1);
 }
 
+function handleSecretStoreFailure(error: SecretStoreError): void {
+  console.error("Cashier secure storage failed:", error.code);
+  dialog.showErrorBox(
+    "تعذر فتح التخزين الآمن",
+    "لم يتمكن Cashier من الوصول إلى مخزن المفاتيح الآمن في النظام (Keychain على macOS). لم يتم حذف أو تعديل أي مفتاح أو بيانات. اسمح للتطبيق بالوصول إلى Keychain ثم أعد تشغيله.",
+  );
+  app.exit(1);
+}
+
 function startServerProcess(): void {
   lastServerError = "";
   intentionalServerStop = false;
@@ -110,6 +181,7 @@ function startServerProcess(): void {
     serviceName: "cashier-server",
     cwd: process.cwd(),
     // Same address, port, DB folder and backup folder as the old in-process runtime.
+    // The local token reaches the server through its private environment; the Renderer never sees it.
     env: {
       ...process.env,
       CASHIER_DATA_DIR: dataDir,
@@ -163,11 +235,36 @@ function startServerProcess(): void {
   });
 }
 
-function boot(): void {
+async function boot(): Promise<void> {
   dataDir = app.isPackaged
     ? path.join(app.getPath("userData"), "data")
     : process.env.CASHIER_DATA_DIR ?? path.resolve("./data");
-  localSetupToken = loadOrCreateLocalSetupToken(app.getPath("userData"));
+  const userData = app.getPath("userData");
+  try {
+    secretStore = createSecretStore(path.join(userData, "secrets"), electronCipher);
+    localSetupToken = await loadOrCreateLocalSetupToken(userData, secretStore);
+    bridge = new ApiBridge({
+      store: secretStore,
+      deviceName: process.env.CASHIER_DEVICE_NAME ?? "كاشير",
+      accessKey: process.env.CASHIER_ACCESS_KEY ?? "",
+      localSetupToken,
+      getEmbeddedAddress: () => serverAddress || undefined,
+      defaultAddress: () => serverAddress || undefined,
+      emit: emitAuthState,
+    });
+    await bridge.init();
+  } catch (error) {
+    if (error instanceof SecretStoreError) {
+      handleSecretStoreFailure(error);
+      return;
+    }
+    throw error;
+  }
+  registerCashierIpc({
+    bridge,
+    getTrustedContents: () => mainWindow?.webContents,
+    isTrustedUrl: isTrustedRendererUrl,
+  });
   showWaitingWindow();
   startServerProcess();
 }

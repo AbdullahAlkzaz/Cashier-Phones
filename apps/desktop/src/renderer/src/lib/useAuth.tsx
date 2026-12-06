@@ -7,14 +7,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import {
-  api,
-  clearAuthTokens,
-  clearOwnerToken,
-  getSessionToken,
-  setOwnerToken,
-  setSessionToken,
-} from "./api";
+import { api, clearAuthTokens, hasSessionToken } from "./api";
 import { pairDevice, type PairDeviceInput } from "./pairDevice";
 
 export interface Me {
@@ -51,7 +44,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const nextMe = await api<Me>("/auth/me");
       setMe(nextMe);
       setPairingNeeded(!nextMe.device);
-      if (!nextMe.user && getSessionToken()) clearAuthTokens();
+      if (!nextMe.user && hasSessionToken()) clearAuthTokens();
     } catch {
       setMe(null);
     } finally {
@@ -65,16 +58,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const login = useCallback(
     async (secret: string) => {
-      const result = await api<{
-        session_token: string;
-        owner_token?: string;
-      }>("/auth/login", {
+      // Electron Main keeps the session/owner tokens; the response arrives without them.
+      await api("/auth/login", {
         method: "POST",
         body: { secret },
       });
-      setSessionToken(result.session_token);
-      if (result.owner_token) setOwnerToken(result.owner_token);
-      else clearOwnerToken();
       setLocked(false);
       await refresh();
     },
@@ -90,7 +78,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const lock = useCallback(async () => {
-    if (!getSessionToken()) return;
+    if (!hasSessionToken()) return;
     try {
       await api("/auth/lock", { method: "POST" });
     } catch {
@@ -106,7 +94,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const logout = useCallback(async () => {
     try {
-      if (getSessionToken()) await api("/auth/logout", { method: "POST" });
+      if (hasSessionToken()) await api("/auth/logout", { method: "POST" });
     } catch {
       // Local logout must succeed even if the server is unreachable.
     }

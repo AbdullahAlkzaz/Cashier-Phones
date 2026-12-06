@@ -1,4 +1,4 @@
-import { api, setDeviceToken, type ServerInfo } from "./api";
+import { api, type ServerInfo } from "./api";
 import { getApiBase, saveServerInfo, setApiBase } from "./connection";
 
 export interface PairDeviceInput {
@@ -7,15 +7,18 @@ export interface PairDeviceInput {
   serverUrl: string;
 }
 
+/** The device token itself never reaches the Renderer: Electron Main keeps it in secure storage. */
 export interface PairDeviceResult {
-  token: string;
   server: ServerInfo;
+  device_id?: number;
+  kind?: string;
+  name?: string;
 }
 
 /**
  * One pairing flow for the first-run connection screen and the auth provider:
  * switch the API base first, pair with the 6-digit code only, then keep the
- * device token and the server identity for later connection decisions.
+ * server identity for later connection decisions.
  */
 export async function pairDevice(
   input: PairDeviceInput,
@@ -27,7 +30,6 @@ export async function pairDevice(
       method: "POST",
       body: { code: input.code, name: input.name },
     });
-    setDeviceToken(result.token);
     saveServerInfo(result.server);
     return result;
   } catch (error) {

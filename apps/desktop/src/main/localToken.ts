@@ -1,36 +1,53 @@
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import type { SecretStore } from "./secretStore.js";
 
-const TOKEN_FILE = "cashier-local-token";
+const LEGACY_FILE = "cashier-local-token";
 const TOKEN_RE = /^[a-f0-9]{64}$/;
 
-function readToken(file: string): string {
-  const value = fs.readFileSync(file, "utf8").trim();
-  if (!TOKEN_RE.test(value))
+function readLegacy(file: string): string | undefined {
+  let raw: string;
+  try {
+    raw = fs.readFileSync(file, "utf8").trim();
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
+  if (!TOKEN_RE.test(raw))
     throw new Error("ملف التوكن المحلي غير صالح. احذفه وأعد تشغيل Cashier");
-  return value;
+  return raw;
 }
 
 /**
  * The local Electron token identifies the embedded Cashier PC device. It must survive app
  * restarts; otherwise every boot creates another cashier_pc row in the devices table.
- * Stored in Electron userData (outside the shop data folder), owner-readable only.
+ * It is kept only in the encrypted secret store. An old plaintext file is migrated:
+ * the plaintext copy is removed only after the encrypted copy was written and verified.
  */
-export function loadOrCreateLocalSetupToken(userDataDir: string): string {
-  const file = path.join(userDataDir, TOKEN_FILE);
-  try {
-    return readToken(file);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+export async function loadOrCreateLocalSetupToken(
+  userDataDir: string,
+  store: SecretStore,
+): Promise<string> {
+  const stored = await store.get("localSetupToken");
+  if (stored !== undefined) {
+    if (!TOKEN_RE.test(stored)) throw new Error("التوكن المحلي المخزن غير صالح");
+    return stored;
   }
-  fs.mkdirSync(userDataDir, { recursive: true });
+
+  const legacyFile = path.join(userDataDir, LEGACY_FILE);
+  const legacy = readLegacy(legacyFile);
+  if (legacy !== undefined) {
+    await store.set("localSetupToken", legacy); // throws, keeping the old file, if it cannot be verified
+    try {
+      fs.rmSync(legacyFile, { force: true });
+    } catch {
+      console.warn("Cashier: could not remove the legacy local token file");
+    }
+    return legacy;
+  }
+
   const token = randomBytes(32).toString("hex");
-  try {
-    fs.writeFileSync(file, token, { encoding: "utf8", mode: 0o600, flag: "wx" });
-    return token;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "EEXIST") return readToken(file);
-    throw error;
-  }
+  await store.set("localSetupToken", token);
+  return token;
 }

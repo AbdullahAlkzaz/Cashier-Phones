@@ -11,7 +11,6 @@ import {
   clearOwnerToken,
   hasOwnerToken,
   onOwnerTokenChange,
-  setOwnerToken,
 } from "./api";
 import { Button, Modal } from "../components/ui";
 
@@ -108,11 +107,11 @@ function OwnerVerificationModal({
     setBusy(true);
     setError("");
     try {
-      const result = await api<{ token: string }>("/owner/unlock", {
+      // Electron Main keeps the owner token; the response arrives without it.
+      await api("/owner/unlock", {
         method: "POST",
         body: { password },
       });
-      setOwnerToken(result.token);
       onDone(true);
     } catch (error) {
       if (error instanceof ApiRequestError) {

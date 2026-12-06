@@ -54,6 +54,17 @@ function initialAddress(): string {
 
 let apiBase = initialAddress();
 
+/** Tells Electron Main which server to talk to; the address is not a secret. */
+function syncServerAddress(address: string): void {
+  try {
+    const pending = typeof window === "undefined" ? undefined : window.cashier?.setServerAddress(address);
+    pending?.catch(() => undefined);
+  } catch {
+    /* Main keeps its previous address */
+  }
+}
+syncServerAddress(apiBase);
+
 export const getApiBase = (): string => apiBase;
 
 /** Persist first, then use: a wrong address can always be corrected on the same screen. */
@@ -61,6 +72,7 @@ export function setApiBase(address: string): string {
   const normalized = normalizeServerAddress(address);
   apiBase = normalized;
   write(CONNECTION_KEYS.address, normalized);
+  syncServerAddress(normalized);
   return normalized;
 }
 

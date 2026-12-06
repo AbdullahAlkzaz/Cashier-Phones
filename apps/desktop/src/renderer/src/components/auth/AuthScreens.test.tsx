@@ -16,10 +16,7 @@ const apiMock = vi.hoisted(() => vi.fn());
 const tokenMock = vi.hoisted(() => ({
   clearAuthTokens: vi.fn(),
   clearOwnerToken: vi.fn(),
-  getSessionToken: vi.fn(() => "session-token"),
-  setDeviceToken: vi.fn(),
-  setOwnerToken: vi.fn(),
-  setSessionToken: vi.fn(),
+  hasSessionToken: vi.fn(() => true),
 }));
 
 vi.mock("../../lib/api", () => ({

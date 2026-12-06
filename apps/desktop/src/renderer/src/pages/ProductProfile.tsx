@@ -1,7 +1,7 @@
+import { ProductAvatar } from "../components/ProductAvatar";
 import { useEffect, useState } from "react";
 import {
   ArrowRight,
-  Package,
   Pencil,
   CreditCard,
   ShoppingCart,
@@ -453,9 +453,7 @@ export function ProductProfile({ id, onBack }: { id: number; onBack: () => void 
         <div className="flex items-start justify-between gap-4">
           <div className="min-w-0">
             <div className="flex items-center gap-3">
-              <div className="grid h-12 w-12 shrink-0 place-items-center rounded-xl border border-slate-200 bg-white">
-                <Package className="h-6 w-6 text-slate-400" aria-hidden="true" />
-              </div>
+              <ProductAvatar productId={product.id} />
               <h1 className="truncate text-2xl font-bold text-slate-900">{product.name}</h1>
             </div>
             <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500">

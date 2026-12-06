@@ -15,6 +15,41 @@ export function isViaTunnel(req: FastifyRequest): boolean {
   return TUNNEL_HEADERS.some((name) => req.headers[name] !== undefined);
 }
 
+export type RequestSource = "lan" | "tailscale";
+
+export interface ListenerSource {
+  kind: RequestSource;
+  host: string;
+  port: number;
+}
+
+function normalizeHost(value: string | undefined): string | undefined {
+  if (!value) return undefined;
+  const normalized = normalizeIp(value);
+  return normalized === "" ? undefined : normalized;
+}
+
+/**
+ * Classifies the request by the actual listener that accepted it (socket local
+ * address/port), not by client-controlled headers. Unknown listeners default to
+ * "lan" so the default/flag-off path keeps existing behavior.
+ */
+export function classifyRequestSource(
+  req: FastifyRequest,
+  tailscaleListeners: ReadonlyArray<Pick<ListenerSource, "host" | "port">>,
+): RequestSource {
+  if (tailscaleListeners.length === 0) return "lan";
+  const localAddress = normalizeHost(req.socket.localAddress);
+  const localPort = req.socket.localPort;
+  for (const listener of tailscaleListeners) {
+    const host = normalizeHost(listener.host);
+    if (!host || !localAddress) continue;
+    if (host !== localAddress) continue;
+    if (listener.port === localPort) return "tailscale";
+  }
+  return "lan";
+}
+
 export const LOCAL_ONLY_PATHS = new Set([
   "/api/v1/devices/pair",
   "/api/v1/owner/reset",
@@ -31,6 +66,35 @@ export function isLocalOnlyRequest(
     (permission !== undefined &&
       permission !== "PUBLIC" &&
       OWNER_ONLY_SET.has(permission))
+  );
+}
+
+/**
+ * Paths that remain reachable on the Tailscale remote listener when
+ * CASHIER_REMOTE_OWNER_ONLY=1. Everything else is either explicitly blocked or
+ * requires an authenticated owner session.
+ *
+ * Decision (phase 2): /health and /setup/status are harmless liveness/state
+ * probes; /server-info is public identity. /setup and /server-proof are denied
+ * on tailscale (sensitive/bootstrap paths; pairing is LAN-only).
+ */
+export const TAILSCALE_ALLOWED_PUBLIC_PATHS = new Set([
+  "/api/v1/health",
+  "/api/v1/setup/status",
+  "/api/v1/server-info",
+]);
+
+/** Explicitly blocked on tailscale (even before auth), in addition to LOCAL_ONLY_PATHS. */
+export const TAILSCALE_BLOCKED_PATH_PREFIXES = ["/api/v1/devices"];
+
+export function isTailscaleBlockedPath(
+  path: string,
+  permission?: RoutePermission,
+): boolean {
+  if (isLocalOnlyRequest(path, permission)) return true;
+  if (path === "/api/v1/pairing-codes") return true;
+  return TAILSCALE_BLOCKED_PATH_PREFIXES.some(
+    (prefix) => path === prefix || path.startsWith(`${prefix}/`),
   );
 }
 

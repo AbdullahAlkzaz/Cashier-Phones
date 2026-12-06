@@ -77,6 +77,20 @@ export const Errors = {
       "REMOTE_NEEDS_AUTH",
       "الوصول من خارج المحل يتطلب تفعيل نظام الدخول",
     ),
+  remoteOwnerOnly: () =>
+    new AppError(403, "REMOTE_OWNER_ONLY", "الوصول البعيد متاح للمالك فقط"),
+  remotePasswordOnly: () =>
+    new AppError(
+      400,
+      "REMOTE_PASSWORD_ONLY",
+      "عند الوصول البعيد استخدم كلمة سر المالك فقط",
+    ),
+  remoteActionBlocked: () =>
+    new AppError(
+      403,
+      "REMOTE_ACTION_BLOCKED",
+      "هذه العملية غير متاحة عبر الوصول البعيد",
+    ),
   setupFailed: () =>
     new AppError(
       500,

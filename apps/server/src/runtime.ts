@@ -1,7 +1,8 @@
+import http from "node:http";
 import path from "node:path";
 import type { FastifyInstance } from "fastify";
 import { buildApp } from "./app.js";
-import { loadConfig, type Config } from "./config.js";
+import { bindTargets, findTailscaleHost, isTailscaleIpv4, loadConfig, type BindTarget, type Config } from "./config.js";
 import { migrate, type Db } from "./db/index.js";
 import { createLiveDb } from "./db/liveDb.js";
 import { vitestDataDir } from "./db/pathGuard.js";
@@ -12,6 +13,7 @@ export interface ServerRuntime {
   db: Db;
   config: Config;
   address: string;
+  tailscaleAddress?: string;
   stopBackups?: () => void;
 }
 
@@ -23,6 +25,10 @@ export type ServerListen = (
 let active: ServerRuntime | undefined;
 let starting: Promise<ServerRuntime> | undefined;
 let stopping: Promise<void> | undefined;
+let extraTailscaleServer: http.Server | undefined;
+let tailscaleRetryTimer: ReturnType<typeof setInterval> | undefined;
+
+const TAILSCALE_RETRY_MS = 30_000;
 
 function dbFile(dataDir: string): string {
   return dataDir === ":memory:" ? dataDir : path.join(dataDir, "cashier.db");
@@ -33,6 +39,68 @@ function formatAddress(app: FastifyInstance, config: Config): string {
   if (address && typeof address === "object")
     return `http://${address.address}:${address.port}`;
   return `http://${config.host}:${config.port}`;
+}
+
+function formatHttpAddress(server: http.Server): string | undefined {
+  const address = server.address();
+  if (!address || typeof address !== "object") return undefined;
+  return `http://${address.address}:${address.port}`;
+}
+
+async function listenExtraTailscale(
+  app: FastifyInstance,
+  target: BindTarget,
+): Promise<http.Server> {
+  const server = http.createServer((req, res) => {
+    (app.server as http.Server).emit("request", req, res);
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen({ host: target.host, port: target.port }, () => {
+      server.off("error", reject);
+      resolve();
+    });
+  });
+  return server;
+}
+
+async function closeExtraTailscale(): Promise<void> {
+  const server = extraTailscaleServer;
+  extraTailscaleServer = undefined;
+  if (!server) return;
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+}
+
+function stopTailscaleRetry(): void {
+  if (tailscaleRetryTimer) clearInterval(tailscaleRetryTimer);
+  tailscaleRetryTimer = undefined;
+}
+
+function startTailscaleRetry(app: FastifyInstance, config: Config): void {
+  if (process.env.CASHIER_TAILSCALE_ENABLED !== "1") return;
+  if (tailscaleRetryTimer) return;
+  tailscaleRetryTimer = setInterval(() => {
+    void (async () => {
+      if (!active || extraTailscaleServer) return;
+      const host = findTailscaleHost();
+      if (!host || !isTailscaleIpv4(host)) return;
+      try {
+        const target: BindTarget = {
+          kind: "tailscale",
+          host,
+          port: config.tailscale?.port ?? Number(process.env.CASHIER_TAILSCALE_PORT ?? config.port),
+        };
+        extraTailscaleServer = await listenExtraTailscale(app, target);
+        active.tailscaleAddress = formatHttpAddress(extraTailscaleServer);
+        console.log(`[cashier] Tailscale listener attached on ${active.tailscaleAddress}`);
+      } catch (error) {
+        console.warn("[cashier] Tailscale listener retry failed", {
+          code: (error as NodeJS.ErrnoException).code ?? "UNKNOWN",
+        });
+      }
+    })();
+  }, TAILSCALE_RETRY_MS);
+  tailscaleRetryTimer.unref?.();
 }
 
 async function createRuntime(
@@ -49,12 +117,17 @@ async function createRuntime(
   try {
     const applied = migrate(db);
     if (applied.length) console.log("migrations applied:", applied.join(", "));
+    const targets = bindTargets(config);
+    const tailscaleListeners = targets
+      .filter((target) => target.kind === "tailscale")
+      .map((target) => ({ host: target.host, port: target.port }));
     app = await buildApp({
       db,
       localSetupToken: config.localSetupToken,
       dataDir: config.dataDir,
       reloadDatabase: live.replaceFromFile,
       lanUrl: `http://${config.host}:${config.port}`,
+      tailscaleListeners,
       imageDir:
         config.dataDir === ":memory:"
           ? path.join(
@@ -64,6 +137,24 @@ async function createRuntime(
           : path.join(config.dataDir, "images"),
     });
     await listen(app, config);
+
+    let tailscaleAddress: string | undefined;
+    const tailscaleTarget = targets.find((target) => target.kind === "tailscale");
+    if (tailscaleTarget) {
+      try {
+        extraTailscaleServer = await listenExtraTailscale(app, tailscaleTarget);
+        tailscaleAddress = formatHttpAddress(extraTailscaleServer);
+        console.log(`[cashier] Tailscale listener on ${tailscaleAddress}`);
+      } catch (error) {
+        console.warn("[cashier] Tailscale listener unavailable at startup; continuing with LAN only", {
+          code: (error as NodeJS.ErrnoException).code ?? "UNKNOWN",
+        });
+      }
+    } else if (process.env.CASHIER_TAILSCALE_ENABLED === "1") {
+      // Flag is on but no interface was found during config load; startServer will schedule retry.
+      console.warn("[cashier] Tailscale enabled but no interface detected at startup; will retry");
+    }
+
     const stopBackups =
       config.dataDir === ":memory:"
         ? undefined
@@ -73,8 +164,9 @@ async function createRuntime(
             imageDir: path.join(config.dataDir, "images"),
             onError: (error) => console.error("Daily backup failed", error),
           });
-    return { app, db, config, stopBackups, address: formatAddress(app, config) };
+    return { app, db, config, stopBackups, address: formatAddress(app, config), tailscaleAddress };
   } catch (error) {
+    await closeExtraTailscale();
     if (app) await app.close().catch(() => undefined);
     db.close();
     throw error;
@@ -90,6 +182,8 @@ export function startServer(
 
   starting = createRuntime(overrides, listen).then((runtime) => {
     active = runtime;
+    if (process.env.CASHIER_TAILSCALE_ENABLED === "1" && !runtime.tailscaleAddress)
+      startTailscaleRetry(runtime.app, runtime.config);
     return runtime;
   });
   const result = starting.finally(() => {
@@ -106,6 +200,8 @@ export function stopServer(): Promise<void> {
     const runtime = active;
     active = undefined;
     if (!runtime) return;
+    stopTailscaleRetry();
+    await closeExtraTailscale();
     runtime.stopBackups?.();
     await runtime.app.close();
     runtime.db.close();

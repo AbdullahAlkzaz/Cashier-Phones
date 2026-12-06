@@ -29,7 +29,9 @@ import {
   routePermission,
 } from "./auth/requestContext.js";
 import { registerRoutePermissions } from "./auth/routePermissions.js";
-import { clientKey, isLocalOnlyRequest, isViaTunnel } from "./auth/tunnel.js";
+import { clientKey, isLocalOnlyRequest, isTailscaleBlockedPath, isViaTunnel, TAILSCALE_ALLOWED_PUBLIC_PATHS } from "./auth/tunnel.js";
+import type { ListenerSource } from "./auth/tunnel.js";
+import { isRemoteOwnerOnlyEnabled } from "./config.js";
 import { createCostRedactionHook } from "./auth/responseRedaction.js";
 import { missingAuthPrerequisites } from "./services/authReadinessService.js";
 import * as auth from "./services/authService.js";
@@ -78,6 +80,8 @@ export interface AppDeps {
   authClock?: () => number;
   /** LAN base URL clients can reach this server on (e.g. http://192.168.1.2:3000). */
   lanUrl?: string;
+  /** Tailscale listeners for source classification only (no policy change in phase 1). */
+  tailscaleListeners?: ReadonlyArray<Pick<ListenerSource, "host" | "port">>;
 }
 
 const isLoopback = (ip: string) =>
@@ -134,6 +138,7 @@ export async function buildApp({
   reloadDatabase,
   authClock = Date.now,
   lanUrl,
+  tailscaleListeners = [],
 }: AppDeps): Promise<FastifyInstance> {
   if (dataDir) assertNotAppDataPath(dataDir, "مجلد البيانات");
   if (imageDir) assertNotAppDataPath(imageDir, "مجلد الصور");
@@ -149,6 +154,7 @@ export async function buildApp({
   const ownerSessions = sessions ?? new OwnerSessions(authClock, () => auth.autoLockMs(db));
   const staffSessions = new UserSessions(db, authClock);
   const authDevices = new DevicesService(db, authClock);
+  const remoteOwnerOnlyEnabled = isRemoteOwnerOnlyEnabled();
   const context = new RequestContext({
     db,
     ownerSessions,
@@ -157,6 +163,8 @@ export async function buildApp({
     localSetupToken,
     isLoopback,
     hasLocalToken,
+    tailscaleListeners,
+    remoteOwnerOnlyEnabled,
   });
   /** Server-side technician scope; inert while auth_enforced = 0. */
   const repairScope = (req: FastifyRequest) => {
@@ -232,6 +240,39 @@ export async function buildApp({
     if (restoreGate.active && !isRestorePath(req.url)) throw Errors.restoreInProgress();
   });
 
+  // Phase 1 (flagged): classify source by listener local address/port only.
+  // No policy change here; route guards still use existing behavior.
+  app.addHook("onRequest", async (req) => {
+    context.source(req);
+  });
+
+  // Phase 2 (flagged): tailscale remote is owner-only. Block disallowed paths
+  // before any auth logic. LAN is unaffected; flag off => no behavior change.
+  app.addHook("onRequest", async (req) => {
+    if (!context.isRemoteOwnerOnlyActive(req)) return;
+    const path = req.url.split("?")[0]!;
+    if (!path.startsWith("/api/v1")) return;
+    if (TAILSCALE_ALLOWED_PUBLIC_PATHS.has(path)) return;
+    if (isTailscaleBlockedPath(path)) {
+      audit(db, {
+        action: "remote.access_denied_non_owner",
+        deviceName: deviceName(req),
+        ...requestActor(req),
+        after: { path, reason: "blocked_path", source: "tailscale" },
+      });
+      throw Errors.remoteActionBlocked();
+    }
+    if (PUBLIC_PATHS.has(path)) {
+      audit(db, {
+        action: "remote.access_denied_non_owner",
+        deviceName: deviceName(req),
+        ...requestActor(req),
+        after: { path, reason: "public_path_not_allowed_on_tailscale", source: "tailscale" },
+      });
+      throw Errors.remoteActionBlocked();
+    }
+  });
+
   // Remote access must not expose the unauthenticated API while auth is still off.
   app.addHook("onRequest", async (req) => {
     const path = req.url.split("?")[0]!;
@@ -286,6 +327,26 @@ export async function buildApp({
 
   app.addHook("preHandler", context.preHandler());
   app.addHook("preHandler", async (req) => enterActor(requestActor(req)));
+
+  // Phase 2 (flagged): any authenticated non-owner session is denied on tailscale.
+  app.addHook("preHandler", async (req) => {
+    if (!context.isRemoteOwnerOnlyActive(req)) return;
+    const path = req.url.split("?")[0]!;
+    if (TAILSCALE_ALLOWED_PUBLIC_PATHS.has(path)) return;
+    if (path === "/api/v1/auth/login" || path === "/api/v1/auth/owner-login") return;
+    const ctx = requestAuth(req);
+    if (!ctx) return;
+    if (!ctx.isOwnerSession) {
+      audit(db, {
+        action: "remote.access_denied_non_owner",
+        deviceName: deviceName(req),
+        ...requestActor(req),
+        after: { path, reason: "non_owner_session", source: "tailscale" },
+      });
+      throw Errors.remoteOwnerOnly();
+    }
+  });
+
   // Sensitive management and pairing stay unreachable through a public tunnel.
   app.addHook("preHandler", async (req) => {
     if (!isViaTunnel(req)) return;

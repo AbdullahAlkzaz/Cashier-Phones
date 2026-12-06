@@ -9,6 +9,11 @@ import type { DevicesService } from "../services/devicesService.js";
 import type { UserSessions } from "../services/userSessionsService.js";
 import type { OwnerSessions } from "./ownerSession.js";
 import { PUBLIC, type RoutePermission } from "./routePermissions.js";
+import {
+  classifyRequestSource,
+  type ListenerSource,
+  type RequestSource,
+} from "./tunnel.js";
 
 export interface Actor {
   userId: number | null;
@@ -31,6 +36,7 @@ export function isAuthEnforced(db: Db): boolean {
 }
 
 const contexts = new WeakMap<FastifyRequest, AuthContext>();
+const sources = new WeakMap<FastifyRequest, RequestSource>();
 
 export function setRequestAuth(req: FastifyRequest, ctx: AuthContext): void {
   contexts.set(req, ctx);
@@ -38,6 +44,14 @@ export function setRequestAuth(req: FastifyRequest, ctx: AuthContext): void {
 
 export function requestAuth(req: FastifyRequest): AuthContext | undefined {
   return contexts.get(req);
+}
+
+export function setRequestSource(req: FastifyRequest, source: RequestSource): void {
+  sources.set(req, source);
+}
+
+export function requestSource(req: FastifyRequest): RequestSource {
+  return sources.get(req) ?? "lan";
 }
 
 /** Actor columns for a request; nulls when no session was resolved. */
@@ -68,6 +82,10 @@ export interface RequestContextDeps {
   localSetupToken?: string;
   isLoopback: (ip: string) => boolean;
   hasLocalToken: (req: FastifyRequest, token?: string) => boolean;
+  /** Listener addresses that classify a request as coming from Tailscale. */
+  tailscaleListeners?: ReadonlyArray<Pick<ListenerSource, "host" | "port">>;
+  /** Phase 2: enforce owner-only policy on tailscale-classified requests. */
+  remoteOwnerOnlyEnabled?: boolean;
 }
 
 /**
@@ -77,6 +95,16 @@ export interface RequestContextDeps {
  */
 export class RequestContext {
   constructor(readonly deps: RequestContextDeps) {}
+
+  source(req: FastifyRequest): RequestSource {
+    const source = classifyRequestSource(req, this.deps.tailscaleListeners ?? []);
+    setRequestSource(req, source);
+    return source;
+  }
+
+  isRemoteOwnerOnlyActive(req: FastifyRequest): boolean {
+    return this.deps.remoteOwnerOnlyEnabled === true && requestSource(req) === "tailscale";
+  }
 
   resolveDevice(req: FastifyRequest, required: boolean): DeviceRow | undefined {
     const token = header(req, "x-device-token");

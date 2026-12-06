@@ -19,6 +19,7 @@ import type { Db } from "../db/index.js";
 import { PERMISSION_CATALOG } from "@cashier/shared";
 import { OwnerSessions } from "../auth/ownerSession.js";
 import { requestAuth, requestActor, type RequestContext } from "../auth/requestContext.js";
+import type { ServerProofThrottle } from "../services/serverProofThrottle.js";
 import { clientKey } from "../auth/tunnel.js";
 import { Errors } from "../errors.js";
 import * as authService from "../services/authService.js";
@@ -62,6 +63,8 @@ export interface AuthRouteDeps {
   lanUrl?: string;
   /** Actual tailscale URL only while listener is running; undefined otherwise. */
   getTailscaleUrl?: () => string | undefined;
+  /** Throttle for server-proof on remote-classified requests. */
+  serverProofThrottle?: ServerProofThrottle;
 }
 
 const header = (req: FastifyRequest, name: string): string | undefined => {
@@ -71,7 +74,7 @@ const header = (req: FastifyRequest, name: string): string | undefined => {
 
 /** New routes only. Existing routes and guards are not touched here. */
 export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): void {
-  const { db, ownerSessions, staffSessions, context, requireOwner, deviceName, lanUrl, getTailscaleUrl } = deps;
+  const { db, ownerSessions, staffSessions, context, requireOwner, deviceName, lanUrl, getTailscaleUrl, serverProofThrottle } = deps;
   const clock = deps.authClock ?? Date.now;
   const users = new UsersService(db, clock);
   const devices = deps.devices;
@@ -280,7 +283,29 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): v
   };
 
   /** Public identity: lets a fresh client discover the server before pairing. Nothing else leaks. */
+  const serverProofAudit = new Map<string, number>();
+  const SERVER_PROOF_AUDIT_WINDOW_MS = 30_000;
   app.post(`${P}/server-proof`, async (req) => {
+    // Throttle only remote-classified requests when remote-owner-only mode is active.
+    // No behavioral change on LAN, and no change at all when CASHIER_REMOTE_OWNER_ONLY is off.
+    if (serverProofThrottle && context.isRemoteOwnerOnlyActive(req)) {
+      const { limited } = serverProofThrottle.check("remote", req.socket.remoteAddress);
+      if (limited) {
+        const key = "server-proof:rate-limited";
+        const now = Date.now();
+        const last = serverProofAudit.get(key) ?? 0;
+        if (now - last >= SERVER_PROOF_AUDIT_WINDOW_MS) {
+          serverProofAudit.set(key, now);
+          audit(db, {
+            action: "remote.rate_limited",
+            deviceName: deviceName(req),
+            ...requestActor(req),
+            after: { path: "/api/v1/server-proof", source: "remote" },
+          });
+        }
+        throw Errors.rateLimited();
+      }
+    }
     const { nonce, hint } = serverProofSchema.parse(req.body);
     const proof = devices.proveIdentity(nonce, hint);
     if (!proof) throw Errors.deviceNotFound();

@@ -46,6 +46,7 @@ import {
 import { audit } from "./services/auditService.js";
 import { enterActor } from "./services/actorContext.js";
 import { DevicesService } from "./services/devicesService.js";
+import { ServerProofThrottle } from "./services/serverProofThrottle.js";
 import { registerInventoryRoutes } from "./routes/inventoryRoutes.js";
 import { registerStocktakeRoutes } from "./routes/stocktakeRoutes.js";
 import { registerPurchasesRoutes } from "./routes/purchasesRoutes.js";
@@ -848,6 +849,11 @@ export async function buildApp({
   registerPrintRoutes(app, { db, imageDir, requireOwner });
   registerLogoRoutes(app, { db, requireOwner: legacyFlexibleRequireOwner, imageDir });
 
+  const serverProofThrottle = new ServerProofThrottle({ max: 20, windowMs: 60_000 });
+  app.addHook("onClose", async () => {
+    serverProofThrottle.stop();
+  });
+
   registerAuthRoutes(app, {
     db,
     ownerSessions,
@@ -859,6 +865,7 @@ export async function buildApp({
     authClock,
     lanUrl,
     getTailscaleUrl,
+    serverProofThrottle,
   });
 
   return app;

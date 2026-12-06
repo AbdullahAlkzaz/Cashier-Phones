@@ -51,6 +51,8 @@ export const Errors = {
     ),
   locked: (secs: number) =>
     new AppError(429, "LOCKED", `محاولات كثيرة. حاول بعد ${secs} ثانية`),
+  rateLimited: () =>
+    new AppError(429, "RATE_LIMITED", "طلبات كثيرة. حاول بعد قليل"),
   /** Deliberately identical for PIN and password failures: no hint about the mode. */
   badSecret: (remaining?: number) =>
     new AppError(

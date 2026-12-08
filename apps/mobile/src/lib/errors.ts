@@ -72,6 +72,7 @@ export function mapApiError(error: unknown): ApiErrorView {
         message: `${message}. سجّل الدخول من جديد`,
         action: "clearSession",
       };
+    case "DEVICE_REVOKED":
     case "DEVICE_TOKEN_INVALID":
       return {
         message: `${message}؛ أعد الربط`,

@@ -31,6 +31,12 @@ import {
   setAccessKey,
   setSessionToken,
 } from "../lib/storage";
+import {
+  DEVICE_TOKEN_REREAD_DELAY_MS,
+  NO_CONNECTION_RETRY_MESSAGE,
+  classifyRefreshAuthFailure,
+  shouldSuppressTransientRemoteError,
+} from "../lib/connectionPolicy";
 import { useConnection } from "./ConnectionProvider";
 
 export const DEFAULT_DEVICE_NAME = "جوال";
@@ -119,6 +125,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const handleError = useCallback(async (error: unknown): Promise<ApiErrorView> => {
     const view = mapApiError(error);
+    const mode = await loadConnectionMode(secureStore);
+    // Tailscale/remote: suppress only unconfirmed/transient errors. SESSION_INVALID is confirmed => clear session only.
+    if (shouldSuppressTransientRemoteError(mode, error)) {
+      if (view.action === "clearSession" || view.action === "pairing" || view.action === "reenterKey") {
+        return { message: NO_CONNECTION_RETRY_MESSAGE, action: "none" };
+      }
+    }
     if (view.message === FORBIDDEN_SCREEN_MESSAGE) {
       setForbiddenMessage(FORBIDDEN_SCREEN_MESSAGE);
     }
@@ -144,7 +157,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const refresh = useCallback(async () => {
     setStartupError(null);
-    const secrets = await getSecrets();
+    let secrets = await getSecrets();
+    if (!secrets.deviceToken) {
+      await new Promise((r) => setTimeout(r, DEVICE_TOKEN_REREAD_DELAY_MS));
+      secrets = await getSecrets();
+    }
     if (!secrets.deviceToken) {
       setMe(null);
       setPairingNeeded(true);
@@ -178,6 +195,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
       }
     } catch (error) {
+      // Tailscale/remote: suppress only unconfirmed/transient errors. SESSION_INVALID is confirmed => clear session only.
+      const failure = classifyRefreshAuthFailure(mode, error);
+      if (failure.kind === "transient") {
+        setMe(null);
+        setPairingNeeded(false);
+        setStartupError(failure.message);
+        return;
+      }
       const view = await handleError(error);
       setMe(null);
       setStartupError(view.message);

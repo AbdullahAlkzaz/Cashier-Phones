@@ -1,5 +1,6 @@
 import { verifyServer } from "./identity";
 import { normalizeTailscaleBaseUrl } from "./tailscale";
+import { timeoutsFor, type CandidateKind } from "./connectionPolicy";
 
 export type ConnectionMode = "lan" | "tailscale" | "remote" | "none";
 
@@ -127,14 +128,18 @@ export async function selectConnection(
   urls: ConnectionUrls,
   timeoutMs = 1000,
   deviceToken?: string,
+  timeouts?: Partial<Record<CandidateKind, { healthMs: number; verifyMs: number }>>,
 ): Promise<ConnectionMode> {
+  void timeoutMs; // legacy arg; per-candidate timeouts come from connectionPolicy
   // A paired phone accepts a URL only after the server proves it knows this device.
-  const usable = async (url: string) =>
-    (await healthOk(fetcher, url, timeoutMs)) &&
-    (!deviceToken || (await verifyServer(fetcher, url, deviceToken)));
-  if (await usable(urls.lan)) return "lan";
-  if (urls.tailscale && (await usable(urls.tailscale))) return "tailscale";
-  if (urls.remote && (await usable(urls.remote))) return "remote";
+  const usable = async (url: string, kind: CandidateKind) => {
+    const t = timeouts?.[kind] ?? timeoutsFor(kind);
+    return (await healthOk(fetcher, url, t.healthMs)) &&
+      (!deviceToken || (await verifyServer(fetcher, url, deviceToken, t.verifyMs)));
+  };
+  if (await usable(urls.lan, "lan")) return "lan";
+  if (urls.tailscale && (await usable(urls.tailscale, "tailscale"))) return "tailscale";
+  if (urls.remote && (await usable(urls.remote, "remote"))) return "remote";
   return "none";
 }
 

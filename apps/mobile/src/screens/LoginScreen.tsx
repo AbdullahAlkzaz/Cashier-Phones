@@ -2,12 +2,13 @@ import { useRef, useState } from "react";
 import { Alert, type TextInputInstance } from "react-native";
 import { useAuth } from "../state/AuthProvider";
 import { useConnection } from "../state/ConnectionProvider";
+import { getLoginCopy } from "../lib/loginCopy";
 import { Button, Card, ErrorBanner, Field, Screen, ScreenHeader, Subtitle } from "../components/ui";
 
 export function LoginScreen() {
   const auth = useAuth();
   const { mode } = useConnection();
-  const tailscaleOnly = mode === "tailscale";
+  const copy = getLoginCopy(mode);
   const [secret, setSecret] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [fieldError, setFieldError] = useState<string | null>(null);
@@ -20,9 +21,8 @@ export function LoginScreen() {
     setError(null);
     setFieldError(null);
     if (!secret.trim()) {
-      const msg = tailscaleOnly ? "أدخل كلمة سر المالك" : "أدخل رمز الدخول";
-      setFieldError(msg);
-      setError(msg);
+      setFieldError(copy.emptyMessage);
+      setError(copy.emptyMessage);
       secretRef.current?.focus();
       return;
     }
@@ -38,6 +38,8 @@ export function LoginScreen() {
       ) {
         return;
       }
+      // REMOTE_ACTION_BLOCKED is shown only after an actual owner session (not on login screen).
+      if ((apiError as { code?: string })?.code === "REMOTE_ACTION_BLOCKED") return;
       setError(view.message);
       secretRef.current?.focus();
     } finally {
@@ -64,23 +66,19 @@ export function LoginScreen() {
     <Screen>
       <ScreenHeader icon="lock" title="تسجيل الدخول" subtitle="ادخل إلى حسابك للمتابعة" />
       <Card>
-        <Subtitle>
-          {tailscaleOnly
-            ? "الاتصال عبر Tailscale مخصص للمالك فقط. أدخل كلمة سر المالك للمتابعة."
-            : "استخدم رمز دخول الكاشير أو كلمة سر المالك. يتم تسجيل الخروج تلقائيًا بعد مدة عدم الاستخدام."}
-        </Subtitle>
+        <Subtitle>{copy.subtitle}</Subtitle>
         <ErrorBanner
           message={banner ?? ""}
           onPress={() => secretRef.current?.focus()}
         />
         <Field
-          label={tailscaleOnly ? "كلمة سر المالك" : "رمز الدخول"}
+          label={copy.label}
           value={secret}
           onChangeText={(value) => {
             setSecret(value);
             if (fieldError) setFieldError(null);
           }}
-          placeholder={tailscaleOnly ? "كلمة سر المالك" : "رمز الدخول أو كلمة السر"}
+          placeholder={copy.placeholder}
           secureTextEntry
           error={fieldError}
           inputRef={secretRef}

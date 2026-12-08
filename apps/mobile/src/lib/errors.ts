@@ -62,6 +62,11 @@ export function mapApiError(error: unknown): ApiErrorView {
         message: `${message}${remainingText(error.details)}`,
         action: "none",
       };
+    case "BAD_LOGIN":
+      // Login credential failure (unified remote response). Distinct by code, not HTTP status:
+      // SESSION_INVALID = expired/invalid existing session => clearSession.
+      // BAD_LOGIN/BAD_SECRET = failed login attempt => no session/pairing clear.
+      return { message: message || "بيانات الدخول غير صحيحة", action: "none" };
     case "SESSION_INVALID":
       return {
         message: `${message}. سجّل الدخول من جديد`,

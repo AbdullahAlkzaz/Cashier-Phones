@@ -80,9 +80,37 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): v
   const devices = deps.devices;
   const permissions = new PermissionsService(db);
   const loginGuard = new DeviceLoginGuard(clock);
-  const remoteLoginGuard = new RemoteLoginGuard(clock);
+  // Remote login guard (flagged by isRemoteOwnerOnlyActive at call sites only).
+  // Device key: 5 failures / 5 min lock. IP key: 30 failures / 5 min lock (higher, separate).
+  // In-memory; resets on restart. Keys never derived from headers.
+  const remoteDeviceLoginGuard = new RemoteLoginGuard(clock, 5, 5 * 60 * 1000);
+  const remoteIpLoginGuard = new RemoteLoginGuard(clock, 30, 5 * 60 * 1000);
   const P = "/api/v1";
-  const remoteLoginAccount = "owner";
+
+  const remoteSocketKey = (req: FastifyRequest): string => {
+    const addr = req.socket.remoteAddress;
+    return `remote:owner:ip:${addr && addr.trim() !== "" ? addr : "unknown"}`;
+  };
+  const remoteDeviceKey = (deviceId: number | undefined): string | null =>
+    typeof deviceId === "number" ? `remote:owner:device:${deviceId}` : null;
+
+  const remoteLoginLockedFor = (req: FastifyRequest, deviceId: number | undefined): number => {
+    const ipWait = remoteIpLoginGuard.lockedFor(remoteSocketKey(req));
+    const dk = remoteDeviceKey(deviceId);
+    const deviceWait = dk ? remoteDeviceLoginGuard.lockedFor(dk) : 0;
+    return Math.max(ipWait, deviceWait);
+  };
+  const recordRemoteLoginFailure = (req: FastifyRequest, deviceId: number | undefined) => {
+    const ip = remoteIpLoginGuard.recordFailure(remoteSocketKey(req));
+    const dk = remoteDeviceKey(deviceId);
+    const device = dk ? remoteDeviceLoginGuard.recordFailure(dk) : { locked: false, remaining: 999 };
+    return { locked: ip.locked || device.locked };
+  };
+  const recordRemoteLoginSuccess = (req: FastifyRequest, deviceId: number | undefined) => {
+    remoteIpLoginGuard.recordSuccess(remoteSocketKey(req));
+    const dk = remoteDeviceKey(deviceId);
+    if (dk) remoteDeviceLoginGuard.recordSuccess(dk);
+  };
 
   /** Actor metadata comes from the request context; absent sessions stay NULL. */
   const meta = (req: FastifyRequest) => ({
@@ -202,26 +230,39 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): v
     const isPin = /^\d{4,6}$/.test(digits);
 
     if (remoteOwnerOnly) {
-      // Phase 2: Tailscale remote allows owner password only (no owner/staff PIN).
-      if (isPin) {
-        audit(db, {
-          action: "remote.access_denied_non_owner",
-          deviceName: deviceName(req),
-          deviceId,
-          after: { reason: "pin_not_allowed_on_remote", source: "remote" },
-        });
-        throw Errors.remotePasswordOnly();
-      }
-
-      const remoteWait = remoteLoginGuard.lockedFor("remote", remoteLoginAccount);
+      // Remote (flagged): owner password only. Unified failure response (no role/mode hint).
+      // Keys: device+owner (verified paired deviceId) and separate higher IP(socket) limit.
+      const remoteWait = remoteLoginLockedFor(req, deviceId);
       if (remoteWait) {
         audit(db, {
           action: "remote.rate_limited",
           deviceName: deviceName(req),
           deviceId,
-          after: { source: "remote", account: remoteLoginAccount },
+          after: { source: "remote", reason: "locked", device_key: true, ip_key: true },
         });
         throw Errors.locked(remoteWait);
+      }
+
+      if (isPin) {
+        const remoteFailure = recordRemoteLoginFailure(req, deviceId);
+        const deviceResult = loginGuard.recordFailure(deviceId);
+        audit(db, {
+          action: "remote.login_failed",
+          deviceName: deviceName(req),
+          deviceId,
+          after: { source: "remote", reason: "pin_not_allowed_on_remote" },
+        });
+        audit(db, { action: "auth.login_failed", deviceName: deviceName(req), deviceId });
+        if (remoteFailure.locked || deviceResult.locked) {
+          audit(db, {
+            action: "remote.rate_limited",
+            deviceName: deviceName(req),
+            deviceId,
+            after: { source: "remote", reason: "pin_not_allowed_on_remote" },
+          });
+          throw Errors.locked(remoteFailure.locked ? 300 : 60);
+        }
+        throw Errors.badLogin();
       }
 
       const client = clientKey(req);
@@ -229,14 +270,14 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): v
       if (ipWait) throw Errors.locked(ipWait);
 
       if (!(await authService.verifyOwnerPassword(db, secret))) {
-        const remoteFailure = remoteLoginGuard.recordFailure("remote", remoteLoginAccount);
+        const remoteFailure = recordRemoteLoginFailure(req, deviceId);
         const deviceResult = loginGuard.recordFailure(deviceId);
         const ownerResult = ownerSessions.recordFailure(client);
         audit(db, {
           action: "remote.login_failed",
           deviceName: deviceName(req),
           deviceId,
-          after: { source: "remote", account: remoteLoginAccount, reason: "bad_password" },
+          after: { source: "remote", reason: "bad_password" },
         });
         audit(db, { action: "auth.login_failed", deviceName: deviceName(req), deviceId });
         if (remoteFailure.locked || deviceResult.locked || ownerResult.locked) {
@@ -244,14 +285,14 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): v
             action: "remote.rate_limited",
             deviceName: deviceName(req),
             deviceId,
-            after: { source: "remote", account: remoteLoginAccount },
+            after: { source: "remote", reason: "bad_password" },
           });
-          throw Errors.locked(Math.max(remoteWait, remoteFailure.locked ? 300 : 60));
+          throw Errors.locked(remoteFailure.locked ? 300 : 60);
         }
-        throw Errors.badSecret(deviceResult.remaining);
+        throw Errors.badLogin();
       }
 
-      remoteLoginGuard.recordSuccess("remote", remoteLoginAccount);
+      recordRemoteLoginSuccess(req, deviceId);
       loginGuard.recordSuccess(deviceId);
       ownerSessions.recordSuccess(client);
       const result = ownerSession(req, deviceId);
@@ -260,7 +301,7 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): v
         deviceName: deviceName(req),
         deviceId,
         userId: result.user.id,
-        after: { source: "remote", account: remoteLoginAccount },
+        after: { source: "remote" },
       });
       return result;
     }
@@ -383,35 +424,52 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): v
 
     if (isOwnerSessionRow(session)) {
       if (remoteOwnerOnly) {
-        const digits = toAsciiDigits(secret);
-        if (/^\d{4,6}$/.test(digits)) {
-          audit(db, {
-            action: "remote.access_denied_non_owner",
-            deviceName: deviceName(req),
-            deviceId: session.device_id,
-            after: { reason: "pin_not_allowed_on_remote", source: "remote" },
-          });
-          throw Errors.remotePasswordOnly();
-        }
-        const remoteWait = remoteLoginGuard.lockedFor("remote", remoteLoginAccount);
+        const remoteWait = remoteLoginLockedFor(req, session.device_id);
         if (remoteWait) {
           audit(db, {
             action: "remote.rate_limited",
             deviceName: deviceName(req),
             deviceId: session.device_id,
-            after: { source: "remote", account: remoteLoginAccount },
+            after: { source: "remote", reason: "locked" },
           });
           throw Errors.locked(remoteWait);
         }
+        const digits = toAsciiDigits(secret);
+        if (/^\d{4,6}$/.test(digits)) {
+          const remoteFailure = recordRemoteLoginFailure(req, session.device_id);
+          audit(db, {
+            action: "remote.login_failed",
+            deviceName: deviceName(req),
+            deviceId: session.device_id,
+            after: { source: "remote", reason: "pin_not_allowed_on_remote", action: "unlock" },
+          });
+          if (remoteFailure.locked) {
+            audit(db, { action: "remote.rate_limited", deviceName: deviceName(req), deviceId: session.device_id, after: { source: "remote", reason: "pin_not_allowed_on_remote" } });
+            throw Errors.locked(300);
+          }
+          throw Errors.badLogin();
+        }
       }
-      await verifyOwnerSecret(req, secret, session.device_id, "auth.unlock_failed");
+      try {
+        await verifyOwnerSecret(req, secret, session.device_id, "auth.unlock_failed");
+      } catch (err) {
+        if (remoteOwnerOnly && err instanceof Error && (err as any).code === "BAD_SECRET") {
+          recordRemoteLoginFailure(req, session.device_id);
+          audit(db, { action: "remote.login_failed", deviceName: deviceName(req), deviceId: session.device_id, after: { source: "remote", reason: "bad_password", action: "unlock" } });
+          throw Errors.badLogin();
+        }
+        if (remoteOwnerOnly && err instanceof Error && (err as any).code === "LOCKED") {
+          throw err;
+        }
+        throw err;
+      }
       if (remoteOwnerOnly) {
-        remoteLoginGuard.recordSuccess("remote", remoteLoginAccount);
+        recordRemoteLoginSuccess(req, session.device_id);
         audit(db, {
           action: "remote.login_success",
           deviceName: deviceName(req),
           deviceId: session.device_id,
-          after: { source: "remote", account: remoteLoginAccount, reason: "unlock" },
+          after: { source: "remote", reason: "unlock" },
         });
       }
       staffSessions.unlock(token);

@@ -93,17 +93,17 @@ export function isLocalOnlyRequest(
  * CASHIER_REMOTE_OWNER_ONLY=1. Everything else is either explicitly blocked or
  * requires an authenticated owner session.
  *
- * Decision (phase 2/2.5): /health and /setup/status are harmless liveness/state
- * probes; /server-info is public identity. /server-proof is allowed on remote
- * because it is a challenge/response HMAC proof only (no token/hash leaked) and
- * the mobile client needs it before trusting a tailscale URL. /setup remains
- * denied on remote (sensitive/bootstrap; pairing is LAN-only). /connection-info
- * remains denied on remote.
+ * Decision (phase 2/2.5): /health = allowed (liveness probe, no sensitive data).
+ * /setup/status = allowed (non-sensitive setup-state probe needed by clients).
+ * /server-info = DENIED on remote (public identity not needed over remote; avoid
+ * unnecessary disclosure; mobile uses /server-proof + paired connection flow).
+ * /server-proof = allowed on remote (challenge/response HMAC only; no token/hash leaked;
+ * mobile needs it before trusting a tailscale URL).
+ * /setup = denied on remote (sensitive/bootstrap; LAN-only). /connection-info = denied.
  */
 export const REMOTE_ALLOWED_PUBLIC_PATHS = new Set([
   "/api/v1/health",
   "/api/v1/setup/status",
-  "/api/v1/server-info",
   "/api/v1/server-proof",
 ]);
 

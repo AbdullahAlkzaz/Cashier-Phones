@@ -61,6 +61,9 @@ export const Errors = {
       "رمز الدخول غير صحيح",
       remaining === undefined ? undefined : { attempts_remaining: remaining },
     ),
+  /** Unified remote-login failure (no hint about role/mode/remote). */
+  badLogin: () =>
+    new AppError(401, "BAD_LOGIN", "بيانات الدخول غير صحيحة"),
   pinInUse: () =>
     new AppError(
       400,

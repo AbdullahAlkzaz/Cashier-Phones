@@ -158,17 +158,15 @@ describe("phase 2: remote owner-only policy on tailscale listener (flagged)", ()
     return pair;
   }
 
-  test("PUBLIC_PATHS decision on remote (documented): /health,/setup/status,/server-info,/server-proof allowed; /setup blocked", async () => {
+  test("PUBLIC_PATHS decision on remote (documented): /health,/setup/status,/server-proof allowed; /server-info and /setup blocked", async () => {
     const { tsBase, lanBase } = await buildDualListenerApp({ remoteOwnerOnly: true });
     await setupOwner(lanBase);
 
-    // Allowed public paths on remote
+    // Allowed public paths on remote (decision: liveness + setup-state probe + proof only)
     const health = await getJson(`${tsBase}/api/v1/health`);
     expect(health.status).toBe(200);
     const setupStatus = await getJson(`${tsBase}/api/v1/setup/status`);
     expect(setupStatus.status).toBe(200);
-    const serverInfo = await getJson(`${tsBase}/api/v1/server-info`);
-    expect(serverInfo.status).toBe(200);
 
     // /server-proof is allowed on remote (challenge/response HMAC only; no token/hash leaked).
     // Unknown hint still reaches handler and returns the normal 404 shape.
@@ -176,14 +174,19 @@ describe("phase 2: remote owner-only policy on tailscale listener (flagged)", ()
     expect(proofUnknown.status).toBe(404);
     expect(proofUnknown.body).toMatchObject({ code: "DEVICE_NOT_FOUND" });
 
-    // Blocked on remote (sensitive/bootstrap, LAN-only)
+    // Blocked on remote (decision: server-info not needed over remote; setup is sensitive/bootstrap)
+    const serverInfo = await getJson(`${tsBase}/api/v1/server-info`);
+    expect(serverInfo.status).toBe(403);
+    expect(serverInfo.body).toMatchObject({ code: "REMOTE_ACTION_BLOCKED" });
     const setup = await postJson(`${tsBase}/api/v1/setup`, { password: OWNER_PASSWORD, shop_name: "x" });
     expect(setup.status).toBe(403);
     expect(setup.body).toMatchObject({ code: "REMOTE_ACTION_BLOCKED" });
 
-    // Sanity: LAN still works as before.
+    // Sanity: same endpoints still work on LAN.
     const lanHealth = await getJson(`${lanBase}/api/v1/health`);
     expect(lanHealth.status).toBe(200);
+    const lanServerInfo = await getJson(`${lanBase}/api/v1/server-info`);
+    expect(lanServerInfo.status).toBe(200);
     const lanProof = await postJson(`${lanBase}/api/v1/server-proof`, { nonce: "0".repeat(32), hint: "0".repeat(64) });
     expect(lanProof.status).toBe(404);
     expect(lanProof.body).toMatchObject({ code: "DEVICE_NOT_FOUND" });
@@ -191,7 +194,6 @@ describe("phase 2: remote owner-only policy on tailscale listener (flagged)", ()
     // Keep the constant in sync with the documented decision.
     expect([...REMOTE_ALLOWED_PUBLIC_PATHS].sort()).toEqual([
       "/api/v1/health",
-      "/api/v1/server-info",
       "/api/v1/server-proof",
       "/api/v1/setup/status",
     ]);
@@ -284,10 +286,10 @@ describe("phase 2: remote owner-only policy on tailscale listener (flagged)", ()
     const enforce = await fetch(`${lanBase}/api/v1/settings/auth-enforced`, { method:"PUT", headers:{ "content-type":"application/json", "x-cashier-local-token": LOCAL_TOKEN, "x-owner-token": owner.owner_token }, body: JSON.stringify({ enabled:true }) });
     expect(enforce.status).toBe(200);
 
-    // Staff PIN on tailscale => rejected (password-only policy on remote)
+    // Staff PIN on tailscale => rejected (unified remote login failure, no role/mode hint)
     const tsStaff = await postJson(`${tsBase}/api/v1/auth/login`, { secret: STAFF_PIN }, { "x-cashier-local-token": LOCAL_TOKEN });
-    expect(tsStaff.status).toBe(400);
-    expect(tsStaff.body).toMatchObject({ code: "REMOTE_PASSWORD_ONLY" });
+    expect(tsStaff.status).toBe(401);
+    expect(tsStaff.body).toMatchObject({ code: "BAD_LOGIN", message_ar: "بيانات الدخول غير صحيحة" });
 
     // Same staff PIN on LAN => success (unchanged)
     const lanStaff = await postJson(`${lanBase}/api/v1/auth/login`, { secret: STAFF_PIN }, { "x-cashier-local-token": LOCAL_TOKEN });
@@ -315,10 +317,10 @@ describe("phase 2: remote owner-only policy on tailscale listener (flagged)", ()
     expect(enforce.status).toBe(200);
     void db;
 
-    // Owner PIN on tailscale => rejected.
+    // Owner PIN on tailscale => rejected (same unified message/code as any remote login failure).
     const tsPin = await postJson(`${tsBase}/api/v1/auth/login`, { secret: "654321" }, { "x-cashier-local-token": LOCAL_TOKEN });
-    expect(tsPin.status).toBe(400);
-    expect(tsPin.body).toMatchObject({ code: "REMOTE_PASSWORD_ONLY" });
+    expect(tsPin.status).toBe(401);
+    expect(tsPin.body).toMatchObject({ code: "BAD_LOGIN", message_ar: "بيانات الدخول غير صحيحة" });
 
     // Owner password on tailscale => accepted.
     const tsPass = await postJson(`${tsBase}/api/v1/auth/login`, { secret: OWNER_PASSWORD }, { "x-cashier-local-token": LOCAL_TOKEN });

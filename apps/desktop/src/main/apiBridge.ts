@@ -11,6 +11,8 @@ export interface ApiBridgeDeps {
   /** Identifies the embedded Cashier PC; only ever sent to the embedded server. */
   localSetupToken: string;
   getEmbeddedAddress: () => string | undefined;
+  /** Other origins of the same embedded server (e.g. its LAN address) that also get the local token. */
+  getEmbeddedAliases?: () => string[];
   defaultAddress: () => string | undefined;
   emit: (state: AuthState) => void;
   fetchImpl?: typeof fetch;
@@ -177,8 +179,8 @@ export class ApiBridge {
       if (this.session) headers["x-session-token"] = this.session;
       if (this.device) headers["x-device-token"] = this.device;
     }
-    const embedded = this.deps.getEmbeddedAddress();
-    if (this.deps.localSetupToken && embedded && sameOrigin(origin, embedded))
+    const embedded = [this.deps.getEmbeddedAddress(), ...(this.deps.getEmbeddedAliases?.() ?? [])];
+    if (this.deps.localSetupToken && embedded.some((a) => a && sameOrigin(origin, a)))
       headers["x-cashier-local-token"] = this.deps.localSetupToken;
     return headers;
   }

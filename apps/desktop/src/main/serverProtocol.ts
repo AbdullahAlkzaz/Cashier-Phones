@@ -1,5 +1,5 @@
 export type ServerMessage =
-  | { type: "ready"; address: string }
+  | { type: "ready"; address: string; loopbackAddress?: string }
   | { type: "error"; message: string }
   | { type: "shutdown" };
 
@@ -8,7 +8,14 @@ export function parseServerMessage(value: unknown): ServerMessage | undefined {
   if (!value || typeof value !== "object") return undefined;
   const message = value as Record<string, unknown>;
   if (message.type === "ready" && typeof message.address === "string" && message.address)
-    return { type: "ready", address: message.address };
+    return {
+      type: "ready",
+      address: message.address,
+      ...(typeof message.loopbackAddress === "string" &&
+      /^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(message.loopbackAddress)
+        ? { loopbackAddress: message.loopbackAddress }
+        : {}),
+    };
   if (message.type === "error" && typeof message.message === "string")
     return { type: "error", message: message.message };
   if (message.type === "shutdown") return { type: "shutdown" };

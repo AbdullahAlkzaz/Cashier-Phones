@@ -286,8 +286,13 @@ describe("phase 2: remote owner-only policy on tailscale listener (flagged)", ()
     const enforce = await fetch(`${lanBase}/api/v1/settings/auth-enforced`, { method:"PUT", headers:{ "content-type":"application/json", "x-cashier-local-token": LOCAL_TOKEN, "x-owner-token": owner.owner_token }, body: JSON.stringify({ enabled:true }) });
     expect(enforce.status).toBe(200);
 
+    // Remote requests use a real paired device credential now (the local token is LAN-only).
+    const device = await pairMobile(lanBase, owner.owner_token, lanBase);
+    expect(device.status).toBe(201);
+    const remoteDeviceHeaders = { "x-device-token": (device.body as { token: string }).token };
+
     // Staff PIN on tailscale => rejected (unified remote login failure, no role/mode hint)
-    const tsStaff = await postJson(`${tsBase}/api/v1/auth/login`, { secret: STAFF_PIN }, { "x-cashier-local-token": LOCAL_TOKEN });
+    const tsStaff = await postJson(`${tsBase}/api/v1/auth/login`, { secret: STAFF_PIN }, remoteDeviceHeaders);
     expect(tsStaff.status).toBe(401);
     expect(tsStaff.body).toMatchObject({ code: "BAD_LOGIN", message_ar: "بيانات الدخول غير صحيحة" });
 
@@ -317,13 +322,18 @@ describe("phase 2: remote owner-only policy on tailscale listener (flagged)", ()
     expect(enforce.status).toBe(200);
     void db;
 
+    // Remote requests use a real paired device credential now (the local token is LAN-only).
+    const device = await pairMobile(lanBase, owner.owner_token, lanBase);
+    expect(device.status).toBe(201);
+    const remoteDeviceHeaders = { "x-device-token": (device.body as { token: string }).token };
+
     // Owner PIN on tailscale => rejected (same unified message/code as any remote login failure).
-    const tsPin = await postJson(`${tsBase}/api/v1/auth/login`, { secret: "654321" }, { "x-cashier-local-token": LOCAL_TOKEN });
+    const tsPin = await postJson(`${tsBase}/api/v1/auth/login`, { secret: "654321" }, remoteDeviceHeaders);
     expect(tsPin.status).toBe(401);
     expect(tsPin.body).toMatchObject({ code: "BAD_LOGIN", message_ar: "بيانات الدخول غير صحيحة" });
 
     // Owner password on tailscale => accepted.
-    const tsPass = await postJson(`${tsBase}/api/v1/auth/login`, { secret: OWNER_PASSWORD }, { "x-cashier-local-token": LOCAL_TOKEN });
+    const tsPass = await postJson(`${tsBase}/api/v1/auth/login`, { secret: OWNER_PASSWORD }, remoteDeviceHeaders);
     expect(tsPass.status).toBe(200);
     expect(tsPass.body).toMatchObject({ user: { role: "owner" } });
 
@@ -384,17 +394,22 @@ describe("phase 2: remote owner-only policy on tailscale listener (flagged)", ()
     const enforce = await fetch(`${lanBase}/api/v1/settings/auth-enforced`, { method:"PUT", headers:{ "content-type":"application/json", "x-cashier-local-token": LOCAL_TOKEN, "x-owner-token": owner.owner_token }, body: JSON.stringify({ enabled:true }) });
     expect(enforce.status).toBe(200);
 
-    const lanStaffLogin = await postJson(`${lanBase}/api/v1/auth/login`, { secret: STAFF_PIN }, { "x-cashier-local-token": LOCAL_TOKEN });
+    // Remote requests use a real paired device credential now (the local token is LAN-only).
+    const device = await pairMobile(lanBase, owner.owner_token, lanBase);
+    expect(device.status).toBe(201);
+    const remoteDeviceHeaders = { "x-device-token": (device.body as { token: string }).token };
+
+    const lanStaffLogin = await postJson(`${lanBase}/api/v1/auth/login`, { secret: STAFF_PIN }, remoteDeviceHeaders);
     expect(lanStaffLogin.status).toBe(200);
     const staffSession = (lanStaffLogin.body as { session_token: string }).session_token;
 
     // Same staff session on LAN works.
-    const lanMe = await getJson(`${lanBase}/api/v1/auth/me`, { "x-session-token": staffSession, "x-cashier-local-token": LOCAL_TOKEN });
+    const lanMe = await getJson(`${lanBase}/api/v1/auth/me`, { "x-session-token": staffSession, ...remoteDeviceHeaders });
     expect(lanMe.status).toBe(200);
     expect(lanMe.body).toMatchObject({ user: { role: "cashier" }, is_owner: false });
 
     // Same staff session on tailscale is rejected.
-    const tsMe = await getJson(`${tsBase}/api/v1/auth/me`, { "x-session-token": staffSession, "x-cashier-local-token": LOCAL_TOKEN });
+    const tsMe = await getJson(`${tsBase}/api/v1/auth/me`, { "x-session-token": staffSession, ...remoteDeviceHeaders });
     expect(tsMe.status).toBe(403);
     expect(tsMe.body).toMatchObject({ code: "REMOTE_OWNER_ONLY" });
 
@@ -422,14 +437,19 @@ describe("phase 2: remote owner-only policy on tailscale listener (flagged)", ()
     const enforce = await fetch(`${lanBase}/api/v1/settings/auth-enforced`, { method:"PUT", headers:{ "content-type":"application/json", "x-cashier-local-token": LOCAL_TOKEN, "x-owner-token": owner.owner_token }, body: JSON.stringify({ enabled:true }) });
     expect(enforce.status).toBe(200);
 
+    // Remote requests use a real paired device credential now (the local token is LAN-only).
+    const device = await pairMobile(lanBase, owner.owner_token, lanBase);
+    expect(device.status).toBe(201);
+    const remoteDeviceHeaders = { "x-device-token": (device.body as { token: string }).token };
+
     const secretValues = [OWNER_PASSWORD, STAFF_PIN, "654321", LOCAL_TOKEN];
 
     // Failed remote login (wrong password)
-    await postJson(`${tsBase}/api/v1/auth/login`, { secret: "wrong-pass-999" }, { "x-cashier-local-token": LOCAL_TOKEN });
+    await postJson(`${tsBase}/api/v1/auth/login`, { secret: "wrong-pass-999" }, remoteDeviceHeaders);
     // Blocked remote PIN login
-    await postJson(`${tsBase}/api/v1/auth/login`, { secret: STAFF_PIN }, { "x-cashier-local-token": LOCAL_TOKEN });
+    await postJson(`${tsBase}/api/v1/auth/login`, { secret: STAFF_PIN }, remoteDeviceHeaders);
     // Successful remote owner password login
-    await postJson(`${tsBase}/api/v1/auth/login`, { secret: OWNER_PASSWORD }, { "x-cashier-local-token": LOCAL_TOKEN });
+    await postJson(`${tsBase}/api/v1/auth/login`, { secret: OWNER_PASSWORD }, remoteDeviceHeaders);
     // Blocked path
     await postJson(`${tsBase}/api/v1/devices/pair`, { code: "123456", name: "x" });
 

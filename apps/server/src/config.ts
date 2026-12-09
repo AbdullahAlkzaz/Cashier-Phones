@@ -3,7 +3,7 @@ import os from "node:os";
 import net from "node:net";
 import { assertNotAppDataPath } from "./db/pathGuard.js";
 
-export type BindTargetKind = "lan" | "tailscale";
+export type BindTargetKind = "lan" | "tailscale" | "loopback";
 
 export interface BindTarget {
   kind: BindTargetKind;
@@ -21,6 +21,8 @@ export interface Config {
    * Disabled by default; absence must not prevent LAN startup.
    */
   tailscale?: BindTarget;
+  /** Optional 127.0.0.1 listener for the embedded desktop (CASHIER_LOOPBACK_ENABLED=1). */
+  loopback?: BindTarget;
 }
 
 export function isWildcardHost(host: string): boolean {
@@ -122,6 +124,18 @@ function loadTailscaleTarget(
   return fromOverride ?? { kind: "tailscale", host, port: tailscalePort };
 }
 
+function loadLoopbackTarget(
+  env: NodeJS.ProcessEnv,
+  port: number,
+): BindTarget | undefined {
+  if (env.CASHIER_LOOPBACK_ENABLED !== "1") return undefined;
+  return {
+    kind: "loopback",
+    host: "127.0.0.1",
+    port: parsePort(env.CASHIER_LOOPBACK_PORT, port),
+  };
+}
+
 export function loadConfig(
   env = process.env,
   overrides: Partial<Config> = {},
@@ -140,17 +154,20 @@ export function loadConfig(
   assertNotAppDataPath(dataDir, "مجلد البيانات");
   const port = parsePort(overrides.port ?? env.CASHIER_PORT, 4800);
   const tailscale = loadTailscaleTarget(env, port, overrides);
+  const loopback = loadLoopbackTarget(env, port);
   return {
     port,
     host,
     dataDir,
     localSetupToken: overrides.localSetupToken ?? env.CASHIER_LOCAL_SETUP_TOKEN,
     ...(tailscale ? { tailscale } : {}),
+    ...(loopback ? { loopback } : {}),
   };
 }
 
 export function bindTargets(config: Config): BindTarget[] {
   const targets: BindTarget[] = [{ kind: "lan", host: config.host, port: config.port }];
   if (config.tailscale) targets.push(config.tailscale);
+  if (config.loopback) targets.push(config.loopback);
   return targets;
 }

@@ -87,6 +87,12 @@ export interface AppDeps {
   tailscaleListeners?: Array<Pick<ListenerSource, "host" | "port">>;
   /** Actual tailscale URL (http://100.x:port) only while listener is running; undefined otherwise. */
   getTailscaleUrl?: () => string | undefined;
+  /**
+   * When false (production with a real loopback listener) a loopback peer is NOT
+   * trusted: it needs the local token or a device credential, and a foreign Host
+   * header is refused. Defaults to true so existing behaviour and tests are unchanged.
+   */
+  trustLoopback?: boolean;
 }
 
 const isLoopback = (ip: string) =>
@@ -146,6 +152,7 @@ export async function buildApp({
   lanListeners = [],
   tailscaleListeners = [],
   getTailscaleUrl,
+  trustLoopback = true,
 }: AppDeps): Promise<FastifyInstance> {
   if (dataDir) assertNotAppDataPath(dataDir, "مجلد البيانات");
   if (imageDir) assertNotAppDataPath(imageDir, "مجلد الصور");
@@ -287,6 +294,14 @@ export async function buildApp({
     const path = normalized;
     if (!path.startsWith("/api/v1")) return;
 
+    // Sensitive and owner-only routes stay unreachable on remote even when the path
+    // is added to the public allowlist: blocking wins over allowlisting.
+    const permission = routePermission(req);
+    if (isTailscaleBlockedPath(path, permission)) {
+      auditRemoteDeny(req, path, "blocked_path");
+      throw Errors.remoteActionBlocked();
+    }
+
     // When auth is not enforced on a remote source, reject everything outside the
     // public allowlist. Do not rely on loopback exceptions (remote classification
     // is already fail-closed; loopback is classified lan).
@@ -298,8 +313,8 @@ export async function buildApp({
 
     if (REMOTE_ALLOWED_PUBLIC_PATHS.has(path)) return;
     // Deny-by-default on remote: only explicitly allowlisted paths proceed.
-    if (!isRemoteAllowedPath(path) || isTailscaleBlockedPath(path)) {
-      auditRemoteDeny(req, path, isTailscaleBlockedPath(path) ? "blocked_path" : "not_allowlisted");
+    if (!isRemoteAllowedPath(path)) {
+      auditRemoteDeny(req, path, "not_allowlisted");
       throw Errors.remoteActionBlocked();
     }
   });
@@ -335,6 +350,19 @@ export async function buildApp({
     }
   };
 
+  // Real loopback listener: refuse foreign Host headers (DNS rebinding from a browser page).
+  app.addHook("onRequest", async (req) => {
+    if (trustLoopback) return;
+    const local = req.socket.localAddress;
+    if (!local || !isLoopback(local)) return;
+    const host = String(req.headers.host ?? "").toLowerCase();
+    const name = host.startsWith("[")
+      ? host.slice(0, host.indexOf("]") + 1)
+      : (host.split(":")[0] ?? "");
+    if (name !== "127.0.0.1" && name !== "localhost" && name !== "[::1]")
+      throw Errors.localOnly();
+  });
+
   // LAN access: loopback (the Cashier PC itself) is trusted. Another device may
   // present a paired device credential, or the shared key for pairing/pre-pair reads.
   app.addHook("onRequest", async (req) => {
@@ -342,8 +370,8 @@ export async function buildApp({
     if (
       !path.startsWith("/api/v1") ||
       PUBLIC_PATHS.has(path) ||
-      (isLoopback(req.ip) && !isViaTunnel(req)) ||
-      hasLocalToken(req, localSetupToken)
+      (trustLoopback && isLoopback(req.ip) && !isViaTunnel(req)) ||
+      (!context.isRemoteOwnerOnlyActive(req) && hasLocalToken(req, localSetupToken))
     )
       return;
     if (!auth.isSetup(db)) throw Errors.notSetup();
@@ -363,6 +391,10 @@ export async function buildApp({
   app.addHook("preHandler", async (req) => {
     if (!context.isRemoteOwnerOnlyActive(req)) return;
     const path = normalizeRequestPath(req.url ?? "/") ?? (req.url.split("?")[0] ?? "/");
+    if (isTailscaleBlockedPath(path, routePermission(req))) {
+      auditRemoteDeny(req, path, "blocked_path");
+      throw Errors.remoteActionBlocked();
+    }
     if (REMOTE_ALLOWED_PUBLIC_PATHS.has(path)) return;
     if (path === "/api/v1/auth/login" || path === "/api/v1/auth/owner-login") return;
     const ctx = requestAuth(req);
@@ -379,10 +411,15 @@ export async function buildApp({
   });
 
   // Sensitive management and pairing stay unreachable through a public tunnel.
+  // The same check runs for remote-classified requests (flag on), so local-only /
+  // owner-only routes stay blocked even if a path was added to the remote allowlist.
   app.addHook("preHandler", async (req) => {
-    if (!isViaTunnel(req)) return;
+    const remoteActive = context.isRemoteOwnerOnlyActive(req);
+    if (!isViaTunnel(req) && !remoteActive) return;
     const path = req.url.split("?")[0]!;
-    if (isLocalOnlyRequest(path, routePermission(req))) throw Errors.localOnly();
+    if (!isLocalOnlyRequest(path, routePermission(req))) return;
+    if (remoteActive) throw Errors.remoteActionBlocked();
+    throw Errors.localOnly();
   });
   app.addHook("preHandler", createRequirePermission(context));
   app.addHook("preSerialization", createCostRedactionHook(db));
@@ -610,7 +647,7 @@ export async function buildApp({
 
   app.post("/api/v1/setup", async (req, reply) => {
     if (
-      (!isLoopback(req.ip) || isViaTunnel(req)) &&
+      (!(trustLoopback && isLoopback(req.ip)) || isViaTunnel(req)) &&
       !hasLocalToken(req, localSetupToken)
     )
       throw Errors.localOnly();

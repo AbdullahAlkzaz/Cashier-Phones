@@ -23,6 +23,7 @@ let mainWindow: BrowserWindow | undefined;
 let waitingWindow: BrowserWindow | undefined;
 let serverProcess: UtilityProcess | undefined;
 let serverAddress = "";
+let lanAddress = "";
 let dataDir = "";
 let localSetupToken = "";
 let secretStore: SecretStore | undefined;
@@ -197,7 +198,8 @@ function startServerProcess(): void {
     if (message.type === "ready") {
       restartAttempts = 0;
       lastServerError = "";
-      showAppWindow(message.address);
+      lanAddress = message.address;
+      showAppWindow(message.loopbackAddress ?? message.address);
     } else if (message.type === "error") {
       lastServerError = message.message;
       console.error(`Cashier server error: ${message.message}`);
@@ -249,6 +251,7 @@ async function boot(): Promise<void> {
       accessKey: process.env.CASHIER_ACCESS_KEY ?? "",
       localSetupToken,
       getEmbeddedAddress: () => serverAddress || undefined,
+      getEmbeddedAliases: () => (lanAddress && lanAddress !== serverAddress ? [lanAddress] : []),
       defaultAddress: () => serverAddress || undefined,
       emit: emitAuthState,
     });

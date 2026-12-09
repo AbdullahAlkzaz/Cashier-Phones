@@ -127,7 +127,12 @@ export class RequestContext {
     // That token — not the source IP — identifies the embedded Cashier PC: the
     // server binds to the LAN address, so loopback checks never match here.
     const { localSetupToken, hasLocalToken } = this.deps;
-    if (localSetupToken && hasLocalToken(req, localSetupToken))
+    // The local token identifies the embedded Cashier PC; it is not a remote credential.
+    if (
+      localSetupToken &&
+      hasLocalToken(req, localSetupToken) &&
+      !this.isRemoteOwnerOnlyActive(req)
+    )
       return this.deps.devices.ensureLocal(localSetupToken);
 
     if (required) throw Errors.deviceTokenInvalid();

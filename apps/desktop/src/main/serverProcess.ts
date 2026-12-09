@@ -37,7 +37,11 @@ process.on("uncaughtException", (error) => {
 startServer()
   .then((runtime) => {
     console.log(`Cashier server listening on ${runtime.address}`);
-    port.postMessage({ type: "ready", address: runtime.address });
+    port.postMessage({
+      type: "ready",
+      address: runtime.address,
+      ...(runtime.loopbackAddress ? { loopbackAddress: runtime.loopbackAddress } : {}),
+    });
   })
   .catch((error: unknown) => {
     const message = messageOf(error);

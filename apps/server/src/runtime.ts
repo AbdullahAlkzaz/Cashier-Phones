@@ -14,6 +14,7 @@ export interface ServerRuntime {
   config: Config;
   address: string;
   tailscaleAddress?: string;
+  loopbackAddress?: string;
   stopBackups?: () => void;
 }
 
@@ -26,6 +27,7 @@ let active: ServerRuntime | undefined;
 let starting: Promise<ServerRuntime> | undefined;
 let stopping: Promise<void> | undefined;
 let extraTailscaleServer: http.Server | undefined;
+let extraLoopbackServer: http.Server | undefined;
 let tailscaleRetryTimer: ReturnType<typeof setInterval> | undefined;
 let activeTailscaleListeners: Array<{ host: string; port: number }> = [];
 
@@ -76,6 +78,13 @@ async function listenExtraTailscale(
 async function closeExtraTailscale(): Promise<void> {
   const server = extraTailscaleServer;
   extraTailscaleServer = undefined;
+  if (!server) return;
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+}
+
+async function closeExtraLoopback(): Promise<void> {
+  const server = extraLoopbackServer;
+  extraLoopbackServer = undefined;
   if (!server) return;
   await new Promise<void>((resolve) => server.close(() => resolve()));
 }
@@ -152,6 +161,8 @@ async function createRuntime(
       lanListeners,
       tailscaleListeners,
       getTailscaleUrl: currentTailscaleUrl,
+      // A real loopback listener means loopback peers must authenticate like anyone else.
+      trustLoopback: !config.loopback,
       imageDir:
         config.dataDir === ":memory:"
           ? path.join(
@@ -189,6 +200,20 @@ async function createRuntime(
       console.warn("[cashier] Tailscale enabled but no interface detected at startup; will retry");
     }
 
+    let loopbackAddress: string | undefined;
+    const loopbackTarget = targets.find((target) => target.kind === "loopback");
+    if (loopbackTarget) {
+      try {
+        extraLoopbackServer = await listenExtraTailscale(app, loopbackTarget);
+        loopbackAddress = formatHttpAddress(extraLoopbackServer);
+        console.log(`[cashier] Loopback listener on ${loopbackAddress}`);
+      } catch (error) {
+        console.warn("[cashier] Loopback listener unavailable; desktop keeps using the LAN address", {
+          code: (error as NodeJS.ErrnoException).code ?? "UNKNOWN",
+        });
+      }
+    }
+
     const stopBackups =
       config.dataDir === ":memory:"
         ? undefined
@@ -198,9 +223,10 @@ async function createRuntime(
             imageDir: path.join(config.dataDir, "images"),
             onError: (error) => console.error("Daily backup failed", error),
           });
-    return { app, db, config, stopBackups, address: formatAddress(app, config), tailscaleAddress };
+    return { app, db, config, stopBackups, address: formatAddress(app, config), tailscaleAddress, loopbackAddress };
   } catch (error) {
     await closeExtraTailscale();
+    await closeExtraLoopback();
     if (app) await app.close().catch(() => undefined);
     db.close();
     throw error;
@@ -236,6 +262,7 @@ export function stopServer(): Promise<void> {
     if (!runtime) return;
     stopTailscaleRetry();
     await closeExtraTailscale();
+    await closeExtraLoopback();
     runtime.stopBackups?.();
     await runtime.app.close();
     runtime.db.close();

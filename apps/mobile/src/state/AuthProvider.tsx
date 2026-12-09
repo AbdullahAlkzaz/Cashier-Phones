@@ -37,6 +37,15 @@ import {
   classifyRefreshAuthFailure,
   shouldSuppressTransientRemoteError,
 } from "../lib/connectionPolicy";
+import {
+  REMOTE_UNREACHABLE_MESSAGE,
+  diagnosticForMode,
+  isRemoteConnectionMode,
+  remoteFailureMessage,
+  toRemoteDiagnostic,
+  unifyRemoteView,
+  type RemoteDiagnostic,
+} from "../lib/remoteDiagnostic";
 import { useConnection } from "./ConnectionProvider";
 
 export const DEFAULT_DEVICE_NAME = "جوال";
@@ -53,6 +62,8 @@ interface AuthValue {
   startupError: string | null;
   forbiddenMessage: string | null;
   remoteOwnerOnlyMessage: string | null;
+  /** Dev-only tailscale/remote diagnostics: {stage, code, status}. Never shown in release. */
+  diagnostic: RemoteDiagnostic | null;
   clearForbidden: () => void;
   clearRemoteOwnerOnly: () => void;
   refresh: () => Promise<void>;
@@ -122,14 +133,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [startupError, setStartupError] = useState<string | null>(null);
   const [forbiddenMessage, setForbiddenMessage] = useState<string | null>(null);
   const [remoteOwnerOnlyMessage, setRemoteOwnerOnlyMessage] = useState<string | null>(null);
+  const [diagnostic, setDiagnostic] = useState<RemoteDiagnostic | null>(null);
 
   const handleError = useCallback(async (error: unknown): Promise<ApiErrorView> => {
     const view = mapApiError(error);
     const mode = await loadConnectionMode(secureStore);
+    // Tailscale/remote: one generic message for every server code; the code stays dev-only.
+    const message = isRemoteConnectionMode(mode) ? remoteFailureMessage(error) : view.message;
     // Tailscale/remote: suppress only unconfirmed/transient errors. SESSION_INVALID is confirmed => clear session only.
     if (shouldSuppressTransientRemoteError(mode, error)) {
       if (view.action === "clearSession" || view.action === "pairing" || view.action === "reenterKey") {
-        return { message: NO_CONNECTION_RETRY_MESSAGE, action: "none" };
+        return {
+          message: isRemoteConnectionMode(mode) ? remoteFailureMessage(error) : NO_CONNECTION_RETRY_MESSAGE,
+          action: "none",
+        };
       }
     }
     if (view.message === FORBIDDEN_SCREEN_MESSAGE) {
@@ -142,14 +159,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       await clearSession();
       setMe(null);
       setPairingNeeded(false);
-      setStartupError(view.message);
+      setStartupError(message);
     }
     if (view.action === "pairing" || view.action === "reenterKey") {
       setMe(null);
       setPairingNeeded(true);
-      setStartupError(view.message);
+      setStartupError(message);
     }
-    return view;
+    return unifyRemoteView(mode, view, error);
   }, []);
 
   const clearForbidden = useCallback(() => setForbiddenMessage(null), []);
@@ -173,9 +190,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setPairingNeeded(false);
       const urls = connection.urls;
       const hasRemote = Boolean(urls.remote || urls.tailscale);
+      setDiagnostic(hasRemote ? toRemoteDiagnostic("select", undefined) : null);
       setStartupError(
         hasRemote
-          ? "لا يوجد اتصال بالخادم. تحقق من الواي فاي أو الرابط البعيد"
+          ? REMOTE_UNREACHABLE_MESSAGE
           : "لا يوجد اتصال بالخادم. تحقق من اتصال الواي فاي",
       );
       return;
@@ -183,6 +201,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       const nextMe = await api.me();
       setMe(nextMe);
+      setDiagnostic(null);
       setPairingNeeded(!nextMe.device);
       if (!nextMe.user && secrets.sessionToken) await clearSession();
       // LAN only: update tailscale_url from verified server response. Do not clear on transient failure.
@@ -197,15 +216,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } catch (error) {
       // Tailscale/remote: suppress only unconfirmed/transient errors. SESSION_INVALID is confirmed => clear session only.
       const failure = classifyRefreshAuthFailure(mode, error);
+      setDiagnostic(diagnosticForMode(mode, "me", error));
       if (failure.kind === "transient") {
         setMe(null);
         setPairingNeeded(false);
-        setStartupError(failure.message);
+        setStartupError(
+          isRemoteConnectionMode(mode) ? remoteFailureMessage(error) : failure.message,
+        );
         return;
       }
       const view = await handleError(error);
       setMe(null);
-      setStartupError(view.message);
+      setStartupError(isRemoteConnectionMode(mode) ? remoteFailureMessage(error) : view.message);
     }
   }, [connection.urls, handleError]);
 
@@ -261,7 +283,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const login = useCallback(
     async (secret: string) => {
-      const result = await api.login(secret);
+      let result: LoginResponse;
+      try {
+        result = await api.login(secret);
+      } catch (error) {
+        setDiagnostic(diagnosticForMode(await loadConnectionMode(secureStore), "login", error));
+        throw error;
+      }
       await setSessionToken(result.session_token);
       await refresh();
       return result;
@@ -288,6 +316,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setPairingNeeded(true);
     setStartupError(null);
     setRemoteOwnerOnlyMessage(null);
+    setDiagnostic(null);
   }, [connection]);
 
   const value = useMemo<AuthValue>(
@@ -298,6 +327,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       startupError,
       forbiddenMessage,
       remoteOwnerOnlyMessage,
+      diagnostic,
       clearForbidden,
       clearRemoteOwnerOnly,
       refresh,
@@ -315,6 +345,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       startupError,
       forbiddenMessage,
       remoteOwnerOnlyMessage,
+      diagnostic,
       clearForbidden,
       clearRemoteOwnerOnly,
       refresh,

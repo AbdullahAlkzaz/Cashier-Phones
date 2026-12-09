@@ -3,7 +3,9 @@ import { Alert, type TextInputInstance } from "react-native";
 import { useAuth } from "../state/AuthProvider";
 import { useConnection } from "../state/ConnectionProvider";
 import { getLoginCopy } from "../lib/loginCopy";
-import { Button, Card, ErrorBanner, Field, Screen, ScreenHeader, Subtitle } from "../components/ui";
+import { formatDiagnosticLine } from "../lib/remoteDiagnostic";
+import { colors, spacing, typeScale } from "../theme";
+import { AppText, Button, Card, ErrorBanner, Field, Screen, ScreenHeader, Subtitle } from "../components/ui";
 
 export function LoginScreen() {
   const auth = useAuth();
@@ -16,6 +18,8 @@ export function LoginScreen() {
   const secretRef = useRef<TextInputInstance>(null);
 
   const banner = error ?? auth.startupError;
+  // Dev builds only: stage · code · status. No token, URL or message content.
+  const diagnosticLine = formatDiagnosticLine(auth.diagnostic);
 
   const submit = async () => {
     setError(null);
@@ -71,6 +75,11 @@ export function LoginScreen() {
           message={banner ?? ""}
           onPress={() => secretRef.current?.focus()}
         />
+        {diagnosticLine ? (
+          <AppText style={{ color: colors.muted, fontSize: typeScale.caption.fontSize, marginTop: spacing.xs }}>
+            {diagnosticLine}
+          </AppText>
+        ) : null}
         <Field
           label={copy.label}
           value={secret}

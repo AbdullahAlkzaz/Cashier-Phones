@@ -9,12 +9,13 @@ import { AppText, Button, Card, ErrorBanner, Field, Screen, ScreenHeader, Subtit
 
 export function LoginScreen() {
   const auth = useAuth();
-  const { mode } = useConnection();
+  const { mode, refresh } = useConnection();
   const copy = getLoginCopy(mode);
   const [secret, setSecret] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [fieldError, setFieldError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [searching, setSearching] = useState(false);
   const secretRef = useRef<TextInputInstance>(null);
 
   const banner = error ?? auth.startupError;
@@ -48,6 +49,15 @@ export function LoginScreen() {
       secretRef.current?.focus();
     } finally {
       setBusy(false);
+    }
+  };
+
+  const searchAgain = async () => {
+    setSearching(true);
+    try {
+      await refresh();
+    } finally {
+      setSearching(false);
     }
   };
 
@@ -93,6 +103,14 @@ export function LoginScreen() {
           inputRef={secretRef}
         />
         <Button label="دخول" onPress={submit} loading={busy} tone="confirm" />
+        {mode === "none" ? (
+          <Button
+            label="إعادة البحث عن جهاز الكاشير"
+            onPress={() => void searchAgain()}
+            loading={searching}
+            tone="secondary"
+          />
+        ) : null}
         <Button
           label="نسيان هذا الجهاز وإعادة الربط"
           onPress={forgetDevice}

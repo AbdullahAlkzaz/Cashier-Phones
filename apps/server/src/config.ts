@@ -59,10 +59,20 @@ export function isTailscaleIpv4(address: string): boolean {
   );
 }
 
-export function findLanHost(
-  interfaces = os.networkInterfaces(),
-): string | undefined {
-  for (const entries of Object.values(interfaces)) {
+/** Adapters that carry private addresses but are not the shop network (VMs, WSL, VPNs). */
+const VIRTUAL_INTERFACE = /vethernet|virtualbox|vmware|vmnet|vbox|hyper-v|wsl|docker|veth|^br-|bluetooth|loopback|tailscale|zerotier|^utun|^tun|^tap/i;
+
+export function isVirtualInterfaceName(name: string): boolean {
+  return VIRTUAL_INTERFACE.test(name);
+}
+
+function collectLanHosts(
+  interfaces: ReturnType<typeof os.networkInterfaces>,
+  skipVirtual: boolean,
+): string[] {
+  const hosts: string[] = [];
+  for (const [name, entries] of Object.entries(interfaces)) {
+    if (skipVirtual && isVirtualInterfaceName(name)) continue;
     for (const entry of entries ?? []) {
       if (
         entry.family !== "IPv4" ||
@@ -70,10 +80,24 @@ export function findLanHost(
         !isPrivateLanIpv4(entry.address)
       )
         continue;
-      return entry.address;
+      hosts.push(entry.address);
     }
   }
-  return undefined;
+  return hosts;
+}
+
+/** Private IPv4 addresses of this PC, real adapters first (virtual ones only as a last resort). */
+export function findLanHosts(
+  interfaces = os.networkInterfaces(),
+): string[] {
+  const real = collectLanHosts(interfaces, true);
+  return real.length > 0 ? real : collectLanHosts(interfaces, false);
+}
+
+export function findLanHost(
+  interfaces = os.networkInterfaces(),
+): string | undefined {
+  return findLanHosts(interfaces)[0];
 }
 
 export function findTailscaleHost(

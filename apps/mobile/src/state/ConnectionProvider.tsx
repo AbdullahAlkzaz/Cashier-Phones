@@ -12,13 +12,20 @@ import {
   activeBaseUrl,
   refreshConnection,
   saveConnectionUrls,
+  setLanDiscoverer,
   type ConnectionMode,
   type ConnectionUrls,
   type FetchLike,
 } from "../lib/connection";
+import { createLanDiscoverer } from "../lib/lanDiscovery";
+import { getPhoneLanIp } from "../lib/phoneNetwork";
 import { secureStore } from "../lib/storage";
 
 const fetcher: FetchLike = (url, init) => globalThis.fetch(url, init);
+
+// Lets every connection check (startup, network change, failed request) find the
+// server again after the Wi-Fi or router changed.
+setLanDiscoverer(createLanDiscoverer({ fetcher, getPhoneIp: getPhoneLanIp }));
 
 interface ConnectionState {
   mode: ConnectionMode;
@@ -46,10 +53,13 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
     return next;
   }, []);
 
-  const refresh = useCallback(
-    () => refreshConnection(secureStore, fetcher).then(apply),
+  const check = useCallback(
+    (force: boolean) =>
+      refreshConnection(secureStore, fetcher, 1000, { force }).then(apply),
     [apply],
   );
+  /** Explicit refresh (login, pairing, retry button): always allowed to rescan. */
+  const refresh = useCallback(() => check(true), [check]);
 
   const setUrls = useCallback(
     (input: ConnectionUrls) => saveConnectionUrls(secureStore, input).then(refresh),
@@ -58,15 +68,15 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let active = true;
-    void refresh();
+    void check(false);
     const unsubscribe = NetInfo.addEventListener((state) => {
-      if (active && state.isConnected !== undefined) void refresh();
+      if (active && state.isConnected !== undefined) void check(false);
     });
     return () => {
       active = false;
       unsubscribe();
     };
-  }, [refresh]);
+  }, [check]);
 
   const value = useMemo<ConnectionValue>(
     () => ({

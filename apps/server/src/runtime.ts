@@ -2,10 +2,11 @@ import http from "node:http";
 import path from "node:path";
 import type { FastifyInstance } from "fastify";
 import { buildApp } from "./app.js";
-import { bindTargets, findTailscaleHost, isTailscaleIpv4, loadConfig, type BindTarget, type Config } from "./config.js";
+import { bindTargets, findLanHosts, findTailscaleHost, isTailscaleIpv4, loadConfig, type BindTarget, type Config } from "./config.js";
 import { migrate, type Db } from "./db/index.js";
 import { createLiveDb } from "./db/liveDb.js";
 import { vitestDataDir } from "./db/pathGuard.js";
+import { startLanWatcher, type LanWatcher } from "./lanWatcher.js";
 import { startBackupScheduler } from "./services/backupService.js";
 
 export interface ServerRuntime {
@@ -28,6 +29,7 @@ let starting: Promise<ServerRuntime> | undefined;
 let stopping: Promise<void> | undefined;
 let extraTailscaleServer: http.Server | undefined;
 let extraLoopbackServer: http.Server | undefined;
+let lanWatcher: LanWatcher | undefined;
 let tailscaleRetryTimer: ReturnType<typeof setInterval> | undefined;
 let activeTailscaleListeners: Array<{ host: string; port: number }> = [];
 
@@ -214,6 +216,22 @@ async function createRuntime(
       }
     }
 
+    // Follow the PC's LAN address when the router/Wi-Fi changes. Off when the address was
+    // pinned explicitly (CASHIER_HOST / override) or CASHIER_LAN_WATCH=0.
+    const lanPinned = Boolean(overrides.host ?? process.env.CASHIER_HOST?.trim());
+    const primaryLan = lanListeners[0];
+    if (!lanPinned && process.env.CASHIER_LAN_WATCH !== "0" && primaryLan && primaryLan.port > 0) {
+      const liveApp = app;
+      lanWatcher = startLanWatcher({
+        port: primaryLan.port,
+        primary: primaryLan.host,
+        listeners: lanListeners,
+        getHosts: () => findLanHosts().slice(0, 1),
+        listen: (host, port) => listenExtraTailscale(liveApp, { kind: "lan", host, port }),
+        log: (message, meta) => console.log(`[cashier] ${message}`, meta ?? ""),
+      });
+    }
+
     const stopBackups =
       config.dataDir === ":memory:"
         ? undefined
@@ -225,6 +243,8 @@ async function createRuntime(
           });
     return { app, db, config, stopBackups, address: formatAddress(app, config), tailscaleAddress, loopbackAddress };
   } catch (error) {
+    await lanWatcher?.stop();
+    lanWatcher = undefined;
     await closeExtraTailscale();
     await closeExtraLoopback();
     if (app) await app.close().catch(() => undefined);
@@ -261,6 +281,8 @@ export function stopServer(): Promise<void> {
     active = undefined;
     if (!runtime) return;
     stopTailscaleRetry();
+    await lanWatcher?.stop();
+    lanWatcher = undefined;
     await closeExtraTailscale();
     await closeExtraLoopback();
     runtime.stopBackups?.();

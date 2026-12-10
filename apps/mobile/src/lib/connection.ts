@@ -1,6 +1,7 @@
 import { verifyServer } from "./identity";
 import { normalizeTailscaleBaseUrl } from "./tailscale";
 import { timeoutsFor, type CandidateKind } from "./connectionPolicy";
+import type { LanDiscoverer } from "./lanDiscovery";
 
 export type ConnectionMode = "lan" | "tailscale" | "remote" | "none";
 
@@ -90,7 +91,7 @@ export function activeBaseUrl(
   return undefined;
 }
 
-async function healthOk(
+export async function healthOk(
   fetcher: FetchLike,
   baseUrl: string,
   timeoutMs: number,
@@ -145,6 +146,18 @@ export async function selectConnection(
 
 type CheckResult = { mode: ConnectionMode; urls: ConnectionUrls };
 
+/** Registered by the app at startup; keeps this file free of native imports. */
+let discoverer: LanDiscoverer | undefined;
+
+export function setLanDiscoverer(next: LanDiscoverer | undefined): void {
+  discoverer = next;
+}
+
+export interface RefreshOptions {
+  /** User-initiated: do not skip the automatic-scan cooldown. */
+  force?: boolean;
+}
+
 /** Result of the latest check in this app run; the stored mode alone is never trusted. */
 let last: CheckResult | undefined;
 let pending: Promise<CheckResult> | undefined;
@@ -153,9 +166,10 @@ export function refreshConnection(
   store: KeyValueStore,
   fetcher: FetchLike,
   timeoutMs = 1000,
+  options: RefreshOptions = {},
 ): Promise<CheckResult> {
   last = undefined;
-  const run: Promise<CheckResult> = checkConnection(store, fetcher, timeoutMs).then(
+  const run: Promise<CheckResult> = checkConnection(store, fetcher, timeoutMs, options).then(
     (result) => {
       // An older check that finishes late must not override a newer one.
       if (pending === run) {
@@ -194,10 +208,33 @@ async function checkConnection(
   store: KeyValueStore,
   fetcher: FetchLike,
   timeoutMs = 1000,
+  options: RefreshOptions = {},
 ): Promise<{ mode: ConnectionMode; urls: ConnectionUrls }> {
-  const urls = await loadConnectionUrls(store);
-  const token = await store.getItem(DEVICE_TOKEN_KEY);
-  const mode = await selectConnection(fetcher, urls, timeoutMs, token ?? undefined);
+  let urls = await loadConnectionUrls(store);
+  const token = (await store.getItem(DEVICE_TOKEN_KEY)) ?? undefined;
+  let mode: ConnectionMode;
+  if (!discoverer || !token) {
+    mode = await selectConnection(fetcher, urls, timeoutMs, token);
+  } else {
+    // Saved LAN address first; it is the common case and costs one request.
+    mode = await selectConnection(fetcher, { lan: urls.lan }, timeoutMs, token);
+    if (mode !== "lan") {
+      // The router or IP changed: look for the server on this network while the
+      // remote candidates are probed in parallel, so away-from-shop use is not slowed.
+      const [found, fallback] = await Promise.all([
+        discoverer({ lastUrl: urls.lan, deviceToken: token, force: options.force }).catch(
+          () => undefined,
+        ),
+        selectConnection(fetcher, { ...urls, lan: "" }, timeoutMs, token),
+      ]);
+      if (found) {
+        urls = await saveConnectionUrls(store, { ...urls, lan: found });
+        mode = "lan";
+      } else {
+        mode = fallback;
+      }
+    }
+  }
   await store.setItem(CONNECTION_KEYS.mode, mode);
   return { mode, urls };
 }

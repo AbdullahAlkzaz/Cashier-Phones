@@ -112,6 +112,22 @@ export interface ProductListItem {
   is_active: number | boolean;
   current_qty: number;
   stock_status: "in" | "low" | "out";
+  /** Hidden by the server for users without view.cost. */
+  cost_price?: number | null;
+  margin_percent?: number | null;
+}
+
+export interface InventorySummary {
+  active_products: number;
+  low_stock_products: number;
+  out_of_stock_products: number;
+  /** Hidden by the server for users without view.cost. */
+  stock_value?: number;
+  phones_total: number;
+  phones_available: number;
+  phones_available_cost?: number;
+  phones_sold_this_month: number;
+  month: string;
 }
 
 export interface ProductListResponse {
@@ -119,6 +135,75 @@ export interface ProductListResponse {
   page: number;
   page_size: number;
   total: number;
+}
+
+export interface ProductProfileProduct {
+  id: number;
+  name: string;
+  type: "accessory" | "spare_part" | string;
+  sku?: string | null;
+  barcode?: string | null;
+  category_id?: number | null;
+  category_name?: string | null;
+  cost_price: number;
+  sale_price: number;
+  min_qty?: number | null;
+  is_active: number | boolean;
+  created_at?: string | null;
+  current_qty?: number | null;
+}
+
+export interface ProductMovement {
+  id: number;
+  qty_change: number;
+  reason: string;
+  ref_type?: string | null;
+  ref_id?: number | null;
+  unit_cost?: number | null;
+  at: string;
+  balance_after: number;
+  invoice_number?: number | null;
+  original_invoice_number?: number | null;
+}
+
+export interface ProductPurchaseRow {
+  id: number;
+  number: number;
+  invoice_date: string;
+  status: string;
+  qty: number;
+  unit_cost: number;
+  supplier_name?: string | null;
+}
+
+export interface ProductSaleRow {
+  id: number;
+  number: number;
+  invoice_date: string;
+  status: string;
+  qty: number;
+  unit_price: number;
+  unit_cost?: number | null;
+}
+
+export interface ProductPriceChange {
+  id: number;
+  at: string;
+  action: string;
+  before: Record<string, unknown> | null;
+  after: Record<string, unknown> | null;
+}
+
+export interface ProductProfileResponse {
+  product: ProductProfileProduct;
+  balance: number;
+  movements: ProductMovement[];
+  movements_total: number;
+  movements_page: number;
+  movements_page_size: number;
+  purchases: ProductPurchaseRow[];
+  sales: ProductSaleRow[];
+  price_changes: ProductPriceChange[];
 }
 
 export interface PhoneListItem {
@@ -133,6 +218,8 @@ export interface PhoneListItem {
   sale_price: number;
   status: "in_stock" | "sold" | "returned_to_supplier" | "damaged" | "reserved";
   thumb_path?: string | null;
+  cost_price?: number | null;
+  days_in_stock?: number | null;
 }
 
 export interface PhoneListResponse {
@@ -207,6 +294,9 @@ export interface SaleDetailItem {
 
 export interface SaleDetail extends SaleListItem {
   seller_name?: string | null;
+  sale_kind?: "products" | "phones" | "mixed" | null;
+  profit?: number;
+  returns?: Array<{ id: number; number: number; return_date: string; total_refund: number }>;
   paid?: number;
   remaining?: number;
   payment_status?: "paid" | "partial" | "unpaid";
@@ -222,6 +312,44 @@ export interface SaleCreateResponse {
   remaining: number;
   payment_status?: string;
   customer_name?: string | null;
+}
+
+export interface SaleReturnableItem {
+  id: number;
+  product_id: number | null;
+  phone_id: number | null;
+  qty: number;
+  unit_price: number;
+  line_total: number;
+  product_name: string | null;
+  phone_brand: string | null;
+  phone_model: string | null;
+  imei: string | null;
+  phone_status: string | null;
+  returned_qty: number;
+  returnable_qty: number;
+}
+
+export interface SaleReturnableResponse {
+  invoice: { id: number; number: number; status?: string };
+  items: SaleReturnableItem[];
+}
+
+export interface SaleReturnCreateBody {
+  request_id: string;
+  sales_invoice_id: number;
+  return_date: string;
+  reason?: string;
+  items: Array<{ sales_item_id: number; qty: number; restock: boolean }>;
+  payments?: Array<{ account: string; amount: number }>;
+}
+
+export interface SaleReturnCreateResponse {
+  id: number;
+  number: number;
+  total_refund: number;
+  debt_reduction?: number;
+  cash_refund?: number;
 }
 
 export class ApiError extends Error {
@@ -422,14 +550,26 @@ export const api = {
     page?: number;
     page_size?: number;
     active?: "0" | "1";
+    stock?: "low" | "out";
+    category_id?: number;
   }) => {
     const qs = new URLSearchParams();
     if (params.search) qs.set("search", params.search);
     if (params.page) qs.set("page", String(params.page));
     if (params.page_size) qs.set("page_size", String(params.page_size));
     if (params.active) qs.set("active", params.active);
+    if (params.stock) qs.set("stock", params.stock);
+    if (params.category_id) qs.set("category_id", String(params.category_id));
     const suffix = qs.toString();
     return request<ProductListResponse>(`/products${suffix ? `?${suffix}` : ""}`);
+  },
+  getInventorySummary: () => request<InventorySummary>("/inventory/summary"),
+  getProductProfile: (id: number, params: { page?: number; page_size?: number } = {}) => {
+    const qs = new URLSearchParams();
+    if (params.page) qs.set("page", String(params.page));
+    if (params.page_size) qs.set("page_size", String(params.page_size));
+    const suffix = qs.toString();
+    return request<ProductProfileResponse>(`/products/${id}/profile${suffix ? `?${suffix}` : ""}`);
   },
   listPhones: (params: {
     search?: string;
@@ -470,6 +610,11 @@ export const api = {
     return request<SalePage>(`/sales${suffix ? `?${suffix}` : ""}`);
   },
   getSale: (id: number) => request<SaleDetail>(`/sales/${id}`),
+  getSaleReturnable: (id: number) =>
+    request<SaleReturnableResponse>(`/sales/${id}/returnable`),
+  /** Creates a sale return. Never retried automatically (money/stock). Caller supplies idempotency key. */
+  createSaleReturn: (body: SaleReturnCreateBody) =>
+    request<SaleReturnCreateResponse>("/sale-returns", { method: "POST", body }),
   /** Asks the server to print the sale receipt. Never retried automatically (it would print twice). */
   printSale: (id: number) =>
     request<{ ok: true; bytes: number }>(`/print/sales/${id}`, { method: "POST" }),
@@ -478,8 +623,43 @@ export const api = {
   repairStats: (params: { status: string; search: string }) =>
     request<RepairStats>(`/repairs/stats?${repairQuery(params)}`),
   getRepair: (id: number) => request<RepairDetail>(`/repairs/${id}`),
+  /** Server-side receipt / sticker printing. Never retried automatically (it would print twice). */
+  printRepair: (id: number) =>
+    request<{ ok: true; bytes: number }>(`/print/repairs/${id}`, { method: "POST" }),
+  printRepairSticker: (id: number) =>
+    request<{ ok: true; bytes: number }>(`/print/repairs/${id}/sticker`, { method: "POST" }),
   createRepair: (body: unknown) =>
     request<RepairDetail>("/repairs", { method: "POST", body }),
   addRepairDeposit: (id: number, body: unknown) =>
     request<RepairDetail>(`/repairs/${id}/deposit`, { method: "POST", body }),
+  /** Delivers a ready ticket. Not retried automatically; the server refuses a second delivery. */
+  deliverRepair: (
+    id: number,
+    body: { final_price: number; payments?: Array<{ account: string; amount: number }> },
+  ) => request<RepairDetail>(`/repairs/${id}/deliver`, { method: "POST", body }),
+  /** Status change (start/finish). Not retried automatically (state-changing). */
+  setRepairStatus: (id: number, status: "in_progress" | "ready") =>
+    request<RepairDetail>(`/repairs/${id}/status`, { method: "POST", body: { status } }),
+  /** Adds a part to the ticket. Not retried automatically (can consume stock). */
+  addRepairPart: (id: number, body: unknown) =>
+    request<RepairDetail>(`/repairs/${id}/parts`, { method: "POST", body }),
+  /** Voids a part (owner only). Not retried automatically. */
+  voidRepairPart: (id: number, partId: number) =>
+    request<RepairDetail>(`/repairs/${id}/parts/${partId}/void`, { method: "POST", body: {} }),
+  /** Edits ticket data (no prices). Not retried automatically. */
+  updateRepair: (id: number, body: unknown) =>
+    request<RepairDetail>(`/repairs/${id}/update`, { method: "POST", body }),
+  /** Creates a price-change request. Not retried automatically. */
+  createRepairPriceRequest: (id: number, body: { new_price: number; reason: string }) =>
+    request<RepairDetail>(`/repairs/${id}/price-requests`, { method: "POST", body }),
+  /** Records the customer's decision on a price request. Not retried automatically. */
+  decideRepairPriceRequest: (
+    id: number,
+    reqId: number,
+    body: { decision: "approve" | "reject"; channel: "phone" | "in_person" | "message"; note?: string },
+  ) =>
+    request<RepairDetail>(`/repairs/${id}/price-requests/${reqId}/decide`, {
+      method: "POST",
+      body,
+    }),
 };

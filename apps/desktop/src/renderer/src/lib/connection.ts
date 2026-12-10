@@ -36,23 +36,81 @@ function write(key: string, value: string): void {
 import { normalizeServerAddress } from "@cashier/shared";
 export { normalizeServerAddress };
 
-function initialAddress(): string {
-  const stored = read(CONNECTION_KEYS.address);
-  if (stored) {
-    try {
-      return normalizeServerAddress(stored);
-    } catch {
-      /* fall through to the configured address */
-    }
+function normalizeMaybe(value: string | null | undefined): string | undefined {
+  const trimmed = value?.trim();
+  if (!trimmed) return undefined;
+  try {
+    return normalizeServerAddress(trimmed);
+  } catch {
+    return undefined;
   }
-  const fromWindow =
-    typeof window === "undefined" ? undefined : window.cashier?.apiBase;
-  return fromWindow?.trim()
-    ? fromWindow.trim().replace(/\/+$/, "")
-    : FALLBACK_API_BASE;
 }
 
-let apiBase = initialAddress();
+export type ConnectionMode = "embedded-host" | "paired-remote";
+
+export function resolveApiBase(options: {
+  embeddedBase?: string | null;
+  storedAddress?: string | null;
+  hasServerInfo: boolean;
+  fallback?: string;
+}): { address: string; mode: ConnectionMode; staleStoredAddress?: string } {
+  const embedded = normalizeMaybe(options.embeddedBase);
+  const stored = normalizeMaybe(options.storedAddress);
+  const storedRaw = options.storedAddress?.trim() || undefined;
+  const fallback = options.fallback ?? FALLBACK_API_BASE;
+
+  // A paired server identity means this device connects to a remote server
+  // (e.g. a repair PC paired to the cashier PC). Keep the stored address.
+  if (options.hasServerInfo) {
+    return {
+      address: stored ?? embedded ?? fallback,
+      mode: "paired-remote",
+    };
+  }
+
+  // Embedded host (cashier PC running its own server): Main provides the
+  // current server address. A stored address from an old LAN/Wi-Fi must not
+  // override it, otherwise the UI keeps calling a dead address after a network
+  // change. We still heal the stale key below without touching pairing data.
+  if (embedded) {
+    const stale = storedRaw !== undefined && stored !== embedded;
+    return {
+      address: embedded,
+      mode: "embedded-host",
+      ...(stale ? { staleStoredAddress: storedRaw } : {}),
+    };
+  }
+
+  return {
+    address: stored ?? fallback,
+    mode: "embedded-host",
+  };
+}
+
+function initialState(): { address: string; mode: ConnectionMode } {
+  const stored = read(CONNECTION_KEYS.address);
+  const hasServerInfo = loadServerInfo() !== null;
+  const embeddedBase =
+    typeof window === "undefined" ? undefined : window.cashier?.apiBase;
+  const resolved = resolveApiBase({
+    embeddedBase,
+    storedAddress: stored,
+    hasServerInfo,
+  });
+
+  // Self-heal a stale host address so future boots (and any code reading the
+  // key directly) see the current embedded server address. Only this key is
+  // rewritten; device token and server identity are never touched.
+  if (resolved.staleStoredAddress) {
+    write(CONNECTION_KEYS.address, resolved.address);
+  }
+
+  return { address: resolved.address, mode: resolved.mode };
+}
+
+const initial = initialState();
+let apiBase = initial.address;
+export const connectionMode: ConnectionMode = initial.mode;
 
 /** Tells Electron Main which server to talk to; the address is not a secret. */
 function syncServerAddress(address: string): void {

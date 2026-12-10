@@ -13,7 +13,7 @@ import {
   type TextProps,
   type ViewStyle,
 } from "react-native";
-import type { ReactNode, RefObject } from "react";
+import type { ReactElement, ReactNode, RefObject } from "react";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useConnection } from "../../state/ConnectionProvider";
 import { Icon } from "../Icon";
@@ -36,6 +36,7 @@ export function Screen({
   contentStyle,
   extraBottomPadding = 0,
   header,
+  refreshControl,
 }: {
   children: ReactNode;
   scroll?: boolean;
@@ -43,6 +44,7 @@ export function Screen({
   extraBottomPadding?: number;
   /** Fixed above the scrolling content (an AppBar). */
   header?: ReactNode;
+  refreshControl?: ReactElement;
 }) {
   const insets = useSafeAreaInsets();
   const barHidden = useTabBarHidden();
@@ -58,7 +60,9 @@ export function Screen({
       style={styles.screen}
       contentContainerStyle={[styles.screenContent, { paddingBottom: bottom }, contentStyle]}
       keyboardShouldPersistTaps="handled"
+      keyboardDismissMode="on-drag"
       showsVerticalScrollIndicator={false}
+      refreshControl={refreshControl}
     >
       {children}
     </ScrollView>
@@ -275,23 +279,71 @@ export function ScreenHeader({
   );
 }
 
+export type StatTone = "blue" | "amber" | "red" | "green" | "neutral";
+
+const STAT_TONES: Record<StatTone, { fg: string; bg: string }> = {
+  blue: { fg: colors.brand, bg: colors.brandSoft },
+  amber: { fg: colors.amber, bg: colors.amberSoft },
+  red: { fg: colors.red, bg: colors.redSoft },
+  green: { fg: colors.green, bg: colors.greenSoft },
+  neutral: { fg: colors.gray, bg: colors.graySoft },
+};
+
 export function StatCard({
   label,
   value,
   icon,
+  note,
+  tone = "blue",
+  selected = false,
+  onPress,
 }: {
   label: string;
   value: string | number;
-  icon?: string;
+  icon?: string | undefined;
+  note?: string | undefined;
+  tone?: StatTone;
+  selected?: boolean;
+  onPress?: (() => void) | undefined;
 }) {
-  return (
-    <Card style={styles.statCard}>
-      <View style={styles.statTop}>
-        <AppText style={styles.statLabel}>{label}</AppText>
-        {icon ? <Icon name={icon} size={20} color={colors.brand} /> : null}
+  const cfg = STAT_TONES[tone];
+  const card = (
+    <Card style={selected ? { ...styles.statCard, ...styles.statCardSelected } : styles.statCard}>
+      <View style={styles.statText}>
+        <AppText style={styles.statLabel} numberOfLines={1}>
+          {label}
+        </AppText>
+        <AppText
+          style={[styles.statValue, { color: cfg.fg }]}
+          numberOfLines={1}
+          adjustsFontSizeToFit
+          minimumFontScale={0.6}
+        >
+          {value}
+        </AppText>
+        {note ? (
+          <AppText style={styles.statNote} numberOfLines={1}>
+            {note}
+          </AppText>
+        ) : null}
       </View>
-      <AppText style={styles.statValue}>{value}</AppText>
+      {icon ? (
+        <View style={[styles.statIconTile, { backgroundColor: cfg.bg }]}>
+          <Icon name={icon} size={20} color={cfg.fg} />
+        </View>
+      ) : null}
     </Card>
+  );
+  return (
+    <View style={styles.statCell}>
+      {onPress ? (
+        <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={label}>
+          {card}
+        </Pressable>
+      ) : (
+        card
+      )}
+    </View>
   );
 }
 
@@ -717,7 +769,12 @@ const styles = StyleSheet.create({
   screenHeaderTitle: { color: colors.navy, ...typeScale.header },
   screenHeaderSubtitle: { color: colors.muted, ...typeScale.body },
   screenHeaderActions: { flexDirection: "row", gap: spacing.sm },
-  statCard: { gap: spacing.sm, minWidth: 140 },
+  statCell: { flexGrow: 1, flexBasis: "47%" },
+  statCard: { flexDirection: "row", alignItems: "center", gap: spacing.sm, minWidth: 0 },
+  statCardSelected: { borderWidth: 2, borderColor: colors.brand },
+  statText: { flex: 1, gap: 2, minWidth: 0 },
+  statNote: { color: colors.muted, ...typeScale.caption },
+  statIconTile: { width: 40, height: 40, borderRadius: 12, alignItems: "center", justifyContent: "center" },
   statTop: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
   statLabel: { color: colors.muted, ...typeScale.label },
   statIcon: { fontSize: 18 },

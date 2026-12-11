@@ -26,13 +26,13 @@ afterEach(() => {
 });
 
 describe("buildHeaders", () => {
-  it("sends the three secrets plus an encoded device name", () => {
+  it("sends device/session credentials and an encoded device name (no LAN key when paired)", () => {
     expect(buildHeaders(secrets)).toEqual({
-      "x-access-key": "lan-key",
       "x-device-token": "device-token",
       "x-device-name": encodeURIComponent("جوال المحل"),
       "x-session-token": "session-token",
     });
+    expect(buildHeaders(secrets)).not.toHaveProperty("x-access-key");
   });
 
   it("adds content-type only when a body is present", () => {
@@ -42,16 +42,19 @@ describe("buildHeaders", () => {
     });
   });
 
-  it("omits the session token before login and supports pairing overrides", () => {
+  it("omits the session token before login; sends LAN key only before pairing (no device token)", () => {
     const beforeLogin = buildHeaders({
       ...secrets,
       sessionToken: undefined,
     });
     expect(beforeLogin).not.toHaveProperty("x-session-token");
+    // paired => no LAN key
+    expect(beforeLogin).not.toHaveProperty("x-access-key");
 
+    // pre-pair (no device token) => LAN key is sent for pairing compatibility
     expect(
       buildHeaders(
-        { ...secrets, accessKey: "", sessionToken: undefined },
+        { ...secrets, deviceToken: "", accessKey: "", sessionToken: undefined },
         { accessKey: "pairing-key" },
       ),
     ).toMatchObject({ "x-access-key": "pairing-key" });
@@ -102,10 +105,11 @@ describe("apiRequest", () => {
     expect(calls[0]?.init?.body).toBe(JSON.stringify({ secret: "1234" }));
     expect(calls[0]?.init?.headers).toMatchObject({
       "content-type": "application/json",
-      "x-access-key": "lan-key",
       "x-device-token": "device-token",
       "x-session-token": "session-token",
     });
+    // Paired requests carry their own credential; the legacy LAN key is not sent.
+    expect((calls[0]?.init?.headers as Record<string, string>)["x-access-key"]).toBeUndefined();
   });
 
   it("does not send content-type for a bodyless POST", async () => {

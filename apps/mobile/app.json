@@ -6,7 +6,8 @@
     "orientation": "default",
     "userInterfaceStyle": "light",
     "android": {
-      "package": "com.cashier.mobile"
+      "package": "com.cashier.mobile",
+      "allowBackup": false
     },
     "plugins": [
       "expo-dev-client",

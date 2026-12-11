@@ -30,7 +30,7 @@ export function PairingScreen() {
   const [permission, requestPermission] = useCameraPermissions();
   const [mode, setMode] = useState<Mode>("manual");
   const userSetMode = useRef(false);
-  const [serverUrl, setServerUrl] = useState("http://192.168.1.2:3000");
+  const [serverUrl, setServerUrl] = useState("http://192.168.1.2:4800");
   const [code, setCode] = useState("");
   const [errors, setErrors] = useState<{ serverUrl?: string; code?: string }>({});
   const [banner, setBanner] = useState<string | null>(null);
@@ -199,7 +199,7 @@ export function PairingScreen() {
               label="عنوان جهاز الكاشير"
               value={serverUrl}
               onChangeText={setServerUrl}
-              placeholder="http://192.168.1.2:3000"
+              placeholder="http://192.168.1.2:4800"
               keyboardType="url"
               error={errors.serverUrl ?? null}
               inputRef={serverRef}

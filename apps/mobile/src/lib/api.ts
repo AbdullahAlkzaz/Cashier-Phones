@@ -372,10 +372,13 @@ export function buildHeaders(
 ): Record<string, string> {
   const merged: Secrets = { ...secrets, ...overrides };
   const headers: Record<string, string> = {
-    "x-access-key": merged.accessKey,
     "x-device-token": merged.deviceToken,
     "x-device-name": encodeURIComponent(merged.deviceName || "جوال"),
   };
+  // Server only falls back to the LAN key when no own credential (paired device
+  // token / valid session / owner token) is present. Keep sending it for the
+  // pre-pair case (no device token) to preserve pairing behavior.
+  if (!merged.deviceToken) headers["x-access-key"] = merged.accessKey;
   if (hasBody) headers["content-type"] = "application/json";
   if (merged.sessionToken) headers["x-session-token"] = merged.sessionToken;
   return headers;

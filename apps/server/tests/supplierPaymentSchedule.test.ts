@@ -351,7 +351,7 @@ describe("supplier schedule routes under auth_enforced = 0", () => {
       method: "POST",
       url: `/api/v1/suppliers/${supplierId}/schedule`,
       headers,
-      payload: { due_date: "2026-12-10", amount: 2500, note: "قسط" },
+      payload: { due_date: "2030-01-10", amount: 2500, note: "قسط" },
     });
     expect(created.statusCode).toBe(201);
     const scheduleId = (created.json() as { id: number }).id;
@@ -371,7 +371,7 @@ describe("supplier schedule routes under auth_enforced = 0", () => {
           method: "POST",
           url: `/api/v1/suppliers/${supplierId}/schedule/${scheduleId}/postpone`,
           headers,
-          payload: { due_date: "2026-12-11" },
+          payload: { due_date: "2030-01-11" },
         })
       ).statusCode,
     ).toBe(200);

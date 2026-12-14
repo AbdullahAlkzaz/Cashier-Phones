@@ -1,39 +1,30 @@
 import { StyleSheet, View } from "react-native";
-import { AppText } from "./ui";
+import { AppText, ConnectionDot } from "./ui";
 import { Icon } from "./Icon";
 import { describeConnection } from "../lib/connectionIndicator";
 import { useConnection } from "../state/ConnectionProvider";
-import { colors, layout, radii, spacing } from "../theme";
+import { useNavigation } from "../navigation/NavigationProvider";
+import { resolveAppHeaderScreen } from "../navigation/header";
+import { colors, layout, spacing, typeScale } from "../theme";
+import { MOBILE_SCREENS } from "../navigation/screens";
 
-const DOT_COLOR = {
-  ok: colors.green,
-  remote: colors.brand,
-  offline: colors.red,
-} as const;
-
-/** Small coloured dot instead of a word: green = shop network, blue = remote, red = offline. */
-function ConnectionDot() {
-  const { mode } = useConnection();
-  const info = describeConnection(mode);
-  return (
-    <View
-      accessible
-      accessibilityRole="image"
-      accessibilityLabel={info.label}
-      style={[styles.dot, { backgroundColor: DOT_COLOR[info.tone] }]}
-    />
-  );
-}
-
-/** Brand + connection dot. Shown on the main screens only; full-screen pages use AppBar alone. */
+/**
+ * Main header for tab screens (hidden with tab bar on detail/form screens).
+ * One row: [icon + current page title] ... [connection dot]. No brand logo/name.
+ */
 export function AppHeader() {
+  const { currentRoute } = useNavigation();
+  const screen = resolveAppHeaderScreen(currentRoute, MOBILE_SCREENS);
+
   return (
     <View style={styles.header}>
-      <View style={styles.brand}>
-        <View style={styles.logo}>
-          <Icon name="store" size={18} color={colors.white} />
+      <View style={styles.titleRow}>
+        <View style={styles.iconBadge}>
+          <Icon name={screen.icon} size={20} color={colors.brand} />
         </View>
-        <AppText style={styles.brandName}>كاشير</AppText>
+        <AppText style={styles.title} numberOfLines={1} ellipsizeMode="tail">
+          {screen.title}
+        </AppText>
       </View>
       <ConnectionDot />
     </View>
@@ -55,24 +46,25 @@ export function OfflineBanner() {
 
 const styles = StyleSheet.create({
   header: {
+    minHeight: 44,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
     paddingHorizontal: layout.screenPaddingHorizontal,
     paddingTop: spacing.sm,
     paddingBottom: spacing.sm,
+    gap: spacing.md,
   },
-  brand: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
-  logo: {
+  titleRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm, flex: 1, minWidth: 0 },
+  iconBadge: {
     width: 32,
     height: 32,
     borderRadius: 10,
-    backgroundColor: colors.brand,
+    backgroundColor: colors.brandSoft,
     alignItems: "center",
     justifyContent: "center",
   },
-  brandName: { color: colors.navy, fontSize: 18, fontWeight: "800" },
-  dot: { width: 10, height: 10, borderRadius: radii.pill },
+  title: { color: colors.navy, ...typeScale.section, flexShrink: 1 },
   banner: {
     flexDirection: "row",
     alignItems: "center",

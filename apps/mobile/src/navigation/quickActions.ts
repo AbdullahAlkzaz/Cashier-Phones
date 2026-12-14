@@ -38,16 +38,43 @@ export const QUICK_ACTIONS: readonly QuickAction[] = [
     route: "purchases",
     permission: "action.purchase.create",
     contextRoutes: ["purchases"],
-    available: false,
+    available: true,
+  },
+  {
+    key: "add-supplier",
+    label: "مورد جديد",
+    icon: "users",
+    route: "suppliers",
+    permission: "action.supplier.manage",
+    contextRoutes: ["suppliers"],
+    available: true,
+  },
+  {
+    key: "add-customer",
+    label: "عميل جديد",
+    icon: "contact",
+    route: "customers",
+    permission: "action.customer.manage",
+    contextRoutes: ["customers"],
+    available: true,
   },
   {
     key: "add-product",
-    label: "إضافة منتج",
+    label: "منتج جديد",
     icon: "package",
     route: "inventory",
     permission: "action.product.manage",
     contextRoutes: ["inventory"],
-    available: false,
+    available: true,
+  },
+  {
+    key: "add-phone",
+    label: "هاتف جديد",
+    icon: "smartphone",
+    route: "inventory",
+    permission: "action.phone.manage",
+    contextRoutes: ["inventory"],
+    available: true,
   },
   {
     key: "new-expense",
@@ -66,9 +93,14 @@ export function visibleQuickActions(can: CanFn): QuickAction[] {
   return QUICK_ACTIONS.filter((action) => can(action.permission));
 }
 
-/** The action for the current screen, or undefined when the button should open the list. */
+/** Every action that belongs to the current screen; more than one opens a small chooser. */
+export function contextActions(route: string, can: CanFn): QuickAction[] {
+  return visibleQuickActions(can).filter((action) => action.contextRoutes.includes(route));
+}
+
+/** The first action for the current screen, or undefined when the button should open the list. */
 export function contextAction(route: string, can: CanFn): QuickAction | undefined {
-  return visibleQuickActions(can).find((action) => action.contextRoutes.includes(route));
+  return contextActions(route, can)[0];
 }
 
 /** Tabs on both sides of the middle button; the first group is the one nearest the start edge. */

@@ -2,13 +2,16 @@ import { describe, expect, it } from "vitest";
 import {
   conditionLabel,
   countLabel,
+  listCountLabel,
   marginLabel,
   moneyLabel,
+  phoneDaysLabel,
   phoneStatus,
   phoneSubtitle,
   phoneTitle,
   productSubtitle,
   stockTone,
+  togglePhoneStatus,
   toggleStock,
   visibleInventoryTabs,
 } from "../src/inventory/logic";
@@ -68,5 +71,20 @@ describe("labels", () => {
     expect(conditionLabel("new")).toBe("جديد");
     expect(phoneStatus("in_stock")).toEqual({ tone: "available", label: "متاح" });
     expect(phoneStatus("damaged").tone).toBe("out");
+  });
+
+  it("counts phones and shows days only when known", () => {
+    expect(listCountLabel(18, "phone")).toBe("18 هاتف");
+    expect(listCountLabel(125, "product")).toBe("125 منتج");
+    expect(phoneDaysLabel(12)).toBe("في المخزون منذ 12 يوم");
+    expect(phoneDaysLabel(0)).toBe("في المخزون منذ 0 يوم");
+    expect(phoneDaysLabel(null)).toBeNull();
+    expect(phoneDaysLabel(undefined)).toBeNull();
+  });
+
+  it("toggles the single phone status filter", () => {
+    expect(togglePhoneStatus("in_stock", "in_stock")).toBe("all");
+    expect(togglePhoneStatus("sold", "in_stock")).toBe("in_stock");
+    expect(togglePhoneStatus("all", "all")).toBe("all");
   });
 });

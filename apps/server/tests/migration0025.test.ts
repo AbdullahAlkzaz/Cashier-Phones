@@ -41,6 +41,8 @@ function counts(db: Db): Record<string, number> {
         name !== "customer_openings" &&
         name !== "stock_count_unknowns" &&
         name !== "idempotency_keys" &&
+        name !== "device_brands" &&
+        name !== "device_models" &&
         name !== "search_fts" &&
         !name.startsWith("search_fts_"),
     );

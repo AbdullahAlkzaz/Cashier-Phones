@@ -9,7 +9,10 @@
     "dev:desktop": "pnpm --filter @cashier/desktop dev",
     "lint": "pnpm -r lint",
     "typecheck": "pnpm -r typecheck",
-    "test": "pnpm -r test"
+    "test": "pnpm -r test",
+    "catalog:build": "pnpm --filter @cashier/server catalog:build"
   },
-  "engines": { "node": ">=20" }
+  "engines": {
+    "node": ">=20"
+  }
 }

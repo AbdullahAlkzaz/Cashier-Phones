@@ -75,8 +75,12 @@ function AppContent() {
         if (!is_setup) return setState({ kind: "setup" });
         const s = await api<Record<string, string>>("/settings");
         setState({ kind: "ready", shopName: s.shop_name ?? "" });
-      } catch {
-        setState({ kind: "down" });
+      } catch (error) {
+        // With "منع الصلاحيات" on, /settings answers 401/423 until someone signs in or
+        // unlocks. That is not a connection failure: let the auth layer show login/lock.
+        const status = (error as { status?: number } | null)?.status;
+        if (status === 401 || status === 423) setState({ kind: "ready", shopName: "" });
+        else setState({ kind: "down" });
       }
     })();
     bootInFlight.current = request.finally(() => {
@@ -164,6 +168,15 @@ export function AuthenticatedApp({
   setCustomerForSale?: (customer: SaleCustomer | null) => void;
 }) {
   const auth = useAuth();
+  // After sign-in the boot-time /settings call may have been refused (401/423): load the name then.
+  const [loadedShop, setLoadedShop] = useState("");
+  useEffect(() => {
+    if (shopName || !auth.me?.user) return;
+    api<Record<string, string>>("/settings")
+      .then((s) => setLoadedShop(s.shop_name ?? ""))
+      .catch(() => undefined);
+  }, [shopName, auth.me?.user]);
+  const shopLabel = shopName || loadedShop;
   const [customerFocusId, setCustomerFocusId] = useState<number | null>(null);
   // Item chosen in the global search: the target page opens it, then clears this.
   const [openTarget, setOpenTarget] = useState<OpenTarget | null>(null);
@@ -279,7 +292,7 @@ export function AuthenticatedApp({
     ) : page === "dashboard" ? (
       <ErrorBoundary key={page} retryLabel="إعادة تحميل الصفحة">
         <DashboardPage
-          shopName={shopName}
+          shopName={shopLabel}
           onNavigate={(next) => setPage(next)}
           onOpen={(target) => {
             setOpenTarget(target);
@@ -288,7 +301,7 @@ export function AuthenticatedApp({
         />
       </ErrorBoundary>
     ) : (
-      <HomePage page={page as PageKey} shopName={shopName} />
+      <HomePage page={page as PageKey} shopName={shopLabel} />
     );
 
   return (
@@ -296,7 +309,7 @@ export function AuthenticatedApp({
       <Shell
         page={page}
         onNavigate={(next) => setPage(next)}
-        shopName={shopName}
+        shopName={shopLabel}
         user={me.user}
         onLock={() => void auth.lock()}
       >

@@ -94,6 +94,8 @@ export function mapApiError(error: unknown): ApiErrorView {
       return { message: REMOTE_PASSWORD_ONLY_MESSAGE, action: "none" };
     case "REMOTE_ACTION_BLOCKED":
       return { message: REMOTE_ACTION_BLOCKED_MESSAGE, action: "none" };
+    case "REPAIR_ASSIGNED_TO_OTHER":
+      return { message: message || "التذكرة دي على فني تاني", action: "none" };
     default:
       if (error.status === 403) {
         return { message: FORBIDDEN_SCREEN_MESSAGE, action: "none" };

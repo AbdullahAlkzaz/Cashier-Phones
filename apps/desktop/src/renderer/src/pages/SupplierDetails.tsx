@@ -35,6 +35,8 @@ import {
   type SupplierScheduleRow,
 } from "./SupplierSchedule";
 import { ArrowRight, FilePlus2, Pencil } from "lucide-react";
+import { showsImeiColumn } from "../lib/imeiColumn";
+import { itemCategoryLabel } from "../lib/itemCategory";
 import { PartyPaymentDialog } from "../components/PartyPaymentDialog";
 import { PhoneNumber } from "../components/PhoneNumber";
 
@@ -67,7 +69,9 @@ type Invoice = {
 };
 type InvoiceItem = {
   id: number;
+  phone_id?: number | null;
   product_name: string | null;
+  category_name?: string | null;
   phone_brand: string | null;
   phone_model: string | null;
   imei: string | null;
@@ -1251,7 +1255,10 @@ export function SupplierDetails({
                             <thead>
                               <tr className="text-slate-500">
                                 <th className="p-2 text-start">الصنف</th>
-                                <th className="p-2 text-start">IMEI</th>
+                                <th className="p-2 text-start">التصنيف</th>
+                                {showsImeiColumn(itemsByInvoice[invoice.id]) && (
+                                  <th className="p-2 text-start">IMEI</th>
+                                )}
                                 <th className="p-2 text-start">الكمية</th>
                                 {canSeeCost && (
                                   <th className="p-2 text-start">سعر الوحدة</th>
@@ -1265,13 +1272,16 @@ export function SupplierDetails({
                               {itemsByInvoice[invoice.id]!.map((item) => (
                                 <tr key={item.id}>
                                   <td className="p-2">{itemName(item)}</td>
-                                  <td className="p-2">
-                                    {item.imei ? (
-                                      <bdi dir="ltr">{digits(item.imei)}</bdi>
-                                    ) : (
-                                      "—"
-                                    )}
-                                  </td>
+                                  <td className="p-2">{itemCategoryLabel(item)}</td>
+                                  {showsImeiColumn(itemsByInvoice[invoice.id]) && (
+                                    <td className="p-2">
+                                      {item.imei ? (
+                                        <bdi dir="ltr">{digits(item.imei)}</bdi>
+                                      ) : (
+                                        "—"
+                                      )}
+                                    </td>
+                                  )}
                                   <td className="p-2">{digits(item.qty)}</td>
                                   {canSeeCost && (
                                     <td className="p-2">

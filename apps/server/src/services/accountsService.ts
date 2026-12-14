@@ -15,6 +15,7 @@ import type {
   transferCreateSchema,
 } from "@cashier/shared";
 import {
+  cashCountTotalV2,
   channelIdentifierError,
   isCashVariance,
   isStaffExpenseCategory,
@@ -44,6 +45,7 @@ const E = {
   accountInactive: () => new AppError(409, "ACCOUNT_INACTIVE", "هذا الحساب معطل"),
   categoryNotFound: () => new AppError(404, "EXPENSE_CATEGORY_NOT_FOUND", "تصنيف المصروف غير موجود"),
   closingDone: () => new AppError(409, "CLOSING_ALREADY_DONE", "تم تقفيل هذه الخزنة اليوم بالفعل"),
+  closingStale: () => new AppError(409, "CLOSING_STALE", "تغيّرت حركات الحساب بعد فتح الشاشة. حدّث الصفحة وراجع العد ثم أعد التقفيل."),
   reasonRequired: () => new AppError(400, "CLOSING_REASON_REQUIRED", "في عجز في الخزنة. اكتب سبب العجز قبل التقفيل"),
   closingNotFound: () => new AppError(404, "CLOSING_NOT_FOUND", "التقفيل غير موجود"),
   ownerRequired: () => new AppError(403, "OWNER_REQUIRED", "هذا الإجراء للمالك فقط"),
@@ -109,39 +111,36 @@ export interface ClosingView {
   account: string;
   account_name: string;
   closing_date: string;
-  expected_cash: number;
+  expected_cash: number | null;
   actual_cash: number;
-  difference: number;
-  result: "balanced" | "shortage" | "surplus";
+  difference: number | null;
+  result: "balanced" | "shortage" | "surplus" | null;
   notes: string | null;
   closed_at: string;
   closed_by_owner: boolean;
   reviewed_at: string | null;
-  denominations: Record<string, number> | null;
+  denominations: unknown;
   voided_at: string | null;
 }
 
-function parseDenominations(raw: string | null): Record<string, number> | null {
+function parseDenominations(raw: string | null): unknown {
   if (!raw) return null;
   try {
-    const parsed: unknown = JSON.parse(raw);
-    return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
-      ? (parsed as Record<string, number>)
-      : null;
+    return JSON.parse(raw) as unknown;
   } catch {
     return null;
   }
 }
 
-const toView = (c: repo.ClosingRow): ClosingView => ({
+const toView = (c: repo.ClosingRow, includeSensitive: boolean): ClosingView => ({
   id: c.id,
   account: c.account_code,
   account_name: c.account_name,
   closing_date: c.closing_date,
-  expected_cash: c.expected_cash,
+  expected_cash: includeSensitive ? c.expected_cash : null,
   actual_cash: c.actual_cash,
-  difference: c.difference,
-  result: c.difference === 0 ? "balanced" : c.difference < 0 ? "shortage" : "surplus",
+  difference: includeSensitive ? c.difference : null,
+  result: includeSensitive ? (c.difference === 0 ? "balanced" : c.difference < 0 ? "shortage" : "surplus") : null,
   notes: c.notes,
   closed_at: c.closed_at,
   closed_by_owner: c.closed_by_owner === 1,
@@ -256,7 +255,7 @@ export interface SafeCountView {
   result: "balanced" | "shortage" | "surplus";
   is_opening: boolean;
   notes: string | null;
-  denominations: Record<string, number> | null;
+  denominations: unknown;
   counted_at: string;
   counted_by_owner: boolean;
 }
@@ -289,18 +288,19 @@ export function countMainSafe(
     const date = cairoDate(ctx.now);
     const isOpening = !repo.hasAnySafeCount(db, acc.id);
     const expected = repo.balanceOf(db, acc.id);
-    const difference = input.actual_cash - expected;
+    const actual = "denominations" in input ? cashCountTotalV2(input.denominations) : input.actual_cash;
+    const difference = actual - expected;
     if (difference < 0 && !input.reason && !isOpening) throw E.reasonRequired();
 
     const id = repo.insertSafeCount(db, {
       accountId: acc.id,
       date,
       expected,
-      actual: input.actual_cash,
+      actual,
       difference,
       notes: input.reason ?? null,
       isOpening,
-      denominations: input.denominations ? JSON.stringify(input.denominations) : null,
+      denominations: "denominations" in input ? JSON.stringify(input.denominations) : null,
     });
     if (difference !== 0) {
       const refType = varianceRefType(difference, isOpening);
@@ -327,11 +327,11 @@ export function countMainSafe(
         account: acc.code,
         date,
         expected_cash: expected,
-        actual_cash: input.actual_cash,
+        actual_cash: actual,
         difference,
         reason: input.reason ?? null,
         is_opening: isOpening,
-        denominations: input.denominations ?? null,
+        denominations: "denominations" in input ? input.denominations : null,
       },
     });
     return safeCountView(db.prepare("SELECT * FROM safe_counts WHERE id = ?").get(id) as repo.SafeCountRow);
@@ -759,7 +759,7 @@ export function getClosingStatus(db: Db, opts: { isOwner: boolean; now?: Date })
       identifier: acc.identifier,
       closed: closing !== undefined,
       is_first: !repo.hasAnyClosing(db, acc.id),
-      closing: closing ? toView(closing) : null,
+      closing: closing ? toView(closing, opts.isOwner) : null,
       ...(opts.isOwner && !closing ? { expected_cash: repo.balanceOf(db, acc.id) } : {}),
     };
   });
@@ -773,7 +773,8 @@ export function getClosingStatus(db: Db, opts: { isOwner: boolean; now?: Date })
         type: acc.type,
         identifier: acc.identifier,
         closed: closing !== undefined,
-        closing: closing ? toView(closing) : null,
+        last_tx_id: repo.lastTransactionId(db, acc.id),
+        closing: closing ? toView(closing, opts.isOwner) : null,
         ...(opts.isOwner && !closing
           ? { expected_cash: repo.balanceOf(db, acc.id), day: daySummary(db, acc, date) }
           : {}),
@@ -815,10 +816,12 @@ export function createClosing(
     if (acc.closes_daily !== 1) throw E.noDailyClosing();
     const date = cairoDate(ctx.now);
     if (repo.findClosing(db, acc.id, date)) throw E.closingDone();
+    if (repo.lastTransactionId(db, acc.id) !== input.last_tx_id) throw E.closingStale();
 
     const isOpening = !repo.hasAnyClosing(db, acc.id);
     const expected = repo.balanceOf(db, acc.id);
-    const difference = input.actual_cash - expected;
+    const actual = "denominations" in input ? cashCountTotalV2(input.denominations) : input.actual_cash;
+    const difference = actual - expected;
     // The first count sets the opening balance: no shortage alert and no reason needed.
     if (difference < 0 && !input.reason && !isOpening) throw E.reasonRequired();
     const refType = varianceRefType(difference, isOpening);
@@ -827,13 +830,13 @@ export function createClosing(
       accountId: acc.id,
       date,
       expected,
-      actual: input.actual_cash,
+      actual,
       difference,
       notes: input.reason ?? null,
       closedByOwner: ctx.isOwner,
       reviewed: isOpening || difference === 0 || ctx.isOwner,
       isOpening,
-      denominations: input.denominations ? JSON.stringify(input.denominations) : null,
+      denominations: "denominations" in input ? JSON.stringify(input.denominations) : null,
     });
     if (difference !== 0) {
       // Keeps balance == sum(transactions) == what is really in the drawer / wallet.
@@ -863,16 +866,16 @@ export function createClosing(
         account: acc.code,
         date,
         expected_cash: expected,
-        actual_cash: input.actual_cash,
+        actual_cash: actual,
         difference,
         reason: input.reason ?? null,
         closed_by_owner: ctx.isOwner,
         is_opening: isOpening,
         ref_type: difference === 0 ? null : refType,
-        denominations: input.denominations ?? null,
+        denominations: "denominations" in input ? input.denominations : null,
       },
     });
-    return toView(repo.findClosingById(db, closingId)!);
+    return toView(repo.findClosingById(db, closingId)!, ctx.isOwner);
   })();
 }
 
@@ -990,12 +993,12 @@ export function reviewServiceClosing(db: Db, id: number, note: string | undefine
 
 export function listClosings(db: Db, q: Input<typeof closingListSchema>) {
   const { items, total } = repo.listClosings(db, q.pageSize, (q.page - 1) * q.pageSize);
-  return { items: items.map(toView), total, page: q.page, pageSize: q.pageSize };
+  return { items: items.map((row) => toView(row, true)), total, page: q.page, pageSize: q.pageSize };
 }
 
 /** Closings with a difference that the owner has not looked at yet (closed by staff). */
 export function getClosingAlerts(db: Db) {
-  const items = repo.listUnreviewed(db).map(toView);
+  const items = repo.listUnreviewed(db).map((row) => toView(row, true));
   const serviceItems = repo.listUnreviewedServiceClosings(db).map((row) => serviceView(db, row));
   return { count: items.length + serviceItems.length, items, service_items: serviceItems };
 }
@@ -1011,7 +1014,7 @@ export function reviewClosing(db: Db, id: number, note: string | undefined, ctx:
         after: { closing_id: id, account: closing.account_code, date: closing.closing_date, difference: closing.difference, note: note ?? null },
       });
     }
-    return toView(repo.findClosingById(db, id)!);
+    return toView(repo.findClosingById(db, id)!, true);
   })();
 }
 
@@ -1062,7 +1065,7 @@ export function reopenClosing(
       },
       after: { reason, reversing_tx_id: reversingTxId, was_cash_variance: isCashVariance(originalRefType) },
     });
-    return toView(repo.findClosingById(db, id)!);
+    return toView(repo.findClosingById(db, id)!, true);
   })();
 }
 

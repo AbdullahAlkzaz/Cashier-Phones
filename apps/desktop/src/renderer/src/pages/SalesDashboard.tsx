@@ -1,6 +1,6 @@
 import { clearQuickAction, peekQuickAction } from "../lib/quickActions";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import { CreditCard, FilePlus2, Printer, RotateCcw } from "lucide-react";
+import { CalendarRange, CreditCard, FilePlus2, HandCoins, Printer, ReceiptText, RotateCcw, TrendingDown, TrendingUp } from "lucide-react";
 import { paymentAccountLabel } from "@cashier/shared";
 import { api, ApiRequestError } from "../lib/api";
 import { ReturnPanel } from "../components/ReturnPanel";
@@ -132,6 +132,8 @@ export function SalesDashboard({
   const toast = useToast();
   const [active, setActive] = useState("invoices");
   const [summary, setSummary] = useState<Summary | null>(null);
+  const [summaryLoading, setSummaryLoading] = useState(true);
+  const [summaryError, setSummaryError] = useState("");
   const [data, setData] = useState<Page<Sale> | null>(null);
   const [returns, setReturns] = useState<Page<Return> | null>(null);
   const [sellers, setSellers] = useState<Array<{ id: number; name: string }>>([]);
@@ -182,9 +184,18 @@ export function SalesDashboard({
   const hasFilters = Boolean(search || kind || method || seller || paymentStatus || returnFilter !== "all" || from || to);
 
   useEffect(() => {
+    setSummaryLoading(true);
+    setSummaryError("");
     api<Summary>("/sales/dashboard/summary")
-      .then(setSummary)
-      .catch(() => setSummary(null));
+      .then((data) => {
+        setSummary(data);
+        setSummaryError("");
+      })
+      .catch((e) => {
+        setSummary(null);
+        setSummaryError(e instanceof ApiRequestError ? e.messageAr : "تعذر تحميل ملخص المبيعات");
+      })
+      .finally(() => setSummaryLoading(false));
     api<FilterOptions>("/sales/dashboard/filters")
       .then(setFilterOptions)
       .catch(() => setFilterOptions(EMPTY_FILTERS));
@@ -267,13 +278,57 @@ export function SalesDashboard({
         </Button>
       </div>
       {error && <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-red-700">{error}</div>}
+      {summaryError && !summaryLoading && (
+        <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+          {summaryError}
+        </div>
+      )}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <StatCard label="مبيعات اليوم" value={<Money value={summary?.day_sales ?? 0} tone="inherit" />} note={`${formatCount(summary?.day_count ?? 0)} فاتورة`} />
-        {isOwner && <StatCard label="مبيعات الشهر" value={<Money value={summary?.month_sales ?? 0} tone="inherit" />} />}
-        {can("view.cost") && <StatCard label="ربح الشهر" value={<Money value={summary?.month_profit ?? 0} tone="inherit" />} note={`بعد المرتجعات · منها آجل لم يُحصّل ${formatAmount(summary?.month_unpaid ?? 0)}`} />}
-        {isOwner && <StatCard label="مرتجعات الشهر" value={<Money value={summary?.month_returns ?? 0} tone="inherit" />} />}
+        <StatCard
+          label="مبيعات اليوم"
+          value={summaryError ? "—" : <Money value={summary?.day_sales ?? 0} tone="inherit" />}
+          note={`${formatCount(summary?.day_count ?? 0)} فاتورة`}
+          icon={ReceiptText}
+          tone="blue"
+          loading={summaryLoading}
+        />
+        {isOwner && (
+          <StatCard
+            label="مبيعات الشهر"
+            value={summaryError ? "—" : <Money value={summary?.month_sales ?? 0} tone="inherit" />}
+            icon={CalendarRange}
+            tone="blue"
+            loading={summaryLoading}
+          />
+        )}
+        {can("view.cost") && (
+          <StatCard
+            label="ربح الشهر"
+            value={summaryError ? "—" : <Money value={summary?.month_profit ?? 0} tone="inherit" />}
+            note={`بعد المرتجعات · منها آجل لم يُحصّل ${formatAmount(summary?.month_unpaid ?? 0)}`}
+            icon={(summary?.month_profit ?? 0) < 0 ? TrendingDown : TrendingUp}
+            tone={summaryError ? "neutral" : (summary?.month_profit ?? 0) < 0 ? "danger" : (summary?.month_profit ?? 0) > 0 ? "success" : "neutral"}
+            loading={summaryLoading}
+          />
+        )}
+        {isOwner && (
+          <StatCard
+            label="مرتجعات الشهر"
+            value={summaryError ? "—" : <Money value={summary?.month_returns ?? 0} tone="inherit" />}
+            icon={RotateCcw}
+            tone={summaryError ? "neutral" : (summary?.month_returns ?? 0) > 0 ? "warning" : "neutral"}
+            loading={summaryLoading}
+          />
+        )}
         {isOwner && (summary?.customer_due ?? 0) > 0 && (
-          <StatCard label="مستحق على العملاء" value={<Money value={summary!.customer_due} tone="inherit" />} note="باقي على العملاء" className="border-amber-300 bg-amber-50 text-amber-900" />
+          <StatCard
+            label="مستحق على العملاء"
+            value={summaryError ? "—" : <Money value={summary!.customer_due} tone="inherit" />}
+            note="باقي على العملاء"
+            icon={HandCoins}
+            tone="warning"
+            loading={summaryLoading}
+          />
         )}
       </div>
       <Tabs tabs={tabs} active={active} onChange={(key) => { setActive(key); setDetailId(null); setReturnInvoice(null); }} />

@@ -1,5 +1,6 @@
 import { normalizeChannelIdentifier, toAsciiDigits } from "@cashier/shared";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { Plus } from "lucide-react";
 import { ApiRequestError, api } from "../../lib/api";
 import { ErrorSummary } from "../../components/forms/ErrorSummary";
 import { FormField } from "../../components/forms/FormField";
@@ -7,23 +8,24 @@ import { serverErrorsToFormErrors } from "../../components/forms/serverErrors";
 import { useFormValidation, type FieldSpec, type FormError } from "../../components/forms/useFormValidation";
 import { usePermissions } from "../../lib/usePermissions";
 import { useToast } from "../../components/Toast";
-import { Button, Card, Field, Input, Select, Table } from "../../components/ui";
+import { Button, Card, Field, Input, Modal, Select, Table } from "../../components/ui";
 import { WalletIcon } from "../../components/WalletIcon";
 import { PhoneNumber, WhatsAppAction } from "../../components/PhoneNumber";
-import { ErrorBox, errorText, Money, parseEgp, moneyText, type Account } from "./shared";
+import { Badge, ErrorBox, errorText, Money, parseEgp, moneyText, type Account } from "./shared";
+import { openingBalanceError } from "./walletForm";
 
 const ADD_SPECS: FieldSpec[] = [
-  { id: "form.company", label: "الشركة (اختيار)", path: "form.company" },
+  { id: "form.company", label: "الشركة (اختياري)", path: "form.company" },
   { id: "form.name", label: "اسم المحفظة", path: "form.name" },
   { id: "form.identifier", label: "رقم الموبايل / عنوان InstaPay", path: "form.identifier" },
   { id: "form.type", label: "النوع", path: "form.type" },
-  { id: "form.opening", label: "الرصيد الحالي", path: "form.opening" },
+  { id: "form.opening", label: "الرصيد الافتتاحي (ج.م)", path: "form.opening" },
   { id: "form.holderName", label: "اسم صاحب الحساب (كما يظهر للعميل عند التحويل)", path: "form.holderName" },
 ];
 const EDIT_SPECS: FieldSpec[] = [
   { id: "editForm.name", label: "اسم المحفظة", path: "editForm.name" },
   { id: "editForm.identifier", label: "رقم الموبايل / عنوان InstaPay", path: "editForm.identifier" },
-  { id: "editForm.company", label: "الشركة (اختيار)", path: "editForm.company" },
+  { id: "editForm.company", label: "الشركة (اختياري)", path: "editForm.company" },
   { id: "editForm.holderName", label: "اسم صاحب الحساب", path: "editForm.holderName" },
 ];
 
@@ -45,6 +47,16 @@ type WalletForm = {
   isService: boolean;
   opening: string;
 };
+
+const EMPTY_WALLET: WalletForm = {
+  company: "",
+  name: "",
+  identifier: "",
+  holderName: "",
+  isService: false,
+  opening: "",
+};
+const DISCARD_MESSAGE = "لديك تعديلات غير محفوظة. هل تريد الإغلاق؟";
 
 const BRAND_NAMES: Record<string, string> = {
   vodafone: "محفظة فودافون",
@@ -79,6 +91,7 @@ export function WalletsTab({
   });
   const [formError, setFormError] = useState("");
   const [saving, setSaving] = useState(false);
+  const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<WalletRow | null>(null);
   const [editForm, setEditForm] = useState({ name: "", identifier: "", holderName: "", company: "" });
   const [busy, setBusy] = useState<string | null>(null);
@@ -118,8 +131,11 @@ export function WalletsTab({
 
   // The name auto-fills from the chosen company; it stays editable.
   useEffect(() => {
-    if (form.company)
-      setForm((f) => ({ ...f, name: BRAND_NAMES[f.company] ?? "" }));
+    if (!form.company) return;
+    setForm((f) => {
+      const automatic = f.name.trim() === "" || Object.values(BRAND_NAMES).includes(f.name);
+      return automatic ? { ...f, name: BRAND_NAMES[f.company] ?? f.name } : f;
+    });
   }, [form.company]);
 
   const balance = (code: string) => accounts.find((a) => a.code === code)?.balance ?? 0;
@@ -145,8 +161,9 @@ export function WalletsTab({
     if (!name) local.push({ fieldId: "form.name", label: "اسم المحفظة", message: "اسم المحفظة مطلوب" });
     if (!identifier) local.push({ fieldId: "form.identifier", label: "رقم الموبايل / عنوان InstaPay", message: "الرقم أو العنوان مطلوب" });
     const opening = parseEgp(form.opening);
-    if (opening !== null && opening < 0)
-      local.push({ fieldId: "form.opening", label: "الرصيد الحالي", message: "الرصيد الافتتاحي يجب أن يكون أكبر من أو يساوي الصفر" });
+    const openingProblem = openingBalanceError(form.opening, opening);
+    if (openingProblem)
+      local.push({ fieldId: "form.opening", label: "الرصيد الافتتاحي (ج.م)", message: openingProblem });
     const errs = createForm.validate(
       ADD_SPECS,
       null,
@@ -176,7 +193,8 @@ export function WalletsTab({
         title: "تمت إضافة المحفظة",
         message: `الرصيد الافتتاحي: ${moneyText(opening ?? 0)}`,
       });
-      setForm({ company: "", name: "", identifier: "", holderName: "", isService: false, opening: "" });
+      setForm(EMPTY_WALLET);
+      setAdding(false);
       await refresh();
       onChanged();
     } catch (err) {
@@ -222,6 +240,7 @@ export function WalletsTab({
           brand: editForm.company || null,
         },
       });
+      toast({ kind: "success", title: "تم حفظ التعديل", message: editForm.name.trim() });
       setEditing(null);
       await refresh();
       onChanged();
@@ -248,6 +267,7 @@ export function WalletsTab({
         method: "PATCH",
         body: { is_active: false },
       });
+      toast({ kind: "success", title: "تم تعطيل المحفظة", message: row.name });
       await refresh();
       onChanged();
     } catch (err) {
@@ -263,6 +283,12 @@ export function WalletsTab({
     setActivateInsteadCode("");
     try {
       await api(`/accounts/channels/${code}/activate`, { method: "POST", body: {} });
+      toast({
+        kind: "success",
+        title: "تمت إعادة تفعيل المحفظة",
+        message: rows?.find((r) => r.code === code)?.name ?? "",
+      });
+      setAdding(false);
       await refresh();
       onChanged();
     } catch (err) {
@@ -272,6 +298,54 @@ export function WalletsTab({
     }
   }
 
+  const addDirty = adding && JSON.stringify(form) !== JSON.stringify(EMPTY_WALLET);
+  const editDirty =
+    editing !== null &&
+    JSON.stringify(editForm) !==
+      JSON.stringify({
+        name: editing.name,
+        identifier: editing.identifier ?? "",
+        holderName: editing.holder_name ?? "",
+        company: editing.brand ?? "",
+      });
+
+  function openAdd() {
+    setForm(EMPTY_WALLET);
+    createForm.setErrors([]);
+    setActivateInsteadCode("");
+    setError("");
+    setAdding(true);
+  }
+  function closeAdd() {
+    setAdding(false);
+    setForm(EMPTY_WALLET);
+    createForm.setErrors([]);
+    setActivateInsteadCode("");
+  }
+  function cancelAdd() {
+    if (addDirty && !window.confirm(DISCARD_MESSAGE)) return;
+    closeAdd();
+  }
+  function openEdit(row: WalletRow) {
+    editValidation.setErrors([]);
+    setError("");
+    setEditForm({
+      name: row.name,
+      identifier: row.identifier ?? "",
+      holderName: row.holder_name ?? "",
+      company: row.brand ?? "",
+    });
+    setEditing(row);
+  }
+  function closeEdit() {
+    setEditing(null);
+    editValidation.setErrors([]);
+  }
+  function cancelEdit() {
+    if (editDirty && !window.confirm(DISCARD_MESSAGE)) return;
+    closeEdit();
+  }
+
   const brands = Object.keys(BRAND_NAMES) as Array<keyof typeof BRAND_NAMES>;
   const visible = (rows ?? []).filter((r): r is WalletRow => showDisabled || r.is_active);
 
@@ -279,79 +353,198 @@ export function WalletsTab({
     <div className="space-y-6">
       {error && <ErrorBox>{error}</ErrorBox>}
 
-      {canManage && (
       <Card>
-        <form className="space-y-4" onSubmit={(e) => void createWallet(e)}>
-          <h2 className="text-lg font-bold">إضافة محفظة</h2>
-          <ErrorSummary form={createForm} />
-          <div className="grid gap-3 md:grid-cols-3">
-            <FormField id="form.company" label="الشركة (اختيار)" form={createForm}>
-              <Select
-                value={form.company}
-                onChange={(e) => setForm({ ...form, company: e.target.value })}
-              >
-                <option value="">اختر الشركة</option>
-                {brands.map((brand) => (
-                  <option key={brand} value={brand}>
-                    {BRAND_NAMES[brand]}
-                  </option>
-                ))}
-              </Select>
-            </FormField>
-            <FormField id="form.name" label="اسم المحفظة" form={createForm}>
-              <Input
-                maxLength={60}
-                value={form.name}
-                onChange={(e) => setForm({ ...form, name: e.target.value })}
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <h2 className="text-lg font-bold">المحافظ ({visible.length})</h2>
+          <div className="flex flex-wrap items-center gap-4">
+            <label className="flex cursor-pointer items-center gap-2 text-sm text-slate-700">
+              <input
+                type="checkbox"
+                className="h-4 w-4"
+                checked={showDisabled}
+                onChange={(e) => setShowDisabled(e.target.checked)}
               />
-            </FormField>
-            <FormField id="form.identifier" label={form.isService ? "رقم أو عنوان إنستاباي" : "رقم الموبايل"} form={createForm}>
-              <div className="flex items-center gap-2">
+              إظهار المعطّلة
+            </label>
+            {canManage && (
+              <Button type="button" className="h-10" onClick={openAdd}>
+                <Plus className="ml-2 inline-block h-4 w-4" aria-hidden="true" />
+                إضافة محفظة
+              </Button>
+            )}
+          </div>
+        </div>
+        {!rows && <p className="text-slate-500">جاري التحميل…</p>}
+        {rows && (
+          <Table>
+            <thead>
+              <tr>
+                <th className="p-3">المحفظة</th>
+                <th className="p-3">الرقم / العنوان</th>
+                <th className="p-3">النوع</th>
+                <th className="p-3">الرصيد</th>
+                <th className="p-3">الحالة</th>
+                <th className="p-3">إجراء</th>
+              </tr>
+            </thead>
+            <tbody>
+              {visible.length === 0 && (
+                <tr>
+                  <td colSpan={6} className="p-8 text-center text-slate-500">
+                    <p>لا توجد محفظة</p>
+                    {canManage && (
+                      <Button type="button" variant="ghost" className="mt-3 h-9" onClick={openAdd}>
+                        إضافة أول محفظة
+                      </Button>
+                    )}
+                  </td>
+                </tr>
+              )}
+              {visible.map((row) => (
+                <tr key={row.code} className="border-t border-slate-100">
+                  <td className="p-3">
+                    <div className="flex items-center gap-2">
+                      <WalletIcon brand={row.brand} /> {row.name}
+                    </div>
+                    {row.holder_name ? <div className="text-xs text-slate-500">{row.holder_name}</div> : null}
+                  </td>
+                  <td className="p-3">
+                    <PhoneNumber value={row.identifier} showCall={false} />
+                  </td>
+                  <td className="p-3">
+                    <Badge>{row.is_service ? "خدمات" : "دفع"}</Badge>
+                  </td>
+                  <td className="p-3">
+                    <Money value={balance(row.code)} tone="auto" />
+                  </td>
+                  <td className="p-3">
+                    <Badge tone={row.is_active ? "green" : "slate"}>
+                      {row.is_active ? "نشطة" : "معطلة"}
+                    </Badge>
+                  </td>
+                  <td className="p-3">
+                    {!canManage ? (
+                      "—"
+                    ) : !row.is_active ? (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        className="h-9 px-3 text-sm text-emerald-700"
+                        disabled={busy === row.code}
+                        onClick={() => void activateWallet(row.code)}
+                      >
+                        إعادة تفعيل
+                      </Button>
+                    ) : (
+                      <div className="flex gap-2">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          className="h-9 px-3 text-sm"
+                          onClick={() => openEdit(row)}
+                        >
+                          تعديل
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          className="h-9 px-3 text-sm text-red-700"
+                          disabled={busy === row.code}
+                          onClick={() => void disableWallet(row)}
+                        >
+                          تعطيل
+                        </Button>
+                      </div>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+        )}
+      </Card>
+
+      {canManage && (
+        <Modal open={adding} mode="form" size="lg" dirty={addDirty} title="إضافة محفظة" onClose={closeAdd}>
+          <form className="space-y-4" onSubmit={(e) => void createWallet(e)}>
+            <ErrorSummary form={createForm} />
+            {error && <ErrorBox>{error}</ErrorBox>}
+            <div className="grid gap-3 md:grid-cols-2">
+              <div>
+                <FormField id="form.type" label="النوع" form={createForm}>
+                  <Select
+                    autoFocus
+                    value={form.isService ? "service" : "payment"}
+                    onChange={(e) => setForm({ ...form, isService: e.target.value === "service" })}
+                  >
+                    <option value="payment">
+                      محفظة دفع (تستقبل وتدفع ثمن بضاعة أو صيانة)
+                    </option>
+                    <option value="service">
+                      محفظة خدمات (تحويلات العملاء بعمولة)
+                    </option>
+                  </Select>
+                </FormField>
+                <p className="mt-1 text-xs text-slate-500">اختار النوع الأول، لأنه مش موجود في شاشة التعديل.</p>
+              </div>
+              <FormField id="form.company" label="الشركة (اختياري)" form={createForm}>
+                <Select
+                  value={form.company}
+                  onChange={(e) => setForm({ ...form, company: e.target.value })}
+                >
+                  <option value="">اختر الشركة</option>
+                  {brands.map((brand) => (
+                    <option key={brand} value={brand}>
+                      {BRAND_NAMES[brand]}
+                    </option>
+                  ))}
+                </Select>
+              </FormField>
+              <FormField id="form.name" label="اسم المحفظة" form={createForm}>
                 <Input
                   maxLength={60}
-                  dir="ltr"
-                  value={form.identifier}
-                  onChange={(e) => setForm({ ...form, identifier: e.target.value })}
+                  value={form.name}
+                  onChange={(e) => setForm({ ...form, name: e.target.value })}
                 />
-                <WhatsAppAction value={form.identifier} />
+              </FormField>
+              <div>
+                <FormField id="form.identifier" label={form.isService ? "رقم أو عنوان إنستاباي" : "رقم الموبايل"} form={createForm}>
+                  <div className="flex items-center gap-2">
+                    <Input
+                      maxLength={60}
+                      dir="ltr"
+                      value={form.identifier}
+                      onChange={(e) => setForm({ ...form, identifier: e.target.value })}
+                    />
+                    <WhatsAppAction value={form.identifier} />
+                  </div>
+                </FormField>
+                {form.isService && instapayHint(form.identifier) && (
+                  <p className="mt-1 text-xs text-slate-600">{instapayHint(form.identifier)}</p>
+                )}
               </div>
-            </FormField>
-            <FormField id="form.type" label="النوع" form={createForm}>
-              <Select
-                value={form.isService ? "service" : "payment"}
-                onChange={(e) => setForm({ ...form, isService: e.target.value === "service" })}
-              >
-                <option value="payment">
-                  محفظة دفع (تستقبل وتدفع ثمن بضاعة أو صيانة)
-                </option>
-                <option value="service">
-                  محفظة خدمات (تحويلات العملاء بعمولة)
-                </option>
-              </Select>
-            </FormField>
-            <FormField id="form.opening" label="الرصيد الحالي" form={createForm}>
-              <Input
-                inputMode="decimal"
-                placeholder="0.00"
-                value={form.opening}
-                onChange={(e) => setForm({ ...form, opening: e.target.value })}
-              />
-            </FormField>
-            <FormField id="form.holderName" label="اسم صاحب الحساب (كما يظهر للعميل عند التحويل)" form={createForm}>
-              <Input
-                maxLength={60}
-                value={form.holderName}
-                onChange={(e) => setForm({ ...form, holderName: e.target.value })}
-              />
-            </FormField>
-          </div>
-          {form.isService && instapayHint(form.identifier) && (
-            <p className="text-xs text-slate-400">{instapayHint(form.identifier)}</p>
-          )}
-          {createForm.errors.length > 0 && activateInsteadCode && (
-            <ErrorBox>
-              <div>{createForm.errors.map((e) => `${e.label}: ${e.message}`).join("\n")}</div>
-              {canManage && (
+              <div>
+                <FormField id="form.opening" label="الرصيد الافتتاحي (ج.م)" form={createForm}>
+                  <Input
+                    inputMode="decimal"
+                    placeholder="0.00"
+                    value={form.opening}
+                    onChange={(e) => setForm({ ...form, opening: e.target.value })}
+                  />
+                </FormField>
+                <p className="mt-1 text-xs text-slate-500">بيتسجل مرة واحدة. سيبه فاضي لو الرصيد صفر.</p>
+              </div>
+              <FormField id="form.holderName" label="اسم صاحب الحساب (كما يظهر للعميل عند التحويل)" form={createForm}>
+                <Input
+                  maxLength={60}
+                  value={form.holderName}
+                  onChange={(e) => setForm({ ...form, holderName: e.target.value })}
+                />
+              </FormField>
+            </div>
+            {createForm.errors.length > 0 && activateInsteadCode && (
+              <ErrorBox>
+                <div>{createForm.errors.map((e) => `${e.label}: ${e.message}`).join("\n")}</div>
                 <div className="mt-2">
                   <Button
                     type="button"
@@ -362,41 +555,58 @@ export function WalletsTab({
                     إعادة تفعيل
                   </Button>
                 </div>
-              )}
-            </ErrorBox>
-          )}
-          <Button type="submit" variant="success" disabled={saving}>
-            {saving ? "جاري الإضافة…" : "إضافة محفظة"}
-          </Button>
-        </form>
-      </Card>
+              </ErrorBox>
+            )}
+            <div className="flex flex-wrap gap-2 border-t border-slate-100 pt-4">
+              <Button type="submit" variant="success" disabled={saving}>
+                {saving ? "جاري الإضافة…" : "إضافة محفظة"}
+              </Button>
+              <Button type="button" variant="ghost" onClick={cancelAdd}>
+                إلغاء
+              </Button>
+            </div>
+          </form>
+        </Modal>
       )}
 
       {canManage && editing && (
-        <Card>
+        <Modal
+          open
+          mode="form"
+          size="lg"
+          dirty={editDirty}
+          title={`تعديل: ${editing.name}`}
+          onClose={closeEdit}
+        >
           <form className="space-y-4" onSubmit={(e) => void saveEdit(e)}>
-            <h3 className="font-bold">تعديل: {editing.name}</h3>
             <ErrorSummary form={editValidation} />
-            <div className="grid gap-3 md:grid-cols-3">
+            {error && <ErrorBox>{error}</ErrorBox>}
+            <div className="grid gap-3 md:grid-cols-2">
               <FormField id="editForm.name" label="اسم المحفظة" form={editValidation}>
                 <Input
+                  autoFocus
                   maxLength={60}
                   value={editForm.name}
                   onChange={(e) => setEditForm({ ...editForm, name: e.target.value })}
                 />
               </FormField>
-              <FormField id="editForm.identifier" label={editing.is_service ? "رقم أو عنوان إنستاباي" : "رقم الموبايل"} form={editValidation}>
-                <div className="flex items-center gap-2">
-                  <Input
-                    maxLength={60}
-                    dir="ltr"
-                    value={editForm.identifier}
-                    onChange={(e) => setEditForm({ ...editForm, identifier: e.target.value })}
-                  />
-                  <WhatsAppAction value={editForm.identifier} />
-                </div>
-              </FormField>
-              <FormField id="editForm.company" label="الشركة (اختيار)" form={editValidation}>
+              <div>
+                <FormField id="editForm.identifier" label={editing.is_service ? "رقم أو عنوان إنستاباي" : "رقم الموبايل"} form={editValidation}>
+                  <div className="flex items-center gap-2">
+                    <Input
+                      maxLength={60}
+                      dir="ltr"
+                      value={editForm.identifier}
+                      onChange={(e) => setEditForm({ ...editForm, identifier: e.target.value })}
+                    />
+                    <WhatsAppAction value={editForm.identifier} />
+                  </div>
+                </FormField>
+                {editing.is_service && instapayHint(editForm.identifier) && (
+                  <p className="mt-1 text-xs text-slate-600">{instapayHint(editForm.identifier)}</p>
+                )}
+              </div>
+              <FormField id="editForm.company" label="الشركة (اختياري)" form={editValidation}>
                 <Select
                   value={editForm.company}
                   onChange={(e) => setEditForm({ ...editForm, company: e.target.value })}
@@ -417,115 +627,17 @@ export function WalletsTab({
                 />
               </FormField>
             </div>
-            {editing.is_service && instapayHint(editForm.identifier) && (
-              <p className="text-xs text-slate-400">{instapayHint(editForm.identifier)}</p>
-            )}
-            {error && <ErrorBox>{error}</ErrorBox>}
-            <div className="flex gap-2">
-              <Button type="submit" disabled={busy === editing.code}>
+            <div className="flex flex-wrap gap-2 border-t border-slate-100 pt-4">
+              <Button type="submit" variant="success" disabled={busy === editing.code}>
                 {busy === editing.code ? "جاري الحفظ…" : "حفظ"}
               </Button>
-              <Button type="button" variant="ghost" onClick={() => setEditing(null)}>
+              <Button type="button" variant="ghost" onClick={cancelEdit}>
                 إلغاء
               </Button>
             </div>
           </form>
-        </Card>
+        </Modal>
       )}
-
-      <label className="flex items-center gap-2 text-sm text-slate-700">
-        <input type="checkbox" checked={showDisabled} onChange={(e) => setShowDisabled(e.target.checked)} />
-        إظهار المعطّلة
-      </label>
-
-      <Card>
-        <h2 className="mb-4 text-lg font-bold">المحافظ ({visible.length})</h2>
-        {!rows && <p className="text-slate-500">جاري التحميل…</p>}
-        {rows && (
-          <Table>
-            <thead>
-              <tr>
-                <th className="p-3">المحفظة</th>
-                <th className="p-3">الرقم / العنوان</th>
-                <th className="p-3">النوع</th>
-                <th className="p-3">الرصيد</th>
-                <th className="p-3">الحالة</th>
-                <th className="p-3">إجراء</th>
-              </tr>
-            </thead>
-            <tbody>
-              {visible.length === 0 && (
-                <tr>
-                  <td colSpan={6} className="p-6 text-center text-slate-500">
-                    لا توجد محفظة
-                  </td>
-                </tr>
-              )}
-              {visible.map((row) => (
-                <tr key={row.code} className="border-t border-slate-100">
-                  <td className="p-3">
-                    <div className="flex items-center gap-2">
-                      <WalletIcon brand={row.brand} /> {row.name}
-                    </div>
-                    {row.holder_name ? <div className="text-xs text-slate-500">{row.holder_name}</div> : null}
-                  </td>
-                  <td className="p-3">
-                    <PhoneNumber value={row.identifier} showCall={false} />
-                  </td>
-                  <td className="p-3">{row.is_service ? "خدمات" : "دفع"}</td>
-                  <td className="p-3">
-                    <Money value={balance(row.code)} tone="auto" />
-                  </td>
-                  <td className="p-3">{row.is_active ? "نشطة" : "معطلة"}</td>
-                  <td className="p-3">
-                    {!canManage ? (
-                      "—"
-                    ) : !row.is_active ? (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        className="h-9 px-3 text-sm text-emerald-700"
-                        disabled={busy === row.code}
-                        onClick={() => void activateWallet(row.code)}
-                      >
-                        إعادة تفعيل
-                      </Button>
-                    ) : (
-                      <div className="flex gap-2">
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          className="h-9 px-3 text-sm"
-                          onClick={() => {
-                            setEditing(row);
-                            setEditForm({
-                              name: row.name,
-                              identifier: row.identifier ?? "",
-                              holderName: row.holder_name ?? "",
-                              company: row.brand ?? "",
-                            });
-                          }}
-                        >
-                          تعديل
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          className="h-9 px-3 text-sm text-red-700"
-                          disabled={!row.is_active}
-                          onClick={() => void disableWallet(row)}
-                        >
-                          تعطيل
-                        </Button>
-                      </div>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </Table>
-        )}
-      </Card>
     </div>
   );
 }

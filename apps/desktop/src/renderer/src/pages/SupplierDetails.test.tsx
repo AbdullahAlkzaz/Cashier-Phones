@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { SupplierDetails } from "./SupplierDetails";
 
 const apiMock = vi.hoisted(() => vi.fn());
@@ -27,6 +27,9 @@ vi.mock("../components/Toast", () => ({
   useToast: () => ({ toast: toastMock }),
 }));
 
+/** Items returned by GET /purchases/:id for the invoice-items tests. */
+let purchaseItemsForTest: unknown[] = [];
+
 const supplier = {
   id: 1,
   name: "مورد الاختبار",
@@ -41,6 +44,7 @@ describe("SupplierDetails payment warning", () => {
   beforeEach(() => {
     apiMock.mockReset();
     toastMock.mockReset();
+    purchaseItemsForTest = [];
     apiMock.mockImplementation(
       async (url: string, options?: { method?: string; body?: { dry_run?: boolean } }) => {
       const value = String(url);
@@ -82,6 +86,17 @@ describe("SupplierDetails payment warning", () => {
             last_invoice_date: null,
           },
         };
+      if (value.includes("/suppliers/1/purchases"))
+        return {
+          items: [
+            {
+              id: 11, number: 42, kind: "mixed",
+              invoice_date: "2026-11-29", total: 24000, status: "posted",
+            },
+          ],
+          page: 1, page_size: 20, total: 1,
+        };
+      if (value === "/purchases/11") return { items: purchaseItemsForTest };
       return { items: [], page: 1, page_size: 20, total: 0 };
       },
     );
@@ -109,5 +124,92 @@ describe("SupplierDetails payment warning", () => {
         message: "رصيد الخزنة الرئيسية أقل من المبلغ",
       }),
     );
+  });
+});
+
+describe("SupplierDetails: قاعدة عمود IMEI في بنود الفاتورة", () => {
+  afterEach(cleanup);
+
+  const IMEI = "490154203237518";
+  const product = {
+    id: 11, phone_id: null, product_name: "شاحن",
+    phone_brand: null, phone_model: null, imei: null,
+    qty: 2, unit_cost: 5000, line_total: 10000,
+  };
+  const phone = {
+    id: 12, phone_id: 5, product_name: null,
+    phone_brand: "سامسونج", phone_model: "A54", imei: IMEI,
+    qty: 1, unit_cost: 14000, line_total: 14000,
+  };
+  const phoneWithoutImei = { ...phone, imei: null };
+
+  async function renderAndOpenInvoice(items: unknown[]) {
+    purchaseItemsForTest = items;
+    render(
+      <SupplierDetails supplier={supplier} onBack={vi.fn()} onEdit={vi.fn()} />,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "عرض" }));
+    await screen.findByText("الصنف");
+  }
+
+  /** Data rows of the expanded invoice table, via its IMEI header cell. */
+  function detailRows() {
+    const header = screen.getByRole("columnheader", { name: "IMEI" });
+    const table = header.closest("table")!;
+    return within(table).getAllByRole("row").slice(1);
+  }
+
+  function imeiCell(row: HTMLElement) {
+    const tr = row as HTMLTableRowElement;
+    const headers = Array.from(tr.closest("table")!.querySelectorAll("th")).map(
+      (th) => th.textContent?.trim(),
+    );
+    return tr.cells[headers.indexOf("IMEI")];
+  }
+
+  function categoryCell(row: HTMLElement) {
+    const tr = row as HTMLTableRowElement;
+    const headers = Array.from(tr.closest("table")!.querySelectorAll("th")).map(
+      (th) => th.textContent?.trim(),
+    );
+    return tr.cells[headers.indexOf("التصنيف")];
+  }
+
+  it("فاتورة بلا هواتف: بدون عمود IMEI", async () => {
+    await renderAndOpenInvoice([product]);
+    expect(screen.queryByRole("columnheader", { name: "IMEI" })).toBeNull();
+  });
+
+  it("هواتف فقط: العمود ظاهر ويعرض الرقم", async () => {
+    await renderAndOpenInvoice([phone]);
+    expect(screen.getByRole("columnheader", { name: "IMEI" })).toBeTruthy();
+    expect(imeiCell(detailRows()[0]!)?.textContent?.replace(/,/g, "")).toContain(IMEI);
+  });
+
+  it("مختلطة: العمود ظاهر وشرطة لغير الهواتف", async () => {
+    await renderAndOpenInvoice([product, phone]);
+    expect(screen.getByRole("columnheader", { name: "IMEI" })).toBeTruthy();
+    const rows = detailRows();
+    expect(imeiCell(rows[0]!)?.textContent).toContain("—");
+    expect(imeiCell(rows[1]!)?.textContent?.replace(/,/g, "")).toContain(IMEI);
+  });
+
+  it("هاتف بدون IMEI: العمود ظاهر وشرطة في الخلية", async () => {
+    await renderAndOpenInvoice([phoneWithoutImei]);
+    expect(screen.getByRole("columnheader", { name: "IMEI" })).toBeTruthy();
+    expect(imeiCell(detailRows()[0]!)?.textContent).toContain("—");
+  });
+
+  it("عمود التصنيف: اسم تصنيف المنتج، وهواتف للهاتف، وشرطة بلا تصنيف", async () => {
+    await renderAndOpenInvoice([
+      { ...product, category_name: "شواحن" },
+      { ...product, id: 13, product_name: "غطاء", category_name: null },
+      phone,
+    ]);
+    expect(screen.getByRole("columnheader", { name: "التصنيف" })).toBeTruthy();
+    const rows = detailRows();
+    expect(categoryCell(rows[0]!)?.textContent).toBe("شواحن");
+    expect(categoryCell(rows[1]!)?.textContent).toBe("—");
+    expect(categoryCell(rows[2]!)?.textContent).toBe("هواتف");
   });
 });

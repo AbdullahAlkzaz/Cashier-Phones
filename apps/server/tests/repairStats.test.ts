@@ -78,7 +78,7 @@ describe("repair stats cards", () => {
     expect(stats("delivered")).toEqual({ count: 1, due: 0, held: 0 });
     // the list row agrees with the card: deposit 2,000 + final 8,000 are both paid
     const row = getRepairs(db, { search: "", status: "delivered", page: 1, page_size: 10 })
-      .items[0] as Record<string, number>;
+      .items[0] as Record<string, unknown>;
     expect(row.deposits_paid).toBe(2_000);
     expect(row.paid_net).toBe(10_000);
   });

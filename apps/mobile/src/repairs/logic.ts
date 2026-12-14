@@ -9,6 +9,17 @@ import {
 
 export type RepairStatus = "received" | "in_progress" | "ready" | "delivered" | "cancelled";
 
+export type RepairActions = {
+  start: boolean;
+  finish: boolean;
+  add_part: boolean;
+  edit: boolean;
+  price_change: boolean;
+  deliver: boolean;
+  deposit: boolean;
+  reassign: boolean;
+};
+
 export interface RepairRow {
   id: number;
   number: number;
@@ -22,6 +33,10 @@ export interface RepairRow {
   received_at: string;
   deposits_paid: number;
   paid_net?: number;
+  technician_id?: number | null;
+  technician_name?: string | null;
+  /** Server-computed permissions for this ticket and current viewer. */
+  actions?: Partial<RepairActions>;
 }
 
 export interface RepairPage {
@@ -95,12 +110,15 @@ export const STATUS_LABEL: Record<RepairStatus, string> = {
   cancelled: "ملغاة",
 };
 
-export const STATUS_TONE: Record<RepairStatus, "available" | "low" | "in_progress" | "canceled"> = {
-  received: "low",
-  in_progress: "in_progress",
+// Each status has its own color: received=sky, in_progress=orange, ready=green,
+// delivered=deep green, cancelled=red.
+export type RepairTone = "received" | "working" | "available" | "delivered" | "cancelled";
+export const STATUS_TONE: Record<RepairStatus, RepairTone> = {
+  received: "received",
+  in_progress: "working",
   ready: "available",
-  delivered: "canceled",
-  cancelled: "canceled",
+  delivered: "delivered",
+  cancelled: "cancelled",
 };
 
 export const PAYMENT_LABEL: Record<RepairPayment["type"], string> = {
@@ -141,6 +159,29 @@ export function repairTabs(can: Can): Array<{ key: string; label: string }> {
 
 export function defaultRepairTab(can: Can): string {
   return !can("action.repair.deliver") && can("action.repair.work") ? "work" : "ready";
+}
+
+export const WORKSHOP_SECTIONS = [
+  { key: "received", label: "ينتظر البدء", icon: "clock" },
+  { key: "in_progress", label: "تحت الصيانة", icon: "wrench" },
+  { key: "ready", label: "جاهز للتسليم", icon: "package-check" },
+] as const;
+
+export type WorkshopStatus = (typeof WORKSHOP_SECTIONS)[number]["key"];
+
+export type RepairActionKey = keyof RepairActions;
+
+/** UI shows an action only when the server explicitly returned true for it. */
+export function repairActionAllowed(
+  row: { actions?: Partial<RepairActions> | null },
+  action: RepairActionKey,
+): boolean {
+  return row.actions?.[action] === true;
+}
+
+export function technicianDisplayName(row: { technician_name?: string | null }): string | null {
+  const name = typeof row.technician_name === "string" ? row.technician_name.trim() : "";
+  return name || null;
 }
 
 export function canSeeRepairMoney(isOwner: boolean, can: Can): boolean {

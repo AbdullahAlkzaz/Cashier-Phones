@@ -37,6 +37,7 @@ type StatusAccount = {
   type?: AccountType;
   identifier?: string | null;
   closed: boolean;
+  last_tx_id?: number;
   closing: ClosingView | null;
   expected_cash?: number;
   day?: DaySummary;
@@ -151,6 +152,7 @@ function ClosingCard({
   const [reason, setReason] = useState("");
   const [denominations, setDenominations] = useState<CashCount["denominations"]>(null);
   const [countedTotal, setCountedTotal] = useState<number | null>(null);
+  const [countInvalid, setCountInvalid] = useState(false);
   const [mode, setMode] = useState<"notes" | "direct">(isCash ? "notes" : "direct");
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -194,6 +196,8 @@ function ClosingCard({
     const local: FormError[] = [];
     if (amount === null)
       local.push({ fieldId: actualId, label: amountLabel, message: t.closing.invalidAmount });
+    else if (isCash && mode === "notes" && countInvalid)
+      local.push({ fieldId: actualId, label: amountLabel, message: t.closing.invalidCount });
     else if (expected !== undefined && amount < expected && !reason.trim())
       local.push({ fieldId: reasonId, label: t.closing.reasonLabel, message: reasonMessage });
     const errs = form.validate(specs, null, {}, local);
@@ -210,14 +214,23 @@ function ClosingCard({
     setBusy(true);
     setError("");
     try {
+      const body =
+        isCash && mode === "notes"
+          ? {
+              account: acc.code,
+              denominations: denominations ?? { v: 2 as const, counts: { "20000": { packs: 0, loose: 0 }, "10000": { packs: 0, loose: 0 }, "5000": { packs: 0, loose: 0 }, "2000": { packs: 0, loose: 0 }, "1000": { packs: 0, loose: 0 }, "500": { packs: 0, loose: 0 }, "100": { packs: 0, loose: 0 }, "50": { packs: 0, loose: 0 }, "25": { packs: 0, loose: 0 } } },
+              last_tx_id: acc.last_tx_id ?? 0,
+              reason: reason.trim() || undefined,
+            }
+          : {
+              account: acc.code,
+              actual_cash: amount,
+              last_tx_id: acc.last_tx_id ?? 0,
+              reason: reason.trim() || undefined,
+            };
       const res = await api<ClosingView>("/accounts/closings", {
         method: "POST",
-        body: {
-          account: acc.code,
-          actual_cash: amount,
-          reason: reason.trim() || undefined,
-          denominations: mode === "notes" ? denominations : null,
-        },
+        body,
       });
       toast({
         kind: res.result === "balanced" ? "success" : "warning",
@@ -229,7 +242,11 @@ function ClosingCard({
       });
       onDone();
     } catch (e) {
-      showServerError(e, specs);
+      if (e instanceof ApiRequestError && e.code === "CLOSING_STALE") {
+        // Keep the entered numbers: only the account marker changed, so refresh the status.
+        setError(t.closing.stale);
+        onDone();
+      } else showServerError(e, specs);
     } finally {
       busyRef.current = false;
       setBusy(false);
@@ -276,19 +293,25 @@ function ClosingCard({
             <h2 className="text-lg font-bold text-slate-900">{acc.name}</h2>
             <Badge tone="green">{t.closing.closed}</Badge>
           </div>
-          <div className="grid gap-3 sm:grid-cols-3">
-            <Stat label={t.closing.expected}>
-              <Money value={c.expected_cash} />
-            </Stat>
-            <Stat label={t.closing.actual}>
-              <Money value={c.actual_cash} />
-            </Stat>
-            <Stat label={t.closing.difference}>
-              <Money value={c.difference} tone="auto" />
-            </Stat>
-          </div>
+          {c.expected_cash !== null && c.difference !== null ? (
+            <div className="grid gap-3 sm:grid-cols-3">
+              <Stat label={t.closing.expected}>
+                <Money value={c.expected_cash} />
+              </Stat>
+              <Stat label={t.closing.actual}>
+                <Money value={c.actual_cash} />
+              </Stat>
+              <Stat label={t.closing.difference}>
+                <Money value={c.difference} tone="auto" />
+              </Stat>
+            </div>
+          ) : (
+            <div className="rounded-xl bg-slate-50 p-3 text-sm text-slate-700">
+              {t.closing.actual}: <Money value={c.actual_cash} />
+            </div>
+          )}
           <div className="flex flex-wrap items-center gap-3 text-sm text-slate-600">
-            <ResultBadge result={c.result} />
+            {c.result ? <ResultBadge result={c.result} /> : null}
             <span>
               {t.closing.closedAt}:{" "}
               <span dir="ltr">{formatDateTime(c.closed_at)}</span>
@@ -368,9 +391,11 @@ function ClosingCard({
           <>
             <CashCounter
               disabled={confirming || busy}
+              onLastFieldExit={() => document.getElementById(reasonId)?.focus()}
               onChange={(count) => {
                 setDenominations(count.denominations);
                 setCountedTotal(count.total);
+                setCountInvalid(count.invalid);
                 setActual(egpInput(count.total));
                 if (form.has(actualId)) form.clear(actualId);
               }}
@@ -385,6 +410,7 @@ function ClosingCard({
                 setMode("direct");
                 setDenominations(null);
                 setCountedTotal(null);
+                setCountInvalid(false);
                 setActual("");
                 form.clear(actualId);
               }}
@@ -403,6 +429,7 @@ function ClosingCard({
                   setMode("notes");
                   setDenominations(null);
                   setCountedTotal(null);
+                  setCountInvalid(false);
                   setActual("");
                   form.clear(actualId);
                 }}
@@ -486,6 +513,7 @@ function ServiceClosingCard({
   const canCount = can("action.closing.count");
   const [amounts, setAmounts] = useState<Record<string, string>>({});
   const [counted, setCounted] = useState<Record<string, number>>({});
+  const [countedInvalid, setCountedInvalid] = useState<Record<string, boolean>>({});
   const [reason, setReason] = useState("");
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -519,6 +547,12 @@ function ServiceClosingCard({
           fieldId: `service-amount-${a.code}`,
           label: a.name,
           message: t.closing.invalidAmount,
+        });
+      else if (isCash && countedInvalid[a.code])
+        local.push({
+          fieldId: `service-amount-${a.code}`,
+          label: a.name,
+          message: t.closing.invalidCount,
         });
     }
     const errs = form.validate(specs, null, {}, local);
@@ -580,8 +614,10 @@ function ServiceClosingCard({
                 <h3 className="text-sm font-semibold text-slate-700">{a.name}</h3>
                 <CashCounter
                   disabled={busy || confirming}
+                  onLastFieldExit={() => document.getElementById("service-closing-reason")?.focus()}
                   onChange={(count) => {
                     setCounted((prev) => ({ ...prev, [a.code]: count.total }));
+                    setCountedInvalid((prev) => ({ ...prev, [a.code]: count.invalid }));
                     if (form.has(id)) form.clear(id);
                   }}
                 />
@@ -648,6 +684,7 @@ function MainSafeCard({ main, onDone }: { main: MainStatus; onDone: () => void }
   const [actual, setActual] = useState("");
   const [denominations, setDenominations] = useState<CashCount["denominations"]>(null);
   const [countedTotal, setCountedTotal] = useState<number | null>(null);
+  const [countInvalid, setCountInvalid] = useState(false);
   const [mode, setMode] = useState<"notes" | "direct">("notes");
   const [reason, setReason] = useState("");
   const [confirming, setConfirming] = useState(false);
@@ -678,6 +715,8 @@ function MainSafeCard({ main, onDone }: { main: MainStatus; onDone: () => void }
     const local: FormError[] = [];
     if (amount === null)
       local.push({ fieldId: actualId, label: t.closing.actualLabel, message: t.closing.invalidAmount });
+    else if (mode === "notes" && countInvalid)
+      local.push({ fieldId: actualId, label: t.closing.actualLabel, message: t.closing.invalidCount });
     else if (diff !== null && diff < 0 && !main.is_first && !reason.trim())
       local.push({ fieldId: reasonId, label: t.closing.reasonLabel, message: t.closing.mainReasonRequired });
     const errs = form.validate(specs, null, {}, local);
@@ -700,11 +739,16 @@ function MainSafeCard({ main, onDone }: { main: MainStatus; onDone: () => void }
         difference: number;
       }>("/accounts/main/count", {
         method: "POST",
-        body: {
-          actual_cash: amount,
-          denominations: mode === "notes" ? denominations : null,
-          reason: reason.trim() || undefined,
-        },
+        body:
+          mode === "notes"
+            ? {
+                denominations: denominations ?? { v: 2 as const, counts: { "20000": { packs: 0, loose: 0 }, "10000": { packs: 0, loose: 0 }, "5000": { packs: 0, loose: 0 }, "2000": { packs: 0, loose: 0 }, "1000": { packs: 0, loose: 0 }, "500": { packs: 0, loose: 0 }, "100": { packs: 0, loose: 0 }, "50": { packs: 0, loose: 0 }, "25": { packs: 0, loose: 0 } } },
+                reason: reason.trim() || undefined,
+              }
+            : {
+                actual_cash: amount,
+                reason: reason.trim() || undefined,
+              },
       });
       toast({
         kind: res.result === "shortage" && !res.is_opening ? "warning" : "success",
@@ -716,7 +760,10 @@ function MainSafeCard({ main, onDone }: { main: MainStatus; onDone: () => void }
       });
       onDone();
     } catch (e) {
-      showServerError(e);
+      if (e instanceof ApiRequestError && e.code === "CLOSING_STALE") {
+        setError(t.closing.stale);
+        onDone();
+      } else showServerError(e);
     } finally {
       busyRef.current = false;
       setBusy(false);
@@ -754,9 +801,11 @@ function MainSafeCard({ main, onDone }: { main: MainStatus; onDone: () => void }
           <>
             <CashCounter
               disabled={confirming || busy}
+              onLastFieldExit={() => document.getElementById(reasonId)?.focus()}
               onChange={(count) => {
                 setDenominations(count.denominations);
                 setCountedTotal(count.total);
+                setCountInvalid(count.invalid);
                 setActual(egpInput(count.total));
                 if (form.has(actualId)) form.clear(actualId);
               }}
@@ -771,6 +820,7 @@ function MainSafeCard({ main, onDone }: { main: MainStatus; onDone: () => void }
                 setMode("direct");
                 setDenominations(null);
                 setCountedTotal(null);
+                setCountInvalid(false);
                 setActual("");
                 form.clear(actualId);
               }}
@@ -788,6 +838,7 @@ function MainSafeCard({ main, onDone }: { main: MainStatus; onDone: () => void }
                 setMode("notes");
                 setDenominations(null);
                 setCountedTotal(null);
+                setCountInvalid(false);
                 setActual("");
                 form.clear(actualId);
               }}

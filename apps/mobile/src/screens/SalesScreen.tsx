@@ -1,4 +1,3 @@
-import { CameraView, useCameraPermissions } from "expo-camera";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
@@ -35,7 +34,9 @@ import { SaleReceiptView } from "../sales/SaleReceiptView";
 import { findExactBarcode, findExactImei, looksLikeCode, normalizeCode } from "../sales/scanMatch";
 import { useSalesCart } from "../sales/SalesCartContext";
 import { useAuth } from "../state/AuthProvider";
+import { InlineBarcodeScanner, useBarcodeScanner } from "../components/BarcodeScanner";
 import { Icon } from "../components/Icon";
+import { InventoryRow } from "../inventory/parts";
 import {
   AppBar,
   AppText,
@@ -49,7 +50,8 @@ import {
   Title,
   colors,
 } from "../components/ui";
-import { controlHeight, radii, spacing } from "../theme";
+import { controlHeight, spacing, typeScale } from "../theme";
+import { useFeedback } from "../ui/FeedbackProvider";
 
 interface ProductRow extends ProductListItem {
   rowKind: "product";
@@ -60,8 +62,6 @@ interface PhoneRow extends PhoneListItem {
 type CatalogRow = ProductRow | PhoneRow;
 type SaleKind = "products" | "phones";
 type ImageContext = { baseUrl: string; headers: Record<string, string> };
-
-const BARCODE_TYPES = ["ean13", "ean8", "code128"] as const;
 
 const SALE_KINDS: Array<{ key: SaleKind; label: string; icon: string }> = [
   { key: "products", label: "منتجات وقطع غيار", icon: "package" },
@@ -123,6 +123,7 @@ export function NewSaleScreen({ onExit }: { onExit: () => void }) {
   const nav = useNavigation();
   const cart = useSalesCart();
   const insets = useSafeAreaInsets();
+  const { confirm: confirmDialog } = useFeedback();
   const [saleKind, setSaleKind] = useState<SaleKind>(() =>
     cartSaleKind(cart.cart.items) === "phones" ? "phones" : "products",
   );
@@ -133,10 +134,9 @@ export function NewSaleScreen({ onExit }: { onExit: () => void }) {
   const [rowsFor, setRowsFor] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [scanOpen, setScanOpen] = useState(false);
   const [scanError, setScanError] = useState<string | null>(null);
   const [scanNote, setScanNote] = useState<string | null>(null);
-  const [permission, requestPermission] = useCameraPermissions();
+  const { open: scanOpen, setOpen: setScanOpen, permission, openScanner: openScannerBase } = useBarcodeScanner();
   const lastScanRef = useRef<{ code: string; at: number } | null>(null);
   const [imgCtx, setImgCtx] = useState<ImageContext | null>(null);
   const [imeiPrompt, setImeiPrompt] = useState<PhoneListItem | null>(null);
@@ -145,7 +145,6 @@ export function NewSaleScreen({ onExit }: { onExit: () => void }) {
   const [imeiBusy, setImeiBusy] = useState(false);
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [checkoutKey, setCheckoutKey] = useState<string | null>(null);
-  const [checkoutSaving, setCheckoutSaving] = useState(false);
   const [saleResult, setSaleResult] = useState<SaleCreateResponse | null>(null);
   // A new invoice is a full-screen page: no bottom bar, no "+".
   useHideTabBar(true);
@@ -159,26 +158,18 @@ export function NewSaleScreen({ onExit }: { onExit: () => void }) {
       nav.setGuard(null);
       return;
     }
-    nav.setGuard((next) => {
+    nav.setGuard(async (next) => {
       if (next === "sales") return true;
       if (cart.isEmpty) return true;
-      return new Promise<boolean>((resolve) => {
-        Alert.alert(
-          "ترك البيع",
-          "السلة تحتوي أصنافًا. هل تريد ترك الشاشة وفقد محتويات السلة؟",
-          [
-            { text: "البقاء", style: "cancel", onPress: () => resolve(false) },
-            {
-              text: "ترك الشاشة",
-              style: "destructive",
-              onPress: () => {
-                cart.clear();
-                resolve(true);
-              },
-            },
-          ],
-        );
+      const ok = await confirmDialog({
+        title: "ترك البيع",
+        message: "السلة تحتوي أصنافًا. هل تريد ترك الشاشة وفقد محتويات السلة؟",
+        confirmLabel: "ترك الشاشة",
+        cancelLabel: "البقاء",
+        tone: "danger",
       });
+      if (ok) cart.clear();
+      return ok;
     });
     return () => nav.setGuard(null);
   }, [nav, cart.isEmpty, cart.clear, nav.currentRoute]);
@@ -286,10 +277,16 @@ export function NewSaleScreen({ onExit }: { onExit: () => void }) {
       apply();
       return;
     }
-    Alert.alert("تغيير نوع البيع", "سيتم تفريغ الفاتورة الحالية.", [
-      { text: "إلغاء", style: "cancel" },
-      { text: "تغيير", style: "destructive", onPress: apply },
-    ]);
+    void (async () => {
+      const ok = await confirmDialog({
+        title: "تغيير نوع البيع",
+        message: "سيتم تفريغ الفاتورة الحالية.",
+        confirmLabel: "تغيير",
+        cancelLabel: "إلغاء",
+        tone: "danger",
+      });
+      if (ok) apply();
+    })();
   }, [saleKind, cart]);
 
   const onAddProduct = useCallback((p: ProductListItem) => {
@@ -361,8 +358,7 @@ export function NewSaleScreen({ onExit }: { onExit: () => void }) {
         if (!phone) {
           if (!silent) {
             setScanError("الهاتف غير موجود في المخزون");
-            Alert.alert("باركود", "الهاتف غير موجود في المخزون");
-          }
+            }
           return false;
         }
         const added = addPhoneRow(phone);
@@ -380,13 +376,11 @@ export function NewSaleScreen({ onExit }: { onExit: () => void }) {
       if (!exact) {
         if (!silent) {
           setScanError("المنتج غير موجود");
-          Alert.alert("باركود", "المنتج غير موجود");
         }
         return false;
       }
       if (exact.current_qty <= 0) {
-        setScanError("المنتج غير متوفر في المخزون");
-        Alert.alert("باركود", "المنتج غير متوفر في المخزون");
+        setScanError(`رصيد «${exact.name}» صفر، لا يمكن بيعه`);
         return false;
       }
       cart.addProduct({
@@ -420,19 +414,19 @@ export function NewSaleScreen({ onExit }: { onExit: () => void }) {
   const openScanner = useCallback(async () => {
     setScanError(null);
     setScanNote(null);
-    if (!permission?.granted) {
-      const res = await requestPermission();
-      if (!res.granted) return;
-    }
-    setScanOpen(true);
-  }, [permission, requestPermission]);
+    await openScannerBase();
+  }, [openScannerBase]);
 
-  const confirmClear = useCallback(() => {
-    Alert.alert("تفريغ الفاتورة", "سيتم حذف كل الأصناف المضافة.", [
-      { text: "إلغاء", style: "cancel" },
-      { text: "تفريغ", style: "destructive", onPress: () => cart.clear() },
-    ]);
-  }, [cart]);
+  const confirmClear = useCallback(async () => {
+    const ok = await confirmDialog({
+      title: "تفريغ الفاتورة",
+      message: "سيتم حذف كل الأصناف المضافة.",
+      confirmLabel: "تفريغ",
+      cancelLabel: "إلغاء",
+      tone: "danger",
+    });
+    if (ok) cart.clear();
+  }, [cart, confirmDialog]);
 
   const subtotal = cart.cart.items.reduce((sum, item) => sum + item.price * item.qty, 0);
   const totalLabel = formatEGP(cart.totals.total);
@@ -441,9 +435,10 @@ export function NewSaleScreen({ onExit }: { onExit: () => void }) {
     const kind = cartSaleKind(cart.cart.items);
     if (kind === "empty") return;
     if (kind === "mixed") {
-      Alert.alert("تنبيه", "لا يمكن دمج منتجات وهواتف في نفس الفاتورة. أكمل عملية بيع واحدة أولاً.");
+      setError("لا يمكن دمج منتجات وهواتف في نفس الفاتورة. أكمل عملية بيع واحدة أولاً.");
       return;
     }
+    setError(null);
     setSaleResult(null);
     setCheckoutKey((k) => k ?? makeIdempotencyKey());
     setCheckoutOpen(true);
@@ -452,7 +447,6 @@ export function NewSaleScreen({ onExit }: { onExit: () => void }) {
   const closeCheckout = useCallback(() => {
     setCheckoutOpen(false);
     setCheckoutKey(null);
-    setCheckoutSaving(false);
   }, []);
 
   const handleSaleSuccess = useCallback((result: SaleCreateResponse) => {
@@ -460,14 +454,12 @@ export function NewSaleScreen({ onExit }: { onExit: () => void }) {
     cart.clear();
     setCheckoutOpen(false);
     setCheckoutKey(null);
-    setCheckoutSaving(false);
   }, [cart]);
 
   const startNewSale = useCallback(() => {
     setSaleResult(null);
     setCheckoutKey(null);
     setCheckoutOpen(false);
-    setCheckoutSaving(false);
   }, []);
 
   useEffect(() => {
@@ -478,46 +470,40 @@ export function NewSaleScreen({ onExit }: { onExit: () => void }) {
     return () => subscription.remove();
   }, [onExit]);
 
-  const renderResult = (item: CatalogRow) => {
+  const renderResult = (item: CatalogRow, index: number) => {
     const out = isOutOfStock(item);
     const title = item.rowKind === "product" ? item.name : phoneLabel(item);
     const subtitle =
       item.rowKind === "product"
-        ? `${formatEGP(item.sale_price)} · المخزون: ${item.current_qty}`
-        : `IMEI ${item.imei} · ${formatEGP(item.sale_price)}`;
+        ? `المخزون: ${item.current_qty}`
+        : `IMEI ${item.imei}`;
     return (
-      <Pressable
+      <InventoryRow
         key={`${item.rowKind}-${item.id}`}
-        accessibilityRole="button"
-        accessibilityLabel={title}
-        onPress={() => {
-          if (out) return;
-          if (item.rowKind === "product") onAddProduct(item);
-          else openImeiPrompt(item);
-        }}
-        style={[styles.result, out ? styles.resultOut : null]}
-      >
-        <Thumb
-          ctx={imgCtx}
-          productId={item.rowKind === "product" ? item.id : null}
-          hasImage={item.rowKind === "product" && !!item.thumb_path}
-          fallbackIcon={item.rowKind === "phone" ? "smartphone" : "package"}
-        />
-        <View style={styles.resultBody}>
-          <AppText style={styles.resultTitle} numberOfLines={2}>{title}</AppText>
-          <AppText style={styles.resultSub} numberOfLines={1}>{subtitle}</AppText>
-        </View>
-        {out ? (
-          <View style={styles.outBadge}>
-            <Icon name="package-x" size={14} color={colors.red} />
-            <AppText style={styles.outText}>غير متوفر</AppText>
-          </View>
-        ) : (
-          <View style={styles.addPill}>
-            <Icon name="plus" size={18} color={colors.brandDark} />
-          </View>
-        )}
-      </Pressable>
+        first={index === 0}
+        leading={
+          <Thumb
+            ctx={imgCtx}
+            productId={item.rowKind === "product" ? item.id : null}
+            hasImage={item.rowKind === "product" && !!item.thumb_path}
+            fallbackIcon={item.rowKind === "phone" ? "smartphone" : "package"}
+          />
+        }
+        title={title}
+        subtitle={subtitle}
+        value={formatEGP(item.sale_price)}
+        status={out ? { tone: "out", label: "غير متوفر" } : null}
+        inactive={out}
+        onPress={
+          out
+            ? undefined
+            : () => {
+                if (item.rowKind === "product") onAddProduct(item);
+                else openImeiPrompt(item);
+              }
+        }
+        accessibilityLabel={out ? `${title} غير متوفر` : `إضافة ${title}`}
+      />
     );
   };
 
@@ -535,24 +521,22 @@ export function NewSaleScreen({ onExit }: { onExit: () => void }) {
     />
   ) : null;
 
-  const checkoutNode = checkoutOpen && checkoutKey ? (
-    <SaleCheckout
-      cart={cart.cart}
-      total={cart.totals.total}
-      idempotencyKey={checkoutKey}
-      onCancel={closeCheckout}
-      onSuccess={handleSaleSuccess}
-      onSavingChange={setCheckoutSaving}
-    />
-  ) : null;
+  // Checkout is its own full screen so its back button can ask before dropping what was typed.
+  if (checkoutOpen && checkoutKey) {
+    return (
+      <SaleCheckout
+        cart={cart.cart}
+        total={cart.totals.total}
+        idempotencyKey={checkoutKey}
+        onCancel={closeCheckout}
+        onSuccess={handleSaleSuccess}
+      />
+    );
+  }
 
   return (
     <View style={styles.root}>
-      <AppBar
-        title="فاتورة بيع جديدة"
-        subtitle={cart.isEmpty ? "ابحث عن منتج لإضافته" : `${cart.count} صنف في الفاتورة`}
-        onBack={onExit}
-      />
+      <AppBar title="فاتورة بيع جديدة" onBack={onExit} />
       <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === "ios" ? "padding" : undefined}>
         <ScrollView
           style={styles.flex}
@@ -609,18 +593,31 @@ export function NewSaleScreen({ onExit }: { onExit: () => void }) {
                   <Icon name="scan-barcode" size={22} color={colors.brandDark} />
                 </Pressable>
               </View>
+              {scanOpen ? (
+                <InlineBarcodeScanner
+                  permissionGranted={permission?.granted === true}
+                  onClose={() => setScanOpen(false)}
+                  onScan={(data) => void handleBarcode(data)}
+                  note={scanNote}
+                />
+              ) : null}
               {error ? <ErrorBanner message={error} /> : null}
               {scanError ? <ErrorBanner message={scanError} /> : null}
-              {searching ? (
-                waiting ? (
-                  <LoadingState label="جارٍ البحث..." />
-                ) : rows.length === 0 ? (
-                  <EmptyState message="لا توجد نتائج" />
-                ) : (
-                  <View style={styles.results}>{rows.map(renderResult)}</View>
-                )
-              ) : null}
             </Card>
+
+            {searching ? (
+              waiting ? (
+                <Card>
+                  <LoadingState label="جارٍ البحث..." />
+                </Card>
+              ) : rows.length === 0 ? (
+                <Card>
+                  <EmptyState message="لا توجد نتائج" />
+                </Card>
+              ) : (
+                <View style={styles.results}>{rows.map(renderResult)}</View>
+              )
+            ) : null}
 
             <Card>
               <View style={styles.itemsHeader}>
@@ -673,40 +670,6 @@ export function NewSaleScreen({ onExit }: { onExit: () => void }) {
       <Modal visible={!!saleResult} animationType="slide" onRequestClose={startNewSale}>
         <View style={[styles.modalRoot, { paddingTop: Math.max(insets.top, spacing.md) }]}>
           {successView}
-        </View>
-      </Modal>
-
-      <Modal visible={checkoutOpen && !!checkoutKey} animationType="slide" onRequestClose={() => { if (!checkoutSaving) closeCheckout(); }}>
-        <View style={[styles.modalRoot, { paddingTop: Math.max(insets.top, spacing.md) }]}>
-          {checkoutNode}
-        </View>
-      </Modal>
-
-      <Modal visible={scanOpen} animationType="slide" onRequestClose={() => setScanOpen(false)}>
-        <View style={[styles.modalRoot, { paddingTop: Math.max(insets.top, spacing.md) }]}>
-          <View style={styles.modalHeader}>
-            <Button label="إغلاق" icon="x" onPress={() => setScanOpen(false)} tone="quiet" />
-          </View>
-          {permission?.granted ? (
-            <CameraView
-              style={styles.camera}
-              barcodeScannerSettings={{ barcodeTypes: [...BARCODE_TYPES] }}
-              onBarcodeScanned={({ data }) => {
-                if (data) void handleBarcode(data);
-              }}
-            />
-          ) : (
-            <EmptyState message="يلزم السماح بالكاميرا لمسح الباركود" />
-          )}
-          <View style={styles.scanHintBox}>
-            {scanError ? <ErrorBanner message={scanError} /> : null}
-            <View style={styles.scanHintRow}>
-              <Icon name={scanNote ? "circle-check" : "scan-barcode"} size={20} color={scanNote ? colors.green : colors.text} />
-              <AppText style={[styles.scanHint, scanNote ? styles.scanHintDone : null]}>
-                {scanNote ?? "وجّه الكاميرا نحو الباركود"}
-              </AppText>
-            </View>
-          </View>
         </View>
       </Modal>
 
@@ -836,11 +799,11 @@ function CartLine({
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: colors.surface },
+  root: { flex: 1, backgroundColor: "transparent" },
   flex: { flex: 1 },
   scrollContent: { padding: spacing.lg, paddingBottom: spacing.xxl },
   column: { width: "100%", maxWidth: 720, alignSelf: "center", gap: spacing.md },
-  sectionLabel: { color: colors.navy, fontSize: 14, fontWeight: "700" },
+  sectionLabel: { color: colors.navy, ...typeScale.body, fontWeight: "700" },
   kindRow: { flexDirection: "row", gap: spacing.sm },
   kindBtn: {
     flex: 1,
@@ -855,7 +818,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.white,
   },
   kindBtnActive: { backgroundColor: colors.brandSoft, borderColor: colors.brand },
-  kindText: { color: colors.muted, fontSize: 13, fontWeight: "700" },
+  kindText: { color: colors.muted, ...typeScale.label },
   kindTextActive: { color: colors.brandDark },
   searchRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
   searchBox: {
@@ -870,7 +833,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.white,
     paddingHorizontal: spacing.md,
   },
-  searchInput: { flex: 1, color: colors.text, fontSize: 14, paddingVertical: 0 },
+  searchInput: { flex: 1, color: colors.text, ...typeScale.body, paddingVertical: 0 },
   scanBtn: {
     width: controlHeight.buttonDense,
     height: controlHeight.buttonDense,
@@ -879,57 +842,36 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  results: { gap: spacing.sm },
-  result: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing.md,
+  results: {
+    backgroundColor: colors.white,
     borderWidth: 1,
     borderColor: colors.lineSoft,
     borderRadius: 12,
-    backgroundColor: colors.white,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-    minHeight: 60,
+    overflow: "hidden",
   },
-  resultOut: { opacity: 0.55 },
-  resultBody: { flex: 1, gap: 2 },
-  resultTitle: { color: colors.text, fontSize: 14, fontWeight: "700" },
-  resultSub: { color: colors.muted, fontSize: 12 },
   thumb: { width: 44, height: 44, borderRadius: 10, backgroundColor: colors.brandSoft },
   thumbFallback: { alignItems: "center", justifyContent: "center" },
-  outBadge: { flexDirection: "row", alignItems: "center", gap: 4 },
-  outText: { color: colors.red, fontSize: 12, fontWeight: "700" },
-  addPill: {
-    width: 34,
-    height: 34,
-    borderRadius: radii.sm + 2,
-    backgroundColor: colors.brandSoft,
-    alignItems: "center",
-    justifyContent: "center",
-  },
   itemsHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
-  clearBtn: { flexDirection: "row", alignItems: "center", gap: 4 },
-  clearText: { color: colors.red, fontSize: 13, fontWeight: "700" },
+  clearBtn: { flexDirection: "row", alignItems: "center", gap: 4, minHeight: 44 },
+  clearText: { color: colors.red, ...typeScale.label },
   emptyCart: { alignItems: "center", gap: spacing.sm, paddingVertical: spacing.lg },
-  emptyCartText: { color: colors.muted, fontSize: 14, fontWeight: "600" },
-  lines: { gap: spacing.sm },
+  emptyCartText: { color: colors.muted, ...typeScale.body, fontWeight: "600" },
+  lines: { gap: 0 },
   line: {
     gap: spacing.sm,
-    borderWidth: 1,
-    borderColor: colors.lineSoft,
-    borderRadius: 12,
+    borderTopWidth: 1,
+    borderTopColor: colors.lineSoft,
     backgroundColor: colors.white,
-    padding: spacing.md,
+    paddingVertical: spacing.md,
   },
   lineTop: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
   lineBody: { flex: 1, gap: 4 },
-  lineTitle: { color: colors.text, fontSize: 14, fontWeight: "700" },
+  lineTitle: { color: colors.text, ...typeScale.body, fontWeight: "700" },
   metaRow: { flexDirection: "row", alignItems: "center", gap: 4 },
-  lineSub: { color: colors.muted, fontSize: 12, marginEnd: spacing.sm },
+  lineSub: { color: colors.muted, ...typeScale.secondary, marginEnd: spacing.sm },
   removeBtn: {
-    width: 34,
-    height: 34,
+    width: controlHeight.buttonDense,
+    height: controlHeight.buttonDense,
     borderRadius: 10,
     backgroundColor: colors.redSoft,
     alignItems: "center",
@@ -938,8 +880,8 @@ const styles = StyleSheet.create({
   lineBottom: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   qtyBox: { flexDirection: "row", alignItems: "center", gap: spacing.xs },
   qtyBtn: {
-    width: 38,
-    height: 38,
+    width: controlHeight.buttonDense,
+    height: controlHeight.buttonDense,
     borderRadius: 10,
     backgroundColor: colors.brandSoft,
     alignItems: "center",
@@ -947,28 +889,27 @@ const styles = StyleSheet.create({
   },
   qtyInput: {
     width: 64,
-    height: 38,
+    height: controlHeight.buttonDense,
     borderWidth: 1,
     borderColor: colors.line,
     borderRadius: 10,
     backgroundColor: colors.white,
     color: colors.text,
-    fontSize: 15,
-    fontWeight: "700",
+    ...typeScale.section,
     paddingVertical: 0,
   },
-  phoneQty: { color: colors.muted, fontSize: 13, fontWeight: "600" },
-  lineTotal: { color: colors.navy, fontSize: 15, fontWeight: "800" },
+  phoneQty: { color: colors.muted, ...typeScale.label },
+  lineTotal: { color: colors.navy, ...typeScale.section },
   overRow: { flexDirection: "row", alignItems: "center", gap: 6 },
-  overText: { flex: 1, color: colors.amber, fontSize: 12, fontWeight: "700" },
+  overText: { flex: 1, color: colors.amber, ...typeScale.caption, fontWeight: "700" },
   totalRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
-  totalLabel: { color: colors.text, fontSize: 14, fontWeight: "600" },
-  totalValue: { color: colors.navy, fontSize: 16, fontWeight: "800" },
-  totalValueSm: { color: colors.text, fontSize: 14, fontWeight: "700" },
+  totalLabel: { color: colors.text, ...typeScale.body, fontWeight: "600" },
+  totalValue: { color: colors.navy, ...typeScale.section },
+  totalValueSm: { color: colors.text, ...typeScale.body, fontWeight: "700" },
   divider: { height: 1, backgroundColor: colors.lineSoft },
   finalLabelRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
-  finalLabel: { color: colors.brandDark, fontSize: 16, fontWeight: "800" },
-  finalValue: { color: colors.brandDark, fontSize: 18, fontWeight: "800" },
+  finalLabel: { color: colors.brandDark, ...typeScale.section },
+  finalValue: { color: colors.brandDark, ...typeScale.title },
   debtText: { color: colors.red },
   footer: {
     paddingHorizontal: spacing.lg,
@@ -977,14 +918,7 @@ const styles = StyleSheet.create({
     borderTopColor: colors.line,
     backgroundColor: colors.surface,
   },
-  modalRoot: { flex: 1, backgroundColor: colors.surface },
-  modalHeader: { paddingHorizontal: spacing.lg, paddingBottom: spacing.sm, alignItems: "flex-start" },
-  modalBody: { flex: 1, padding: spacing.md, gap: spacing.sm },
-  camera: { flex: 1 },
-  scanHintBox: { padding: spacing.lg, gap: spacing.sm },
-  scanHintRow: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: spacing.sm },
-  scanHint: { textAlign: "center", color: colors.text, fontSize: 15, fontWeight: "600" },
-  scanHintDone: { color: colors.green },
+  modalRoot: { flex: 1, backgroundColor: "transparent" },
   imeiOverlay: {
     flex: 1,
     backgroundColor: "rgba(0,0,0,0.35)",

@@ -20,6 +20,7 @@ import {
 import { createLanDiscoverer } from "../lib/lanDiscovery";
 import { getPhoneLanIp } from "../lib/phoneNetwork";
 import { secureStore } from "../lib/storage";
+import { clearCache } from "../lib/memoryCache";
 
 const fetcher: FetchLike = (url, init) => globalThis.fetch(url, init);
 

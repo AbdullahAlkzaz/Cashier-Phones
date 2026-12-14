@@ -13,6 +13,7 @@ import {
   type FormError,
 } from "../../components/forms/useFormValidation";
 import { StatusBadge, Chip, Section } from "./components";
+import { nextRequestId, type RequestIdState } from "./requestId";
 import {
   TICKET_SPECS,
   accessoryTokens,
@@ -67,6 +68,7 @@ export function TicketForm({
   onSubmit,
   onCreated,
   onCancel,
+  onDirtyChange,
 }: {
   initial?: Detail;
   variant?: TicketFormVariant;
@@ -77,6 +79,8 @@ export function TicketForm({
   onSubmit?: (values: FormValues) => void;
   onCreated?: (created: Detail) => void;
   onCancel: () => void;
+  /** Called with true while the form holds data that is not saved yet. */
+  onDirtyChange?: (dirty: boolean) => void;
 }) {
   const form = useFormValidation();
   const savingRef = useRef(false);
@@ -94,6 +98,13 @@ export function TicketForm({
     estimated: egpText(initial?.estimated_price),
     final: egpText(initial?.final_price),
   });
+  const requestRef = useRef<RequestIdState>(null);
+  const baseline = useRef(JSON.stringify(f));
+  const dirty = JSON.stringify(f) !== baseline.current;
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+    return () => onDirtyChange?.(false);
+  }, [dirty, onDirtyChange]);
   const [previous, setPrevious] = useState<Row[] | null>(null);
   const [previousLoading, setPreviousLoading] = useState(false);
   const [previousError, setPreviousError] = useState("");
@@ -147,13 +158,18 @@ export function TicketForm({
     };
   }, [f.customer_phone, initial, isIntake]);
 
-  function addFault(token: string) {
+  function toggleFault(token: string) {
     setF((prev) => {
       const tokens = chipsOf(prev.fault);
-      if (tokens.includes(token)) return prev;
-      return { ...prev, fault: tokens.length ? `${tokens.join("، ")}، ${token}` : token };
+      const next = tokens.includes(token) ? tokens.filter((part) => part !== token) : [...tokens, token];
+      return { ...prev, fault: next.join("، ") };
     });
     form.clear("fault");
+  }
+
+  function cancel() {
+    if (dirty && !window.confirm("لديك بيانات غير محفوظة. هل تريد الإلغاء؟")) return;
+    onCancel();
   }
 
   function lockOnPoint(dot: number) {
@@ -219,7 +235,6 @@ export function TicketForm({
     setSaving(true);
     try {
       const body: Record<string, unknown> = {
-        request_id: uid(),
         customer_name: values.customer_name,
         customer_phone: values.customer_phone,
         device_model: values.device_model,
@@ -231,6 +246,9 @@ export function TicketForm({
       if (values.notes) body.notes = values.notes;
       if (isIntake && withEstimate !== false && values.estimated !== null)
         body.estimated_price = values.estimated;
+      const request = nextRequestId(requestRef.current, JSON.stringify(body), uid);
+      requestRef.current = request;
+      body.request_id = request.id;
       const created = await api<Detail>("/repairs", { method: "POST", body });
       onCreated?.(created);
     } catch (e) {
@@ -245,25 +263,37 @@ export function TicketForm({
   const lockValue = { lockType: f.lock_type, code: f.lock_type === "none" ? "" : f.lock_code };
 
   return (
-    <div className="mx-auto w-full max-w-4xl space-y-4">
+    <div
+      role="presentation"
+      className="w-full space-y-4"
+      onKeyDown={(event) => {
+        if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && !busy && !saving) {
+          event.preventDefault();
+          submit();
+        }
+      }}
+    >
       <ErrorSummary form={form} />
 
       <Card>
         <div className="divide-y divide-slate-200">
           <Section title="العميل" icon={User} hint="اكتب التليفون الأول — لو العميل جه قبل كده هتظهر تذاكره والاسم يتملى لوحده.">
             <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-              <FormField id="customer_name" label="اسم العميل" form={form}>
-                <Input maxLength={120} value={f.customer_name} onChange={set("customer_name")} />
-              </FormField>
               <FormField id="customer_phone" label="رقم التليفون" form={form} action={<WhatsAppAction value={f.customer_phone} />}>
                 <Input
                   maxLength={30}
                   inputMode="tel"
                   dir="ltr"
+                  autoComplete="off"
                   autoFocus={isIntake}
                   value={f.customer_phone}
-                  onChange={set("customer_phone")}
+                  onChange={(e) =>
+                    setF({ ...f, customer_phone: toLatinDigits(e.target.value).replace(/[\s-]/g, "") })
+                  }
                 />
+              </FormField>
+              <FormField id="customer_name" label="اسم العميل" form={form}>
+                <Input maxLength={120} autoComplete="off" value={f.customer_name} onChange={set("customer_name")} />
               </FormField>
             </div>
             {isIntake && f.customer_phone.trim().length >= 7 && (
@@ -347,7 +377,7 @@ export function TicketForm({
             </FormField>
             <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label="أعطال شائعة">
               {COMMON_FAULTS.map((fault) => (
-                <Chip key={fault} active={faultChips.includes(fault)} onClick={() => addFault(fault)}>
+                <Chip key={fault} active={faultChips.includes(fault)} onClick={() => toggleFault(fault)}>
                   {fault}
                 </Chip>
               ))}
@@ -355,7 +385,7 @@ export function TicketForm({
           </Section>
 
           <Section title="قفل الجهاز" icon={Lock} hint="بدون قفل، PIN/كلمة سر، أو نقش — زي ما العميل سلّمه.">
-            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            <div className={`grid grid-cols-1 gap-4 ${f.lock_type === "pattern" ? "lg:grid-cols-2" : ""}`}>
               {/* يمين: نوع القفل + حقل الرمز */}
               <div className="rounded-2xl border border-slate-200 bg-white p-4">
                 <LockCodeField
@@ -368,46 +398,40 @@ export function TicketForm({
                   hidePattern
                 />
               </div>
-              {/* يسار: شبكة النقش */}
-              <div className="rounded-2xl border border-slate-200 bg-white p-4">
-                {f.lock_type === "pattern" ? (
-                  <>
-                    <LockPatternGrid
-                      points={lockPatternPoints(f.lock_code)}
-                      onPoint={lockOnPoint}
-                      interactive
-                      showAllNumbers
-                      label="ارسم نقش القفل"
-                      className="h-32 w-32"
-                    />
-                    <div className="mt-3 text-sm">
-                      التسلسل: <strong className="ltr-num">{lockSequenceText(lockPatternPoints(f.lock_code))}</strong>
-                    </div>
-                    <label className="mt-3 block text-xs font-semibold text-slate-600">
-                      أو اكتب الأرقام
-                      <Input
-                        aria-label="أرقام النقش"
-                        inputMode="numeric"
-                        maxLength={9}
-                        className="mt-1 h-10 w-28"
-                        value={f.lock_code.replace(/-/g, "")}
-                        onChange={(e) => setF((prev) => ({ ...prev, lock_code: lockDigitsToPattern(toLatinDigits(e.target.value)) }))}
-                      />
-                    </label>
-                    <Button
-                      variant="ghost"
-                      className="mt-3 h-10 px-3"
-                      onClick={() => setF((prev) => ({ ...prev, lock_type: "pattern", lock_code: "" }))}
-                    >
-                      مسح
-                    </Button>
-                  </>
-                ) : (
-                  <div className="text-sm text-slate-500">
-                    {f.lock_type === "none" ? "الجهاز بدون قفل." : "اختر نوع القفل أو اكتب الرمز."}
+              {/* يسار: شبكة النقش — بتظهر مع النقش بس، من غير صندوق فاضي */}
+              {f.lock_type === "pattern" && (
+                <div className="rounded-2xl border border-slate-200 bg-white p-4">
+                  <LockPatternGrid
+                    points={lockPatternPoints(f.lock_code)}
+                    onPoint={lockOnPoint}
+                    interactive
+                    showAllNumbers
+                    label="ارسم نقش القفل"
+                    className="h-32 w-32"
+                  />
+                  <div className="mt-3 text-sm">
+                    التسلسل: <strong className="ltr-num">{lockSequenceText(lockPatternPoints(f.lock_code))}</strong>
                   </div>
-                )}
-              </div>
+                  <label className="mt-3 block text-xs font-semibold text-slate-600">
+                    أو اكتب الأرقام
+                    <Input
+                      aria-label="أرقام النقش"
+                      inputMode="numeric"
+                      maxLength={9}
+                      className="mt-1 h-10 w-28"
+                      value={f.lock_code.replace(/-/g, "")}
+                      onChange={(e) => setF((prev) => ({ ...prev, lock_code: lockDigitsToPattern(toLatinDigits(e.target.value)) }))}
+                    />
+                  </label>
+                  <Button
+                    variant="ghost"
+                    className="mt-3 h-10 px-3"
+                    onClick={() => setF((prev) => ({ ...prev, lock_type: "pattern", lock_code: "" }))}
+                  >
+                    مسح
+                  </Button>
+                </div>
+              )}
             </div>
           </Section>
 
@@ -437,11 +461,11 @@ export function TicketForm({
         <Button variant="success" disabled={busy || saving} onClick={submit}>
           {busy || saving ? "جاري الحفظ…" : submitLabel}
         </Button>
-        <Button variant="ghost" onClick={onCancel}>
+        <Button variant="ghost" onClick={cancel}>
           إلغاء
         </Button>
         {onCreated && (
-          <span className="text-xs text-slate-500">بعد الحفظ تظهر نافذة العربون على طول.</span>
+          <span className="text-xs text-slate-500">Ctrl + Enter للحفظ — بعد الحفظ تظهر نافذة العربون على طول.</span>
         )}
       </div>
     </div>

@@ -8,6 +8,19 @@ export interface Page<T> {
   total: number;
 }
 
+/** Shared low-stock definition (active products only, qty from stock_movements). Phones out of scope. */
+export const SHORTAGE_BALANCES_CTE = `
+  SELECT p.id, p.name, p.sku, p.barcode, p.category_id, c.name AS category_name,
+         p.min_qty,
+         COALESCE(SUM(sm.qty_change), 0) AS current_qty
+  FROM products p
+  LEFT JOIN categories c ON c.id = p.category_id
+  LEFT JOIN stock_movements sm INDEXED BY idx_stockmov_product_qty
+    ON sm.product_id = p.id
+  WHERE p.is_active = 1
+  GROUP BY p.id
+`;
+
 export function listCategories(
   db: Db,
   search: string,
@@ -792,4 +805,173 @@ export function productFull(
       WHERE p.id = ?`,
     )
     .get(id) as Record<string, unknown> | undefined;
+}
+
+export interface ShortageRow {
+  product_id: number;
+  name: string;
+  sku: string | null;
+  barcode: string | null;
+  category_name: string | null;
+  current_qty: number;
+  min_qty: number;
+  status: "out" | "low";
+  suggested_qty: number;
+  last_supplier_id: number | null;
+  last_supplier_name: string | null;
+  last_unit_cost: number | null;
+}
+
+export interface ShortagePage extends Page<ShortageRow> {
+  out_count: number;
+  low_count: number;
+}
+
+export function listShortages(
+  db: Db,
+  input: {
+    search: string;
+    supplierId?: number; // 0 = no supplier
+    categoryId?: number;
+    status?: "all" | "out" | "low";
+    page: number;
+    pageSize: number;
+  },
+): ShortagePage {
+  const where = ["b.current_qty <= b.min_qty"];
+  const params: Array<string | number> = [];
+  if (input.search) {
+    const pattern = likePattern(input.search);
+    where.push(
+      "(b.name LIKE ? ESCAPE '\\' COLLATE NOCASE OR COALESCE(b.sku, '') LIKE ? ESCAPE '\\' COLLATE NOCASE OR COALESCE(b.barcode, '') LIKE ? ESCAPE '\\' COLLATE NOCASE)",
+    );
+    params.push(pattern, pattern, pattern);
+  }
+  if (input.categoryId !== undefined) {
+    where.push("b.category_id = ?");
+    params.push(input.categoryId);
+  }
+  if (input.supplierId === 0) {
+    where.push("lp.last_supplier_id IS NULL");
+  } else if (input.supplierId !== undefined) {
+    where.push("lp.last_supplier_id = ?");
+    params.push(input.supplierId);
+  }
+  const filter = where.join(" AND ");
+  const base = `
+    WITH balances AS (${SHORTAGE_BALANCES_CTE}),
+    shortages AS (
+      SELECT * FROM balances WHERE current_qty <= min_qty
+    ),
+    last_purchase AS (
+      SELECT pi.product_id,
+             pi.unit_cost AS last_unit_cost,
+             pur.supplier_id AS last_supplier_id,
+             s.name AS last_supplier_name
+      FROM purchase_items pi
+      JOIN purchase_invoices pur ON pur.id = pi.invoice_id
+      LEFT JOIN suppliers s ON s.id = pur.supplier_id
+      WHERE pur.status = 'posted'
+        AND pi.product_id IN (SELECT id FROM shortages)
+        AND pi.id = (
+          SELECT pi2.id FROM purchase_items pi2
+          JOIN purchase_invoices pur2 ON pur2.id = pi2.invoice_id
+          WHERE pi2.product_id = pi.product_id AND pur2.status = 'posted'
+          ORDER BY pur2.invoice_date DESC, pur2.id DESC, pi2.id DESC
+          LIMIT 1
+        )
+    )
+    SELECT b.id AS product_id, b.name, b.sku, b.barcode, b.category_name,
+           b.current_qty, b.min_qty,
+           CASE WHEN b.current_qty <= 0 THEN 'out' ELSE 'low' END AS status,
+           MAX(b.min_qty - b.current_qty, 1) AS suggested_qty,
+           lp.last_supplier_id,
+           lp.last_supplier_name,
+           lp.last_unit_cost
+    FROM shortages b
+    LEFT JOIN last_purchase lp ON lp.product_id = b.id
+    WHERE ${filter}
+  `;
+  const counts = db
+    .prepare(
+      `SELECT COUNT(*) AS total,
+              COALESCE(SUM(CASE WHEN status = 'out' THEN 1 ELSE 0 END), 0) AS out_count,
+              COALESCE(SUM(CASE WHEN status = 'low' THEN 1 ELSE 0 END), 0) AS low_count
+       FROM (${base})`,
+    )
+    .get(...params) as { total: number; out_count: number; low_count: number };
+
+  const statusFilter =
+    input.status === "out" ? " AND status = 'out'" : input.status === "low" ? " AND status = 'low'" : "";
+  const total = input.status && input.status !== "all"
+    ? (input.status === "out" ? counts.out_count : counts.low_count)
+    : counts.total;
+  const offset = (input.page - 1) * input.pageSize;
+  const items = db
+    .prepare(
+      `SELECT * FROM (${base}) WHERE 1=1${statusFilter}
+       ORDER BY CASE WHEN status = 'out' THEN 0 ELSE 1 END, (min_qty - current_qty) DESC, name COLLATE NOCASE, product_id
+       LIMIT ? OFFSET ?`,
+    )
+    .all(...params, input.pageSize, offset) as ShortageRow[];
+  return {
+    items,
+    page: input.page,
+    page_size: input.pageSize,
+    total: Number(total),
+    out_count: Number(counts.out_count),
+    low_count: Number(counts.low_count),
+  };
+}
+
+export interface ShortageExportRow {
+  product_id: number;
+  name: string;
+  barcode: string | null;
+  last_supplier_id: number | null;
+  last_supplier_name: string | null;
+  last_unit_cost: number | null;
+}
+
+export function getProductsForShortageExport(
+  db: Db,
+  productIds: number[],
+): ShortageExportRow[] {
+  if (productIds.length === 0) return [];
+  const placeholders = productIds.map(() => "?").join(", ");
+  return db
+    .prepare(
+      `
+    WITH target AS (
+      SELECT p.id, p.name, p.barcode
+      FROM products p
+      WHERE p.id IN (${placeholders}) AND p.is_active = 1
+    ),
+    last_purchase AS (
+      SELECT pi.product_id,
+             pi.unit_cost AS last_unit_cost,
+             pur.supplier_id AS last_supplier_id,
+             s.name AS last_supplier_name
+      FROM purchase_items pi
+      JOIN purchase_invoices pur ON pur.id = pi.invoice_id
+      LEFT JOIN suppliers s ON s.id = pur.supplier_id
+      WHERE pur.status = 'posted'
+        AND pi.product_id IN (${placeholders})
+        AND pi.id = (
+          SELECT pi2.id FROM purchase_items pi2
+          JOIN purchase_invoices pur2 ON pur2.id = pi2.invoice_id
+          WHERE pi2.product_id = pi.product_id AND pur2.status = 'posted'
+          ORDER BY pur2.invoice_date DESC, pur2.id DESC, pi2.id DESC
+          LIMIT 1
+        )
+    )
+    SELECT t.id AS product_id, t.name, t.barcode,
+           lp.last_supplier_id,
+           lp.last_supplier_name,
+           lp.last_unit_cost
+    FROM target t
+    LEFT JOIN last_purchase lp ON lp.product_id = t.id
+  `,
+    )
+    .all(...productIds, ...productIds) as ShortageExportRow[];
 }

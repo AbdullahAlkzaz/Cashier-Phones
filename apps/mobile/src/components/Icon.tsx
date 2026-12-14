@@ -1,9 +1,9 @@
-import { Image, Text } from "react-native";
+import { Image } from "react-native";
 import { ICON_DATA, isIconName, type IconName } from "./iconData";
 
 export { isIconName, type IconName };
 
-/** Vector-style icon from the bundled Lucide set. An unknown name is drawn as plain text. */
+/** Vector-style icon from the bundled Lucide set. An unknown name renders nothing. */
 export function Icon({
   name,
   size = 22,
@@ -13,9 +13,7 @@ export function Icon({
   size?: number;
   color: string;
 }) {
-  if (!isIconName(name)) {
-    return <Text style={{ fontSize: size * 0.9, color, textAlign: "center" }}>{name}</Text>;
-  }
+  if (!isIconName(name)) return null;
   return (
     <Image
       source={{ uri: ICON_DATA[name] }}

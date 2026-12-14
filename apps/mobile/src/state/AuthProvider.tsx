@@ -31,6 +31,7 @@ import {
   setAccessKey,
   setSessionToken,
 } from "../lib/storage";
+import { clearCache, setCacheScope } from "../lib/memoryCache";
 import {
   DEVICE_TOKEN_REREAD_DELAY_MS,
   NO_CONNECTION_RETRY_MESSAGE,
@@ -128,7 +129,11 @@ async function postPairAtBaseUrl(
 export function AuthProvider({ children }: { children: ReactNode }) {
   const connection = useConnection();
   const [status, setStatus] = useState<AuthValue["status"]>("loading");
-  const [me, setMe] = useState<Me | null>(null);
+  const [me, _setMe] = useState<Me | null>(null);
+  const setMe = useCallback((next: Me | null) => {
+    setCacheScope(next?.user?.id ? `user:${next.user.id}` : "anon");
+    _setMe(next);
+  }, []);
   const [pairingNeeded, setPairingNeeded] = useState(true);
   const [startupError, setStartupError] = useState<string | null>(null);
   const [forbiddenMessage, setForbiddenMessage] = useState<string | null>(null);
@@ -243,6 +248,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [connection.mode, connection.status, refresh]);
 
   async function persistPairResult(result: PairResult): Promise<void> {
+    clearCache();
     await savePairing({
       accessKey: "",
       deviceToken: result.token,
@@ -290,6 +296,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setDiagnostic(diagnosticForMode(await loadConnectionMode(secureStore), "login", error));
         throw error;
       }
+      clearCache();
       await setSessionToken(result.session_token);
       await refresh();
       return result;
@@ -304,12 +311,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // Local logout must still succeed when the server is unreachable.
     }
     await clearSession();
+    clearCache();
     setRemoteOwnerOnlyMessage(null);
     await refresh();
   }, [refresh]);
 
   const forgetDevice = useCallback(async () => {
     await clearPairing();
+    clearCache();
     await saveConnectionUrls(secureStore, { lan: "", remote: "" });
     await connection.refresh();
     setMe(null);

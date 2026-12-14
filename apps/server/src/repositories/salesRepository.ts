@@ -333,9 +333,10 @@ export function getSaleItems(
     .prepare(
       `
     SELECT si.id, si.product_id, si.phone_id, si.qty, si.unit_price, si.unit_cost, si.discount, si.line_total,
-      p.name AS product_name, ph.brand AS phone_brand, ph.model AS phone_model, ph.imei
+      p.name AS product_name, c.name AS category_name, ph.brand AS phone_brand, ph.model AS phone_model, ph.imei
     FROM sales_items si
       LEFT JOIN products p ON p.id = si.product_id
+      LEFT JOIN categories c ON c.id = p.category_id
       LEFT JOIN phones ph ON ph.id = si.phone_id
     WHERE si.invoice_id = ? ORDER BY si.id
   `,

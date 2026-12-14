@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { PermissionsProvider } from "../../lib/usePermissions";
+import { ApiRequestError } from "../../lib/api";
 import { ClosingTab } from "./ClosingTab";
 
 const apiMock = vi.hoisted(() => vi.fn());
@@ -105,16 +106,147 @@ describe("ClosingTab", () => {
     const user = userEvent.setup();
     render(<ClosingTab onChanged={vi.fn()} />);
 
-    await user.type(await screen.findByLabelText("200 ج.م"), "2");
+    await user.type(await screen.findByLabelText("200 ج.م — فراكشن"), "2");
     await user.click(screen.getByRole("button", { name: "تقفيل الخزنة" }));
     await user.click(await screen.findByRole("button", { name: "تأكيد التقفيل" }));
 
     await waitFor(() => expect(postBody("/accounts/closings")).toBeDefined());
+    const body = postBody("/accounts/closings") as Record<string, unknown>;
+    expect(body).toMatchObject({
+      account: "shop",
+      last_tx_id: 0,
+      denominations: { v: 2, counts: { "20000": { packs: 0, loose: 2 } } },
+    });
+    expect(body).not.toHaveProperty("actual_cash");
+  });
+
+  it("computes each line and the total from packs + fractions", async () => {
+    mockStatus(status([account()]));
+    const user = userEvent.setup();
+    render(<ClosingTab onChanged={vi.fn()} />);
+
+    await user.type(await screen.findByLabelText("200 ج.م — باكو"), "1");
+    await user.type(screen.getByLabelText("200 ج.م — فراكشن"), "2");
+    await user.type(screen.getByLabelText("100 ج.م — باكو"), "1");
+    // 200 x (1 pack of 100 + 2) = 20,400 and 100 x 100 = 10,000 -> total 30,400
+    expect(screen.getByText("20,400")).toBeTruthy();
+    expect(
+      (screen.getByLabelText("المبلغ الموجود فعلياً في الدرج (ج.م)") as HTMLInputElement).value,
+    ).toBe("30400");
+
+    await user.click(screen.getByRole("button", { name: "تقفيل الخزنة" }));
+    await user.click(await screen.findByRole("button", { name: "تأكيد التقفيل" }));
+    await waitFor(() => expect(postBody("/accounts/closings")).toBeDefined());
     expect(postBody("/accounts/closings")).toMatchObject({
       account: "shop",
-      actual_cash: 40000,
-      denominations: { "200": 2, loose: 0 },
+      last_tx_id: 0,
+      denominations: {
+        v: 2,
+        counts: {
+          "20000": { packs: 1, loose: 2 },
+          "10000": { packs: 1, loose: 0 },
+        },
+      },
     });
+    expect(postBody("/accounts/closings")).not.toHaveProperty("actual_cash");
+  });
+
+  it("moves with Enter down the table and lands on the reason field", async () => {
+    mockStatus(status([account()]));
+    const user = userEvent.setup();
+    render(<ClosingTab onChanged={vi.fn()} />);
+
+    const packs200 = await screen.findByLabelText("200 ج.م — باكو");
+    const loose200 = screen.getByLabelText("200 ج.م — فراكشن");
+    const packs100 = screen.getByLabelText("100 ج.م — باكو");
+    await user.click(packs200);
+    await user.type(packs200, "1{Enter}");
+    expect(document.activeElement).toBe(loose200);
+    await user.type(loose200, "2{Enter}");
+    expect(document.activeElement).toBe(packs100);
+
+    const lastLoose = screen.getByLabelText("0.25 ج.م — فراكشن");
+    await user.click(lastLoose);
+    await user.type(lastLoose, "4{Enter}");
+    expect(document.activeElement).toBe(
+      screen.getByLabelText("سبب العجز / ملاحظات (مطلوب لو في عجز)"),
+    );
+  });
+
+  it("blocks fractions/negative counts and sends nothing", async () => {
+    mockStatus(status([account()]));
+    const user = userEvent.setup();
+    render(<ClosingTab onChanged={vi.fn()} />);
+
+    await user.type(await screen.findByLabelText("200 ج.م — فراكشن"), "2.5");
+    await user.click(screen.getByRole("button", { name: "تقفيل الخزنة" }));
+    await screen.findByText(/مشكلة لازم تتصلح/);
+    expect((await screen.findAllByText(/أعداد صحيحة فقط/)).length).toBeGreaterThan(0);
+    expect(apiMock).toHaveBeenCalledTimes(1);
+    expect(postBody("/accounts/closings")).toBeUndefined();
+  });
+
+  it("shows CLOSING_STALE as a refresh message and keeps the entered numbers", async () => {
+    apiMock.mockImplementation(async (url: string, options?: { method?: string }) => {
+      if (options?.method === "POST")
+        throw new ApiRequestError(409, "CLOSING_STALE", "تغيّر الرصيد");
+      return status([account()]);
+    });
+    const user = userEvent.setup();
+    render(<ClosingTab onChanged={vi.fn()} />);
+
+    const loose = await screen.findByLabelText("200 ج.م — فراكشن");
+    await user.type(loose, "2");
+    await user.click(screen.getByRole("button", { name: "تقفيل الخزنة" }));
+    await user.click(await screen.findByRole("button", { name: "تأكيد التقفيل" }));
+
+    await screen.findByText(/تغيّر رصيد الخزنة أثناء العدّ/);
+    expect((loose as HTMLInputElement).value).toBe("2");
+    // status refresh + the failed POST, never a second closing
+    await waitFor(() => expect(apiMock).toHaveBeenCalledTimes(3));
+  });
+
+  it("owner sees expected/opening/in/out and the cashier sees none of them", async () => {
+    const payload = {
+      expected_cash: 100_000,
+      last_tx_id: 3,
+      day: { opening_balance: 50_000, total_in: 60_000, total_out: 10_000 },
+    };
+    mockStatus(status([account(payload)]));
+
+    const ownerView = render(
+      <PermissionsProvider permissions={[]} isOwner={true}>
+        <ClosingTab onChanged={vi.fn()} />
+      </PermissionsProvider>,
+    );
+    await screen.findByText("المتوقع");
+    expect(screen.getByText("رصيد أول اليوم")).toBeTruthy();
+    expect(screen.getByText("إجمالي الداخل")).toBeTruthy();
+    expect(screen.getByText("إجمالي الخارج")).toBeTruthy();
+    const ownerUser = userEvent.setup();
+    await ownerUser.type(screen.getByLabelText("200 ج.م — فراكشن"), "2");
+    expect(screen.getByText(/الفرق/)).toBeTruthy();
+    ownerView.unmount();
+    cleanup();
+
+    apiMock.mockReset();
+    mockStatus(status([account(payload)]));
+    render(
+      <PermissionsProvider permissions={["action.closing.count"]} isOwner={false}>
+        <ClosingTab onChanged={vi.fn()} />
+      </PermissionsProvider>,
+    );
+    const submit = await screen.findByRole("button", { name: "تقفيل الخزنة" });
+    expect(screen.queryByText("المتوقع")).toBeNull();
+    expect(screen.queryByText("رصيد أول اليوم")).toBeNull();
+    expect(screen.queryByText("إجمالي الداخل")).toBeNull();
+    expect(screen.queryByText("إجمالي الخارج")).toBeNull();
+    expect(screen.queryByText("الفرق")).toBeNull();
+
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText("200 ج.م — فراكشن"), "2");
+    expect(screen.queryByText("الفرق")).toBeNull();
+    expect(submit).toBeTruthy();
   });
 
   it("direct entry works and sends no denominations", async () => {
@@ -129,8 +261,9 @@ describe("ClosingTab", () => {
     await user.click(await screen.findByRole("button", { name: "تأكيد التقفيل" }));
 
     await waitFor(() => expect(postBody("/accounts/closings")).toBeDefined());
-    expect(postBody("/accounts/closings")).toMatchObject({ actual_cash: 1250 });
-    expect(postBody("/accounts/closings")?.denominations).toBeNull();
+    const directBody = postBody("/accounts/closings") as Record<string, unknown>;
+    expect(directBody).toMatchObject({ actual_cash: 1250, last_tx_id: 0 });
+    expect(directBody).not.toHaveProperty("denominations");
   });
 
   it("service closing counts cash by denominations and wallets by balance", async () => {
@@ -156,7 +289,7 @@ describe("ClosingTab", () => {
     const user = userEvent.setup();
     render(<ClosingTab onChanged={vi.fn()} />);
 
-    await user.type(await screen.findByLabelText("200 ج.م"), "1");
+    await user.type(await screen.findByLabelText("200 ج.م — فراكشن"), "1");
     await user.type(
       screen.getByLabelText("محفظة الخدمات — الرصيد الظاهر في تطبيق المحفظة (ج.م)"),
       "3.50",
@@ -201,15 +334,16 @@ describe("ClosingTab", () => {
     expect(screen.getByText("إيصالات الإيداع")).toBeTruthy();
     expect(screen.getByText("إيصال رقم")).toBeTruthy();
 
-    await user.type(screen.getByLabelText("200 ج.م"), "1");
+    await user.type(screen.getByLabelText("200 ج.م — فراكشن"), "1");
     await user.type(screen.getByLabelText("سبب العجز / ملاحظات (مطلوب لو في عجز)"), "فرق عد");
     await user.click(screen.getByRole("button", { name: "تسجيل الجرد" }));
     await user.click(await screen.findByRole("button", { name: "تأكيد الجرد" }));
     await waitFor(() => expect(postBody("/accounts/main/count")).toBeDefined());
-    expect(postBody("/accounts/main/count")).toMatchObject({
-      actual_cash: 20_000,
-      denominations: { "200": 1, loose: 0 },
+    const mainBody = postBody("/accounts/main/count") as Record<string, unknown>;
+    expect(mainBody).toMatchObject({
+      denominations: { v: 2, counts: { "20000": { packs: 0, loose: 1 } } },
     });
+    expect(mainBody).not.toHaveProperty("actual_cash");
 
     cleanup();
     apiMock.mockReset();

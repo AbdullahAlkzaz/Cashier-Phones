@@ -1,4 +1,5 @@
 import type { Db } from "../db/index.js";
+import { SHORTAGE_BALANCES_CTE } from "./inventoryRepository.js";
 import { returnItemCostSql } from "./returnCostSql.js";
 
 /**
@@ -178,33 +179,19 @@ export function listInventoryReportAlerts(
 ): { items: InventoryReportAlertRow[]; page: number; page_size: number; total: number } {
   const totalRow = db
     .prepare(
-      `WITH balances AS (
-        SELECT p.id, p.min_qty, COALESCE(SUM(sm.qty_change), 0) AS qty
-        FROM products p
-        LEFT JOIN stock_movements sm INDEXED BY idx_stockmov_product_qty
-          ON sm.product_id = p.id
-        WHERE p.is_active = 1
-        GROUP BY p.id
-      )
-      SELECT COUNT(*) AS n FROM balances WHERE qty <= min_qty`,
+      `WITH balances AS (${SHORTAGE_BALANCES_CTE})
+      SELECT COUNT(*) AS n FROM balances WHERE current_qty <= min_qty`,
     )
     .get() as { n: number };
 
   const items = db
     .prepare(
-      `WITH balances AS (
-        SELECT p.id, p.name, p.min_qty, COALESCE(SUM(sm.qty_change), 0) AS qty
-        FROM products p
-        LEFT JOIN stock_movements sm INDEXED BY idx_stockmov_product_qty
-          ON sm.product_id = p.id
-        WHERE p.is_active = 1
-        GROUP BY p.id
-      )
-      SELECT id AS product_id, name, min_qty, qty AS current_qty,
-        CASE WHEN qty <= 0 THEN 'out' ELSE 'low' END AS status
+      `WITH balances AS (${SHORTAGE_BALANCES_CTE})
+      SELECT id AS product_id, name, min_qty, current_qty,
+        CASE WHEN current_qty <= 0 THEN 'out' ELSE 'low' END AS status
       FROM balances
-      WHERE qty <= min_qty
-      ORDER BY CASE WHEN qty <= 0 THEN 0 ELSE 1 END, qty ASC, name COLLATE NOCASE, id
+      WHERE current_qty <= min_qty
+      ORDER BY CASE WHEN current_qty <= 0 THEN 0 ELSE 1 END, current_qty ASC, name COLLATE NOCASE, id
       LIMIT ? OFFSET ?`,
     )
     .all(pageSize, (page - 1) * pageSize) as InventoryReportAlertRow[];

@@ -56,6 +56,7 @@ export const PERMISSION_LABELS: Record<string, string> = {
   "action.category.manage": "إدارة التصنيفات",
   "action.product.manage": "إدارة المنتجات",
   "action.inventory.import": "استيراد المخزون",
+  "action.shortages.export": "تصدير النواقص إلى Excel",
   "action.stocktake.count": "عدّ الجرد",
   "action.stocktake.approve": "اعتماد الجرد",
   "action.phone.manage": "إدارة الهواتف",
@@ -103,6 +104,7 @@ export const PERMISSION_LABELS: Record<string, string> = {
   "action.backup.manage": "إدارة النسخ الاحتياطي",
   "action.security.manage": "إدارة الأمان",
   "view.cost": "عرض سعر التكلفة",
+  "view.shortages": "عرض النواقص",
   "view.repairs.all": "عرض كل الصيانات",
   "settings.read_minimal": "قراءة الإعدادات الأساسية",
 };

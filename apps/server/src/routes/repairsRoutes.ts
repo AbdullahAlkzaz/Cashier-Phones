@@ -14,6 +14,8 @@ import {
 import type { Db } from "../db/index.js";
 import { Errors } from "../errors.js";
 import * as service from "../services/repairsService.js";
+import { requestAuth, canWithContext } from "../auth/requestContext.js";
+import { ALLOW_ALL_REPAIR_VIEWER, type RepairViewer } from "../services/repairsAccess.js";
 
 type Guard = (request: FastifyRequest) => Promise<void>;
 function param(request: FastifyRequest, name: "id" | "partId" | "reqId"): number {
@@ -41,16 +43,25 @@ export function registerRepairsRoutes(
       return false;
     }
   };
+  const viewerFor = (request: FastifyRequest): RepairViewer => {
+    const ctx = requestAuth(request);
+    if (!ctx) return ALLOW_ALL_REPAIR_VIEWER;
+    return {
+      isOwner: ctx.isOwnerSession || ctx.elevated,
+      userId: ctx.userId,
+      can: (permission: string) => canWithContext(ctx, permission as never),
+    };
+  };
   /** Owners get the full ticket; everyone else gets it without cost and profit. */
   const view = async (request: FastifyRequest, result: Record<string, unknown>) =>
     (await isOwner(request)) ? result : service.redactForStaff(result);
 
   app.get("/api/v1/repairs", async (request) => {
-    const viewer = scope?.(request);
+    const scopeInfo = scope?.(request);
     // No session while auth is enforced means no rows, not every row.
     const technicianScope =
-      viewer && !viewer.canViewAll ? { userId: viewer.userId } : undefined;
-    return service.getRepairs(db, repairListSchema.parse(request.query), technicianScope);
+      scopeInfo && !scopeInfo.canViewAll ? { userId: scopeInfo.userId } : undefined;
+    return service.getRepairs(db, repairListSchema.parse(request.query), technicianScope, viewerFor(request));
   });
   app.get("/api/v1/repairs/stats", async (request) => {
     const viewer = scope?.(request);
@@ -59,7 +70,7 @@ export function registerRepairsRoutes(
     return service.getRepairStats(db, repairListSchema.parse(request.query), technicianScope);
   });
   app.get("/api/v1/repairs/:id", async (request) =>
-    view(request, service.getRepairById(db, param(request, "id"))),
+    view(request, service.getRepairById(db, param(request, "id"), viewerFor(request))),
   );
   app.post("/api/v1/repairs", async (request, reply) =>
     reply
@@ -69,16 +80,16 @@ export function registerRepairsRoutes(
   app.post("/api/v1/repairs/:id/update", async (request) =>
     view(
       request,
-      service.updateRepair(db, param(request, "id"), repairUpdateSchema.parse(request.body)),
+      service.updateRepair(db, param(request, "id"), repairUpdateSchema.parse(request.body), viewerFor(request)),
     ),
   );
   app.post("/api/v1/repairs/:id/status", async (request) => {
     const body = repairStatusSchema.parse(request.body);
-    const viewer = scope?.(request);
-    const technicianId = body.status === "in_progress" ? viewer?.userId : undefined;
+    const v = viewerFor(request);
+    const technicianId = body.status === "in_progress" ? v.userId : undefined;
     return view(
       request,
-      service.setRepairStatus(db, param(request, "id"), body.status, technicianId),
+      service.setRepairStatus(db, param(request, "id"), body.status, technicianId, v),
     );
   });
   app.post("/api/v1/repairs/:id/parts", async (request, reply) => {
@@ -87,7 +98,7 @@ export function registerRepairsRoutes(
     const input = (await isOwner(request)) ? body : { ...body, unit_cost: undefined };
     return reply
       .status(201)
-      .send(await view(request, service.addRepairPart(db, param(request, "id"), input)));
+      .send(await view(request, service.addRepairPart(db, param(request, "id"), input, viewerFor(request))));
   });
   // Putting a part back in stock is the owner's decision.
   app.post(
@@ -102,14 +113,14 @@ export function registerRepairsRoutes(
       .send(
         await view(
           request,
-          service.addRepairDeposit(db, param(request, "id"), repairDepositSchema.parse(request.body)),
+          service.addRepairDeposit(db, param(request, "id"), repairDepositSchema.parse(request.body), viewerFor(request)),
         ),
       ),
   );
   app.post("/api/v1/repairs/:id/deliver", async (request) =>
     view(
       request,
-      service.deliverRepair(db, param(request, "id"), repairDeliverSchema.parse(request.body ?? {})),
+      service.deliverRepair(db, param(request, "id"), repairDeliverSchema.parse(request.body ?? {}), viewerFor(request)),
     ),
   );
   app.post("/api/v1/repairs/:id/price-requests", async (request, reply) =>

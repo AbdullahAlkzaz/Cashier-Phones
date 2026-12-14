@@ -1,7 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, StyleSheet, View } from "react-native";
+import {
+  BackHandler,
+  KeyboardAvoidingView,
+  Linking,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  View,
+} from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { buildWhatsAppUrl, formatEGP } from "@cashier/shared";
+import { invalidateCache } from "../lib/memoryCache";
 import { api, ApiError, type PaymentMethod, type SaleCreateResponse } from "../lib/api";
 import { useAuth } from "../state/AuthProvider";
 import { usePermissions } from "../state/PermissionsProvider";
@@ -18,7 +28,7 @@ import {
   SearchBar,
   colors,
 } from "../components/ui";
-import { radii, spacing } from "../theme";
+import { radii, spacing, typeScale } from "../theme";
 import { parseAmountInput, piastersToInput } from "./amountInput";
 import type { CartState } from "./cart";
 import {
@@ -32,6 +42,7 @@ import {
   type SaleCustomer,
 } from "./checkout";
 import { balanceNote, creditLimitNote } from "./customerInfo";
+import { useFeedback } from "../ui/FeedbackProvider";
 
 type CustomerRow = { id: number; name: string; phone: string | null; credit_limit: number | null; remaining?: number };
 
@@ -69,6 +80,7 @@ export function SaleCheckout({ cart, total, idempotencyKey, onCancel, onSuccess,
   const auth = useAuth();
   const { can } = usePermissions();
   const insets = useSafeAreaInsets();
+  const { confirm: confirmDialog } = useFeedback();
   const canCredit = can("action.sale.credit");
   const canManageCustomers = can("action.customer.manage");
   const [methods, setMethods] = useState<PaymentMethod[]>([]);
@@ -95,6 +107,40 @@ export function SaleCheckout({ cart, total, idempotencyKey, onCancel, onSuccess,
   useEffect(() => {
     onSavingChange?.(saving);
   }, [saving, onSavingChange]);
+
+  // Going back to the cart keeps the items, but anything typed here is lost.
+  const dirty =
+    mode !== "cash" ||
+    customer !== null ||
+    customerQuery.trim() !== "" ||
+    newCustomerOpen ||
+    newCustomerName.trim() !== "" ||
+    newCustomerPhone.trim() !== "" ||
+    rows.some((row) => row.amount !== null);
+
+  const requestCancel = useCallback(async () => {
+    if (saving) return;
+    if (!dirty) {
+      onCancel();
+      return;
+    }
+    const ok = await confirmDialog({
+      title: "ترك الدفع",
+      message: "هترجع للسلة، وبيانات الدفع اللي كتبتها مش هتتحفظ.",
+      confirmLabel: "رجوع",
+      cancelLabel: "البقاء",
+      tone: "danger",
+    });
+    if (ok) onCancel();
+  }, [confirmDialog, dirty, onCancel, saving]);
+
+  useEffect(() => {
+    const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
+      requestCancel();
+      return true;
+    });
+    return () => subscription.remove();
+  }, [requestCancel]);
 
   useEffect(() => {
     let alive = true;
@@ -253,6 +299,9 @@ export function SaleCheckout({ cart, total, idempotencyKey, onCancel, onSuccess,
         maxAttempts: 4,
         onRetry: () => setSaveMessage("جاري التأكد من حفظ الفاتورة"),
       });
+      invalidateCache("products");
+      invalidateCache("phones");
+      invalidateCache("sales");
       onSuccess(result);
     } catch (e) {
       if (e instanceof ApiError) {
@@ -327,13 +376,7 @@ export function SaleCheckout({ cart, total, idempotencyKey, onCancel, onSuccess,
 
   return (
     <View style={styles.root}>
-      <AppBar
-        title="إتمام البيع"
-        subtitle={`${cart.items.length} صنف`}
-        onBack={() => {
-          if (!saving) onCancel();
-        }}
-      />
+      <AppBar title="إتمام البيع" onBack={requestCancel} />
       <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === "ios" ? "padding" : undefined}>
         <ScrollView
           style={styles.flex}
@@ -583,19 +626,19 @@ export function SaleCheckout({ cart, total, idempotencyKey, onCancel, onSuccess,
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: colors.surface },
+  root: { flex: 1, backgroundColor: "transparent" },
   flex: { flex: 1 },
   scrollContent: { padding: spacing.lg, paddingBottom: spacing.xxl },
   column: { width: "100%", maxWidth: 720, alignSelf: "center", gap: spacing.md },
   totalRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: spacing.md },
-  totalLabel: { color: colors.muted, fontSize: 14, fontWeight: "600" },
-  totalValueSmall: { color: colors.navy, fontSize: 15, fontWeight: "800", flexShrink: 1 },
-  finalLabel: { color: colors.navy, fontSize: 15, fontWeight: "700" },
-  finalValue: { color: colors.brandDark, fontSize: 22, fontWeight: "800" },
+  totalLabel: { color: colors.muted, ...typeScale.body, fontWeight: "600" },
+  totalValueSmall: { color: colors.navy, ...typeScale.body, fontWeight: "800", flexShrink: 1 },
+  finalLabel: { color: colors.navy, ...typeScale.section },
+  finalValue: { color: colors.brandDark, ...typeScale.header },
   divider: { height: 1, backgroundColor: colors.lineSoft },
   debtText: { color: colors.red },
   creditText: { color: colors.green },
-  sectionLabel: { color: colors.navy, fontSize: 14, fontWeight: "700" },
+  sectionLabel: { color: colors.navy, ...typeScale.body, fontWeight: "700" },
   modeRow: { flexDirection: "row", gap: spacing.sm },
   modeBtn: {
     flex: 1,
@@ -611,13 +654,13 @@ const styles = StyleSheet.create({
   },
   modeBtnActive: { backgroundColor: colors.brandSoft, borderColor: colors.brand },
   modeBtnLocked: { opacity: 0.45 },
-  modeText: { color: colors.muted, fontSize: 13, fontWeight: "700", textAlign: "center" },
+  modeText: { color: colors.muted, ...typeScale.label, fontWeight: "700", textAlign: "center" },
   modeTextActive: { color: colors.brandDark },
-  hint: { color: colors.muted, fontSize: 12 },
+  hint: { color: colors.muted, ...typeScale.secondary },
   cardHead: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
-  cardTitle: { flex: 1, color: colors.navy, fontSize: 15, fontWeight: "700" },
-  required: { color: colors.red, fontSize: 12, fontWeight: "700" },
-  fieldError: { color: colors.red, fontSize: 12 },
+  cardTitle: { flex: 1, color: colors.navy, ...typeScale.section },
+  required: { color: colors.red, ...typeScale.caption },
+  fieldError: { color: colors.red, ...typeScale.caption },
   customerBox: { flexDirection: "row", alignItems: "center", gap: spacing.md },
   avatar: {
     width: 40,
@@ -628,10 +671,10 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   customerBody: { flex: 1, gap: 2 },
-  customerName: { color: colors.navy, fontSize: 14, fontWeight: "700" },
-  customerMeta: { color: colors.muted, fontSize: 12 },
+  customerName: { color: colors.navy, ...typeScale.label },
+  customerMeta: { color: colors.muted, ...typeScale.secondary },
   phoneRow: { flexDirection: "row", alignItems: "center", gap: spacing.xs },
-  phoneLink: { color: colors.green, fontSize: 12, textDecorationLine: "underline" },
+  phoneLink: { color: colors.green, ...typeScale.secondary, textDecorationLine: "underline" },
   customerList: { gap: spacing.sm },
   customerRow: {
     flexDirection: "row",
@@ -670,9 +713,9 @@ const styles = StyleSheet.create({
     backgroundColor: colors.white,
   },
   methodChipActive: { backgroundColor: colors.brandSoft, borderColor: colors.brand },
-  methodChipText: { color: colors.text, fontSize: 13, fontWeight: "600" },
+  methodChipText: { color: colors.text, ...typeScale.label },
   methodChipTextActive: { color: colors.brandDark },
-  saveMsg: { color: colors.brandDark, fontSize: 14, fontWeight: "700", textAlign: "center" },
+  saveMsg: { color: colors.brandDark, ...typeScale.body, fontWeight: "700", textAlign: "center" },
   footer: {
     paddingHorizontal: spacing.lg,
     paddingTop: spacing.sm,
@@ -681,6 +724,6 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surface,
   },
   footerRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
-  footerLabel: { color: colors.text, fontSize: 14, fontWeight: "700" },
-  footerValue: { color: colors.navy, fontSize: 18, fontWeight: "800" },
+  footerLabel: { color: colors.text, ...typeScale.body, fontWeight: "700" },
+  footerValue: { color: colors.navy, ...typeScale.title },
 });

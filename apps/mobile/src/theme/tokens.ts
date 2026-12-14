@@ -28,11 +28,27 @@ export const colors = {
   redSoft: "#FDECEC",
   amber: "#B45309",
   amberSoft: "#FEF3C7",
+  amberBorder: "#FDE68A",
   blue: "#2563EB",
   blueSoft: "#DBEAFE",
+  sky: "#0369A1",
+  skySoft: "#F0F9FF",
+  orange: "#C2410C",
+  orangeSoft: "#FFEDD5",
+  deepGreen: "#166534",
+  deepGreenSoft: "#DCFCE7",
   gray: "#6B7280",
   graySoft: "#F3F4F6",
   lineSoft: "#E4E9F2",
+} as const;
+
+/** Same palette as the desktop price chart. */
+export const chartPalette = {
+  listed: "#2F55D4",
+  cost: "#9FB6F2",
+  actual: "#6C8CEB",
+  grid: "#E3E7F1",
+  label: "#667089",
 } as const;
 
 export const statusColors = {
@@ -40,7 +56,11 @@ export const statusColors = {
   low: { fg: colors.amber, bg: colors.amberSoft, label: "منخفض" },
   out: { fg: colors.red, bg: colors.redSoft, label: "نفد" },
   in_progress: { fg: colors.blue, bg: colors.blueSoft, label: "جارٍ" },
+  received: { fg: colors.sky, bg: colors.skySoft, label: "مستلم" },
   canceled: { fg: colors.gray, bg: colors.graySoft, label: "ملغى" },
+  working: { fg: colors.orange, bg: colors.orangeSoft, label: "تحت الصيانة" },
+  delivered: { fg: colors.deepGreen, bg: colors.deepGreenSoft, label: "مسلّم" },
+  cancelled: { fg: colors.red, bg: colors.redSoft, label: "ملغاة" },
 } as const;
 
 export const radii = {
@@ -77,4 +97,25 @@ export const controlHeight = {
   row: 44,
   button: 48,
   buttonDense: 44,
+} as const;
+
+export const skeletonColors = {
+  base: "#E7EBF3",
+  highlight: "#F7F8FC",
+} as const;
+
+/** Soft static background blobs (no blur/animation). Used by AppBackground only.
+ *  Two soft blue spots (overlapping circles), reaching ~35-40% down the screen, fading gradually.
+ */
+export const appBackground = {
+  base: "#FCFDFF",
+  blobs: [
+    // Right spot (main, overlaps)
+    { top: -140, right: -120, size: 520, color: "rgba(47, 85, 212, 0.050)" },
+    { top: 20, right: -30, size: 420, color: "rgba(96, 165, 250, 0.038)" },
+    { top: 140, right: 60, size: 320, color: "rgba(147, 197, 253, 0.024)" },
+    // Left spot (softer, overlaps)
+    { top: -100, left: -140, size: 460, color: "rgba(96, 165, 250, 0.042)" },
+    { top: 100, left: -20, size: 340, color: "rgba(147, 197, 253, 0.026)" },
+  ],
 } as const;

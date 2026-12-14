@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
-import { Alert, type TextInputInstance } from "react-native";
+import type { TextInputInstance } from "react-native";
 import { useAuth } from "../state/AuthProvider";
+import { useFeedback } from "../ui/FeedbackProvider";
 import { useConnection } from "../state/ConnectionProvider";
 import { getLoginCopy } from "../lib/loginCopy";
 import { formatDiagnosticLine } from "../lib/remoteDiagnostic";
@@ -9,6 +10,7 @@ import { AppText, Button, Card, ErrorBanner, Field, Screen, ScreenHeader, Subtit
 
 export function LoginScreen() {
   const auth = useAuth();
+  const { confirm: confirmDialog } = useFeedback();
   const { mode, refresh } = useConnection();
   const copy = getLoginCopy(mode);
   const [secret, setSecret] = useState("");
@@ -61,19 +63,16 @@ export function LoginScreen() {
     }
   };
 
-  const forgetDevice = () => {
-    Alert.alert(
-      "نسيان هذا الجهاز",
-      "سيتم مسح بيانات الربط والعودة لشاشة الربط.",
-      [
-        { text: "إلغاء", style: "cancel" },
-        {
-          text: "نسيان الجهاز",
-          style: "destructive",
-          onPress: () => void auth.forgetDevice(),
-        },
-      ],
-    );
+  const forgetDevice = async () => {
+    const ok = await confirmDialog({
+      title: "نسيان هذا الجهاز",
+      message: "سيتم مسح بيانات الربط والعودة لشاشة الربط.",
+      confirmLabel: "نسيان الجهاز",
+      cancelLabel: "إلغاء",
+      tone: "danger",
+    });
+    if (!ok) return;
+    await auth.forgetDevice();
   };
 
   return (

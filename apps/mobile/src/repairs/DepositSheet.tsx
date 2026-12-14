@@ -10,6 +10,7 @@ import {
   FilterChips,
   LoadingState,
 } from "../components/ui";
+import { invalidateCache } from "../lib/memoryCache";
 import { api, ApiError, type PaymentMethod } from "../lib/api";
 import { makeIdempotencyKey } from "../sales/checkout";
 import { useAuth } from "../state/AuthProvider";
@@ -23,6 +24,7 @@ import {
   validateDeposit,
   type RepairDetail,
 } from "./logic";
+import { PaymentMethodCard } from "./PaymentMethodCard";
 
 export function DepositSheet({
   ticket,
@@ -94,6 +96,7 @@ export function DepositSheet({
         amount: checked.amount,
         payments: [{ account: method, amount: checked.amount }],
       });
+      invalidateCache("repairs");
       requestId.current = makeIdempotencyKey();
       setText("");
       onDone(updated);
@@ -149,6 +152,10 @@ export function DepositSheet({
             selected={method ?? ""}
             onSelect={setMethod}
           />
+          {(() => {
+            const selected = methods.find((item) => item.code === method);
+            return selected && selected.type !== "cash" ? <PaymentMethodCard method={selected} /> : null;
+          })()}
         </>
       ) : null}
 

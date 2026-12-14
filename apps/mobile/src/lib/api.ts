@@ -1,4 +1,5 @@
 import { repairQuery, type RepairDetail, type RepairPage, type RepairStats } from "../repairs/logic";
+import { IDEMPOTENCY_HEADER } from "../customers/logic";
 import type { FetchLike, FetchResponseLike } from "./connection";
 
 export interface Secrets {
@@ -20,6 +21,7 @@ export interface ApiRequestOptions {
   method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   body?: unknown;
   overrides?: Partial<Secrets>;
+  headers?: Record<string, string>;
 }
 
 export interface Me {
@@ -137,6 +139,50 @@ export interface ProductListResponse {
   total: number;
 }
 
+export interface CategoryListItem {
+  id: number;
+  name: string;
+  is_active: number | boolean;
+  product_count: number;
+}
+
+export interface ProductWriteBody {
+  name?: string;
+  type?: "accessory" | "spare_part";
+  category_id?: number | null;
+  sku?: string;
+  barcode?: string | null;
+  cost_price?: number;
+  sale_price?: number;
+  opening_qty?: number;
+  min_qty?: number;
+}
+
+/** Product row returned by create/update/activate/deactivate. */
+export interface SavedProduct {
+  id: number;
+  name: string;
+  sku?: string | null;
+  barcode?: string | null;
+  type: string;
+  category_id?: number | null;
+  category_name?: string | null;
+  cost_price?: number | null;
+  sale_price: number;
+  min_qty?: number | null;
+  image_path?: string | null;
+  thumb_path?: string | null;
+  is_active: number | boolean;
+  current_qty?: number | null;
+}
+
+/** A local file from expo-image-picker, sent as multipart/form-data. */
+export interface UploadFile {
+  uri: string;
+  name: string;
+  type: string;
+}
+
 export interface ProductProfileProduct {
   id: number;
   name: string;
@@ -148,6 +194,8 @@ export interface ProductProfileProduct {
   cost_price: number;
   sale_price: number;
   min_qty?: number | null;
+  image_path?: string | null;
+  thumb_path?: string | null;
   is_active: number | boolean;
   created_at?: string | null;
   current_qty?: number | null;
@@ -229,6 +277,37 @@ export interface PhoneListResponse {
   total: number;
 }
 
+/** One device in a new-phone batch; empty optional fields are omitted, never sent as "". */
+export interface NewPhoneItemBody {
+  storage?: string;
+  color?: string;
+  serial?: string;
+  imei: string;
+  imei2?: string;
+  cost_price: number;
+  sale_price: number;
+}
+
+export interface NewPhonesBody {
+  model_name: string;
+  items: NewPhoneItemBody[];
+}
+
+export interface UsedPhoneBody {
+  model_name: string;
+  imei: string;
+  imei2?: string;
+  serial?: string;
+  cost_price: number;
+  sale_price: number;
+  min_sale_price: number;
+  condition_notes: string;
+}
+
+export interface SavedPhoneRef {
+  id: number;
+}
+
 export interface PaymentMethod {
   code: string;
   name: string;
@@ -246,7 +325,10 @@ export interface CustomerListItem {
   notes?: string | null;
   credit_limit: number | null;
   is_active?: number | boolean;
+  created_at?: string | null;
   remaining?: number;
+  oldest_doc_date?: string | null;
+  document_count?: number;
 }
 
 export interface CustomerListResponse {
@@ -254,6 +336,81 @@ export interface CustomerListResponse {
   page: number;
   page_size: number;
   total: number;
+}
+
+export interface CustomerSummary {
+  customer: { id: number; name: string; phone?: string | null };
+  stats: {
+    invoice_count: number;
+    opening_count: number;
+    sales_total: number;
+    openings_total: number;
+    collected: number;
+    returned: number;
+    remaining: number;
+    credit_limit: number | null;
+  };
+}
+
+export interface CustomerStatementLine {
+  key: string;
+  date: string;
+  type: "sale" | "opening" | "payment" | "return" | string;
+  number: number | null;
+  doc_type?: "sales_invoice" | "customer_opening" | string | null;
+  doc_id?: number | null;
+  amount: number;
+  balance_after: number;
+  at?: string;
+  created_at?: string | null;
+  refund_amount?: number;
+  debt_reduction?: number;
+  origin?: string | null;
+  method: string | null;
+  method_code?: string | null;
+  status: "paid" | "unpaid" | string;
+  recorder: string | null;
+  note: string | null;
+}
+
+export interface CustomerStatementDocument {
+  id: number;
+  doc_type: "sales_invoice" | "customer_opening" | string;
+  number: number;
+  date: string;
+  total: number;
+  paid: number;
+  returned: number;
+  remaining: number;
+}
+
+export interface CustomerStatement {
+  customer: { id: number; name: string; phone: string | null };
+  documents: CustomerStatementDocument[];
+  total_remaining: number;
+  lines: CustomerStatementLine[];
+  cards: {
+    sales: number;
+    openings: number;
+    returns: number;
+    collected: number;
+    remaining: number;
+  };
+}
+
+export interface CustomerPaymentAllocation {
+  doc_id: number;
+  doc_type?: "sales_invoice" | "customer_opening" | string;
+  number?: number;
+  date?: string;
+  amount: number;
+}
+
+export interface CustomerPaymentResult {
+  dry_run: boolean;
+  allocations: CustomerPaymentAllocation[];
+  transaction_id?: number;
+  warning?: { code: "SAFE_LOW" | "DRAWER_LOW" | "WALLET_LOW" | string; message_ar: string };
 }
 
 export interface SaleListItem {
@@ -352,12 +509,259 @@ export interface SaleReturnCreateResponse {
   cash_refund?: number;
 }
 
+export interface PurchaseListItem {
+  id: number;
+  number: number;
+  kind: "products" | "phones" | string;
+  invoice_date: string;
+  subtotal: number;
+  tax: number;
+  total: number;
+  status: "posted" | "void" | string;
+  supplier_id: number | null;
+  supplier_name: string | null;
+  seller_name: string | null;
+  created_at: string;
+  is_individual: number | boolean;
+  paid: number;
+  returned: number;
+  remaining: number;
+  payment_status: "paid" | "partial" | "unpaid" | string;
+}
+
+export interface PurchasePage {
+  items: PurchaseListItem[];
+  page: number;
+  page_size: number;
+  total: number;
+  has_unposted?: boolean;
+}
+
+export interface PurchaseSummary {
+  month_purchases: number;
+  month_invoice_count: number;
+  month_returns: number;
+  payable: number;
+  overdue_count: number;
+  overdue_amount: number;
+}
+
+export interface PurchaseDetailItem {
+  id: number;
+  product_id: number | null;
+  phone_id: number | null;
+  description: string | null;
+  qty: number;
+  unit_cost: number;
+  discount: number;
+  line_total: number;
+  product_name: string | null;
+  category_name: string | null;
+  phone_brand: string | null;
+  phone_model: string | null;
+  imei: string | null;
+}
+
+export interface PurchaseDetail {
+  id: number;
+  number: number;
+  request_id?: string | null;
+  kind: "products" | "phones" | string;
+  supplier_id: number | null;
+  supplier_name: string | null;
+  invoice_date: string;
+  subtotal: number;
+  discount?: number;
+  tax_rate_bp?: number;
+  tax: number;
+  total: number;
+  notes: string | null;
+  status: "posted" | "void" | string;
+  created_at?: string;
+  is_individual: number | boolean;
+  items: PurchaseDetailItem[];
+}
+
+export interface IndividualPurchaseListItem {
+  id: number;
+  number: number;
+  kind: "products" | "phones" | string;
+  invoice_date: string;
+  total: number;
+  status: "posted" | "void" | string;
+  seller_name: string | null;
+  seller_phone: string | null;
+  national_id_masked: string | null;
+  paid: number;
+  returned: number;
+  remaining: number;
+  payment_status: "paid" | "partial" | "unpaid" | string;
+  devices: string | null;
+}
+
+export interface IndividualPurchasePage {
+  items: IndividualPurchaseListItem[];
+  page: number;
+  page_size: number;
+  total: number;
+}
+
+export interface IndividualPurchaseDetail {
+  id: number;
+  number: number;
+  kind: "products" | "phones" | string;
+  supplier_id: number | null;
+  supplier_name: string | null;
+  invoice_date: string;
+  subtotal: number;
+  discount?: number;
+  tax_rate_bp?: number;
+  tax: number;
+  total: number;
+  notes: string | null;
+  status: "posted" | "void" | string;
+  created_at?: string;
+  is_individual: number | boolean;
+  seller: { name: string | null; phone: string | null; national_id: string | null };
+  items: PurchaseDetailItem[];
+}
+
+export interface PurchaseReturnListItem {
+  id: number;
+  number: number;
+  return_date: string;
+  total_refund: number;
+  debt_reduction: number;
+  cash_refund: number;
+  reason: string | null;
+  purchase_invoice_id: number;
+  invoice_number: number | null;
+  supplier_name: string | null;
+  created_at: string;
+}
+
+export interface PurchaseReturnPage {
+  items: PurchaseReturnListItem[];
+  page: number;
+  page_size: number;
+  total: number;
+}
+
+export interface PurchaseReturnDetailItem {
+  id: number;
+  purchase_item_id: number;
+  product_id: number | null;
+  phone_id: number | null;
+  qty: number;
+  unit_cost: number;
+  line_total: number;
+  product_name: string | null;
+  phone_brand: string | null;
+  phone_model: string | null;
+  imei: string | null;
+}
+
+export interface PurchaseReturnDetail {
+  id: number;
+  number: number;
+  return_date: string;
+  total_refund: number;
+  debt_reduction: number;
+  reason: string | null;
+  invoice_number: number | null;
+  supplier_name: string | null;
+  items: PurchaseReturnDetailItem[];
+}
+
+export interface PurchaseCreateResponse {
+  id: number;
+  number: number;
+  kind: "products" | "phones" | string;
+  supplier_id: number | null;
+  supplier_name?: string | null;
+  invoice_date: string;
+  subtotal: number;
+  tax_rate_bp?: number;
+  tax: number;
+  total: number;
+  notes: string | null;
+  status: "posted" | "void" | string;
+  is_individual: number | boolean;
+  items: PurchaseDetailItem[];
+  warning?: { code: string; message_ar: string } | null;
+}
+
+export interface IndividualSellerLookup {
+  name: string | null;
+  phone: string | null;
+  national_id: string | null;
+}
+
+export interface PurchaseAttachment {
+  id: number;
+  invoice_id: number;
+  original_name: string;
+  mime: string;
+  size: number;
+  created_at: string;
+}
+
+export interface PurchaseReturnableItem {
+  id: number;
+  product_id: number | null;
+  phone_id: number | null;
+  qty: number;
+  unit_cost: number;
+  line_total: number;
+  product_name: string | null;
+  phone_brand: string | null;
+  phone_model: string | null;
+  imei: string | null;
+  phone_status: string | null;
+  returned_qty: number;
+  lot_remaining: number | null;
+  returnable_qty: number;
+}
+
+export interface PurchaseReturnable {
+  invoice: {
+    id: number;
+    number: number;
+    status: string;
+    tax_rate_bp: number;
+    supplier_id: number | null;
+    total: number;
+  };
+  items: PurchaseReturnableItem[];
+}
+
+export interface PurchaseReturnCreateBody {
+  purchase_invoice_id: number;
+  return_date: string;
+  reason?: string;
+  items: Array<{ purchase_item_id: number; qty: number }>;
+  request_id: string;
+}
+
+export interface PurchaseReturnCreateResponse {
+  id: number;
+  number: number;
+  return_date: string;
+  total_refund: number;
+  debt_reduction: number;
+  reason: string | null;
+  invoice_number: number | null;
+  supplier_name: string | null;
+  items: PurchaseReturnDetailItem[];
+}
+
 export class ApiError extends Error {
   constructor(
     public status: number,
     public code: string,
     public messageAr: string,
     public details?: Record<string, unknown>,
+    public fields?: Array<{ path: string; message_ar: string }>,
   ) {
     super(messageAr);
     this.name = "ApiError";
@@ -393,6 +797,17 @@ function errorFromResponse(status: number, payload: unknown): ApiError {
     body.details && typeof body.details === "object" && !Array.isArray(body.details)
       ? (body.details as Record<string, unknown>)
       : undefined;
+  const fields = Array.isArray(body.fields)
+    ? body.fields
+        .filter(
+          (field): field is { path: string; message_ar: string } =>
+            !!field &&
+            typeof field === "object" &&
+            typeof (field as Record<string, unknown>).path === "string" &&
+            typeof (field as Record<string, unknown>).message_ar === "string",
+        )
+        .map((field) => ({ path: field.path, message_ar: field.message_ar }))
+    : undefined;
   return new ApiError(
     status,
     typeof body.code === "string" ? body.code : "UNKNOWN",
@@ -400,6 +815,7 @@ function errorFromResponse(status: number, payload: unknown): ApiError {
       ? body.message_ar
       : "حدث خطأ غير متوقع",
     details,
+    fields,
   );
 }
 
@@ -414,13 +830,14 @@ async function fetchOnce(
   fetcher: FetchLike,
   url: string,
   init: RequestInit,
+  timeoutMs: number = REQUEST_TIMEOUT_MS,
 ): Promise<FetchResult> {
   const controller = new AbortController();
   let timedOut = false;
   const timer = setTimeout(() => {
     timedOut = true;
     controller.abort();
-  }, REQUEST_TIMEOUT_MS);
+  }, timeoutMs);
 
   try {
     const response = await fetcher(url, { ...init, signal: controller.signal });
@@ -456,9 +873,10 @@ export async function apiRequest<T>(
   const secrets = await deps.getSecrets();
   const fetcher: FetchLike =
     deps.fetcher ?? ((url, init) => globalThis.fetch(url, init));
+  const baseHeaders = buildHeaders(secrets, options.overrides, hasBody);
   const init: RequestInit = {
     method,
-    headers: buildHeaders(secrets, options.overrides, hasBody),
+    headers: options.headers ? { ...baseHeaders, ...options.headers } : baseHeaders,
     ...(hasBody ? { body: JSON.stringify(options.body) } : {}),
   };
   const send = (target: string) =>
@@ -482,6 +900,63 @@ export async function apiRequest<T>(
     result = await send(nextBaseUrl);
   }
 
+  if (!result.response.ok)
+    throw errorFromResponse(result.response.status, result.payload);
+  return result.payload as T;
+}
+
+/**
+ * Multipart upload (product image). Same credentials as `apiRequest`, but never retried:
+ * a duplicate POST would upload twice, and the product itself was already saved by the caller.
+ */
+export async function apiUpload<T>(
+  deps: ApiDeps,
+  path: string,
+  file: UploadFile,
+  field = "image",
+): Promise<T> {
+  const baseUrl = await deps.baseUrl();
+  if (!baseUrl) throw new ApiError(0, "NO_CONNECTION", "لا يوجد اتصال بالخادم");
+
+  const secrets = await deps.getSecrets();
+  const fetcher: FetchLike =
+    deps.fetcher ?? ((url, init) => globalThis.fetch(url, init));
+  const body = new FormData();
+  body.append(field, file as unknown as Blob);
+  const init: RequestInit = {
+    method: "POST",
+    headers: buildHeaders(secrets),
+    body,
+  };
+  // A 5 MB photo over the shop LAN is fine, but phone data is slow: allow more than
+  // the normal request timeout. The upload is still never retried.
+  const result = await fetchOnce(fetcher, `${baseUrl}/api/v1${path}`, init, 60_000);
+  if (!result.response.ok)
+    throw errorFromResponse(result.response.status, result.payload);
+  return result.payload as T;
+}
+
+/** Multipart upload of several files (phone photos). Never retried, same rules as `apiUpload`. */
+export async function apiUploadMany<T>(
+  deps: ApiDeps,
+  path: string,
+  files: UploadFile[],
+  field = "image",
+): Promise<T> {
+  const baseUrl = await deps.baseUrl();
+  if (!baseUrl) throw new ApiError(0, "NO_CONNECTION", "لا يوجد اتصال بالخادم");
+
+  const secrets = await deps.getSecrets();
+  const fetcher: FetchLike =
+    deps.fetcher ?? ((url, init) => globalThis.fetch(url, init));
+  const body = new FormData();
+  for (const file of files) body.append(field, file as unknown as Blob);
+  const init: RequestInit = {
+    method: "POST",
+    headers: buildHeaders(secrets),
+    body,
+  };
+  const result = await fetchOnce(fetcher, `${baseUrl}/api/v1${path}`, init, 60_000);
   if (!result.response.ok)
     throw errorFromResponse(result.response.status, result.payload);
   return result.payload as T;
@@ -567,6 +1042,21 @@ export const api = {
     return request<ProductListResponse>(`/products${suffix ? `?${suffix}` : ""}`);
   },
   getInventorySummary: () => request<InventorySummary>("/inventory/summary"),
+  listCategories: () => request<CategoryListItem[]>("/categories"),
+  createProduct: (body: ProductWriteBody) =>
+    request<SavedProduct>("/products", { method: "POST", body }),
+  updateProduct: (id: number, body: ProductWriteBody) =>
+    request<SavedProduct>(`/products/${id}`, { method: "PATCH", body }),
+  /** Activates or deactivates a product; history and stock are untouched. */
+  setProductActive: (id: number, active: boolean) =>
+    request<SavedProduct>(`/products/${id}/${active ? "activate" : "deactivate"}`, {
+      method: "POST",
+      body: {},
+    }),
+  uploadProductImage: async (id: number, file: UploadFile) =>
+    apiUpload<SavedProduct>(await appDeps(), `/products/${id}/image`, file),
+  deleteProductImage: (id: number) =>
+    request<{ ok: true }>(`/products/${id}/image`, { method: "DELETE" }),
   getProductProfile: (id: number, params: { page?: number; page_size?: number } = {}) => {
     const qs = new URLSearchParams();
     if (params.page) qs.set("page", String(params.page));
@@ -588,19 +1078,59 @@ export const api = {
     const suffix = qs.toString();
     return request<PhoneListResponse>(`/phones${suffix ? `?${suffix}` : ""}`);
   },
-  listPaymentMethods: (unit: "shop" | "repair" = "shop") =>
-    request<PaymentMethod[]>(`/accounts/payment-methods?unit=${unit}`),
-  listCustomers: (params: { search?: string; page?: number; page_size?: number; status?: string } = {}) => {
+  /** Opening-balance stock: records phones without a cash movement or a supplier. */
+  createNewPhones: (body: NewPhonesBody) =>
+    request<SavedPhoneRef[]>("/phones/new", { method: "POST", body }),
+  createUsedPhone: (body: UsedPhoneBody) =>
+    request<SavedPhoneRef>("/phones/used", { method: "POST", body }),
+  uploadPhoneImages: async (id: number, files: UploadFile[]) =>
+    apiUploadMany<unknown>(await appDeps(), `/phones/${id}/images`, files),
+  listPaymentMethods: (unit: "shop" | "repair" = "shop", options?: { includeMain?: boolean }) => {
+    const qs = new URLSearchParams();
+    qs.set("unit", unit);
+    if (options?.includeMain) qs.set("include_main", "1");
+    return request<PaymentMethod[]>(`/accounts/payment-methods?${qs.toString()}`);
+  },
+  listCustomers: (params: { search?: string; page?: number; page_size?: number; status?: string; due_only?: boolean } = {}) => {
     const qs = new URLSearchParams();
     if (params.search) qs.set("search", params.search);
     if (params.page) qs.set("page", String(params.page));
     if (params.page_size) qs.set("page_size", String(params.page_size));
     if (params.status) qs.set("status", params.status);
+    if (params.due_only) qs.set("due_only", "1");
     const suffix = qs.toString();
     return request<CustomerListResponse>(`/customers${suffix ? `?${suffix}` : ""}`);
   },
   createCustomer: (body: { name: string; phone?: string; notes?: string; credit_limit?: number | null }) =>
     request<CustomerListItem>("/customers", { method: "POST", body }),
+  updateCustomer: (id: number, body: Record<string, unknown>) =>
+    request<CustomerListItem>(`/customers/${id}`, { method: "PATCH", body }),
+  setCustomerStatus: (id: number, body: { is_active: boolean; reason?: string }) =>
+    request<CustomerListItem>(`/customers/${id}/status`, { method: "PATCH", body }),
+  getCustomerSummary: (id: number) => request<CustomerSummary>(`/customers/${id}/summary`),
+  getCustomerStatement: (
+    id: number,
+    params?: { status?: "all" | "paid" | "unpaid"; date_from?: string; date_to?: string },
+  ) => {
+    const qs = new URLSearchParams();
+    if (params?.status) qs.set("status", params.status);
+    if (params?.date_from) qs.set("date_from", params.date_from);
+    if (params?.date_to) qs.set("date_to", params.date_to);
+    const suffix = qs.toString();
+    return request<CustomerStatement>(`/customers/${id}/statement${suffix ? `?${suffix}` : ""}`);
+  },
+  collectCustomer: (id: number, body: unknown, idempotencyKey: string) =>
+    request<CustomerPaymentResult>(`/customers/${id}/collections`, {
+      method: "POST",
+      body,
+      headers: { [IDEMPOTENCY_HEADER]: idempotencyKey },
+    }),
+  createCustomerOpening: (id: number, body: unknown, idempotencyKey?: string) =>
+    request<{ ok: true; id: number }>(`/customers/${id}/opening`, {
+      method: "POST",
+      body,
+      ...(idempotencyKey ? { headers: { [IDEMPOTENCY_HEADER]: idempotencyKey } } : {}),
+    }),
   createSale: (body: unknown) =>
     request<SaleCreateResponse>("/sales", { method: "POST", body }),
   listSales: (params: { search?: string; return_filter?: string; page?: number; page_size?: number }) => {
@@ -621,6 +1151,124 @@ export const api = {
   /** Asks the server to print the sale receipt. Never retried automatically (it would print twice). */
   printSale: (id: number) =>
     request<{ ok: true; bytes: number }>(`/print/sales/${id}`, { method: "POST" }),
+  listPurchases: (params: {
+    search?: string;
+    kind?: string;
+    payment_status?: string;
+    supplier_id?: number;
+    date_from?: string;
+    date_to?: string;
+    page?: number;
+    page_size?: number;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params.search) qs.set("search", params.search);
+    if (params.kind) qs.set("kind", params.kind);
+    if (params.payment_status) qs.set("payment_status", params.payment_status);
+    if (params.supplier_id) qs.set("supplier_id", String(params.supplier_id));
+    if (params.date_from) qs.set("date_from", params.date_from);
+    if (params.date_to) qs.set("date_to", params.date_to);
+    if (params.page) qs.set("page", String(params.page));
+    if (params.page_size) qs.set("page_size", String(params.page_size));
+    const suffix = qs.toString();
+    return request<PurchasePage>(`/purchases${suffix ? `?${suffix}` : ""}`);
+  },
+  getPurchase: (id: number) => request<PurchaseDetail>(`/purchases/${id}`),
+  getPurchaseSummary: () => request<PurchaseSummary>("/purchases/summary"),
+  listIndividualPurchases: (params: { search?: string; page?: number; page_size?: number }) => {
+    const qs = new URLSearchParams();
+    if (params.search) qs.set("search", params.search);
+    if (params.page) qs.set("page", String(params.page));
+    if (params.page_size) qs.set("page_size", String(params.page_size));
+    const suffix = qs.toString();
+    return request<IndividualPurchasePage>(`/individual-purchases${suffix ? `?${suffix}` : ""}`);
+  },
+  getIndividualPurchase: (id: number) =>
+    request<IndividualPurchaseDetail>(`/individual-purchases/${id}`),
+  listPurchaseReturns: (params: { search?: string; page?: number; page_size?: number }) => {
+    const qs = new URLSearchParams();
+    if (params.search) qs.set("search", params.search);
+    if (params.page) qs.set("page", String(params.page));
+    if (params.page_size) qs.set("page_size", String(params.page_size));
+    const suffix = qs.toString();
+    return request<PurchaseReturnPage>(`/purchase-returns${suffix ? `?${suffix}` : ""}`);
+  },
+  getPurchaseReturn: (id: number) =>
+    request<PurchaseReturnDetail>(`/purchase-returns/${id}`),
+  createPurchase: (body: unknown) =>
+    request<PurchaseCreateResponse>("/purchases", { method: "POST", body }),
+  updatePurchase: (id: number, body: { supplier_id?: number; notes?: string; reason: string }) =>
+    request<PurchaseDetail>(`/purchases/${id}`, { method: "PATCH", body }),
+  getPurchaseReturnable: (id: number) =>
+    request<PurchaseReturnable>(`/purchases/${id}/returnable`),
+  createPurchaseReturn: (body: unknown) =>
+    request<PurchaseReturnCreateResponse>("/purchase-returns", { method: "POST", body }),
+  lookupIndividualSeller: (phone: string) => {
+    const qs = new URLSearchParams({ phone });
+    return request<IndividualSellerLookup | null>(`/individual-purchases/lookup?${qs.toString()}`);
+  },
+  uploadPurchaseAttachment: async (id: number, file: UploadFile) =>
+    apiUpload<PurchaseAttachment>(await appDeps(), `/purchases/${id}/attachments`, file, "file"),
+  listPurchaseAttachments: (id: number) =>
+    request<PurchaseAttachment[]>(`/purchases/${id}/attachments`),
+  deletePurchaseAttachment: (id: number, attachmentId: number, reason: string) =>
+    request<{ ok: true }>(`/purchases/${id}/attachments/${attachmentId}`, {
+      method: "DELETE",
+      body: { reason },
+    }),
+  getSettings: () => request<Record<string, string>>("/settings"),
+  // Server returns a plain SupplierRow[] (see desktop PurchasesPage.tsx api<SupplierRow[]> and
+  // server routes/suppliersRoutes.ts -> service.getSuppliers). Normalize at the call site with
+  // normalizeSupplierListResponse() to keep a single safe conversion.
+  listSuppliers: (params: { search?: string; status?: "active" | "inactive" | "all" } = {}) => {
+    const qs = new URLSearchParams();
+    if (params.search) qs.set("search", params.search);
+    if (params.status) qs.set("status", params.status);
+    const suffix = qs.toString();
+    return request<unknown>(`/suppliers${suffix ? `?${suffix}` : ""}`);
+  },
+  getSupplier: (id: number) => request<unknown>(`/suppliers/${id}/summary`),
+  getSupplierSummary: (id: number) => request<unknown>(`/suppliers/${id}/summary`),
+  getSupplierStatement: (id: number, params?: { status?: "all" | "paid" | "unpaid"; date_from?: string; date_to?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.status) qs.set("status", params.status);
+    if (params?.date_from) qs.set("date_from", params.date_from);
+    if (params?.date_to) qs.set("date_to", params.date_to);
+    const suffix = qs.toString();
+    return request<unknown>(`/suppliers/${id}/statement${suffix ? `?${suffix}` : ""}`);
+  },
+  listSupplierPurchases: (id: number, params?: { page?: number; page_size?: number; status?: "posted" | "void" | "all" }) => {
+    const qs = new URLSearchParams();
+    if (params?.page) qs.set("page", String(params.page));
+    if (params?.page_size) qs.set("page_size", String(params.page_size));
+    if (params?.status) qs.set("status", params.status);
+    const suffix = qs.toString();
+    return request<unknown>(`/suppliers/${id}/purchases${suffix ? `?${suffix}` : ""}`);
+  },
+  listSupplierProducts: (id: number, params?: { limit?: number }) => {
+    const qs = new URLSearchParams();
+    qs.set("limit", String(params?.limit ?? 50));
+    const suffix = qs.toString();
+    return request<unknown>(`/suppliers/${id}/top-products${suffix ? `?${suffix}` : ""}`);
+  },
+  getSupplierSchedule: (id: number) => request<unknown>(`/suppliers/${id}/schedule`),
+  getSupplierOverdueAlert: () => request<unknown>("/suppliers/schedule/overdue-alert"),
+  createSupplierSchedule: (id: number, body: unknown) =>
+    request<unknown>(`/suppliers/${id}/schedule`, { method: "POST", body }),
+  updateSupplierSchedule: (id: number, scheduleId: number, body: unknown) =>
+    request<unknown>(`/suppliers/${id}/schedule/${scheduleId}`, { method: "PATCH", body }),
+  postponeSupplierSchedule: (id: number, scheduleId: number, body: unknown) =>
+    request<unknown>(`/suppliers/${id}/schedule/${scheduleId}/postpone`, { method: "POST", body }),
+  cancelSupplierSchedule: (id: number, scheduleId: number, body: unknown) =>
+    request<unknown>(`/suppliers/${id}/schedule/${scheduleId}/cancel`, { method: "POST", body }),
+  paySupplier: (id: number, body: unknown, idempotencyKey: string) =>
+    request<unknown>(`/suppliers/${id}/payments`, { method: "POST", body, headers: { "X-Idempotency-Key": idempotencyKey } }),
+  createSupplier: (body: unknown) =>
+    request<unknown>("/suppliers", { method: "POST", body }),
+  updateSupplier: (id: number, body: unknown) =>
+    request<unknown>(`/suppliers/${id}`, { method: "PATCH", body }),
+  setSupplierStatus: (id: number, body: { is_active: boolean; reason?: string }) =>
+    request<unknown>(`/suppliers/${id}/status`, { method: "PATCH", body }),
   listRepairs: (params: { status: string; search: string; page: number }) =>
     request<RepairPage>(`/repairs?${repairQuery(params)}`),
   repairStats: (params: { status: string; search: string }) =>

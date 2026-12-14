@@ -37,6 +37,7 @@ export type TicketRow = {
   cancel_reason: string | null;
   related_ticket_id: number | null;
   notes: string | null;
+  technician_id: number | null;
 };
 export type PartRow = {
   id: number;
@@ -185,10 +186,15 @@ export function getTicket(db: Db, id: number): TicketRow | undefined {
 export function getTicketSummary(
   db: Db,
   id: number,
-): (TicketRow & Record<string, number>) | undefined {
+): (TicketRow & Record<string, unknown>) | undefined {
   return db
-    .prepare(`SELECT t.*, ${AGG} FROM repair_tickets t WHERE t.id = ?`)
-    .get(id) as (TicketRow & Record<string, number>) | undefined;
+    .prepare(
+      `SELECT t.*, ${AGG}, u.name AS technician_name
+         FROM repair_tickets t
+         LEFT JOIN users u ON u.id = t.technician_id
+        WHERE t.id = ?`,
+    )
+    .get(id) as (TicketRow & Record<string, unknown>) | undefined;
 }
 
 type TicketFilterInput = {
@@ -267,10 +273,14 @@ export function listTickets(
     .prepare(
       `SELECT t.id, t.number, t.customer_name, t.customer_phone, t.device_model, t.fault, t.status,
          t.estimated_price, t.final_price, t.received_at, t.ready_at, t.delivered_at, t.cancelled_at,
+         t.technician_id, u.name AS technician_name,
+         EXISTS(SELECT 1 FROM repair_price_requests r WHERE r.ticket_id = t.id AND r.status = 'pending') AS has_pending_price_request,
          COALESCE((SELECT SUM(amount) FROM repair_payments WHERE ticket_id = t.id AND type = 'deposit'), 0) AS deposits_paid,
          COALESCE((SELECT SUM(amount) FROM repair_payments WHERE ticket_id = t.id AND type IN ('deposit','final')), 0)
            - COALESCE((SELECT SUM(amount) FROM repair_payments WHERE ticket_id = t.id AND type = 'refund'), 0) AS paid_net
-       FROM repair_tickets t WHERE ${filter}
+       FROM repair_tickets t
+       LEFT JOIN users u ON u.id = t.technician_id
+       WHERE ${filter}
        ORDER BY ${orderPrefix}t.id DESC LIMIT ? OFFSET ?`,
     )
     .all(...params, ...orderParams, input.pageSize, offset) as Array<Record<string, unknown>>;

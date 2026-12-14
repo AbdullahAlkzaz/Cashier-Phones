@@ -56,6 +56,7 @@ export const PERMISSION_CATALOG = [
   "action.category.manage",
   "action.product.manage",
   "action.inventory.import",
+  "action.shortages.export",
   "action.stocktake.count",
   "action.stocktake.approve",
   "action.phone.manage",
@@ -103,6 +104,7 @@ export const PERMISSION_CATALOG = [
   "action.backup.manage",
   "action.security.manage",
   "view.cost",
+  "view.shortages",
   "view.repairs.all",
   "settings.read_minimal",
 ] as const;

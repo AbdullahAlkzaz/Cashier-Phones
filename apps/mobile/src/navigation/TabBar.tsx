@@ -1,16 +1,16 @@
 import { useState } from "react";
-import { Alert, Image, Pressable, StyleSheet, View } from "react-native";
+import { Image, Pressable, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Icon } from "../components/Icon";
 import { NOTCH_DATA } from "./notchShape";
 import { AppText, BottomSheet } from "../components/ui";
-import { requestNewSale } from "../sales/intent";
 import { usePermissions } from "../state/PermissionsProvider";
 import { colors, layout, radii, spacing } from "../theme";
-import { requestRepairIntake } from "../repairs/intent";
 import { MORE_ROUTE } from "./nav";
 import { useNavigation } from "./NavigationProvider";
-import { contextAction, splitTabs, visibleQuickActions, type QuickAction } from "./quickActions";
+import { useFeedback } from "../ui/FeedbackProvider";
+import { handlerForQuickAction } from "./quickActionHandlers";
+import { contextActions, splitTabs, visibleQuickActions, type QuickAction } from "./quickActions";
 
 const BAR_HEIGHT = 60;
 const NOTCH_WIDTH = 112;
@@ -26,12 +26,15 @@ interface TabItem {
 }
 
 export function TabBar() {
+  const { toast } = useFeedback();
   const { currentRoute, navigate, layout: navLayout } = useNavigation();
   const { can } = usePermissions();
   const insets = useSafeAreaInsets();
   const [sheetOpen, setSheetOpen] = useState(false);
+  const [chooserOpen, setChooserOpen] = useState(false);
   const actions = visibleQuickActions(can);
-  const current = contextAction(currentRoute, can);
+  const currentActions = contextActions(currentRoute, can);
+  const current = currentActions[0];
   const moreActive =
     currentRoute === MORE_ROUTE ||
     navLayout.more.some((screen) => screen.route === currentRoute);
@@ -53,13 +56,32 @@ export function TabBar() {
 
   function run(action: QuickAction) {
     if (!action.available) {
-      Alert.alert(action.label, "الشاشة دي لسه قيد التجهيز وهتتفعّل في التحديث القادم.");
+      toast({ message: "الشاشة دي لسه قيد التجهيز وهتتفعّل في التحديث القادم.", tone: "info" });
       return;
     }
-    if (action.key === "new-sale") requestNewSale();
-    if (action.key === "repair-intake") requestRepairIntake();
+    handlerForQuickAction(action)?.();
     navigate(action.route);
   }
+
+  const renderActionRow = (action: QuickAction) => (
+    <Pressable
+      key={action.key}
+      accessibilityRole="button"
+      accessibilityLabel={action.label}
+      onPress={() => {
+        setSheetOpen(false);
+        setChooserOpen(false);
+        run(action);
+      }}
+      style={[styles.actionRow, !action.available ? styles.actionRowOff : null]}
+    >
+      <View style={styles.actionIcon}>
+        <Icon name={action.icon} size={22} color={colors.brand} />
+      </View>
+      <AppText style={styles.actionLabel}>{action.label}</AppText>
+      {!action.available ? <AppText style={styles.soon}>قريبًا</AppText> : null}
+    </Pressable>
+  );
 
   const renderTab = (item: TabItem) => (
     <Pressable
@@ -114,9 +136,21 @@ export function TabBar() {
         {hasFab ? (
           <View style={styles.fabLayer} pointerEvents="box-none">
             <Pressable
-              onPress={() => (current ? run(current) : setSheetOpen(true))}
+              onPress={() => {
+                if (!current) {
+                  setSheetOpen(true);
+                  return;
+                }
+                if (currentActions.length === 1) {
+                  run(current);
+                  return;
+                }
+                setChooserOpen(true);
+              }}
               accessibilityRole="button"
-              accessibilityLabel={current?.label ?? "إضافة سريعة"}
+              accessibilityLabel={
+                !current ? "إضافة سريعة" : currentActions.length === 1 ? current.label : "إضافة جديدة"
+              }
               style={({ pressed }) => [styles.fab, pressed ? styles.fabPressed : null]}
             >
               <Icon name="plus" size={24} color={colors.white} />
@@ -125,25 +159,12 @@ export function TabBar() {
         ) : null}
       </View>
 
+      <BottomSheet visible={chooserOpen} onClose={() => setChooserOpen(false)} title="إضافة جديدة">
+        {currentActions.map(renderActionRow)}
+      </BottomSheet>
+
       <BottomSheet visible={sheetOpen} onClose={() => setSheetOpen(false)} title="إضافة سريعة">
-        {actions.map((action) => (
-          <Pressable
-            key={action.key}
-            accessibilityRole="button"
-            accessibilityLabel={action.label}
-            onPress={() => {
-              setSheetOpen(false);
-              run(action);
-            }}
-            style={[styles.actionRow, !action.available ? styles.actionRowOff : null]}
-          >
-            <View style={styles.actionIcon}>
-              <Icon name={action.icon} size={22} color={colors.brand} />
-            </View>
-            <AppText style={styles.actionLabel}>{action.label}</AppText>
-            {!action.available ? <AppText style={styles.soon}>قريبًا</AppText> : null}
-          </Pressable>
-        ))}
+        {actions.map(renderActionRow)}
       </BottomSheet>
     </>
   );

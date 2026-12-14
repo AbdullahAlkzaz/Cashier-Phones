@@ -2,10 +2,17 @@ import type { Db } from "../db/index.js";
 import { AppError, Errors } from "../errors.js";
 import * as repo from "../repositories/inventoryRepository.js";
 import { audit } from "./auditService.js";
+import { normalizeSearchDigits } from "../search.js";
 import * as imageService from "./productImageService.js";
 
 function clean(value: string | undefined): string | null {
   return value && value.trim() ? value.trim() : null;
+}
+
+/** SKU/barcode are stored with Western digits so scanning and searching always match. */
+function cleanCode(value: string | null | undefined): string | null {
+  const text = value ? normalizeSearchDigits(value) : "";
+  return text || null;
 }
 
 function rethrowConstraint(error: unknown): never {
@@ -68,7 +75,7 @@ export function getProducts(
   },
 ) {
   const page = repo.listProducts(db, {
-    search: input.search,
+    search: normalizeSearchDigits(input.search),
     categoryId: input.category_id,
     type: input.type,
     active: input.active,
@@ -109,8 +116,8 @@ export function createProduct(db: Db, input: Record<string, unknown>) {
     throw Errors.categoryNotFound();
   const normalized: Record<string, unknown> = {
     ...input,
-    sku: clean(input.sku as string | undefined),
-    barcode: clean(input.barcode as string | undefined),
+    sku: cleanCode(input.sku as string | undefined),
+    barcode: cleanCode(input.barcode as string | undefined),
     category_id: input.category_id ?? null,
   };
   try {
@@ -163,9 +170,9 @@ export function updateProduct(
     throw Errors.categoryNotFound();
   const normalized = { ...input };
   if ("sku" in normalized)
-    normalized.sku = clean(normalized.sku as string | undefined);
+    normalized.sku = cleanCode(normalized.sku as string | undefined);
   if ("barcode" in normalized)
-    normalized.barcode = clean(normalized.barcode as string | undefined);
+    normalized.barcode = cleanCode(normalized.barcode as string | undefined);
   let after: Record<string, unknown> | undefined;
   try {
     db.transaction(() => {

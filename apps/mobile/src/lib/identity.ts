@@ -2,6 +2,17 @@ import type { FetchLike } from "./connection";
 import { hmacSha256Hex, sha256Hex } from "./sha256";
 
 function makeNonce(): string {
+  const cryptoObj = globalThis.crypto as
+    | { getRandomValues?: (array: Uint8Array) => Uint8Array }
+    | undefined;
+  if (cryptoObj?.getRandomValues) {
+    const bytes = new Uint8Array(16);
+    cryptoObj.getRandomValues(bytes);
+    let out = "";
+    for (const b of bytes) out += b.toString(16).padStart(2, "0");
+    return out;
+  }
+  // No Web Crypto available: keep shape/length but do not invent a dependency.
   let out = "";
   for (let i = 0; i < 32; i++) out += Math.floor(Math.random() * 16).toString(16);
   return out;

@@ -418,8 +418,10 @@ describe("supplier schedule UI", () => {
 
   it("colors the payable card red when we owe money and calm green when we do not", async () => {
     renderDetails([], true);
-    const label = await screen.findByText("باقي له");
-    const card = label.parentElement!.parentElement!;
+    // the payable card is the one carrying the pay button (a zero card shows first while the statement loads)
+    const card = (await screen.findByRole("button", { name: "سدّد دفعة" })).closest(
+      "[data-stat-card]",
+    ) as HTMLElement;
     expect(card.className).toContain("bg-red-600");
     expect(within(card).getByRole("button", { name: "سدّد دفعة" })).toBeTruthy();
     expect(card.querySelector("[class*='bg-white']")).toBeTruthy();
@@ -429,7 +431,7 @@ describe("supplier schedule UI", () => {
     statementResponse = makeStatement();
     renderDetails([], true);
     const zeroLabel = await screen.findByText("لا يوجد مستحق");
-    const zeroCard = zeroLabel.parentElement!.parentElement!;
+    const zeroCard = zeroLabel.closest("[data-stat-card]") as HTMLElement;
     expect(zeroCard.className).toContain("bg-emerald-50");
     expect(within(zeroCard).queryByRole("button", { name: "سدّد دفعة" })).toBeNull();
   });

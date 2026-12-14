@@ -1,8 +1,9 @@
 import { normalizeServerAddress } from "@cashier/shared";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { interpretQrScan, resolvePairingMode } from "../lib/pairingFlow";
+import { interpretQrScan } from "../lib/pairingFlow";
 import {
+  Linking,
   Pressable,
   StyleSheet,
   View,
@@ -17,8 +18,6 @@ import {
   Field,
   Screen,
   ScreenHeader,
-  Subtitle,
-  Title,
   colors,
 } from "../components/ui";
 import { radii, spacing } from "../theme";
@@ -30,7 +29,7 @@ export function PairingScreen() {
   const [permission, requestPermission] = useCameraPermissions();
   const [mode, setMode] = useState<Mode>("manual");
   const userSetMode = useRef(false);
-  const [serverUrl, setServerUrl] = useState("http://192.168.1.2:4800");
+  const [serverUrl, setServerUrl] = useState("");
   const [code, setCode] = useState("");
   const [errors, setErrors] = useState<{ serverUrl?: string; code?: string }>({});
   const [banner, setBanner] = useState<string | null>(null);
@@ -45,9 +44,6 @@ export function PairingScreen() {
     if (permission.granted || permission.canAskAgain) setMode("scan");
   }, [permission]);
 
-  // If camera is permanently denied, manual mode always works.
-  const resolvedMode: Mode = resolvePairingMode(mode, permission);
-
   const submitManual = async () => {
     setBanner(null);
     const next: { serverUrl?: string; code?: string } = {};
@@ -59,7 +55,9 @@ export function PairingScreen() {
         error instanceof Error ? error.message : "عنوان جهاز الكاشير غير صحيح";
     }
     const digits = code.replace(/[^\d\u0660-\u0669\u06f0-\u06f9]/g, "");
-    const ascii = digits.replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/[۰-۹]/g, (d) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d)));
+    const ascii = digits
+      .replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)))
+      .replace(/[۰-۹]/g, (d) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d)));
     if (!/^\d{6}$/.test(ascii)) next.code = "أدخل كود الربط المكوّن من 6 أرقام";
 
     setErrors(next);
@@ -106,22 +104,26 @@ export function PairingScreen() {
     [auth, busy],
   );
 
-  const showScan =
-    resolvedMode === "scan" && permission?.granted && !pairingName;
+  const cameraGranted = permission?.granted ?? false;
   const canAskCamera = permission?.canAskAgain ?? true;
-  const cameraDenied = permission && !permission.granted && !permission.canAskAgain;
+  const cameraDenied = permission !== null && !cameraGranted && !canAskCamera;
+  const showScan = mode === "scan" && cameraGranted && !pairingName;
 
   return (
     <Screen>
-      <ScreenHeader icon="link" title="ربط الجهاز" subtitle="امسح QR أو أدخل الكود يدويًا" />
+      <ScreenHeader icon="qr-code" title="ربط الجهاز" />
+
       <Card>
-        <Subtitle>
-          امسح رمز QR من جهاز الكاشير، أو أدخل العنوان والكود يدويًا.
-        </Subtitle>
+        <View style={styles.steps}>
+          <Step number={1} text="على جهاز الكاشير افتح «الموظفين» من القائمة." />
+          <Step number={2} text="اختر تبويب «الأجهزة»." />
+          <Step number={3} text="اضغط «إضافة جهاز» ثم «إنشاء كود الربط»." />
+          <Step number={4} text="امسح رمز QR الظاهر هنا، أو أدخل العنوان والكود يدويًا." />
+        </View>
 
         <View style={styles.modeRow}>
           <Pressable
-            style={[styles.modeBtn, resolvedMode === "scan" ? styles.modeBtnActive : null]}
+            style={[styles.modeBtn, mode === "scan" ? styles.modeBtnActive : null]}
             onPress={() => {
               userSetMode.current = true;
               setBanner(null);
@@ -129,13 +131,14 @@ export function PairingScreen() {
               setMode("scan");
             }}
             accessibilityRole="button"
+            accessibilityState={{ selected: mode === "scan" }}
           >
-            <AppText style={[styles.modeText, resolvedMode === "scan" ? styles.modeTextActive : null]}>
+            <AppText style={[styles.modeText, mode === "scan" ? styles.modeTextActive : null]}>
               مسح QR
             </AppText>
           </Pressable>
           <Pressable
-            style={[styles.modeBtn, resolvedMode === "manual" ? styles.modeBtnActive : null]}
+            style={[styles.modeBtn, mode === "manual" ? styles.modeBtnActive : null]}
             onPress={() => {
               userSetMode.current = true;
               setBanner(null);
@@ -143,8 +146,9 @@ export function PairingScreen() {
               setMode("manual");
             }}
             accessibilityRole="button"
+            accessibilityState={{ selected: mode === "manual" }}
           >
-            <AppText style={[styles.modeText, resolvedMode === "manual" ? styles.modeTextActive : null]}>
+            <AppText style={[styles.modeText, mode === "manual" ? styles.modeTextActive : null]}>
               إدخال يدوي
             </AppText>
           </Pressable>
@@ -158,40 +162,44 @@ export function PairingScreen() {
           </View>
         ) : null}
 
-        {resolvedMode === "scan" ? (
+        {mode === "scan" ? (
           <View style={styles.scanArea}>
-            {showScan ? (
-              <View style={styles.cameraWrap}>
+            <View style={styles.viewfinder}>
+              {showScan ? (
                 <CameraView
-                  style={styles.camera}
+                  style={StyleSheet.absoluteFill}
                   facing="back"
                   barcodeScannerSettings={{ barcodeTypes: ["qr"] }}
                   onBarcodeScanned={scanLock.current ? undefined : handleBarcode}
                 />
-              </View>
-            ) : (
-              <View style={styles.cameraFallback}>
-                <AppText style={styles.fallbackText}>
-                  {cameraDenied
-                    ? "صلاحية الكاميرا مرفوضة. يمكنك السماح بها من إعدادات الجهاز أو استخدام الإدخال اليدوي."
-                    : "نحتاج صلاحية الكاميرا لمسح رمز الربط."}
-                </AppText>
-                {canAskCamera ? (
-                  <Button
-                    label="السماح بالكاميرا"
-                    onPress={() => void requestPermission()}
-                  />
-                ) : null}
-                <Button
-                  label="إدخال يدوي"
-                  onPress={() => setMode("manual")}
-                  tone="quiet"
-                />
-              </View>
-            )}
-            {scanMessage ? (
-              <AppText style={styles.scanMessage}>{scanMessage}</AppText>
-            ) : null}
+              ) : (
+                <View style={styles.viewfinderEmpty}>
+                  <AppText style={styles.fallbackText}>
+                    {cameraDenied
+                      ? "صلاحية الكاميرا مرفوضة. افتح إعدادات الجهاز للسماح بها، أو اختر الإدخال اليدوي."
+                      : "نحتاج صلاحية الكاميرا لمسح رمز الربط."}
+                  </AppText>
+                  {cameraDenied ? (
+                    <Button
+                      label="فتح إعدادات الجهاز"
+                      icon="settings"
+                      onPress={() => void Linking.openSettings()}
+                    />
+                  ) : (
+                    <Button
+                      label="السماح بالكاميرا"
+                      icon="camera"
+                      onPress={() => void requestPermission()}
+                    />
+                  )}
+                </View>
+              )}
+              <View style={[styles.corner, styles.cornerTopStart]} />
+              <View style={[styles.corner, styles.cornerTopEnd]} />
+              <View style={[styles.corner, styles.cornerBottomStart]} />
+              <View style={[styles.corner, styles.cornerBottomEnd]} />
+            </View>
+            {scanMessage ? <AppText style={styles.scanMessage}>{scanMessage}</AppText> : null}
           </View>
         ) : (
           <View style={styles.manual}>
@@ -203,14 +211,17 @@ export function PairingScreen() {
               keyboardType="url"
               error={errors.serverUrl ?? null}
               inputRef={serverRef}
+              inputStyle={styles.ltrInput}
             />
             <Field
               label="كود الربط"
               value={code}
               onChangeText={setCode}
               placeholder="6 أرقام"
-              keyboardType="numeric"
+              keyboardType="number-pad"
+              maxLength={6}
               error={errors.code ?? null}
+              inputStyle={styles.codeInput}
             />
             <Button label="ربط الجهاز" onPress={submitManual} loading={busy} />
           </View>
@@ -220,38 +231,95 @@ export function PairingScreen() {
   );
 }
 
+function Step({ number, text }: { number: number; text: string }) {
+  return (
+    <View style={styles.step}>
+      <View style={styles.stepNumber}>
+        <AppText style={styles.stepNumberText}>{number}</AppText>
+      </View>
+      <AppText style={styles.stepText}>{text}</AppText>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
-  modeRow: { flexDirection: "row", gap: spacing.sm },
-  modeBtn: {
-    flex: 1,
-    minHeight: 48,
-    borderRadius: radii.pill,
-    borderWidth: 1,
-    borderColor: colors.line,
+  steps: { gap: spacing.sm },
+  step: { flexDirection: "row", alignItems: "flex-start", gap: spacing.sm },
+  stepNumber: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    backgroundColor: colors.brandSoft,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: colors.white,
   },
-  modeBtnActive: { backgroundColor: colors.brandSoft, borderColor: colors.brand },
+  stepNumberText: { color: colors.brandDark, fontSize: 12, fontWeight: "800" },
+  stepText: { flex: 1, color: colors.text, fontSize: 14, lineHeight: 22 },
+
+  modeRow: {
+    flexDirection: "row",
+    gap: 3,
+    padding: 3,
+    marginTop: spacing.xs,
+    borderRadius: radii.pill,
+    backgroundColor: colors.graySoft,
+  },
+  modeBtn: {
+    flex: 1,
+    minHeight: 44,
+    borderRadius: radii.pill,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  modeBtnActive: { backgroundColor: colors.white, borderWidth: 1, borderColor: colors.line },
   modeText: { color: colors.muted, fontSize: 14, fontWeight: "700" },
   modeTextActive: { color: colors.brandDark },
+
   scanArea: { gap: spacing.md },
-  cameraWrap: {
-    overflow: "hidden",
+  viewfinder: {
+    width: "100%",
+    aspectRatio: 1,
     borderRadius: radii.card,
+    overflow: "hidden",
     borderWidth: 1,
     borderColor: colors.line,
-    backgroundColor: colors.navy,
+    backgroundColor: colors.graySoft,
   },
-  camera: { width: "100%", height: 280 },
-  cameraFallback: { gap: spacing.md, paddingVertical: spacing.sm },
-  fallbackText: { color: colors.muted, fontSize: 14, lineHeight: 22 },
+  viewfinderEmpty: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: spacing.lg,
+    padding: spacing.xl,
+  },
+  fallbackText: { color: colors.muted, fontSize: 14, lineHeight: 22, textAlign: "center" },
+  corner: {
+    position: "absolute",
+    width: 26,
+    height: 26,
+    borderColor: colors.brand,
+  },
+  cornerTopStart: { top: spacing.md, start: spacing.md, borderTopWidth: 3, borderStartWidth: 3, borderTopStartRadius: 8 },
+  cornerTopEnd: { top: spacing.md, end: spacing.md, borderTopWidth: 3, borderEndWidth: 3, borderTopEndRadius: 8 },
+  cornerBottomStart: { bottom: spacing.md, start: spacing.md, borderBottomWidth: 3, borderStartWidth: 3, borderBottomStartRadius: 8 },
+  cornerBottomEnd: { bottom: spacing.md, end: spacing.md, borderBottomWidth: 3, borderEndWidth: 3, borderBottomEndRadius: 8 },
   scanMessage: { color: colors.red, fontSize: 14, textAlign: "center", fontWeight: "600" },
+
   pairingState: {
     backgroundColor: colors.brandSoft,
     borderRadius: radii.input,
     padding: spacing.md,
   },
   pairingText: { color: colors.brandDark, fontSize: 14, fontWeight: "700", textAlign: "center" },
+
   manual: { gap: spacing.md },
+  ltrInput: { textAlign: "left", writingDirection: "ltr" },
+  codeInput: {
+    minHeight: 60,
+    fontSize: 26,
+    fontWeight: "800",
+    letterSpacing: 8,
+    textAlign: "center",
+    writingDirection: "ltr",
+  },
 });

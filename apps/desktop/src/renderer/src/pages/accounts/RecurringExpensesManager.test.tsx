@@ -44,29 +44,58 @@ describe("RecurringExpensesManager", () => {
   });
   afterEach(cleanup);
 
-  it("shows errors on fields instead of disabling the save button", async () => {
-    render(<RecurringExpensesManager accounts={accounts} onChanged={vi.fn()} />);
+  // The add/edit form lives in a dialog now: open it from the page button first.
+  const openAddDialog = async () => {
+    await waitFor(() =>
+      expect(screen.getAllByRole("button", { name: "إضافة بند دوري" }).length).toBeGreaterThan(0),
+    );
+    fireEvent.click(screen.getAllByRole("button", { name: "إضافة بند دوري" })[0] as HTMLElement);
     await waitFor(() =>
       expect((screen.getByLabelText("تصنيف البند") as HTMLSelectElement).options.length).toBe(1),
     );
-    const save = screen.getByRole("button", { name: "إضافة بند دوري" }) as HTMLButtonElement;
+  };
+  // The page has two "إضافة بند دوري" buttons of type=button; the dialog's one is the submit.
+  const submitButton = () =>
+    screen
+      .getAllByRole("button", { name: "إضافة بند دوري" })
+      .find((button) => button.getAttribute("type") === "submit") as HTMLButtonElement;
+
+  it("shows errors on fields instead of disabling the save button", async () => {
+    render(<RecurringExpensesManager accounts={accounts} onChanged={vi.fn()} />);
+    await openAddDialog();
+    const save = submitButton();
     expect(save.disabled).toBe(false);
     fireEvent.click(save);
     expect(screen.getByText(/مشكلة لازم تتصلح/)).toBeTruthy();
     expect(screen.getByText("اكتب اسم البند")).toBeTruthy();
-    expect(screen.getByText("تاريخ غير صحيح")).toBeTruthy();
+    // The start date starts as today, so an empty form no longer reports it as invalid.
+    expect(screen.queryByText("تاريخ غير صحيح")).toBeNull();
+    expect((screen.getByLabelText("تاريخ البداية") as HTMLInputElement).value).toMatch(
+      /^\d{4}-\d{2}-\d{2}$/,
+    );
     expect(apiMock.mock.calls.some(([, options]) => options?.method === "POST")).toBe(false);
   });
 
   it("uses the main safe first in the default-account list", async () => {
     render(<RecurringExpensesManager accounts={accounts} onChanged={vi.fn()} />);
-    await waitFor(() =>
-      expect((screen.getByLabelText("الخزنة الافتراضية") as HTMLSelectElement).options.length).toBe(3),
-    );
-    const options = Array.from(
-      (screen.getByLabelText("الخزنة الافتراضية") as HTMLSelectElement).options,
-    ).map((option) => option.value);
-    expect(options).toEqual(["", "main", "shop"]);
+    await openAddDialog();
+    const select = screen.getByLabelText("الخزنة الافتراضية للدفع") as HTMLSelectElement;
+    expect(select.options.length).toBe(3);
+    expect(Array.from(select.options).map((option) => option.value)).toEqual(["", "main", "shop"]);
+  });
+
+  it("lets the due-day control follow the period", async () => {
+    render(<RecurringExpensesManager accounts={accounts} onChanged={vi.fn()} />);
+    await openAddDialog();
+    const dueDay = () => screen.getByLabelText("يوم الاستحقاق") as HTMLInputElement | HTMLSelectElement;
+    expect(dueDay().tagName).toBe("INPUT");
+    expect(dueDay().value).toBe("28");
+    fireEvent.change(screen.getByLabelText("الدورة"), { target: { value: "weekly" } });
+    expect(dueDay().tagName).toBe("SELECT");
+    expect(dueDay().value).toBe("6");
+    fireEvent.change(screen.getByLabelText("الدورة"), { target: { value: "monthly" } });
+    expect(dueDay().tagName).toBe("INPUT");
+    expect(dueDay().value).toBe("28");
   });
 
   it("hides management actions without permission", async () => {

@@ -17,14 +17,18 @@ import {
   productCreateSchema,
   productListSchema,
   productUpdateSchema,
+  shortageExportSchema,
+  shortageListSchema,
+  can,
 } from "@cashier/shared";
 import type { Db } from "../db/index.js";
-import { requestActor } from "../auth/requestContext.js";
-import { Errors } from "../errors.js";
+import { isAuthEnforced, requestActor, requestAuth } from "../auth/requestContext.js";
+import { AppError, Errors } from "../errors.js";
 import * as repo from "../repositories/inventoryRepository.js";
 import * as service from "../services/inventoryService.js";
 import * as importService from "../services/productImportService.js";
 import * as imageService from "../services/productImageService.js";
+import * as shortagesService from "../services/shortagesService.js";
 
 type Guard = (request: FastifyRequest) => Promise<void>;
 interface RouteDeps {
@@ -183,6 +187,37 @@ export function registerInventoryRoutes(
   app.get("/api/v1/inventory/summary", async () =>
     service.getInventorySummary(db),
   );
+  app.get("/api/v1/inventory/shortages", async (request) => {
+    const q = shortageListSchema.parse(request.query);
+    const rows = shortagesService.getShortages(db, q);
+    const ctx = requestAuth(request);
+    const canViewCost =
+      !isAuthEnforced(db) ||
+      !!(ctx && (ctx.isOwnerSession || ctx.elevated || can(ctx.permissions, "view.cost")));
+    if (canViewCost) return rows;
+    return {
+      ...rows,
+      items: rows.items.map(({ last_unit_cost: _cost, ...rest }) => rest),
+    };
+  });
+  app.post("/api/v1/inventory/shortages/export", async (request, reply) => {
+    const body = shortageExportSchema.parse(request.body);
+    const ctx = requestAuth(request);
+    const canViewCost =
+      !isAuthEnforced(db) ||
+      !!(ctx && (ctx.isOwnerSession || ctx.elevated || can(ctx.permissions, "view.cost")));
+    if (body.include_last_cost && !canViewCost) {
+      throw new AppError(403, "COST_FORBIDDEN", "ليست لديك صلاحية عرض تكلفة الشراء");
+    }
+    const buffer = await shortagesService.buildShortagesExport(db, {
+      items: body.items,
+      include_last_cost: body.include_last_cost && canViewCost,
+    });
+    return reply
+      .header("content-disposition", 'attachment; filename="shortages.xlsx"')
+      .type(IMPORT_XLSX_TYPE)
+      .send(buffer);
+  });
   app.get(
     "/api/v1/inventory/import/template",
     { preHandler: requireOwner },

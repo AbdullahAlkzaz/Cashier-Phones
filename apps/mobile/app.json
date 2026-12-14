@@ -7,6 +7,7 @@
     "userInterfaceStyle": "light",
     "android": {
       "package": "com.cashier.mobile",
+      "softwareKeyboardLayoutMode": "resize",
       "allowBackup": false
     },
     "plugins": [
@@ -15,6 +16,14 @@
         "expo-camera",
         {
           "cameraPermission": "اسمح لكاشير باستخدام الكاميرا لمسح رمز الربط والباركود."
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "اسمح لكاشير بالوصول لصور المنتجات.",
+          "cameraPermission": "اسمح لكاشير بتصوير المنتجات.",
+          "microphonePermission": false
         }
       ],
       [

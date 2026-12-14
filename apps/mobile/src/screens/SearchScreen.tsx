@@ -9,7 +9,6 @@ import {
   ErrorBanner,
   LoadingState,
   Screen,
-  ScreenHeader,
   SearchBar,
 } from "../components/ui";
 import { colors, spacing, typeScale } from "../theme";
@@ -102,12 +101,12 @@ export function SearchScreen() {
 
   return (
     <Screen>
+      <AppText style={styles.pageHint}>ابحث عن أي منتج أو عميل أو فاتورة أو تذكرة</AppText>
       <SearchBar
         value={query}
         onChangeText={setQuery}
         placeholder="ابحث بالاسم أو الباركود أو رقم الهاتف أو الفاتورة"
       />
-      <ScreenHeader icon="house" title="الرئيسية" subtitle="ابحث عن أي منتج أو عميل أو فاتورة أو تذكرة" />
       {loading ? <LoadingState label="جارٍ البحث..." /> : null}
       {error ? <ErrorBanner message={error} /> : null}
       {!loading && !error && !hasQuery ? (
@@ -141,6 +140,7 @@ export function SearchScreen() {
 }
 
 const styles = StyleSheet.create({
+  pageHint: { color: colors.muted, fontSize: 13, lineHeight: 18, fontWeight: "500" },
   total: { color: colors.muted, fontSize: 13 },
   group: { gap: spacing.sm },
   groupTitle: {

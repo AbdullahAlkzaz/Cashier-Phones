@@ -225,10 +225,60 @@ describe("إعادة تصميم المخزون", () => {
     expect(within(dialog).getByText("12")).toBeTruthy();
   });
 
-  it("يعرض صف هواتف ثابتاً بعدد المتاح والإجمالي في التصنيفات", async () => {
+  it("التصنيفات لا تعرض عمود متاح للبيع ولا صف هواتف", async () => {
     renderPage(full, "categories");
     expect(await screen.findByText("إكسسوارات")).toBeTruthy();
-    const row = screen.getByRole("row", { name: /هواتف/ });
-    expect(within(row).getByText("2 / 3")).toBeTruthy();
+    expect(screen.queryByRole("columnheader", { name: "متاح للبيع" })).toBeNull();
+    expect(
+      within(screen.getByRole("table")).queryByRole("row", { name: /هواتف/ }),
+    ).toBeNull();
+  });
+
+  it("بطاقات الإحصاء قابلة للضغط وتطبق نفس فلتر المخزون مع إظهار المحدد", async () => {
+    const user = userEvent.setup();
+    renderPage(full, "products");
+    expect(await screen.findByText("شاحن سليم")).toBeTruthy();
+
+    const lowCard = screen.getByRole("button", { name: /منخفض المخزون/ });
+    const outCard = screen.getByRole("button", { name: /نفد المخزون/ });
+    expect(lowCard.getAttribute("aria-pressed")).toBe("false");
+    expect(outCard.getAttribute("aria-pressed")).toBe("false");
+
+    await user.click(lowCard);
+    expect(lowCard.getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("button", { name: "منخفض" }).getAttribute("aria-pressed")).toBe("true");
+    await waitFor(() =>
+      expect(
+        apiMock.mock.calls.some(([p]) => String(p).includes("/products?") && String(p).includes("stock=low")),
+      ).toBe(true),
+    );
+
+    await user.click(outCard);
+    expect(outCard.getAttribute("aria-pressed")).toBe("true");
+    expect(lowCard.getAttribute("aria-pressed")).toBe("false");
+    expect(screen.getByRole("button", { name: "نفد" }).getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("تعيد بطاقتي منخفض/نفد للون المحايد عندما تكون القيمة صفر", async () => {
+    apiMock.mockImplementation((path: string) => {
+      const url = String(path);
+      if (url.startsWith("/products?")) {
+        return Promise.resolve({ items: products, page: 1, page_size: 12, total: products.length });
+      }
+      if (url === "/inventory/summary")
+        return Promise.resolve({ ...summary, low_stock_products: 0, out_of_stock_products: 0 });
+      if (url === "/categories")
+        return Promise.resolve([{ id: 1, name: "إكسسوارات", is_active: 1, product_count: 2 }]);
+      return Promise.resolve({});
+    });
+    renderPage(full, "products");
+    expect(await screen.findByText("شاحن سليم")).toBeTruthy();
+
+    const lowCard = screen.getByRole("button", { name: /منخفض المخزون/ });
+    const outCard = screen.getByRole("button", { name: /نفد المخزون/ });
+    expect(lowCard.className).toContain("border-slate-200");
+    expect(outCard.className).toContain("border-slate-200");
+    expect(lowCard.className).not.toContain("amber");
+    expect(outCard.className).not.toMatch(/bg-red-50|border-red-200/);
   });
 });

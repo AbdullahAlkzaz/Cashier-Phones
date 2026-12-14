@@ -136,9 +136,13 @@ const AR_DIGITS = "٠١٢٣٤٥٦٧٨٩";
 
 /** Numbers follow the UI digit setting; Western (0-9) is the default. */
 export function formatCount(value: number | string, digits: Digits = "western"): string {
-  const text = String(value);
+  const raw = String(value).trim();
+  const n = typeof value === "number" ? value : Number(raw.replace(/[٠-٩]/g, (d) => String(AR_DIGITS.indexOf(d))).replace(/,/g, ""));
+  const text = Number.isFinite(n) && /^-?[0-9]+(\.[0-9]+)?$/.test(String(value).trim().replace(/[٠-٩]/g, (d) => String(AR_DIGITS.indexOf(d))).replace(/,/g, ""))
+    ? new Intl.NumberFormat("en-US").format(n)
+    : raw.replace(/[٠-٩]/g, (d) => String(AR_DIGITS.indexOf(d)));
   return digits === "western"
-    ? text.replace(/[٠-٩]/g, (d) => String(AR_DIGITS.indexOf(d)))
+    ? text
     : text.replace(/\d/g, (d) => AR_DIGITS[Number(d)]!);
 }
 
@@ -338,6 +342,10 @@ export function StatCard({
   className = "",
   icon: Icon,
   digits = "western",
+  onClick,
+  selected = false,
+  loading = false,
+  error,
 }: {
   label: string;
   value: number | string | ReactNode;
@@ -346,12 +354,22 @@ export function StatCard({
   note?: ReactNode;
   action?: ReactNode;
   featured?: boolean;
-  /** "payable" = money we owe (suppliers): calm red card with a white action button. */
-  tone?: "default" | "payable";
+  /** "payable" = legacy red card kept for backward compat; prefer warning/danger/info/success/neutral. */
+  tone?: "default" | "payable" | "blue" | "amber" | "red" | "green" | "neutral" | "info" | "warning" | "danger" | "success";
   className?: string;
   icon?: LucideIcon;
   digits?: Digits;
+  onClick?: () => void;
+  selected?: boolean;
+  loading?: boolean;
+  error?: ReactNode;
 }) {
+  const toneKey =
+    tone === "info" ? "blue"
+    : tone === "warning" ? "amber"
+    : tone === "danger" ? "red"
+    : tone === "success" ? "success"
+    : tone;
   const numberLike =
     typeof value === "number" ||
     isValidElement(value) ||
@@ -362,54 +380,137 @@ export function StatCard({
       : typeof value === "string" && digits !== "western"
         ? value.replace(/\d/g, (d) => AR_DIGITS[Number(d)]!)
         : value;
-  const payable = tone === "payable";
-  const lightText = featured || payable;
-  return (
-    <div
-      className={`rounded-[20px] border p-5 shadow-sm ${className} ${
-        payable
-          ? "border-red-200 bg-red-600 text-white shadow-[0_10px_24px_rgba(190,45,45,.20)]"
-          : featured
-            ? "border-brand bg-gradient-to-bl from-brand to-brand-dark text-white shadow-[0_10px_24px_rgba(47,85,212,.22)]"
-            : "border-slate-200 bg-white text-slate-900"
-      }`}
-    >
+  const payable = toneKey === "payable";
+  const featuredCard = featured && !payable;
+  const legacyLight = featured || payable;
+
+  // Fixed card surface for every state: color lives on the number and the icon only.
+  const palette: Record<
+    "blue" | "amber" | "red" | "green" | "neutral",
+    { value: string; block: string; icon: string; ring: string }
+  > = {
+    blue: { value: "text-blue-600", block: "bg-blue-50", icon: "text-blue-600", ring: "ring-blue-400" },
+    amber: { value: "text-amber-600", block: "bg-amber-50", icon: "text-amber-600", ring: "ring-amber-400" },
+    red: { value: "text-red-600", block: "bg-red-50", icon: "text-red-600", ring: "ring-red-400" },
+    green: { value: "text-emerald-600", block: "bg-emerald-50", icon: "text-emerald-600", ring: "ring-emerald-400" },
+    neutral: { value: "text-slate-600", block: "bg-slate-100", icon: "text-slate-500", ring: "ring-brand" },
+  };
+  const colorKey: keyof typeof palette =
+    toneKey === "blue"
+      ? "blue"
+      : toneKey === "amber"
+        ? "amber"
+        : toneKey === "red"
+          ? "red"
+          : toneKey === "green" || toneKey === "success"
+            ? "green"
+            : "neutral";
+  const colors = palette[colorKey];
+
+  const selectedRing = selected ? `ring-2 ${colors.ring}` : "";
+  const interactive = onClick
+    ? "cursor-pointer transition hover:shadow-md focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 active:translate-y-px"
+    : "";
+
+  // Legacy tones keep their old markup until those pages are restyled.
+  const legacyContent = (
+    <>
       <div className="flex items-center justify-between gap-2">
-        <p className={`text-[13px] font-semibold ${lightText ? "text-white/80" : "text-slate-500"}`}>
+        <p className={`text-[13px] font-semibold ${legacyLight ? "text-white/80" : "text-slate-500"}`}>
           {label}
         </p>
-        {Icon && (
-          <Icon className={`h-5 w-5 ${lightText ? "text-white/80" : "text-brand"}`} aria-hidden="true" />
-        )}
+        {Icon && <Icon className="h-5 w-5 text-white/80" aria-hidden="true" />}
       </div>
-      <p
-        className={`mt-2 ${
-          numberLike
-            ? "text-2xl font-bold ltr-num"
-            : `text-sm font-normal ${lightText ? "text-white/85" : "text-slate-500"}`
-        }`}
-      >
-        {numberLike && typeof shown !== "object" ? <bdi dir="ltr">{shown}</bdi> : shown}
-      </p>
-      {change && (
-        <p className={`mt-1 text-xs font-semibold ${lightText ? "text-white/85" : "text-slate-500"}`}>
-          <bdi dir="ltr">{change}</bdi>
-        </p>
+      {loading ? (
+        <div className="mt-3 space-y-2" aria-hidden="true">
+          <div className="h-7 w-20 animate-pulse rounded-lg bg-white/40" />
+          <div className="h-3 w-28 animate-pulse rounded bg-white/25" />
+        </div>
+      ) : error ? (
+        <p className="mt-2 text-sm font-medium text-white/90">{error}</p>
+      ) : (
+        <>
+          <p className={`mt-2 ${numberLike ? "text-2xl font-bold ltr-num" : "text-sm font-normal text-white/85"}`}>
+            {numberLike && typeof shown !== "object" ? <bdi dir="ltr">{shown}</bdi> : shown}
+          </p>
+          {change && (
+            <p className="mt-1 text-xs font-semibold text-white/85">
+              <bdi dir="ltr">{change}</bdi>
+            </p>
+          )}
+          {note && <p className="mt-1 text-xs text-white/85">{note}</p>}
+        </>
       )}
-      {note && (
-        <p className={`mt-1 text-xs ${lightText ? "text-white/85" : "text-slate-500"}`}>{note}</p>
-      )}
-      {action && (
-        <div
-          className={`mt-3 ${
-            payable
-              ? "[&>button]:!border-white/40 [&>button]:!bg-white [&>button]:!text-red-700 [&>button]:hover:!bg-red-50"
-              : ""
-          }`}
-        >
+      {action && !loading && !error && (
+        <div className="mt-3 [&>button]:!border-white/40 [&>button]:!bg-white [&>button]:!text-red-700 [&>button]:hover:!bg-red-50">
           {action}
         </div>
       )}
+    </>
+  );
+
+  const content = legacyLight ? (
+    legacyContent
+  ) : (
+    <div className="flex items-center gap-4">
+      <div className="min-w-0 flex-1 text-right">
+        <p className="text-[13px] font-semibold text-slate-500">{label}</p>
+        {loading ? (
+          <div className="mt-2 space-y-2" aria-hidden="true">
+            <div className="h-7 w-20 animate-pulse rounded-lg bg-slate-200" />
+            <div className="h-3 w-28 animate-pulse rounded bg-slate-100" />
+          </div>
+        ) : error ? (
+          <p className="mt-2 text-xs font-medium text-red-600">{error}</p>
+        ) : (
+          <>
+            <p
+              className={`mt-2 ${
+                numberLike
+                  ? `overflow-hidden whitespace-nowrap text-2xl font-bold ltr-num ${colors.value}`
+                  : "text-sm font-normal text-slate-500"
+              }`}
+            >
+              {numberLike && typeof shown !== "object" ? <bdi dir="ltr">{shown}</bdi> : shown}
+            </p>
+            {change && (
+              <p className="mt-1 text-xs font-semibold text-slate-500">
+                <bdi dir="ltr">{change}</bdi>
+              </p>
+            )}
+            {note && <p className="mt-1 text-xs text-slate-500">{note}</p>}
+          </>
+        )}
+        {action && !loading && !error && <div className="mt-3">{action}</div>}
+      </div>
+      {Icon && (
+        <span
+          className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-[14px] ${colors.block}`}
+          aria-hidden="true"
+        >
+          <Icon className={`h-[26px] w-[26px] ${colors.icon}`} />
+        </span>
+      )}
+    </div>
+  );
+
+  const baseClass = `w-full rounded-[20px] border p-5 shadow-sm text-right ${className} ${
+    payable
+      ? "border-red-200 bg-red-600 text-white shadow-[0_10px_24px_rgba(190,45,45,.20)]"
+      : featuredCard
+        ? "border-brand bg-gradient-to-bl from-brand to-brand-dark text-white shadow-[0_10px_24px_rgba(47,85,212,.22)]"
+        : "border-slate-200 bg-white text-slate-900"
+  } ${selectedRing} ${interactive}`;
+  if (onClick) {
+    return (
+      <button type="button" onClick={onClick} aria-pressed={selected} data-stat-card className={baseClass}>
+        {content}
+      </button>
+    );
+  }
+  return (
+    <div data-stat-card className={baseClass}>
+      {content}
     </div>
   );
 }

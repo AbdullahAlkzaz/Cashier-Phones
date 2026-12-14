@@ -1,6 +1,6 @@
 import { clearQuickAction, peekQuickAction } from "../lib/quickActions";
 import { useEffect, useRef, useState } from "react";
-import { Plus, Wrench, X } from "lucide-react";
+import { ArrowRight, Plus, Wrench } from "lucide-react";
 import { api } from "../lib/api";
 import { usePermissions, useVisibleTabs } from "../lib/usePermissions";
 import { Button, Card, Modal } from "../components/ui";
@@ -59,6 +59,7 @@ export function RepairsPage({
   const [status, setStatus] = useState(() =>
     !can("action.repair.deliver") && can("action.repair.work") ? "work" : "ready",
   );
+  const [intakeDirty, setIntakeDirty] = useState(false);
   const [readyCount, setReadyCount] = useState<number | null>(null);
   const [stats, setStats] = useState<RepairStats | null>(null);
   const [search, setSearch] = useState("");
@@ -257,11 +258,19 @@ export function RepairsPage({
           action={
             <Button
               variant={mode === "create" ? "ghost" : "primary"}
-              onClick={() => setMode(mode === "create" ? "list" : "create")}
+              onClick={() => {
+                if (
+                  mode === "create" &&
+                  intakeDirty &&
+                  !window.confirm("لديك بيانات غير محفوظة. هل تريد الرجوع للقائمة؟")
+                )
+                  return;
+                setMode(mode === "create" ? "list" : "create");
+              }}
             >
               {mode === "create" ? (
                 <>
-                  <X className="ml-2 h-4 w-4" aria-hidden="true" />
+                  <ArrowRight className="ml-2 h-4 w-4" aria-hidden="true" />
                   رجوع للقائمة
                 </>
               ) : (
@@ -280,7 +289,7 @@ export function RepairsPage({
           <div className="rounded-2xl border border-slate-200 bg-white p-5">
             <h2 className="text-xl font-bold text-slate-900">استلام جهاز جديد</h2>
             <p className="mt-1 text-sm text-slate-500">
-              خمس خطوات قصيرة: العميل، الجهاز، العطل، القفل، والسعر.
+              العميل، الجهاز، العطل، القفل، والسعر في صفحة واحدة. المطلوب بس: الاسم والتليفون والموديل والعطل.
             </p>
           </div>
           <TicketForm
@@ -288,6 +297,7 @@ export function RepairsPage({
             submitLabel="حفظ التذكرة"
             onCreated={(created) => void handleCreated(created)}
             onCancel={() => setMode("list")}
+            onDirtyChange={setIntakeDirty}
           />
         </div>
       ) : openId !== null ? (

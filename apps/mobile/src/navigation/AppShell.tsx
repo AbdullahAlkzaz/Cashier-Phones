@@ -1,8 +1,7 @@
 import { useEffect } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppText, Card, ErrorBanner, Screen, Subtitle, Title } from "../components/ui";
-import { colors, contentBottomPadding, layout, radii, spacing } from "../theme";
+import { colors, layout, radii, spacing } from "../theme";
 import { Icon } from "../components/Icon";
 import { SalesCartProvider } from "../sales/SalesCartContext";
 import { useAuth } from "../state/AuthProvider";
@@ -12,7 +11,14 @@ import { PlaceholderScreen } from "../screens/PlaceholderScreen";
 import { RepairsScreen } from "../screens/RepairsScreen";
 import { SalesHome as SalesScreen } from "../sales/SalesHome";
 import { SearchScreen } from "../screens/SearchScreen";
+import { InventoryHome } from "../inventory/InventoryHome";
+import { PurchasesHome } from "../purchases/PurchasesHome";
+import { SuppliersHome } from "../suppliers/SuppliersHome";
+import { CustomersHome } from "../customers/CustomersHome";
+import { AppBackground } from "../components/AppBackground";
 import { AppHeader, OfflineBanner } from "../components/AppHeader";
+import { ToastViewport } from "../ui/FeedbackProvider";
+import { ShimmerProvider } from "../components/Skeleton";
 import { TabBar } from "./TabBar";
 import { TabBarVisibilityProvider, useTabBarHidden } from "./TabBarVisibility";
 import { MORE_ROUTE } from "./nav";
@@ -57,6 +63,10 @@ function CurrentScreen() {
   if (currentScreen.route === "dashboard") return <SearchScreen />;
   if (currentScreen.route === "sales") return <SalesScreen />;
   if (currentScreen.route === "repairs") return <RepairsScreen />;
+  if (currentScreen.route === "inventory") return <InventoryHome />;
+  if (currentScreen.route === "purchases") return <PurchasesHome />;
+  if (currentScreen.route === "suppliers") return <SuppliersHome />;
+  if (currentScreen.route === "customers") return <CustomersHome />;
   if (currentScreen.route === "account") return <AccountScreen />;
   if (currentScreen.placeholder) {
     return <PlaceholderScreen title={currentScreen.title} />;
@@ -67,7 +77,6 @@ function CurrentScreen() {
 function ShellBody() {
   const { forbiddenMessage, clearForbidden } = useAuth();
   const { currentRoute } = useNavigation();
-  const insets = useSafeAreaInsets();
   const tabBarHidden = useTabBarHidden();
 
   useEffect(() => {
@@ -76,19 +85,24 @@ function ShellBody() {
 
   return (
     <SalesCartProvider>
-      <View style={styles.container}>
-        {tabBarHidden ? null : <AppHeader />}
-        <OfflineBanner />
-        {forbiddenMessage ? (
-          <View style={styles.bannerWrap}>
-            <ErrorBanner message={forbiddenMessage} onPress={clearForbidden} />
+      <AppBackground>
+        <ShimmerProvider>
+          <View style={styles.container}>
+          {tabBarHidden ? null : <AppHeader />}
+          <OfflineBanner />
+          {forbiddenMessage ? (
+            <View style={styles.bannerWrap}>
+              <ErrorBanner message={forbiddenMessage} onPress={clearForbidden} />
+            </View>
+          ) : null}
+          <ToastViewport />
+          <View style={styles.content}>
+            <CurrentScreen />
           </View>
-        ) : null}
-        <View style={styles.content}>
-          <CurrentScreen />
-        </View>
-        {tabBarHidden ? null : <TabBar />}
-      </View>
+          {tabBarHidden ? null : <TabBar />}
+          </View>
+        </ShimmerProvider>
+      </AppBackground>
     </SalesCartProvider>
   );
 }
@@ -102,7 +116,7 @@ export function AppShell() {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: colors.surface },
+  container: { flex: 1, backgroundColor: "transparent" },
   bannerWrap: { paddingHorizontal: spacing.lg, paddingTop: spacing.sm },
   content: { flex: 1 },
   moreList: { gap: spacing.sm },

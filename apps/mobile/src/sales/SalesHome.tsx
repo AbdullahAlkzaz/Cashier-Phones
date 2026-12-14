@@ -4,9 +4,10 @@ import { NewSaleScreen } from "../screens/SalesScreen";
 import { usePermissions } from "../state/PermissionsProvider";
 import { consumeNewSale, onNewSaleRequest } from "./intent";
 import { SaleDetails } from "./SaleDetails";
+import { SaleReturn } from "./SaleReturn";
 import { SalesList } from "./SalesList";
 
-type Mode = { kind: "list" } | { kind: "new" } | { kind: "detail"; id: number };
+type Mode = { kind: "list" } | { kind: "new" } | { kind: "detail"; id: number; refresh?: number } | { kind: "return"; id: number; number: number };
 
 /** Sales opens on the list of invoices; "+" starts a new one on its own full screen. */
 export function SalesHome() {
@@ -27,7 +28,24 @@ export function SalesHome() {
   );
 
   if (mode.kind === "new") return <NewSaleScreen onExit={back} />;
-  if (mode.kind === "detail") return <SaleDetails id={mode.id} onBack={back} />;
+  if (mode.kind === "return")
+    return (
+      <SaleReturn
+        saleId={mode.id}
+        saleNumber={mode.number}
+        onBack={() => setMode({ kind: "detail", id: mode.id, refresh: Date.now() })}
+        onDone={() => setMode({ kind: "detail", id: mode.id, refresh: Date.now() })}
+      />
+    );
+  if (mode.kind === "detail")
+    return (
+      <SaleDetails
+        id={mode.id}
+        refreshKey={mode.refresh}
+        onBack={back}
+        onReturn={(sale) => setMode({ kind: "return", id: sale.id, number: sale.number })}
+      />
+    );
   return (
     <SalesList
       onOpen={(id) => setMode({ kind: "detail", id })}

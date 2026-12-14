@@ -1,0 +1,151 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { PermissionsProvider } from "../lib/usePermissions";
+import { InventoryPage } from "./InventoryPage";
+
+const apiMock = vi.hoisted(() => vi.fn());
+const apiBlobPostMock = vi.hoisted(() => vi.fn());
+const toastMock = vi.hoisted(() => vi.fn());
+
+vi.mock("../lib/api", () => ({
+  api: (...args: unknown[]) => apiMock(...args),
+  apiBlobPost: (...args: unknown[]) => apiBlobPostMock(...args),
+  apiBlob: () => Promise.reject(new Error("no image")),
+  apiMultipart: (...args: unknown[]) => apiMock(...args),
+  apiMultipartList: (...args: unknown[]) => apiMock(...args),
+  ApiRequestError: class ApiRequestError extends Error {
+    status: number;
+    code: string;
+    messageAr: string;
+    constructor(status: number, code: string, messageAr: string) {
+      super(messageAr);
+      this.status = status;
+      this.code = code;
+      this.messageAr = messageAr;
+    }
+  },
+}));
+
+vi.mock("../components/Toast", () => ({
+  useToast: () => ({ toast: toastMock }),
+}));
+
+function renderPage(permissions: string[], isOwner = false) {
+  localStorage.setItem("inventory.tab", "shortages");
+  return render(
+    <PermissionsProvider permissions={permissions} isOwner={isOwner}>
+      <InventoryPage />
+    </PermissionsProvider>,
+  );
+}
+
+const page1 = {
+  items: [
+    {
+      product_id: 1,
+      name: "كابل USB",
+      sku: "S1",
+      barcode: "111",
+      category_name: "إكسسوارات",
+      current_qty: 1,
+      min_qty: 5,
+      status: "low",
+      suggested_qty: 4,
+      last_supplier_id: 10,
+      last_supplier_name: "مورد أ",
+      last_unit_cost: 1500,
+    },
+  ],
+  page: 1,
+  page_size: 1,
+  total: 2,
+  out_count: 1,
+  low_count: 1,
+};
+const page2 = {
+  items: [
+    {
+      product_id: 2,
+      name: "شاحن",
+      sku: "S2",
+      barcode: "222",
+      category_name: "إكسسوارات",
+      current_qty: 0,
+      min_qty: 3,
+      status: "out",
+      suggested_qty: 3,
+      last_supplier_id: null,
+      last_supplier_name: null,
+      last_unit_cost: null,
+    },
+  ],
+  page: 2,
+  page_size: 1,
+  total: 2,
+  out_count: 1,
+  low_count: 1,
+};
+
+describe("ShortagesPanel", () => {
+  beforeEach(() => {
+    apiMock.mockReset();
+    apiBlobPostMock.mockReset();
+    toastMock.mockReset();
+    apiMock.mockImplementation((path: string) => {
+      if (path.startsWith("/inventory/shortages?")) {
+        const url = new URL(`http://x${path}`);
+        const page = url.searchParams.get("page");
+        return Promise.resolve(page === "2" ? page2 : page1);
+      }
+      if (path.startsWith("/suppliers")) return Promise.resolve({ items: [{ id: 10, name: "مورد أ" }], page: 1, page_size: 100, total: 1 });
+      if (path.startsWith("/categories")) return Promise.resolve([{ id: 1, name: "إكسسوارات" }]);
+      if (path.startsWith("/inventory/summary")) return Promise.resolve({ products: 0, phones: 0, low_stock: 0 });
+      return Promise.resolve({ items: [], page: 1, page_size: 20, total: 0, out_count: 0, low_count: 0 });
+    });
+  });
+  afterEach(() => cleanup());
+
+  it("keeps selection across filters and shows cost checkbox only with view.cost", async () => {
+    const user = userEvent.setup();
+    renderPage(["page.inventory", "view.shortages", "action.shortages.export", "view.cost"], false);
+
+    expect(await screen.findByText("كابل USB")).toBeTruthy();
+    await user.click(screen.getByLabelText("تحديد كابل USB"));
+    expect(screen.getByText("تم تحديد 1 صنف")).toBeTruthy();
+
+    // selection persists across filter changes
+    await user.click(screen.getByRole("button", { name: /منخفض/ }));
+    await waitFor(() => {
+      expect(apiMock.mock.calls.some((c) => String(c[0]).includes("status=low"))).toBe(true);
+    });
+    expect(screen.getByText("تم تحديد 1 صنف")).toBeTruthy();
+
+    // cost checkbox visible (in sticky bar because selection exists)
+    expect(screen.getByText("إظهار آخر سعر شراء")).toBeTruthy();
+  });
+
+  it("hides tab without view.shortages and is read-only without export permission", async () => {
+    // no view.shortages => tab hidden
+    localStorage.setItem("inventory.tab", "shortages");
+    const { rerender } = render(
+      <PermissionsProvider permissions={["page.inventory"]} isOwner={false}>
+        <InventoryPage />
+      </PermissionsProvider>,
+    );
+    expect(screen.queryByRole("tab", { name: "النواقص" })).toBeNull();
+    expect(screen.queryByText("كابل USB")).toBeNull();
+
+    cleanup();
+
+    // view only => read-only (no checkboxes, no qty input, no export bar)
+    renderPage(["page.inventory", "view.shortages"], false);
+    expect(await screen.findByText("كابل USB")).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "النواقص" })).toBeTruthy();
+    expect(screen.queryByLabelText("تحديد كابل USB")).toBeNull();
+    expect(screen.queryByLabelText("الكمية المطلوبة لـ كابل USB")).toBeNull();
+    expect(screen.queryByText("تصدير إلى Excel")).toBeNull();
+    expect(screen.queryByText("إظهار آخر سعر شراء")).toBeNull();
+  });
+});

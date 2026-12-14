@@ -51,3 +51,28 @@ export function saleItemName(item: {
   const phone = [item.phone_brand, item.phone_model].filter(Boolean).join(" ").trim();
   return phone || "صنف";
 }
+
+export function saleKindLabel(kind: string | null | undefined): string {
+  if (kind === "phones") return "هواتف";
+  if (kind === "mixed") return "مختلط";
+  return "منتجات";
+}
+
+/** Day plus the Cairo time of creation. Falls back to the day alone if the time cannot be formatted. */
+export function invoiceDateTime(createdAt: string | null | undefined, invoiceDate: string | null | undefined): string {
+  const day = invoiceDay(invoiceDate);
+  if (!createdAt) return day;
+  const d = new Date(createdAt);
+  if (Number.isNaN(d.getTime())) return day;
+  try {
+    const time = new Intl.DateTimeFormat("en-GB", {
+      timeZone: "Africa/Cairo",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: true,
+    }).format(d);
+    return `${day} · ${time}`;
+  } catch {
+    return day;
+  }
+}

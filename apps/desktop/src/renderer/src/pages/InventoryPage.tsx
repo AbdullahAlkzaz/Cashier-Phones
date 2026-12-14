@@ -23,13 +23,17 @@ import { PhonesPanel } from "./PhonesPanel";
 import { MovementsPanel } from "./MovementsPanel";
 import { ImportBatchesPanel } from "./ImportBatchesPanel";
 import { ProductImportWizard } from "./ProductImportWizard";
+import { ShortagesPanel } from "./ShortagesPanel";
 import { useToast } from "../components/Toast";
 import {
+  AlertTriangle,
   ArrowLeftRight,
+  Banknote,
   FileSpreadsheet,
   History,
   ImagePlus,
   Package,
+  PackageX,
   Pencil,
   Plus,
   Smartphone,
@@ -40,7 +44,7 @@ import {
   X,
 } from "lucide-react";
 
-type Tab = "products" | "phones" | "categories" | "movements";
+type Tab = "products" | "phones" | "categories" | "movements" | "shortages";
 export type Category = {
   id: number;
   name: string;
@@ -98,7 +102,8 @@ function InventoryPageInner() {
     return saved === "products" ||
       saved === "phones" ||
       saved === "categories" ||
-      saved === "movements"
+      saved === "movements" ||
+      saved === "shortages"
       ? saved
       : "products";
   });
@@ -116,6 +121,9 @@ function InventoryPageInner() {
     ...(can("tab.inventory.movements")
       ? [{ key: "movements", label: "حركات المخزون", icon: ArrowLeftRight }]
       : []),
+    ...(can("view.shortages")
+      ? [{ key: "shortages", label: "النواقص", icon: AlertTriangle }]
+      : []),
   ];
   const activeTab: Tab | null = tabs.some((item) => item.key === tab)
     ? tab
@@ -123,6 +131,8 @@ function InventoryPageInner() {
   const [categories, setCategories] = useState<Category[]>([]);
   const [products, setProducts] = useState<Page<Product> | null>(null);
   const [summary, setSummary] = useState<InventorySummary | null>(null);
+  const [summaryLoading, setSummaryLoading] = useState(true);
+  const [summaryError, setSummaryError] = useState("");
   const [search, setSearch] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("");
   const [stockFilter, setStockFilter] = useState<"all" | "low" | "out">("all");
@@ -138,10 +148,15 @@ function InventoryPageInner() {
     setCategories(await api<Category[]>("/categories"));
   }
   async function loadSummary() {
+    setSummaryLoading(true);
+    setSummaryError("");
     try {
       setSummary(await api<InventorySummary>("/inventory/summary"));
-    } catch {
+    } catch (e) {
       setSummary(null);
+      setSummaryError(e instanceof ApiRequestError ? e.messageAr : "تعذر تحميل ملخص المخزون");
+    } finally {
+      setSummaryLoading(false);
     }
   }
   async function loadProducts() {
@@ -317,18 +332,64 @@ function InventoryPageInner() {
       )}
       {activeTab === "products" && listProducts && (
         <>
+          {summaryError ? (
+            <div
+              role="alert"
+              className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
+            >
+              <span>{summaryError}</span>
+              <button
+                type="button"
+                className="me-3 font-semibold underline underline-offset-2"
+                onClick={() => void loadSummary()}
+              >
+                {ar.common.retry}
+              </button>
+            </div>
+          ) : null}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
             <StatCard
               label={ar.inventory.activeProducts}
-              value={formatCount(summary?.active_products ?? 0)}
+              value={summaryError ? "—" : formatCount(summary?.active_products ?? 0)}
+              note={ar.inventory.activeProductsNote}
               icon={Package}
+              tone="blue"
+              loading={summaryLoading}
             />
-            <StatCard label={ar.inventory.lowStock} value={formatCount(summary?.low_stock_products ?? 0)} />
-            <StatCard label={ar.inventory.stockOutBadge} value={formatCount(summary?.out_of_stock_products ?? 0)} />
+            <StatCard
+              label={ar.inventory.lowStock}
+              value={summaryError ? "—" : formatCount(summary?.low_stock_products ?? 0)}
+              note={ar.inventory.lowStockNote}
+              icon={AlertTriangle}
+              tone={!summaryLoading && !summaryError && (summary?.low_stock_products ?? 0) === 0 ? "neutral" : "amber"}
+              loading={summaryLoading}
+              selected={stockFilter === "low"}
+              onClick={() => {
+                setStockFilter((v) => (v === "low" ? "all" : "low"));
+                setPage(1);
+              }}
+            />
+            <StatCard
+              label={ar.inventory.outOfStock}
+              value={summaryError ? "—" : formatCount(summary?.out_of_stock_products ?? 0)}
+              note={ar.inventory.outOfStockNote}
+              icon={PackageX}
+              tone={!summaryLoading && !summaryError && (summary?.out_of_stock_products ?? 0) === 0 ? "neutral" : "red"}
+              loading={summaryLoading}
+              selected={stockFilter === "out"}
+              onClick={() => {
+                setStockFilter((v) => (v === "out" ? "all" : "out"));
+                setPage(1);
+              }}
+            />
             {canViewCost && (
               <StatCard
                 label={ar.inventory.stockValue}
-                value={<Money value={summary?.stock_value ?? 0} tone="inherit" />}
+                value={summaryError ? "—" : <Money value={summary?.stock_value ?? 0} tone="inherit" />}
+                note={ar.inventory.stockValueNote}
+                icon={Banknote}
+                tone="blue"
+                loading={summaryLoading}
               />
             )}
           </div>
@@ -445,13 +506,13 @@ function InventoryPageInner() {
             await loadCategories();
             await loadSummary();
           }}
-          summary={summary}
         />
       )}
       {activeTab === "phones" && listPhones && <PhonesPanel />}
       {activeTab === "movements" && can("tab.inventory.movements") && (
         <MovementsPanel />
       )}
+      {activeTab === "shortages" && can("view.shortages") && <ShortagesPanel />}
       {canImport && (
         <ProductImportWizard
           open={importOpen}
@@ -1064,7 +1125,6 @@ function CategoriesPanel({
   loading,
   formOpen,
   canManage,
-  summary,
   onCloseForm,
   onReload,
 }: {
@@ -1072,7 +1132,6 @@ function CategoriesPanel({
   loading: boolean;
   formOpen: boolean;
   canManage: boolean;
-  summary: InventorySummary | null;
   onCloseForm: () => void;
   onReload: () => Promise<void>;
 }) {
@@ -1173,7 +1232,6 @@ function CategoriesPanel({
               <tr>
                 <th className="p-3">{ar.inventory.categoryName}</th>
                 <th className="p-3">{ar.inventory.productCount}</th>
-                <th className="p-3">{ar.phones.availableForSale}</th>
                 <th className="p-3">{ar.inventory.status}</th>
                 {canManage && <th className="p-3">{ar.inventory.actions}</th>}
               </tr>
@@ -1195,7 +1253,6 @@ function CategoriesPanel({
                   <td className="p-3">
                     <bdi dir="ltr">{formatCount(category.product_count)}</bdi>
                   </td>
-                  <td className="p-3 text-slate-400">—</td>
                   <td className="p-3">
                     {category.is_active
                       ? ar.inventory.active
@@ -1258,19 +1315,6 @@ function CategoriesPanel({
                   )}
                 </tr>
               ))}
-              <tr className="border-t bg-slate-50">
-                <td className="p-3 font-semibold">{ar.inventory.phoneCountsRow}</td>
-                <td className="p-3 text-slate-400">—</td>
-                <td className="p-3">
-                  <span className="font-semibold text-emerald-700">
-                    <bdi dir="ltr">
-                      {formatCount(summary?.phones_available ?? 0)} / {formatCount(summary?.phones_total ?? 0)}
-                    </bdi>
-                  </span>
-                </td>
-                <td className="p-3">—</td>
-                {canManage && <td className="p-3">—</td>}
-              </tr>
             </tbody>
           </Table>
         )}

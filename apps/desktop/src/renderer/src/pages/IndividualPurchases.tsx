@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { api, ApiRequestError } from "../lib/api";
+import { showsImeiColumn } from "../lib/imeiColumn";
 import { usePermissions } from "../lib/usePermissions";
 import {
   ActionMenu,
@@ -42,6 +43,7 @@ type Detail = {
   seller: { name: string; phone: string | null; national_id: string | null };
   items: Array<{
     id: number;
+    phone_id?: number | null;
     phone_brand?: string | null;
     phone_model?: string | null;
     imei?: string | null;
@@ -105,6 +107,7 @@ export function IndividualPurchases() {
   }
 
   const pages = data ? Math.max(1, Math.ceil(data.total / PAGE_SIZE)) : 1;
+  const showImei = showsImeiColumn(detail?.items);
 
   if (!canView)
     return (
@@ -271,7 +274,7 @@ export function IndividualPurchases() {
             <thead>
               <tr>
                 <th className="p-3">الجهاز</th>
-                <th className="p-3">IMEI</th>
+                {showImei && <th className="p-3">IMEI</th>}
                 <th className="p-3">سعر الشراء</th>
               </tr>
             </thead>
@@ -282,9 +285,11 @@ export function IndividualPurchases() {
                     {`${item.phone_brand ?? ""} ${item.phone_model ?? ""}`.trim() ||
                       "—"}
                   </td>
-                  <td className="p-3">
-                    <span dir="ltr">{item.imei ?? "—"}</span>
-                  </td>
+                  {showImei && (
+                    <td className="p-3">
+                      <span dir="ltr">{item.imei || "—"}</span>
+                    </td>
+                  )}
                   <td className="p-3">{<Money value={item.line_total} />}</td>
                 </tr>
               ))}

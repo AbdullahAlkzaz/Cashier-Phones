@@ -1,6 +1,6 @@
 import { formatEGP } from "@cashier/shared";
 import { useEffect, useState } from "react";
-import { FlatList, Pressable, RefreshControl, StyleSheet, View } from "react-native";
+import { FlatList, Linking, Pressable, RefreshControl, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Icon } from "../components/Icon";
 import {
@@ -9,21 +9,23 @@ import {
   EmptyState,
   ErrorBanner,
   FilterChips,
-  IconButton,
   LoadingState,
-  ScreenHeader,
   SearchBar,
   StatusChip,
 } from "../components/ui";
-import { api } from "../lib/api";
+import { api, ApiError } from "../lib/api";
 import { useAuth } from "../state/AuthProvider";
+import { useFeedback } from "../ui/FeedbackProvider";
 import { usePermissions } from "../state/PermissionsProvider";
-import { colors, contentBottomPadding, layout, radii, spacing, statusColors, typeScale } from "../theme";
+import { colors, contentBottomPadding, layout, radii, spacing, typeScale } from "../theme";
+import { ListCount, SummaryStrip } from "../inventory/parts";
 import {
   canSeeRepairMoney,
   mergePage,
   receivedAgoLabel,
   remainingOnCustomer,
+  repairActionAllowed,
+  technicianDisplayName,
   repairTabs,
   STATUS_LABEL,
   STATUS_TONE,
@@ -31,6 +33,7 @@ import {
   type RepairRow,
   type RepairStats,
 } from "./logic";
+import { telUrl, whatsappUrl } from "./contact";
 
 const FAB_CLEARANCE = 30;
 
@@ -45,10 +48,11 @@ export function RepairList({
   search: string;
   onTabChange: (tab: string) => void;
   onSearchChange: (search: string) => void;
-  onOpen: (id: number) => void;
+  onOpen: (id: number, intent?: "deliver") => void;
 }) {
   const { handleError } = useAuth();
   const { can, isOwner } = usePermissions();
+  const { toast } = useFeedback();
   const insets = useSafeAreaInsets();
   const canSeeMoney = canSeeRepairMoney(isOwner, can);
   const [rows, setRows] = useState<RepairRow[]>([]);
@@ -57,12 +61,11 @@ export function RepairList({
   const [query, setQuery] = useState({ tab, search, page: 1, version: 0 });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<number | null>(null);
 
   // A new tab or search starts again from page 1 in a single state change.
   if (query.tab !== tab || query.search !== search) {
     setQuery({ tab, search, page: 1, version: query.version });
-    setRows([]);
-    setTotal(0);
     setStats(null);
   }
 
@@ -121,86 +124,187 @@ export function RepairList({
   }, [query.tab, query.search, query.version, canSeeMoney]);
 
   const reload = () => setQuery({ ...query, page: 1, version: query.version + 1 });
+  const initialLoading = loading && rows.length === 0;
+  const revalidating = loading && rows.length > 0 && query.page === 1;
+  const openLink = (url: string | null) => {
+    if (!url) return;
+    Linking.openURL(url).catch(() => toast({ message: "التطبيق المطلوب مش متاح على الجهاز ده.", tone: "error" }));
+  };
+
+  async function quickStart(row: RepairRow) {
+    if (busyId !== null) return;
+    setBusyId(row.id);
+    try {
+      await api.setRepairStatus(row.id, "in_progress");
+      reload();
+    } catch (e) {
+      if (e instanceof ApiError && (e.status === 0 || e.code === "TIMEOUT")) {
+        toast({ message: "تعذر التأكد من بدء الصيانة. حدّث القائمة قبل ما تعيد المحاولة.", tone: "warning" });
+        reload();
+      } else if (e instanceof ApiError && e.code === "REPAIR_ASSIGNED_TO_OTHER") {
+        toast({ message: e.messageAr || "التذكرة دي على فني تاني", tone: "warning" });
+        reload();
+      } else {
+        const view = await handleError(e);
+        if (view.action !== "pairing" && view.action !== "reenterKey" && view.action !== "clearSession")
+          toast({ message: view.message, tone: "error" });
+      }
+    } finally {
+      setBusyId(null);
+    }
+  }
   const tabs = repairTabs(can).map((item) => ({ ...item, icon: TAB_ICON[item.key] }));
 
-  const statsHeader =
+  const summary =
     canSeeMoney && stats ? (
-      <View style={styles.statsRow}>
-        <View style={[styles.stat, styles.statDue]}>
-          <View style={styles.statIcon}>
-            <Icon name="wallet" size={20} color={colors.brand} />
-          </View>
-          <View style={styles.statText}>
-            <AppText style={styles.statLabel}>المتبقي على العملاء</AppText>
-            <AppText style={[styles.statValue, { color: colors.brand }]}>{formatEGP(stats.due)}</AppText>
-          </View>
-        </View>
-        <View style={[styles.stat, styles.statHeld]}>
-          <View style={styles.statIcon}>
-            <Icon name="coins" size={20} color={colors.green} />
-          </View>
-          <View style={styles.statText}>
-            <AppText style={styles.statLabel}>العربون المحتجز</AppText>
-            <AppText style={[styles.statValue, { color: colors.green }]}>{formatEGP(stats.held)}</AppText>
-          </View>
-        </View>
-      </View>
+      <SummaryStrip
+        cells={[
+          {
+            key: "due",
+            label: "المتبقي على العملاء",
+            value: formatEGP(stats.due),
+            tone: colors.brand,
+          },
+          {
+            key: "held",
+            label: "العربون المحتجز",
+            value: formatEGP(stats.held),
+            tone: colors.green,
+          },
+        ]}
+      />
     ) : null;
 
-  const renderRow = ({ item: row }: { item: RepairRow }) => {
+  const countText = total === 1 ? "تذكرة واحدة" : `${total} تذكرة`;
+
+  const listHeader = (
+    <View style={styles.listHeader}>
+      {summary}
+      <ListCount text={countText} />
+    </View>
+  );
+
+  const renderRow = ({ item: row, index }: { item: RepairRow; index: number }) => {
     const remaining = remainingOnCustomer(row);
     const tone = STATUS_TONE[row.status];
+    const techName = technicianDisplayName(row);
+    const showStart = repairActionAllowed(row, "start");
+    const showDeliver = repairActionAllowed(row, "deliver");
+    const showMoney = canSeeMoney && remaining !== null && row.status !== "cancelled";
     return (
-      <Pressable
-        onPress={() => onOpen(row.id)}
-        accessibilityRole="button"
-        accessibilityLabel={`تذكرة رقم ${row.number}`}
-        style={({ pressed }) => [styles.ticket, pressed ? styles.ticketPressed : null]}
-      >
-        <View style={styles.ticketBody}>
-          <View style={styles.ticketTop}>
-            <View style={styles.ticketId}>
-              <View style={styles.wrenchBadge}>
-                <Icon name="wrench" size={18} color={colors.brand} />
-              </View>
-              <View style={styles.numberPill}>
-                <AppText style={styles.number}>#{row.number}</AppText>
-              </View>
+      <View style={[styles.row, index === 0 ? styles.rowFirst : null]}>
+        <Pressable
+          onPress={() => onOpen(row.id)}
+          accessibilityRole="button"
+          accessibilityLabel={`تذكرة رقم ${row.number} لـ ${row.customer_name}`}
+          style={({ pressed }) => [styles.rowMain, pressed ? styles.rowPressed : null]}
+        >
+          <View style={styles.wrenchBadge}>
+            <Icon name="wrench" size={18} color={colors.brand} />
+          </View>
+          <View style={styles.rowBody}>
+            <View style={styles.titleLine}>
+              <AppText style={styles.name} numberOfLines={1}>
+                {row.customer_name}
+              </AppText>
+              <StatusChip tone={tone} label={STATUS_LABEL[row.status]} />
             </View>
-            <StatusChip tone={tone} label={STATUS_LABEL[row.status]} />
-          </View>
-          <AppText style={styles.name}>{row.customer_name}</AppText>
-          <View style={styles.inline}>
-            <Icon name="smartphone" size={14} color={colors.muted} />
-            <AppText style={styles.text}>{row.device_model}</AppText>
-          </View>
-          <AppText style={styles.muted} numberOfLines={1}>{row.fault}</AppText>
-          <View style={styles.ticketBottom}>
+            <AppText style={styles.muted} numberOfLines={1}>
+              #{row.number} · {row.device_model}
+            </AppText>
+            <AppText style={styles.muted} numberOfLines={1}>
+              {row.fault}
+            </AppText>
             <View style={styles.inline}>
-              <Icon name="calendar" size={14} color={colors.muted} />
-              <AppText style={styles.muted}>{receivedAgoLabel(row.received_at)}</AppText>
+              <Icon name="calendar" size={13} color={colors.muted} />
+              <AppText style={styles.caption} numberOfLines={1}>
+                {receivedAgoLabel(row.received_at)}
+                {techName ? ` · على ${techName}` : ""}
+              </AppText>
             </View>
-            {canSeeMoney && remaining !== null && row.status !== "cancelled" ? (
-              <AppText style={remaining > 0 ? styles.due : styles.paid}>
-                {remaining > 0 ? `المتبقي: ${formatEGP(remaining)}` : "مدفوعة بالكامل"}
+          </View>
+          <View style={styles.rowEnd}>
+            {showMoney ? (
+              <AppText
+                style={[remaining > 0 ? styles.due : styles.paid, styles.rowMoney]}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.7}
+              >
+                {remaining > 0 ? formatEGP(remaining) : "مدفوعة"}
               </AppText>
             ) : null}
           </View>
+        </Pressable>
+
+        <View style={styles.rowActions}>
+          <AppText style={styles.phone} numberOfLines={1}>
+            {row.customer_phone}
+          </AppText>
+          <View style={styles.contactButtons}>
+            <Pressable
+              onPress={() => openLink(telUrl(row.customer_phone))}
+              accessibilityRole="button"
+              accessibilityLabel={`اتصال بـ ${row.customer_name}`}
+              style={({ pressed }) => [styles.contactButton, pressed ? styles.rowPressed : null]}
+            >
+              <Icon name="phone" size={17} color={colors.brand} />
+            </Pressable>
+            <Pressable
+              onPress={() => openLink(whatsappUrl(row.customer_phone))}
+              accessibilityRole="button"
+              accessibilityLabel={`واتساب ${row.customer_name}`}
+              style={({ pressed }) => [
+                styles.contactButton,
+                styles.whatsappButton,
+                pressed ? styles.rowPressed : null,
+              ]}
+            >
+              <Icon name="message-circle" size={17} color={colors.green} />
+            </Pressable>
+          </View>
         </View>
-        <View style={[styles.accent, { backgroundColor: statusColors[tone].fg }]} />
-      </Pressable>
+
+        {showStart || showDeliver ? (
+          <View style={styles.quickRow}>
+            {showStart ? (
+              <Pressable
+                onPress={() => void quickStart(row)}
+                disabled={busyId !== null}
+                accessibilityRole="button"
+                accessibilityLabel="بدء الصيانة"
+                style={({ pressed }) => [styles.quickAction, pressed ? styles.rowPressed : null]}
+              >
+                <Icon name="wrench" size={15} color={colors.brand} />
+                <AppText style={styles.quickActionText}>
+                  {busyId === row.id ? "جارٍ البدء..." : "بدء الصيانة"}
+                </AppText>
+              </Pressable>
+            ) : null}
+            {showDeliver ? (
+              <Pressable
+                onPress={() => onOpen(row.id, "deliver")}
+                accessibilityRole="button"
+                accessibilityLabel="تسليم"
+                style={({ pressed }) => [
+                  styles.quickAction,
+                  styles.quickActionReady,
+                  pressed ? styles.rowPressed : null,
+                ]}
+              >
+                <Icon name="package-check" size={15} color={colors.green} />
+                <AppText style={[styles.quickActionText, styles.quickActionReadyText]}>تسليم</AppText>
+              </Pressable>
+            ) : null}
+          </View>
+        ) : null}
+      </View>
     );
   };
 
   return (
     <View style={styles.root}>
       <View style={styles.head}>
-        <ScreenHeader
-          icon="wrench"
-          title="الصيانة"
-          subtitle={`عدد التذاكر: ${total}`}
-          actions={<IconButton icon="refresh-cw" label="تحديث" disabled={loading} onPress={reload} />}
-        />
         <SearchBar
           value={search}
           onChangeText={onSearchChange}
@@ -209,16 +313,27 @@ export function RepairList({
         <FilterChips items={tabs} selected={tab} onSelect={onTabChange} />
       </View>
 
+      {revalidating ? <View style={styles.revalidateRow}><AppText style={styles.revalidateText}>جارٍ التحديث...</AppText></View> : null}
       <FlatList
         data={rows}
         keyExtractor={(row) => String(row.id)}
         renderItem={renderRow}
-        ListHeaderComponent={statsHeader ?? undefined}
+        ListHeaderComponent={listHeader}
         ListEmptyComponent={
-          !loading && !error ? <EmptyState message="لا توجد تذاكر هنا" /> : undefined
+          initialLoading ? (
+            <LoadingState variant="list" />
+          ) : !loading && !error ? (
+            <EmptyState
+              message={
+                search.trim() || tab !== "all"
+                  ? "مفيش تذاكر بالبحث أو الفلتر ده"
+                  : "لا توجد تذاكر هنا"
+              }
+            />
+          ) : undefined
         }
         ListFooterComponent={
-          loading ? (
+          loading && !revalidating && !initialLoading ? (
             <LoadingState label="جارٍ التحميل..." />
           ) : error ? (
             <View style={styles.footer}>
@@ -229,7 +344,7 @@ export function RepairList({
         }
         refreshControl={
           <RefreshControl
-            refreshing={loading && rows.length > 0 && query.page === 1}
+            refreshing={revalidating}
             onRefresh={reload}
             colors={[colors.brand]}
           />
@@ -245,86 +360,88 @@ export function RepairList({
         ]}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
+        style={revalidating ? styles.listStale : undefined}
       />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: colors.surface },
+  root: { flex: 1, width: "100%", maxWidth: 720, alignSelf: "center", backgroundColor: "transparent" },
   head: {
     paddingHorizontal: layout.screenPaddingHorizontal,
     paddingTop: layout.screenPaddingTop,
     gap: spacing.sm,
-    backgroundColor: colors.surface,
+    backgroundColor: "transparent",
   },
-  listContent: {
+  listContent: { paddingTop: spacing.sm },
+  listHeader: { gap: spacing.sm, paddingBottom: spacing.sm },
+  row: {
+    backgroundColor: colors.white,
     paddingHorizontal: layout.screenPaddingHorizontal,
-    paddingTop: spacing.sm,
-    gap: spacing.md,
-  },
-  statsRow: { flexDirection: "row", gap: spacing.sm, marginBottom: spacing.xs },
-  stat: {
-    flex: 1,
-    flexDirection: "row",
-    alignItems: "center",
+    paddingVertical: spacing.md,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.lineSoft,
     gap: spacing.sm,
-    borderRadius: radii.card,
-    borderWidth: 1,
-    padding: spacing.md,
   },
-  statDue: { backgroundColor: colors.brandSoft, borderColor: colors.blueSoft },
-  statHeld: { backgroundColor: colors.greenSoft, borderColor: colors.greenSoft },
-  statIcon: {
-    width: 38,
-    height: 38,
-    borderRadius: 12,
-    backgroundColor: colors.white,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  statText: { flex: 1, gap: 2 },
-  statLabel: { color: colors.muted, ...typeScale.caption },
-  statValue: { fontSize: 15, fontWeight: "800" },
-  ticket: {
-    flexDirection: "row",
-    backgroundColor: colors.white,
-    borderRadius: radii.card,
-    borderWidth: 1,
-    borderColor: colors.line,
-    overflow: "hidden",
-  },
-  ticketPressed: { opacity: 0.85 },
-  ticketBody: { flex: 1, padding: layout.cardPadding, gap: spacing.xs },
-  accent: { width: 6 },
-  ticketTop: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-  ticketId: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
+  rowFirst: { borderTopWidth: 1, borderTopColor: colors.lineSoft },
+  rowMain: { flexDirection: "row", alignItems: "flex-start", gap: spacing.md },
+  rowPressed: { opacity: 0.85 },
   wrenchBadge: {
-    width: 34,
-    height: 34,
-    borderRadius: 11,
+    width: 40,
+    height: 40,
+    borderRadius: 12,
     backgroundColor: colors.brandSoft,
     alignItems: "center",
     justifyContent: "center",
   },
-  numberPill: {
-    backgroundColor: colors.brandSoft,
-    borderRadius: radii.pill,
-    paddingHorizontal: spacing.md,
-    paddingVertical: 4,
-  },
-  number: { color: colors.brand, ...typeScale.section },
-  name: { color: colors.text, ...typeScale.title },
+  rowBody: { flex: 1, gap: 2 },
+  titleLine: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
+  name: { flexShrink: 1, color: colors.text, ...typeScale.section },
   inline: { flexDirection: "row", alignItems: "center", gap: 6 },
-  text: { color: colors.text, ...typeScale.body },
   muted: { color: colors.muted, ...typeScale.secondary },
-  ticketBottom: {
+  caption: { color: colors.muted, ...typeScale.caption },
+  rowEnd: { alignItems: "flex-end", justifyContent: "flex-start", minWidth: 72 },
+  rowMoney: { ...typeScale.label, fontWeight: "800" },
+  due: { color: colors.red },
+  paid: { color: colors.green },
+  rowActions: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    marginTop: spacing.xs,
+    gap: spacing.md,
+    borderTopWidth: 1,
+    borderTopColor: colors.lineSoft,
+    paddingTop: spacing.sm,
   },
-  due: { color: colors.red, ...typeScale.label },
-  paid: { color: colors.green, ...typeScale.label },
-  footer: { gap: spacing.sm },
+  phone: { color: colors.text, ...typeScale.body },
+  contactButtons: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
+  contactButton: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: colors.brandSoft,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  whatsappButton: { backgroundColor: colors.greenSoft },
+  quickRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
+  quickAction: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.xs,
+    paddingHorizontal: spacing.md,
+    minHeight: 44,
+    borderRadius: radii.pill,
+    backgroundColor: colors.brandSoft,
+    borderWidth: 1,
+    borderColor: colors.blueSoft,
+  },
+  quickActionReady: { backgroundColor: colors.greenSoft, borderColor: colors.greenSoft },
+  quickActionText: { color: colors.brand, ...typeScale.caption, fontWeight: "700" },
+  quickActionReadyText: { color: colors.green },
+  footer: { gap: spacing.sm, paddingHorizontal: layout.screenPaddingHorizontal },
+  listStale: { opacity: 0.55 },
+  revalidateRow: { paddingHorizontal: layout.screenPaddingHorizontal, paddingBottom: spacing.xs },
+  revalidateText: { color: colors.muted, ...typeScale.caption },
 });

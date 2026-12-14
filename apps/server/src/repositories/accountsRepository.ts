@@ -145,6 +145,12 @@ export function balanceOf(db: Db, accountId: number, beforeUtc?: string): number
   return row.n;
 }
 
+/** Last transaction id for an account (0 when none). Used as a blind change marker for closing. */
+export function lastTransactionId(db: Db, accountId: number): number {
+  const row = db.prepare("SELECT COALESCE(MAX(id), 0) AS n FROM transactions WHERE account_id = ?").get(accountId) as { n: number };
+  return row.n;
+}
+
 export function sumByKind(
   db: Db,
   accountId: number,

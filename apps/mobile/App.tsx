@@ -1,8 +1,10 @@
 import { StatusBar } from "expo-status-bar";
-import { I18nManager, StyleSheet } from "react-native";
+import { I18nManager, StyleSheet, View } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
-import { LoadingState, colors } from "./src/components/ui";
-import { AppHeader } from "./src/components/AppHeader";
+import { BootScreen } from "./src/components/BootScreen";
+import { ShimmerProvider } from "./src/components/Skeleton";
+import { ToastViewport, FeedbackProvider } from "./src/ui/FeedbackProvider";
+import { appBackground } from "./src/theme";
 import { AppShell } from "./src/navigation/AppShell";
 import { NavigationProvider } from "./src/navigation/NavigationProvider";
 import { LoginScreen } from "./src/screens/LoginScreen";
@@ -23,7 +25,13 @@ function Root() {
     return (
       <SafeAreaView style={styles.safe} edges={["top"]}>
         <StatusBar style="dark" />
-        <LoadingState label="جارٍ تجهيز كاشير..." />
+        <BootScreen
+          connectionStatus={connection.status}
+          authStatus={auth.status}
+          onRetry={() => {
+            void connection.refresh();
+          }}
+        />
       </SafeAreaView>
     );
   }
@@ -33,15 +41,15 @@ function Root() {
     <SafeAreaView style={styles.safe} edges={["top"]}>
       <StatusBar style="dark" />
       {auth.pairingNeeded ? (
-        <>
-          <AppHeader />
+        <View style={styles.content}>
           <PairingScreen />
-        </>
+          <ToastViewport />
+        </View>
       ) : auth.remoteOwnerOnlyMessage ? (
-        <>
-          <AppHeader />
+        <View style={styles.content}>
           <RemoteOwnerOnlyScreen />
-        </>
+          <ToastViewport />
+        </View>
       ) : auth.me?.user ? (
         <PermissionsProvider me={auth.me}>
           <NavigationProvider>
@@ -49,10 +57,10 @@ function Root() {
           </NavigationProvider>
         </PermissionsProvider>
       ) : (
-        <>
-          <AppHeader />
+        <View style={styles.content}>
           <LoginScreen />
-        </>
+          <ToastViewport />
+        </View>
       )}
     </SafeAreaView>
   );
@@ -63,7 +71,11 @@ export default function App() {
     <SafeAreaProvider>
       <ConnectionProvider>
         <AuthProvider>
-          <Root />
+          <FeedbackProvider>
+            <ShimmerProvider>
+              <Root />
+            </ShimmerProvider>
+          </FeedbackProvider>
         </AuthProvider>
       </ConnectionProvider>
     </SafeAreaProvider>
@@ -71,5 +83,6 @@ export default function App() {
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: colors.surface },
+  safe: { flex: 1, backgroundColor: appBackground.base },
+  content: { flex: 1 },
 });

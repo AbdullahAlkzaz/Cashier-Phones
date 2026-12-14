@@ -8,7 +8,8 @@
     "start": "tsx src/index.ts",
     "typecheck": "tsc -p .",
     "lint": "tsc -p . --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "catalog:build": "tsx src/catalog/buildDeviceCatalog.ts"
   },
   "dependencies": {
     "@cashier/shared": "workspace:*",

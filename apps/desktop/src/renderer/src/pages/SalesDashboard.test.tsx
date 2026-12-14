@@ -38,8 +38,8 @@ const detail = {
   remaining: 9000,
   payment_status: "partial",
   items: [
-    { id: 11, product_name: "شاحن", qty: 2, unit_price: 5000, line_total: 10000, imei: null },
-    { id: 12, phone_brand: "سامسونج", phone_model: "A54", qty: 1, unit_price: 15000, line_total: 15000, imei: "490154203237518" },
+    { id: 11, phone_id: null, product_name: "شاحن", qty: 2, unit_price: 5000, line_total: 10000, imei: null },
+    { id: 12, phone_id: 5, phone_brand: "سامسونج", phone_model: "A54", qty: 1, unit_price: 15000, line_total: 15000, imei: "490154203237518" },
   ],
   payments: [
     { account: "shop", name: "خزنة المحل", type: "cash", amount: 10000 },

@@ -157,6 +157,13 @@ export function ExpensesTab({
     void loadCategories();
   }, [loadCategories]);
 
+  // The amount is the first thing typed, so the cursor starts there.
+  useEffect(() => {
+    if (!canCreate) return;
+    const id = requestAnimationFrame(() => document.getElementById("expense-amount")?.focus());
+    return () => cancelAnimationFrame(id);
+  }, [canCreate]);
+
   // Owner: the original general ledger view.
   useEffect(() => {
     if (cashierOnly || !canCreate) return;
@@ -350,7 +357,7 @@ export function ExpensesTab({
       toast({
         kind: "success",
         title: t.expenses.saved,
-        message: `${t.balanceNow}: ${moneyText(res.balance)}`,
+        message: `${moneyText(piasters)} — ${choices.find((a) => a.code === account)?.name ?? account} — ${t.balanceNow}: ${moneyText(res.balance)}`,
       });
       let uploaded = true;
       if (receiptFile) {
@@ -402,17 +409,15 @@ export function ExpensesTab({
           </p>
           <ErrorSummary form={form} />
           <div className="grid gap-3 md:grid-cols-3">
-            <FormField id="expense-account" label={t.expenses.account} form={form}>
-              <Select
-                value={account}
-                onChange={(event) => setAccount(event.target.value)}
-              >
-                {choices.map((a) => (
-                  <option key={a.code} value={a.code}>
-                    {a.name}
-                  </option>
-                ))}
-              </Select>
+            <FormField id="expense-amount" label={t.amountLabel} form={form}>
+              <Input
+                inputMode="decimal"
+                placeholder="0.00"
+                autoComplete="off"
+                value={amount}
+                onChange={(event) => setAmount(event.target.value)}
+                className="!h-14 !text-xl font-bold"
+              />
             </FormField>
             <FormField id="expense-category" label={t.expenses.category} form={form}>
               <Select
@@ -426,13 +431,17 @@ export function ExpensesTab({
                 ))}
               </Select>
             </FormField>
-            <FormField id="expense-amount" label={t.amountLabel} form={form}>
-              <Input
-                inputMode="decimal"
-                placeholder="0.00"
-                value={amount}
-                onChange={(event) => setAmount(event.target.value)}
-              />
+            <FormField id="expense-account" label={t.expenses.account} form={form}>
+              <Select
+                value={account}
+                onChange={(event) => setAccount(event.target.value)}
+              >
+                {choices.map((a) => (
+                  <option key={a.code} value={a.code}>
+                    {a.name}
+                  </option>
+                ))}
+              </Select>
             </FormField>
           </div>
           <div className="grid items-start gap-3 md:grid-cols-2">
@@ -494,7 +503,7 @@ export function ExpensesTab({
             </div>
           )}
           {error && <ErrorBox>{error}</ErrorBox>}
-          <Button type="submit" disabled={busy} variant="success">
+          <Button type="submit" disabled={busy || uploading} variant="success">
             {busy ? ar.common.loading : t.expenses.submit}
           </Button>
         </form>
@@ -602,7 +611,7 @@ export function ExpensesTab({
       ) : (
         <Card>
           <h2 className="mb-4 text-lg font-bold text-slate-900">
-            {t.expenses.recent}
+            {t.expenses.recent}{" — "}{choices.find((a) => a.code === account)?.name ?? account}
           </h2>
           {recentError && (
             <div className="mb-4">

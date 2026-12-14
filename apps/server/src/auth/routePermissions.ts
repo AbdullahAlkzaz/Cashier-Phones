@@ -159,10 +159,13 @@ const ROUTE_PERMISSIONS: Record<string, RoutePermission> = {
   [`GET /api/v1/inventory/import/batches`]: "action.inventory.import",
   [`GET /api/v1/inventory/import/batches/:id`]: "action.inventory.import",
   [`POST /api/v1/inventory/import/batches/:id/cancel`]: "action.inventory.import",
+  [`GET /api/v1/inventory/shortages`]: "view.shortages",
+  [`POST /api/v1/inventory/shortages/export`]: "action.shortages.export",
   [`GET /api/v1/individual-purchases`]: "page.purchases",
   [`GET /api/v1/individual-purchases/lookup`]: "page.purchases",
   [`GET /api/v1/individual-purchases/:id`]: "page.purchases",
 
+  [`GET /api/v1/device-catalog/search`]: "page.repairs",
   [`GET /api/v1/repairs`]: "page.repairs",
   [`GET /api/v1/repairs/stats`]: "page.repairs",
   [`POST /api/v1/repairs`]: "action.repair.intake",

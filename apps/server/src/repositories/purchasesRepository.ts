@@ -405,9 +405,10 @@ export function getPurchaseItems(
     .prepare(
       `
     SELECT i.id, i.product_id, i.phone_id, i.description, i.qty, i.unit_cost, i.discount, i.line_total,
-      p.name AS product_name, ph.brand AS phone_brand, ph.model AS phone_model, ph.imei
+      p.name AS product_name, c.name AS category_name, ph.brand AS phone_brand, ph.model AS phone_model, ph.imei
     FROM purchase_items i
       LEFT JOIN products p ON p.id = i.product_id
+      LEFT JOIN categories c ON c.id = p.category_id
       LEFT JOIN phones ph ON ph.id = i.phone_id
     WHERE i.invoice_id = ? ORDER BY i.id
   `,

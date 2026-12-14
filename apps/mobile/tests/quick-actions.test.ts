@@ -3,9 +3,11 @@ import { isPermission } from "@cashier/shared";
 import { ICON_DATA, NOTCH_DATA, isIconName } from "../src/components/iconData";
 import { MAX_VISIBLE_TABS, tabLayout } from "../src/navigation/nav";
 import { MOBILE_SCREENS } from "../src/navigation/screens";
+import { QUICK_ACTION_HANDLERS, handlerForQuickAction } from "../src/navigation/quickActionHandlers";
 import {
   QUICK_ACTIONS,
   contextAction,
+  contextActions,
   splitTabs,
   visibleQuickActions,
 } from "../src/navigation/quickActions";
@@ -32,6 +34,37 @@ describe("quick actions", () => {
     expect(keys()).toEqual([]);
     expect(keys("action.sale.create")).toEqual(["new-sale"]);
     expect(keys("action.sale.create", "action.repair.intake")).toEqual(["repair-intake", "new-sale"]);
+    expect(keys("action.product.manage", "action.phone.manage")).toEqual(["add-product", "add-phone"]);
+    expect(keys("action.purchase.create")).toEqual(["new-purchase"]);
+    expect(keys("action.customer.manage")).toEqual(["add-customer"]);
+  });
+
+  it("opens one action directly and both inventory actions through the chooser", () => {
+    const all = canOnly(...QUICK_ACTIONS.map((a) => a.permission));
+    expect(contextActions("inventory", all).map((a) => a.key)).toEqual(["add-product", "add-phone"]);
+    expect(contextActions("inventory", canOnly("action.phone.manage")).map((a) => a.key)).toEqual([
+      "add-phone",
+    ]);
+    expect(contextActions("inventory", canOnly("action.product.manage")).map((a) => a.key)).toEqual([
+      "add-product",
+    ]);
+    expect(contextActions("sales", all).map((a) => a.key)).toEqual(["new-sale"]);
+  });
+
+  it("marks customer quick action as available", () => {
+    expect(QUICK_ACTIONS.find((a) => a.key === "add-customer")?.available).toBe(true);
+  });
+
+  it("every available quick action has a TabBar handler (intent wiring)", () => {
+    for (const action of QUICK_ACTIONS.filter((a) => a.available)) {
+      const handler = handlerForQuickAction(action);
+      expect(handler, `${action.key} must have a TabBar handler`).toBeTypeOf("function");
+      expect(QUICK_ACTION_HANDLERS[action.key]).toBe(handler);
+    }
+    // explicit known actions
+    expect(handlerForQuickAction({ key: "new-purchase" })).toBeTypeOf("function");
+    expect(handlerForQuickAction({ key: "add-supplier" })).toBeTypeOf("function");
+    expect(handlerForQuickAction({ key: "add-customer" })).toBeTypeOf("function");
   });
 
   it("follows the screen the user is on", () => {
@@ -41,6 +74,7 @@ describe("quick actions", () => {
     expect(contextAction("purchases", all)?.key).toBe("new-purchase");
     expect(contextAction("inventory", all)?.key).toBe("add-product");
     expect(contextAction("accounts", all)?.key).toBe("new-expense");
+    expect(contextAction("customers", all)?.key).toBe("add-customer");
     expect(contextAction("dashboard", all)).toBeUndefined();
     expect(contextAction("repairs", canOnly("action.sale.create"))).toBeUndefined();
   });

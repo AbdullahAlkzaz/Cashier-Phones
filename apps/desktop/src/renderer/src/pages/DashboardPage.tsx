@@ -444,7 +444,20 @@ function LowStockCard({
   onAll: (() => void) | null;
 }) {
   return (
-    <DashCard title={ar.dashboard.lowTitle} action={onAll ? <DetailsButton onClick={onAll} /> : null}>
+    <DashCard
+      title={ar.dashboard.lowTitle}
+      action={
+        onAll ? (
+          <button
+            type="button"
+            onClick={onAll}
+            className="rounded-lg border border-slate-300 px-4 py-1.5 text-sm font-semibold text-brand transition hover:bg-brand-soft focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/40"
+          >
+            عرض كل النواقص
+          </button>
+        ) : null
+      }
+    >
       <Body report={report}>
         {(i) =>
           i.alerts.items.length === 0 ? (
@@ -889,7 +902,14 @@ export function DashboardPage({
                     onOpenProduct={
                       can("page.inventory") && onOpen ? (id) => onOpen({ type: "product", id }) : null
                     }
-                    onAll={can("page.inventory") ? () => onNavigate("inventory") : null}
+                    onAll={
+                      can("view.shortages")
+                        ? () => {
+                            localStorage.setItem("inventory.tab", "shortages");
+                            onNavigate("inventory");
+                          }
+                        : null
+                    }
                   />
                 )}
               </div>

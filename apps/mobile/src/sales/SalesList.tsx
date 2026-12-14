@@ -2,20 +2,21 @@ import { formatEGP } from "@cashier/shared";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { FlatList, Pressable, RefreshControl, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { Icon } from "../components/Icon";
 import {
   AppText,
   EmptyState,
   ErrorBanner,
   FilterChips,
   LoadingState,
-  ScreenHeader,
   SearchBar,
-  StatusChip,
 } from "../components/ui";
 import { api, type SaleListItem } from "../lib/api";
+import { cacheAgeLabel } from "../lib/memoryCache";
 import { useAuth } from "../state/AuthProvider";
 import { colors, contentBottomPadding, layout, radii, spacing, typeScale } from "../theme";
 import { toLatinDigits } from "../repairs/logic";
+import { FAB_OVERHANG, InventoryRow, ListCount, SummaryStrip } from "../inventory/parts";
 import {
   SALE_FILTERS,
   customerLabel,
@@ -25,6 +26,7 @@ import {
   type SaleReturnFilter,
 } from "./invoices";
 import { useSalesCart } from "./SalesCartContext";
+import { FadeIn } from "../components/FadeIn";
 
 const PAGE_SIZE = 20;
 
@@ -35,6 +37,13 @@ function useDebounced(value: string, ms: number): string {
     return () => clearTimeout(timer);
   }, [value, ms]);
   return debounced;
+}
+
+function invoiceCountLabel(total: number, loading: boolean): string {
+  if (loading && total === 0) return "—";
+  if (total === 1) return "فاتورة واحدة";
+  if (total === 2) return "فاتورتان";
+  return `${total} فاتورة`;
 }
 
 export function SalesList({
@@ -100,43 +109,60 @@ export function SalesList({
     void load(1);
   }, [load, version]);
 
-  const renderItem = ({ item }: { item: SaleListItem }) => {
+  const renderItem = ({ item, index }: { item: SaleListItem; index: number }) => {
     const chips = invoiceChips(item);
+    const status = chips[0];
     return (
-      <Pressable
-        onPress={() => onOpen(item.id)}
-        accessibilityRole="button"
-        accessibilityLabel={`فاتورة رقم ${item.number}`}
-        style={({ pressed }) => [styles.card, pressed ? styles.cardPressed : null]}
-      >
-        <View style={styles.line}>
-          <AppText style={styles.number}>فاتورة #{item.number}</AppText>
-          <AppText style={[styles.total, item.status === "void" ? styles.voided : null]}>
-            {formatEGP(item.total)}
-          </AppText>
-        </View>
-        <View style={styles.line}>
-          <AppText style={styles.sub} numberOfLines={1}>
-            {customerLabel(item.customer_name)} · {invoiceDay(item.invoice_date)}
-          </AppText>
-          <View style={styles.chips}>
-            {chips.map((chip) => (
-              <StatusChip key={chip.label} tone={chip.tone} label={chip.label} />
-            ))}
+      <FadeIn delayMs={index < 6 ? index * 30 : 0}>
+      <InventoryRow
+        first={index === 0}
+        leading={
+          <View style={styles.iconTile}>
+            <Icon name="receipt" size={20} color={colors.brand} />
           </View>
-        </View>
-      </Pressable>
+        }
+        title={`فاتورة #${item.number}`}
+        subtitle={`${customerLabel(item.customer_name)} · ${invoiceDay(item.invoice_date)}`}
+        value={formatEGP(item.total)}
+        status={status ? { tone: status.tone, label: status.label } : null}
+        inactive={item.status === "void"}
+        onPress={() => onOpen(item.id)}
+        accessibilityLabel={`فاتورة رقم ${item.number}`}
+      />
+      </FadeIn>
     );
   };
+
+  const initialLoading = loading && items.length === 0;
+  const revalidating = loading && items.length > 0;
+  const header = (
+    <View style={styles.headerWrap}>
+      <SummaryStrip
+        cells={[
+          {
+            key: "count",
+            label: "فواتير",
+            value: initialLoading ? "…" : String(total),
+            count: total,
+            tone: colors.brand,
+          },
+        ]}
+      />
+      {initialLoading ? null : (
+        <ListCount text={invoiceCountLabel(total, loading)} />
+      )}
+    </View>
+  );
+
+  const emptyMessage = debounced
+    ? "مفيش فاتورة بالرقم ده"
+    : filter !== "all"
+      ? "مفيش فواتير بالفلتر ده"
+      : "لا توجد فواتير بعد";
 
   return (
     <View style={styles.root}>
       <View style={styles.top}>
-        <ScreenHeader
-          icon="shopping-cart"
-          title="المبيعات"
-          subtitle={total > 0 ? `${total} فاتورة` : "فواتير البيع السابقة"}
-        />
         <SearchBar value={search} onChangeText={setSearch} placeholder="ابحث برقم الفاتورة" />
         <FilterChips
           items={SALE_FILTERS}
@@ -144,7 +170,12 @@ export function SalesList({
           onSelect={(key) => setFilter(key as SaleReturnFilter)}
         />
         {!cart.isEmpty ? (
-          <Pressable onPress={onResume} accessibilityRole="button" style={styles.draft}>
+          <Pressable
+            onPress={onResume}
+            accessibilityRole="button"
+            accessibilityLabel="متابعة فاتورة غير مكتملة"
+            style={styles.draft}
+          >
             <View style={styles.draftBody}>
               <AppText style={styles.draftTitle}>فاتورة غير مكتملة</AppText>
               <AppText style={styles.draftSub}>
@@ -154,18 +185,28 @@ export function SalesList({
             <AppText style={styles.draftAction}>متابعة</AppText>
           </Pressable>
         ) : null}
-        {error ? <ErrorBanner message={error} /> : null}
+        {error ? (
+          <ErrorBanner
+            message={error}
+            onPress={() => {
+              setRefreshing(true);
+              setVersion((current) => current + 1);
+            }}
+          />
+        ) : null}
       </View>
       <FlatList
         data={items}
         keyExtractor={(item) => String(item.id)}
         renderItem={renderItem}
         style={styles.list}
-        contentContainerStyle={[
-          styles.listContent,
-          { paddingBottom: contentBottomPadding({ bottomInset: insets.bottom }) },
-        ]}
+        contentContainerStyle={{
+          paddingBottom: contentBottomPadding({ bottomInset: insets.bottom, fabHeight: FAB_OVERHANG }),
+        }}
+        ListHeaderComponent={header}
         showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
         onEndReachedThreshold={0.4}
         onEndReached={() => {
           if (!loading && hasMorePages(items.length, total)) void load(pageRef.current + 1);
@@ -186,7 +227,7 @@ export function SalesList({
           ) : error ? (
             <View />
           ) : (
-            <EmptyState message={debounced ? "مفيش فاتورة بالرقم ده" : "لا توجد فواتير بعد"} />
+            <EmptyState message={emptyMessage} />
           )
         }
         ListFooterComponent={loading && items.length > 0 ? <LoadingState label="جارٍ التحميل..." /> : undefined}
@@ -196,31 +237,26 @@ export function SalesList({
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: colors.surface },
+  root: { flex: 1, width: "100%", maxWidth: 720, alignSelf: "center" },
   top: {
+    gap: spacing.sm,
+    paddingBottom: spacing.sm,
     paddingHorizontal: layout.screenPaddingHorizontal,
     paddingTop: layout.screenPaddingTop,
-    paddingBottom: spacing.sm,
-    gap: spacing.sm,
   },
   list: { flex: 1 },
-  listContent: { paddingHorizontal: layout.screenPaddingHorizontal, gap: spacing.sm },
-  card: {
-    backgroundColor: colors.white,
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: colors.lineSoft,
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.md,
-    gap: spacing.xs,
+  listStale: { opacity: 0.55 },
+  revalidateRow: { paddingHorizontal: layout.screenPaddingHorizontal, paddingBottom: spacing.xs },
+  revalidateText: { color: colors.muted, ...typeScale.caption },
+  headerWrap: { gap: spacing.sm, paddingBottom: spacing.sm },
+  iconTile: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    backgroundColor: colors.brandSoft,
+    alignItems: "center",
+    justifyContent: "center",
   },
-  cardPressed: { backgroundColor: colors.brandSoft },
-  line: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: spacing.md },
-  number: { color: colors.navy, ...typeScale.section },
-  total: { color: colors.navy, ...typeScale.section },
-  voided: { color: colors.muted, textDecorationLine: "line-through" },
-  sub: { flex: 1, color: colors.muted, ...typeScale.secondary },
-  chips: { flexDirection: "row", gap: spacing.xs },
   draft: {
     flexDirection: "row",
     alignItems: "center",
@@ -229,6 +265,7 @@ const styles = StyleSheet.create({
     borderRadius: radii.input,
     paddingHorizontal: spacing.lg,
     paddingVertical: spacing.md,
+    minHeight: 44,
   },
   draftBody: { flex: 1, gap: 2 },
   draftTitle: { color: colors.brandDark, ...typeScale.label },

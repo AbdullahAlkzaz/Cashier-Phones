@@ -53,6 +53,7 @@ import { registerPurchasesRoutes } from "./routes/purchasesRoutes.js";
 import { registerSuppliersRoutes } from "./routes/suppliersRoutes.js";
 import { registerCustomersRoutes } from "./routes/customersRoutes.js";
 import { registerSearchRoutes } from "./routes/searchRoutes.js";
+import { registerDeviceCatalogRoutes } from "./routes/deviceCatalogRoutes.js";
 import { registerSalesRoutes } from "./routes/salesRoutes.js";
 import { registerSalesDashboardRoutes } from "./routes/salesDashboardRoutes.js";
 import { registerReportsRoutes } from "./routes/reportsRoutes.js";
@@ -839,6 +840,7 @@ export async function buildApp({
     requireOwner: legacyFlexibleRequireOwner,
   });
   registerSearchRoutes(app, { db });
+  registerDeviceCatalogRoutes(app, { db });
   registerSalesRoutes(app, {
     db,
     requireOwner,

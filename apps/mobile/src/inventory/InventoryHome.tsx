@@ -1,14 +1,26 @@
 import { useCallback, useEffect, useState } from "react";
-import { StyleSheet, View } from "react-native";
-import { EmptyState, FilterChips, ScreenHeader } from "../components/ui";
-import { api, type InventorySummary } from "../lib/api";
+import { Pressable, StyleSheet, View } from "react-native";
+import { Icon } from "../components/Icon";
+import { AppText, EmptyState, ErrorBanner } from "../components/ui";
+import { api, type InventorySummary, type ProductProfileProduct } from "../lib/api";
+import { useHideTabBar } from "../navigation/TabBarVisibility";
 import { useAuth } from "../state/AuthProvider";
 import { usePermissions } from "../state/PermissionsProvider";
-import { colors, layout, spacing } from "../theme";
+import { colors, layout, radii, spacing, typeScale } from "../theme";
+import { consumeAddPhone, consumeAddProduct, onAddPhoneRequest, onAddProductRequest } from "./intent";
 import { visibleInventoryTabs, type InventoryTab } from "./logic";
+import { PhoneFormScreen } from "./PhoneFormScreen";
 import { PhonesList } from "./PhonesList";
+import { ProductFormScreen } from "./ProductFormScreen";
 import { ProductProfile } from "./ProductProfile";
 import { ProductsList } from "./ProductsList";
+
+type Mode =
+  | { kind: "list" }
+  | { kind: "add" }
+  | { kind: "addPhone" }
+  | { kind: "detail"; id: number }
+  | { kind: "edit"; product: ProductProfileProduct };
 
 /** Inventory for the phone: read-only products and phones, same cards and colours as the desktop page. */
 export function InventoryHome() {
@@ -16,10 +28,37 @@ export function InventoryHome() {
   const { handleError } = useAuth();
   const tabs = visibleInventoryTabs(can);
   const [tab, setTab] = useState<InventoryTab>("products");
-  const [openProductId, setOpenProductId] = useState<number | null>(null);
+  const canManageProducts = can("action.product.manage");
+  const canManagePhones = can("action.phone.manage");
+  const [mode, setMode] = useState<Mode>(() => {
+    if (consumeAddProduct() && canManageProducts) return { kind: "add" };
+    if (consumeAddPhone() && canManagePhones) return { kind: "addPhone" };
+    return { kind: "list" };
+  });
+  const [detailVersion, setDetailVersion] = useState(0);
+  const [listSearch, setListSearch] = useState("");
+  const [listNotice, setListNotice] = useState<string | null>(null);
   const activeTab = tabs.some((item) => item.key === tab) ? tab : tabs[0]?.key;
   const canViewCost = can("view.cost");
   const canOpenProducts = can("tab.inventory.products");
+
+  useHideTabBar(mode.kind !== "list");
+
+  useEffect(
+    () =>
+      onAddProductRequest(() => {
+        if (consumeAddProduct() && canManageProducts) setMode({ kind: "add" });
+      }),
+    [canManageProducts],
+  );
+
+  useEffect(
+    () =>
+      onAddPhoneRequest(() => {
+        if (consumeAddPhone() && canManagePhones) setMode({ kind: "addPhone" });
+      }),
+    [canManagePhones],
+  );
 
   const [summary, setSummary] = useState<InventorySummary | null>(null);
   const [summaryLoading, setSummaryLoading] = useState(true);
@@ -51,35 +90,135 @@ export function InventoryHome() {
     onReloadSummary: () => void loadSummary(),
   };
 
-  if (openProductId !== null && canOpenProducts) {
-    return <ProductProfile id={openProductId} canViewCost={canViewCost} onBack={() => setOpenProductId(null)} />;
+  if (mode.kind === "add") {
+    return (
+      <ProductFormScreen
+        product={null}
+        onCancel={() => setMode({ kind: "list" })}
+        onSaved={(_id, name) => {
+          void loadSummary();
+          setListSearch(name);
+          setTab("products");
+          setMode({ kind: "list" });
+        }}
+      />
+    );
+  }
+
+  if (mode.kind === "addPhone") {
+    return (
+      <PhoneFormScreen
+        onCancel={() => setMode({ kind: "list" })}
+        onSaved={(_id, name, warning) => {
+          void loadSummary();
+          setListSearch(name);
+          setListNotice(warning ?? null);
+          setTab("phones");
+          setMode({ kind: "list" });
+        }}
+      />
+    );
+  }
+
+  if (mode.kind === "edit") {
+    const id = mode.product.id;
+    return (
+      <ProductFormScreen
+        product={mode.product}
+        onCancel={() => setMode({ kind: "detail", id })}
+        onSaved={() => {
+          void loadSummary();
+          setDetailVersion((value) => value + 1);
+          setMode({ kind: "detail", id });
+        }}
+      />
+    );
+  }
+
+  if (mode.kind === "detail" && canOpenProducts) {
+    return (
+      <ProductProfile
+        key={`${mode.id}-${detailVersion}`}
+        id={mode.id}
+        canViewCost={canViewCost}
+        canManage={canManageProducts}
+        onBack={() => setMode({ kind: "list" })}
+        onEdit={(product) => setMode({ kind: "edit", product })}
+        onChanged={() => void loadSummary()}
+      />
+    );
   }
 
   return (
     <View style={styles.root}>
       <View style={styles.top}>
-        <ScreenHeader icon="package" title="المخزون والمنتجات" subtitle="متابعة المنتجات والأرصدة" />
+        {listNotice ? (
+          <ErrorBanner message={listNotice} onPress={() => setListNotice(null)} />
+        ) : null}
         {tabs.length > 1 ? (
-          <FilterChips
-            items={tabs.map((item) => ({ key: item.key, label: item.label, icon: item.icon }))}
-            selected={activeTab ?? "products"}
-            onSelect={(key) => setTab(key as InventoryTab)}
-          />
+          <View style={styles.segment}>
+            {tabs.map((item) => {
+              const active = item.key === activeTab;
+              return (
+                <Pressable
+                  key={item.key}
+                  onPress={() => setTab(item.key)}
+                  style={[styles.segmentBtn, active ? styles.segmentBtnActive : null]}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: active }}
+                >
+                  <Icon name={item.icon} size={16} color={active ? colors.brandDark : colors.muted} />
+                  <AppText style={[styles.segmentText, active ? styles.segmentTextActive : null]}>
+                    {item.label}
+                  </AppText>
+                </Pressable>
+              );
+            })}
+          </View>
         ) : null}
       </View>
-      {activeTab === "products" ? <ProductsList {...shared} onOpen={(id) => setOpenProductId(id)} /> : null}
-      {activeTab === "phones" ? <PhonesList {...shared} /> : null}
+      {activeTab === "products" ? (
+        <ProductsList
+          {...shared}
+          initialSearch={listSearch}
+          onOpen={(id) => {
+            if (canOpenProducts) {
+              setListSearch("");
+              setMode({ kind: "detail", id });
+            }
+          }}
+        />
+      ) : null}
+      {activeTab === "phones" ? <PhonesList {...shared} initialSearch={listSearch} /> : null}
       {activeTab === undefined ? <EmptyState message="لا توجد أقسام متاحة لحسابك في المخزون" /> : null}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: colors.surface },
+  root: { flex: 1, backgroundColor: "transparent" },
   top: {
     paddingHorizontal: layout.screenPaddingHorizontal,
     paddingTop: layout.screenPaddingTop,
     paddingBottom: spacing.sm,
     gap: spacing.sm,
   },
+  segment: {
+    flexDirection: "row",
+    backgroundColor: colors.graySoft,
+    borderRadius: radii.pill,
+    padding: 3,
+  },
+  segmentBtn: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    minHeight: 38,
+    borderRadius: radii.pill,
+  },
+  segmentBtnActive: { backgroundColor: colors.white, borderWidth: 1, borderColor: colors.line },
+  segmentText: { color: colors.muted, ...typeScale.label },
+  segmentTextActive: { color: colors.brandDark, fontWeight: "800" },
 });

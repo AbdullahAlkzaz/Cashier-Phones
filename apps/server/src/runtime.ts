@@ -8,6 +8,7 @@ import { createLiveDb } from "./db/liveDb.js";
 import { vitestDataDir } from "./db/pathGuard.js";
 import { startLanWatcher, type LanWatcher } from "./lanWatcher.js";
 import { startBackupScheduler } from "./services/backupService.js";
+import { syncBundledDeviceCatalog } from "./services/deviceCatalogSync.js";
 
 export interface ServerRuntime {
   app: FastifyInstance;
@@ -146,6 +147,18 @@ async function createRuntime(
   try {
     const applied = migrate(db);
     if (applied.length) console.log("migrations applied:", applied.join(", "));
+    try {
+      const catalogSync = syncBundledDeviceCatalog(db);
+      if (catalogSync.status === "applied") {
+        console.log(
+          `[catalog] synced (${catalogSync.brandsInserted} brands, ${catalogSync.modelsInserted} models added, ${catalogSync.modelsUpdated} updated)`,
+        );
+      } else if (catalogSync.status === "failed") {
+        console.warn("[catalog] sync failed; continuing without blocking server:", catalogSync.reason);
+      }
+    } catch (err) {
+      console.warn("[catalog] sync failed; continuing without blocking server:", err);
+    }
     const targets = bindTargets(config);
     const lanListeners: Array<{ host: string; port: number }> = [
       { host: config.host, port: config.port },

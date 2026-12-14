@@ -6,6 +6,12 @@ import * as sales from "../repositories/salesRepository.js";
 import { audit } from "./auditService.js";
 import { consumeFifo } from "./fifoService.js";
 import { postCash, type PaymentSplit } from "./paymentsService.js";
+import {
+  ALLOW_ALL_REPAIR_VIEWER,
+  canRepairAction,
+  repairActions,
+  type RepairViewer,
+} from "./repairsAccess.js";
 
 const E = {
   notFound: () => new AppError(404, "REPAIR_NOT_FOUND", "تذكرة الصيانة غير موجودة"),
@@ -89,16 +95,23 @@ function lockValues(
   return { lock_type: type, lock_code: code };
 }
 
-function detail(db: Db, id: number): Record<string, unknown> {
+function detail(db: Db, id: number, viewer: RepairViewer = ALLOW_ALL_REPAIR_VIEWER): Record<string, unknown> {
   const ticket = repo.getTicketSummary(db, id);
   if (!ticket) throw E.notFound();
   const finalPrice = ticket.final_price as number | null;
+  const status = ticket.status;
+  const technician_id = (ticket.technician_id as number | null | undefined) ?? null;
+  const priceRequests = repo.listPriceRequests(db, id);
+  const hasPending = priceRequests.some((r) => (r as Record<string, unknown>).status === "pending");
   return {
     ...ticket,
+    technician_id,
+    technician_name: (ticket as Record<string, unknown>).technician_name ?? null,
     parts: repo.listParts(db, id, true),
     payments: repo.listPayments(db, id),
-    price_requests: repo.listPriceRequests(db, id),
+    price_requests: priceRequests,
     profit: finalPrice === null ? null : finalPrice - Number(ticket.parts_cost),
+    actions: repairActions({ status, technician_id, has_pending_price_request: hasPending }, viewer),
   };
 }
 
@@ -132,8 +145,9 @@ export function getRepairs(
   db: Db,
   input: ListQuery,
   technicianScope?: { userId: number | null },
+  viewer: RepairViewer = ALLOW_ALL_REPAIR_VIEWER,
 ) {
-  return repo.listTickets(db, {
+  const result = repo.listTickets(db, {
     search: input.search,
     status: input.status,
     dateFrom: input.date_from,
@@ -142,6 +156,23 @@ export function getRepairs(
     pageSize: input.page_size,
     technicianScope,
   });
+  return {
+    ...result,
+    items: result.items.map((item) => {
+      const row = item as Record<string, unknown>;
+      return {
+        ...row,
+        actions: repairActions(
+          {
+            status: row.status as repo.RepairStatus,
+            technician_id: (row.technician_id as number | null | undefined) ?? null,
+            has_pending_price_request: Boolean(row.has_pending_price_request),
+          },
+          viewer,
+        ),
+      } as Record<string, unknown>;
+    }),
+  };
 }
 
 export function getRepairStats(
@@ -158,8 +189,8 @@ export function getRepairStats(
   });
 }
 
-export function getRepairById(db: Db, id: number) {
-  return detail(db, id);
+export function getRepairById(db: Db, id: number, viewer: RepairViewer = ALLOW_ALL_REPAIR_VIEWER) {
+  return detail(db, id, viewer);
 }
 
 type CreateInput = {
@@ -176,11 +207,11 @@ type CreateInput = {
   notes?: string | undefined;
 };
 
-export function createRepair(db: Db, input: CreateInput): Record<string, unknown> {
+export function createRepair(db: Db, input: CreateInput, viewer: RepairViewer = ALLOW_ALL_REPAIR_VIEWER): Record<string, unknown> {
   return db.transaction(() => {
     if (input.request_id) {
       const existing = repo.findTicketByRequestId(db, input.request_id);
-      if (existing) return detail(db, existing.id);
+      if (existing) return detail(db, existing.id, viewer);
     }
     if (input.related_ticket_id !== undefined && !repo.getTicket(db, input.related_ticket_id))
       throw E.relatedNotFound();
@@ -215,9 +246,14 @@ export function createRepair(db: Db, input: CreateInput): Record<string, unknown
 }
 
 type UpdateInput = { [K in repo.UpdatableField]?: string | number | null | undefined };
-export function updateRepair(db: Db, id: number, input: UpdateInput): Record<string, unknown> {
+export function updateRepair(db: Db, id: number, input: UpdateInput, viewer: RepairViewer = ALLOW_ALL_REPAIR_VIEWER): Record<string, unknown> {
   return db.transaction(() => {
     const ticket = needOpen(db, id);
+    if (!canRepairAction(ticket, viewer, "edit")) {
+      const byState = repairActions({ ...ticket, technician_id: ticket.technician_id }, { ...viewer, isOwner: true, can: () => true });
+      if (!byState["edit"]) throw E.badTransition();
+      throw Errors.permissionRequired();
+    }
     const fields: Partial<Record<repo.UpdatableField, string | number | null>> = {};
     for (const key of repo.UPDATABLE) {
       const value = input[key];
@@ -265,7 +301,7 @@ export function updateRepair(db: Db, id: number, input: UpdateInput): Record<str
       entityId: id,
       after: { changed: Object.keys(fields) },
     });
-    return detail(db, id);
+    return detail(db, id, viewer);
   })();
 }
 
@@ -274,9 +310,18 @@ export function setRepairStatus(
   id: number,
   status: "in_progress" | "ready",
   technicianId?: number | null,
+  viewer: RepairViewer = ALLOW_ALL_REPAIR_VIEWER,
 ): Record<string, unknown> {
   return db.transaction(() => {
     const ticket = needOpen(db, id);
+    const action = status === "in_progress" ? "start" : "finish";
+    if (!canRepairAction(ticket, viewer, action)) {
+      // Distinguish "wrong state" from "not yours/no permission" via the same action source.
+      const byState = repairActions({ ...ticket, technician_id: ticket.technician_id }, { ...viewer, isOwner: true, can: () => true });
+      // If even an owner with all perms couldn't do it now, it's a bad transition/state.
+      if (!byState[action]) throw E.badTransition();
+      throw Errors.permissionRequired();
+    }
     const allowed =
       (ticket.status === "received" && status === "in_progress") ||
       (ticket.status === "in_progress" && status === "ready");
@@ -291,7 +336,7 @@ export function setRepairStatus(
       before: { status: ticket.status },
       after: { status },
     });
-    return detail(db, id);
+    return detail(db, id, viewer);
   })();
 }
 
@@ -307,9 +352,17 @@ type PartInput = {
   non_returnable?: boolean | undefined;
 };
 
-export function addRepairPart(db: Db, id: number, input: PartInput): Record<string, unknown> {
+export function addRepairPart(db: Db, id: number, input: PartInput, viewer: RepairViewer = ALLOW_ALL_REPAIR_VIEWER): Record<string, unknown> {
   return db.transaction(() => {
     const ticket = needOpen(db, id);
+    if (!canRepairAction(ticket, viewer, "add_part")) {
+      const byState = repairActions({ ...ticket, technician_id: ticket.technician_id }, { ...viewer, isOwner: true, can: () => true });
+      if (!byState["add_part"]) {
+        if (ticket.status === "ready") throw E.partsLocked();
+        throw E.badTransition();
+      }
+      throw Errors.permissionRequired();
+    }
     if (ticket.status === "ready") throw E.partsLocked();
     const productId = input.product_id;
     const source = input.source ?? (productId !== undefined ? "stock" : "external");
@@ -368,7 +421,7 @@ export function addRepairPart(db: Db, id: number, input: PartInput): Record<stri
       entityId: id,
       after: { part_id: partId, source, product_id: productId ?? null, qty: input.qty },
     });
-    return detail(db, id);
+    return detail(db, id, viewer);
   })();
 }
 
@@ -411,16 +464,22 @@ export function addRepairDeposit(
   db: Db,
   id: number,
   input: { request_id?: string | undefined; amount: number; payments?: PaymentSplit[] | undefined },
+  viewer: RepairViewer = ALLOW_ALL_REPAIR_VIEWER,
 ): Record<string, unknown> {
   return db.transaction(() => {
     if (input.request_id) {
       const existing = repo.findPaymentByRequestId(db, input.request_id);
       if (existing) {
         if (existing.ticket_id !== id) throw E.duplicateRequest();
-        return detail(db, id);
+        return detail(db, id, viewer);
       }
     }
     const ticket = needOpen(db, id);
+    if (!canRepairAction(ticket, viewer, "deposit")) {
+      const byState = repairActions({ ...ticket, technician_id: ticket.technician_id }, { ...viewer, isOwner: true, can: () => true });
+      if (!byState["deposit"]) throw E.badTransition();
+      throw Errors.permissionRequired();
+    }
     // Agreed price = final if set, otherwise the estimate. NULL means no ceiling.
     const agreed = ticket.final_price ?? ticket.estimated_price;
     if (agreed !== null) {
@@ -461,7 +520,7 @@ export function addRepairDeposit(
         payments: posted.payments.map((p) => ({ account: p.account, amount: p.amount })),
       },
     });
-    return detail(db, id);
+    return detail(db, id, viewer);
   })();
 }
 
@@ -469,9 +528,19 @@ export function deliverRepair(
   db: Db,
   id: number,
   input: { final_price?: number | undefined; payments?: PaymentSplit[] | undefined },
+  viewer: RepairViewer = ALLOW_ALL_REPAIR_VIEWER,
 ): Record<string, unknown> {
   return db.transaction(() => {
     const ticket = needOpen(db, id);
+    if (!canRepairAction({ ...ticket, has_pending_price_request: Boolean(repo.findPendingPriceRequest(db, id)) }, viewer, "deliver")) {
+      const byState = repairActions({ ...ticket, technician_id: ticket.technician_id, has_pending_price_request: Boolean(repo.findPendingPriceRequest(db, id)) }, { ...viewer, isOwner: true, can: () => true });
+      if (!byState["deliver"]) {
+        if (repo.findPendingPriceRequest(db, id)) throw E.pricePending();
+        if (ticket.status !== "ready") throw E.notReady();
+        throw E.badTransition();
+      }
+      throw Errors.permissionRequired();
+    }
     if (ticket.status !== "ready") throw E.notReady();
     if (repo.findPendingPriceRequest(db, id)) throw E.pricePending();
     const finalPrice = input.final_price ?? ticket.final_price;
@@ -513,7 +582,7 @@ export function deliverRepair(
       entityId: id,
       after: { final_price: finalPrice, paid_now: due },
     });
-    return detail(db, id);
+    return detail(db, id, viewer);
   })();
 }
 

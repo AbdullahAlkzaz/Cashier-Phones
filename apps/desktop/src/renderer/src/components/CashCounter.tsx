@@ -1,70 +1,96 @@
-import { useState } from "react";
-import { egpToPiasters } from "@cashier/shared";
+import { useId, useRef, useState } from "react";
+import {
+  DENOMINATIONS_PIASTERS,
+  denominationLabel,
+  denominationLineTotal,
+  type CashCountV2,
+  type DenominationCount,
+} from "@cashier/shared";
 import { ar } from "../lib/ar";
 import { Input, Money, formatAmountNumber } from "./ui";
 
 /**
- * Denomination counter for drawers and the main safe.
- * `denominations` keys are note values ("200".."1") holding quantities, plus
- * `"loose"` holding the free amount in piasters. `total` is always piasters.
+ * Denomination counter (v2): every row is a denomination with two integer inputs,
+ * packs (bundles of 100) and loose pieces. Counted as {v:2, counts:{[piasters]:{packs,loose}}}.
  */
-export type DenominationCounts = Record<string, number>;
-export type CashCount = { total: number; denominations: DenominationCounts | null };
+export type CashCount = { total: number; denominations: CashCountV2 | null; invalid: boolean };
 
-const NOTES = [200, 100, 50, 20, 10, 5, 1] as const;
-const LOOSE = "loose";
 const DIGITS = "٠١٢٣٤٥٦٧٨٩";
 const t = ar.accounts.cashCounter;
 
-/** Arabic-Indic digits (and Arabic decimal separator) -> Western, so quantities stay plain integers. */
+type Row = { packs: string; loose: string };
+const EMPTY_ROW: Row = { packs: "", loose: "" };
+
 function toWestern(input: string): string {
-  return input
-    .replace(/[٠-٩]/g, (d) => String(DIGITS.indexOf(d)))
-    .replace(/[٫,٬]/g, ".");
+  return input.replace(/[٠-٩]/g, (d) => String(DIGITS.indexOf(d)));
 }
 
-function countOf(input: string): number {
+/** Whole, non-negative piece count; empty means zero. Returns null when the text is invalid. */
+function countOf(input: string): number | null {
   const value = toWestern(input).trim();
-  if (!/^\d*$/.test(value)) return 0;
+  if (value === "") return 0;
+  if (!/^\d+$/.test(value)) return null;
   const n = Number(value);
-  return Number.isSafeInteger(n) ? n : 0;
+  return Number.isSafeInteger(n) ? n : null;
 }
 
-function looseOf(input: string): number {
-  return egpToPiasters(toWestern(input)) ?? 0;
+function denominationsOf(rows: Record<string, Row>): { denominations: CashCountV2; invalid: boolean } {
+  let invalid = false;
+  const counts: Record<string, DenominationCount> = {};
+  for (const p of DENOMINATIONS_PIASTERS) {
+    const row = rows[String(p)] ?? EMPTY_ROW;
+    const packs = countOf(row.packs);
+    const loose = countOf(row.loose);
+    if (packs === null || loose === null) invalid = true;
+    counts[String(p)] = { packs: packs ?? 0, loose: loose ?? 0 };
+  }
+  return { denominations: { v: 2, counts }, invalid };
 }
 
-function denominationsOf(counts: Record<string, string>, loose: string): DenominationCounts {
-  return {
-    ...Object.fromEntries(NOTES.map((note) => [String(note), countOf(counts[String(note)] ?? "")])),
-    [LOOSE]: looseOf(loose),
-  };
-}
-
-function totalOf(denominations: DenominationCounts): number {
-  return Object.entries(denominations).reduce(
-    (sum, [key, value]) => sum + (key === LOOSE ? value : value * Number(key) * 100),
-    0,
-  );
+function totalOf(denominations: CashCountV2): number {
+  return DENOMINATIONS_PIASTERS.reduce((sum, p) => {
+    const c = denominations.counts[String(p)] ?? { packs: 0, loose: 0 };
+    return sum + denominationLineTotal(p, c);
+  }, 0);
 }
 
 export function CashCounter({
   onChange,
   disabled = false,
+  onLastFieldExit,
 }: {
   onChange: (value: CashCount) => void;
   disabled?: boolean;
+  /** Called when Enter is pressed in the last field: move to the reason box or the submit button. */
+  onLastFieldExit?: () => void;
 }) {
-  const [counts, setCounts] = useState<Record<string, string>>({});
-  const [loose, setLoose] = useState("");
+  const [rows, setRows] = useState<Record<string, Row>>({});
+  const inputs = useRef<Array<HTMLInputElement | null>>([]);
+  const prefix = useId();
 
-  function emit(nextCounts: Record<string, string>, nextLoose: string) {
-    const denominations = denominationsOf(nextCounts, nextLoose);
-    const total = totalOf(denominations);
-    onChange({ total, denominations: total === 0 ? null : denominations });
+  const { denominations, invalid } = denominationsOf(rows);
+  const total = totalOf(denominations);
+
+  function emit(next: Record<string, Row>) {
+    const built = denominationsOf(next);
+    onChange({ total: totalOf(built.denominations), denominations: built.denominations, invalid: built.invalid });
   }
 
-  const total = totalOf(denominationsOf(counts, loose));
+  function update(key: string, field: keyof Row, raw: string) {
+    const next = { ...rows, [key]: { ...(rows[key] ?? EMPTY_ROW), [field]: raw } };
+    setRows(next);
+    emit(next);
+  }
+
+  function focusNext(index: number) {
+    const next = inputs.current.slice(index + 1).find((el) => el && !el.disabled);
+    if (next) {
+      next.focus();
+      next.select();
+      return;
+    }
+    onLastFieldExit?.();
+  }
 
   return (
     <div className="space-y-3 rounded-xl border border-line bg-white p-4">
@@ -72,66 +98,119 @@ export function CashCounter({
         <h3 className="text-sm font-bold text-slate-900">{t.title}</h3>
         <p className="mt-1 text-xs text-slate-500">{t.hint}</p>
       </div>
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        {NOTES.map((note) => {
-          const qty = countOf(counts[String(note)] ?? "");
-          return (
-            <div key={note} className="space-y-1 rounded-lg bg-slate-50 p-2">
-              <label
-                htmlFor={`cash-note-${note}`}
-                className="block text-xs font-semibold text-slate-600"
-              >
-                {note} ج.م
-              </label>
-              <Input
-                id={`cash-note-${note}`}
-                type="text"
-                inputMode="numeric"
-                dir="ltr"
-                disabled={disabled}
-                value={counts[String(note)] ?? ""}
-                onChange={(event) => {
-                  const next = {
-                    ...counts,
-                    [String(note)]: toWestern(event.target.value).replace(/[^\d]/g, ""),
-                  };
-                  setCounts(next);
-                  emit(next, loose);
-                }}
-              />
-              <div className="flex justify-between text-[11px] text-slate-500">
-                <span>{t.count}</span>
-                <span dir="ltr">{formatAmountNumber(qty * note * 100)}</span>
-              </div>
-            </div>
-          );
-        })}
-        <div className="space-y-1 rounded-lg bg-slate-50 p-2">
-          <label htmlFor="cash-loose" className="block text-xs font-semibold text-slate-600">
-            {t.loose}
-          </label>
-          <Input
-            id="cash-loose"
-            type="text"
-            inputMode="decimal"
-            dir="ltr"
-            disabled={disabled}
-            value={loose}
-            onChange={(event) => {
-              const next = toWestern(event.target.value).replace(/[^\d.]/g, "");
-              setLoose(next);
-              emit(counts, next);
-            }}
-          />
-          <div className="flex justify-between text-[11px] text-slate-500">
-            <span>{t.line}</span>
-            <span dir="ltr">{formatAmountNumber(looseOf(loose))}</span>
-          </div>
-        </div>
-      </div>
-      <div className="flex items-center justify-between border-t border-line pt-3 text-sm font-bold text-slate-800">
-        <span>{t.total}</span>
-        <Money value={total} />
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[460px] text-sm">
+          <thead>
+            <tr className="text-xs font-semibold text-slate-500">
+              <th scope="col" className="px-2 py-2 text-start">
+                {t.denomination}
+              </th>
+              <th scope="col" className="px-2 py-2 text-center">
+                {t.packs}
+              </th>
+              <th scope="col" className="px-2 py-2 text-center">
+                {t.loose}
+              </th>
+              <th scope="col" className="px-2 py-2 text-start">
+                {t.line}
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {DENOMINATIONS_PIASTERS.map((p, rowIndex) => {
+              const key = String(p);
+              const label = denominationLabel(p);
+              const row = rows[key] ?? EMPTY_ROW;
+              const packs = countOf(row.packs);
+              const loose = countOf(row.loose);
+              const rowInvalid = packs === null || loose === null;
+              const line = rowInvalid
+                ? null
+                : denominationLineTotal(p, { packs: packs ?? 0, loose: loose ?? 0 });
+              const packsIndex = rowIndex * 2;
+              const looseIndex = rowIndex * 2 + 1;
+              return (
+                <tr key={key} className="border-t border-slate-100">
+                  <td className="whitespace-nowrap px-2 py-1.5 font-semibold text-slate-700">
+                    <span dir="ltr">{label}</span> ج.م
+                  </td>
+                  <td className="px-2 py-1.5">
+                    <div className="mx-auto w-20">
+                      <Input
+                        ref={(el) => {
+                          inputs.current[packsIndex] = el;
+                        }}
+                        id={`${prefix}-packs-${key}`}
+                        aria-label={`${label} ج.م — ${t.packs}`}
+                        aria-invalid={rowInvalid}
+                        type="text"
+                        inputMode="numeric"
+                        dir="ltr"
+                        placeholder="0"
+                        disabled={disabled}
+                        maxLength={8}
+                        value={row.packs}
+                        onChange={(event) => update(key, "packs", toWestern(event.target.value))}
+                        onFocus={(event) => event.target.select()}
+                        onKeyDown={(event) => {
+                          if (event.key !== "Enter") return;
+                          event.preventDefault();
+                          focusNext(packsIndex);
+                        }}
+                        className="!h-10 !px-2 text-center"
+                      />
+                    </div>
+                  </td>
+                  <td className="px-2 py-1.5">
+                    <div className="mx-auto w-20">
+                      <Input
+                        ref={(el) => {
+                          inputs.current[looseIndex] = el;
+                        }}
+                        id={`${prefix}-loose-${key}`}
+                        aria-label={`${label} ج.م — ${t.loose}`}
+                        aria-invalid={rowInvalid}
+                        type="text"
+                        inputMode="numeric"
+                        dir="ltr"
+                        placeholder="0"
+                        disabled={disabled}
+                        maxLength={8}
+                        value={row.loose}
+                        onChange={(event) => update(key, "loose", toWestern(event.target.value))}
+                        onFocus={(event) => event.target.select()}
+                        onKeyDown={(event) => {
+                          if (event.key !== "Enter") return;
+                          event.preventDefault();
+                          focusNext(looseIndex);
+                        }}
+                        className="!h-10 !px-2 text-center"
+                      />
+                    </div>
+                    {rowInvalid && (
+                      <p className="mt-1 text-center text-[11px] font-semibold text-red-600">
+                        {t.invalidRow}
+                      </p>
+                    )}
+                  </td>
+                  <td className="whitespace-nowrap px-2 py-1.5 text-slate-600">
+                    {line === null ? "—" : <bdi dir="ltr">{formatAmountNumber(line)}</bdi>}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+          <tfoot>
+            <tr className="border-t border-line">
+              <td colSpan={3} className="px-2 py-3 text-sm font-bold text-slate-800">
+                {t.total}
+              </td>
+              <td className="px-2 py-3">
+                <Money value={total} />
+              </td>
+            </tr>
+          </tfoot>
+        </table>
       </div>
     </div>
   );

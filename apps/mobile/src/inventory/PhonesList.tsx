@@ -8,25 +8,29 @@ import {
   FilterChips,
   LoadingState,
   SearchBar,
-  StatCard,
   StatusChip,
 } from "../components/ui";
 import { api, type InventorySummary, type PhoneListItem } from "../lib/api";
+import { cacheAgeLabel } from "../lib/memoryCache";
 import { toLatinDigits } from "../repairs/logic";
-import { colors, contentBottomPadding, layout, spacing } from "../theme";
+import { colors, contentBottomPadding, layout, spacing, typeScale } from "../theme";
 import {
   PHONE_FILTERS,
   countLabel,
+  listCountLabel,
   moneyLabel,
+  phoneDaysLabel,
   phoneStatus,
   phoneSubtitle,
   phoneTitle,
+  togglePhoneStatus,
   type PhoneStatusFilter,
 } from "./logic";
-import { Metric, cardStyles } from "./parts";
+import { FAB_OVERHANG, InventoryRow, ListCount, SummaryStrip } from "./parts";
 import { ProductThumb } from "./ProductThumb";
 import { useDebounced } from "./useDebounced";
 import { usePagedList } from "./usePagedList";
+import { FadeIn } from "../components/FadeIn";
 
 const PAGE_SIZE = 20;
 
@@ -36,15 +40,17 @@ export function PhonesList({
   summaryError,
   canViewCost,
   onReloadSummary,
+  initialSearch = "",
 }: {
   summary: InventorySummary | null;
   summaryLoading: boolean;
   summaryError: string | null;
   canViewCost: boolean;
   onReloadSummary: () => void;
+  initialSearch?: string;
 }) {
   const insets = useSafeAreaInsets();
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useState(initialSearch);
   const [status, setStatus] = useState<PhoneStatusFilter>("in_stock");
   const debounced = useDebounced(toLatinDigits(search.trim()), 300);
 
@@ -58,74 +64,77 @@ export function PhonesList({
       }),
     [debounced, status],
   );
-  const list = usePagedList<PhoneListItem>(fetchPage);
+  const list = usePagedList<PhoneListItem>(fetchPage, { cacheKey: `phones:${debounced}:${status}` });
   const failed = summaryError !== null;
 
-  const renderItem = ({ item }: { item: PhoneListItem }) => {
+  const renderItem = ({ item, index }: { item: PhoneListItem; index: number }) => {
     const chip = phoneStatus(item.status);
     const showCost = canViewCost && item.cost_price !== undefined && item.cost_price !== null;
-    const days = item.status === "in_stock" ? item.days_in_stock : null;
+    const days = item.status === "in_stock" ? phoneDaysLabel(item.days_in_stock) : null;
+    const secondary = [
+      days,
+      showCost ? `التكلفة ${moneyLabel(item.cost_price)}` : null,
+    ]
+      .filter(Boolean)
+      .join(" · ");
     return (
-      <View style={cardStyles.card}>
-        <View style={cardStyles.topLine}>
-          <ProductThumb ctx={null} productId={null} hasImage={false} icon="smartphone" />
-          <View style={cardStyles.titleBox}>
-            <AppText style={cardStyles.name} numberOfLines={2}>
-              {phoneTitle(item)}
-            </AppText>
-            <AppText style={cardStyles.sub} numberOfLines={1}>
-              {phoneSubtitle(item)}
-            </AppText>
-          </View>
-          <StatusChip tone={chip.tone} label={chip.label} />
-        </View>
-        <View style={cardStyles.divider} />
-        <View style={cardStyles.metrics}>
-          <Metric label="سعر البيع" value={moneyLabel(item.sale_price)} />
-          {showCost ? <Metric label="التكلفة" value={moneyLabel(item.cost_price)} /> : null}
-          {days != null ? <Metric label="في المخزون منذ" value={`${days} يوم`} /> : null}
-        </View>
-      </View>
+      <InventoryRow
+        first={index === 0}
+        leading={<ProductThumb ctx={null} productId={null} hasImage={false} icon="smartphone" />}
+        title={phoneTitle(item)}
+        subtitle={phoneSubtitle(item)}
+        secondary={secondary || undefined}
+        value={moneyLabel(item.sale_price)}
+        status={{ tone: chip.tone, label: chip.label }}
+        inactive={item.status !== "in_stock"}
+      />
     );
   };
 
   const header = (
     <View style={styles.listHeader}>
-      <View style={styles.grid}>
-        <StatCard
-          label="الهواتف المتاحة"
-          value={countLabel(summary?.phones_available, summaryLoading, failed)}
-          note="جاهزة للبيع"
-          icon="smartphone"
-          tone="blue"
-          selected={status === "in_stock"}
-          onPress={() => setStatus((current) => (current === "in_stock" ? "all" : "in_stock"))}
-        />
-        <StatCard
-          label="مباع هذا الشهر"
-          value={countLabel(summary?.phones_sold_this_month, summaryLoading, failed)}
-          note="هواتف خرجت من المخزون"
-          icon="trending-up"
-          tone="green"
-        />
-        <StatCard
-          label="إجمالي الهواتف"
-          value={countLabel(summary?.phones_total, summaryLoading, failed)}
-          note="كل الحالات"
-          icon="boxes"
-          tone="neutral"
-        />
-        {canViewCost ? (
-          <StatCard
-            label="تكلفة الهواتف المتاحة"
-            value={failed ? "—" : moneyLabel(summary?.phones_available_cost)}
-            note="إجمالي تكلفة المتاح"
-            icon="banknote"
-            tone="blue"
-          />
-        ) : null}
-      </View>
-      {summaryError ? <ErrorBanner message={summaryError} onPress={onReloadSummary} /> : null}
+      <SummaryStrip
+        cells={[
+          {
+            key: "available",
+            label: "الهواتف المتاحة",
+            value: countLabel(summary?.phones_available, summaryLoading, failed),
+            count: summary?.phones_available,
+            tone: colors.brand,
+            selected: status === "in_stock",
+            onPress: () => setStatus((current) => togglePhoneStatus(current, "in_stock")),
+          },
+          {
+            key: "sold",
+            label: "مباع هذا الشهر",
+            value: countLabel(summary?.phones_sold_this_month, summaryLoading, failed),
+            count: summary?.phones_sold_this_month,
+            tone: colors.green,
+          },
+          {
+            key: "total",
+            label: "إجمالي الهواتف",
+            value: countLabel(summary?.phones_total, summaryLoading, failed),
+            count: summary?.phones_total,
+            tone: colors.navy,
+            selected: status === "all",
+            onPress: () => setStatus("all"),
+          },
+        ]}
+        footer={
+          canViewCost
+            ? {
+                label: "تكلفة الهواتف المتاحة",
+                value: failed ? "—" : moneyLabel(summary?.phones_available_cost),
+              }
+            : undefined
+        }
+        error={summaryError}
+        onRetry={onReloadSummary}
+      />
+      {list.initialLoading ? null : (
+        <ListCount text={listCountLabel(list.total, "phone")} />
+      )}
     </View>
   );
 
@@ -140,16 +149,16 @@ export function PhonesList({
         />
         {list.error ? <ErrorBanner message={list.error} /> : null}
       </View>
+      {list.revalidating ? <View style={styles.revalidateRow}><AppText style={styles.revalidateText}>{list.lastUpdatedAt ? `جارٍ التحديث... · ${cacheAgeLabel(list.lastUpdatedAt)}` : "جارٍ التحديث..."}</AppText></View> : null}
       <FlatList
         data={list.items}
         keyExtractor={(item) => String(item.id)}
         renderItem={renderItem}
         ListHeaderComponent={header}
-        style={styles.list}
-        contentContainerStyle={[
-          styles.content,
-          { paddingBottom: contentBottomPadding({ bottomInset: insets.bottom }) },
-        ]}
+        style={[styles.list, list.revalidating ? styles.listStale : null]}
+        contentContainerStyle={{
+          paddingBottom: contentBottomPadding({ bottomInset: insets.bottom, fabHeight: FAB_OVERHANG }),
+        }}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
         showsVerticalScrollIndicator={false}
@@ -166,25 +175,32 @@ export function PhonesList({
           />
         }
         ListEmptyComponent={
-          list.loading ? (
-            <LoadingState label="جارٍ تحميل الهواتف..." />
+          list.initialLoading ? (
+            <LoadingState variant="list" />
           ) : list.error ? (
             <View />
           ) : (
-            <EmptyState message={debounced ? "لا يوجد هاتف بهذا البحث" : "لا توجد الهواتف"} />
+            <EmptyState
+              message={
+                debounced || status !== "in_stock"
+                  ? "لا يوجد هاتف بهذا البحث أو الفلتر"
+                  : "لا توجد هواتف"
+              }
+            />
           )
         }
-        ListFooterComponent={list.loading && list.items.length > 0 ? <LoadingState label="جارٍ التحميل..." /> : undefined}
+        ListFooterComponent={list.loading && list.items.length > 0 && !list.revalidating ? <LoadingState label="جارٍ التحميل..." /> : undefined}
       />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1 },
+  root: { flex: 1, width: "100%", maxWidth: 720, alignSelf: "center" },
   list: { flex: 1 },
-  content: { paddingHorizontal: layout.screenPaddingHorizontal, gap: spacing.sm },
+  listStale: { opacity: 0.55 },
+  revalidateRow: { paddingHorizontal: layout.screenPaddingHorizontal, paddingBottom: spacing.xs },
+  revalidateText: { color: colors.muted, ...typeScale.caption },
   top: { gap: spacing.sm, paddingBottom: spacing.sm, paddingHorizontal: layout.screenPaddingHorizontal },
-  listHeader: { gap: spacing.sm, paddingBottom: spacing.xs },
-  grid: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
+  listHeader: { gap: spacing.sm, paddingBottom: spacing.sm },
 });

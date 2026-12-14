@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
 import { migrate, openDb } from "../db/index.js";
 import * as accountsRepo from "../repositories/accountsRepository.js";
-import { createClosing, getClosingAlerts, reopenClosing } from "./accountsService.js";
+import { createClosing, getClosingAlerts, getClosingStatus, reopenClosing } from "./accountsService.js";
 import { freshDb, nullBusinessUnitCount, signedSum } from "../testUtils.js";
 
 const day1 = new Date("2026-11-25T10:00:00Z");
@@ -18,6 +18,11 @@ function codeOf(fn: () => unknown): string {
     return (e as { code?: string }).code ?? String(e);
   }
   return "NO_ERROR";
+}
+
+function lastTxId(db: ReturnType<typeof freshDb>, accountCode: string) {
+  const acc = accountsRepo.findAccount(db, accountCode)!;
+  return (db.prepare("SELECT COALESCE(MAX(id), 0) AS n FROM transactions WHERE account_id = ?").get(acc.id) as { n: number }).n;
 }
 
 function lastAdjustment(db: ReturnType<typeof freshDb>, closingId: number) {
@@ -71,10 +76,14 @@ describe("closing basics", () => {
     const shopId = accountsRepo.findAccount(db, "shop")!.id;
     const closing = createClosing(
       db,
-      { account: "shop", actual_cash: 3000 },
+      { account: "shop", last_tx_id: lastTxId(db, "shop"), actual_cash: 3000 },
       { isOwner: false, now: day1 },
     );
-    expect(closing.result).toBe("surplus");
+    // cashier response must not expose expected/difference/result
+    expect(closing.result).toBeNull();
+    expect(closing.expected_cash).toBeNull();
+    expect(closing.difference).toBeNull();
+    expect(closing.actual_cash).toBe(3000);
     const tx = lastAdjustment(db, closing.id);
     expect(tx).toMatchObject({
       account_id: shopId,
@@ -91,19 +100,20 @@ describe("closing basics", () => {
 
   test("later closings require a reason for a shortage and tag cash variance ref types", () => {
     const db = freshDb();
-    createClosing(db, { account: "shop", actual_cash: 3000 }, { isOwner: false, now: day1 });
+    createClosing(db, { account: "shop", last_tx_id: lastTxId(db, "shop"), actual_cash: 3000 }, { isOwner: false, now: day1 });
     expect(
       codeOf(() =>
-        createClosing(db, { account: "shop", actual_cash: 0 }, { isOwner: false, now: day2 }),
+        createClosing(db, { account: "shop", last_tx_id: lastTxId(db, "shop"), actual_cash: 0 }, { isOwner: false, now: day2 }),
       ),
     ).toBe("CLOSING_REASON_REQUIRED");
 
     const shortage = createClosing(
       db,
-      { account: "shop", actual_cash: 0, reason: "عجز اليوم" },
+      { account: "shop", last_tx_id: lastTxId(db, "shop"), actual_cash: 0, reason: "عجز اليوم" },
       { isOwner: false, now: day2 },
     );
-    expect(shortage.result).toBe("shortage");
+    expect(shortage.result).toBeNull();
+    expect(shortage.difference).toBeNull();
     expect(lastAdjustment(db, shortage.id)).toMatchObject({
       direction: "out",
       amount: 3000,
@@ -112,10 +122,10 @@ describe("closing basics", () => {
 
     const surplus = createClosing(
       db,
-      { account: "shop", actual_cash: 4000 },
+      { account: "shop", last_tx_id: lastTxId(db, "shop"), actual_cash: 4000 },
       { isOwner: false, now: day3 },
     );
-    expect(surplus.result).toBe("surplus");
+    expect(surplus.result).toBeNull();
     expect(lastAdjustment(db, surplus.id)).toMatchObject({
       direction: "in",
       amount: 4000,
@@ -127,10 +137,10 @@ describe("closing basics", () => {
   test("owner reopen reverses the adjustment, allows the same day again, and refuses staff", () => {
     const db = freshDb();
     const shopId = accountsRepo.findAccount(db, "shop")!.id;
-    createClosing(db, { account: "shop", actual_cash: 3000 }, { isOwner: false, now: day1 });
+    createClosing(db, { account: "shop", last_tx_id: lastTxId(db, "shop"), actual_cash: 3000 }, { isOwner: false, now: day1 });
     const shortage = createClosing(
       db,
-      { account: "shop", actual_cash: 0, reason: "عجز العد" },
+      { account: "shop", last_tx_id: lastTxId(db, "shop"), actual_cash: 0, reason: "عجز العد" },
       { isOwner: false, now: day2 },
     );
     const original = lastAdjustment(db, shortage.id);
@@ -159,7 +169,7 @@ describe("closing basics", () => {
 
     const again = createClosing(
       db,
-      { account: "shop", actual_cash: 1000, reason: "عجز بعد إعادة الفتح" },
+      { account: "shop", last_tx_id: lastTxId(db, "shop"), actual_cash: 1000, reason: "عجز بعد إعادة الفتح" },
       { isOwner: false, now: day2 },
     );
     expect(again.id).not.toBe(shortage.id);
@@ -168,5 +178,99 @@ describe("closing basics", () => {
       db.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE action = 'closing.reopen'").get(),
     ).toMatchObject({ n: 1 });
     expect(nullBusinessUnitCount(db)).toBe(0);
+  });
+
+  test("rejects closing when account transactions changed after the screen marker (no mutation)", () => {
+    const db = freshDb();
+    const shopId = accountsRepo.findAccount(db, "shop")!.id;
+    // opening balance so later close is not opening
+    createClosing(db, { account: "shop", last_tx_id: lastTxId(db, "shop"), actual_cash: 1000 }, { isOwner: false, now: day1 });
+    const marker = lastTxId(db, "shop");
+    // a new transaction happens after the cashier opened the screen
+    accountsRepo.insertTransaction(db, {
+      accountId: shopId,
+      direction: "in",
+      amount: 500,
+      kind: "adjustment",
+      refType: "manual",
+      refId: 1,
+      description: "تسوية",
+      businessUnit: "shop",
+    });
+    expect(
+      codeOf(() =>
+        createClosing(db, { account: "shop", last_tx_id: marker, actual_cash: 1500 }, { isOwner: false, now: day2 }),
+      ),
+    ).toBe("CLOSING_STALE");
+    // no closing row created, balance unchanged by closing
+    expect(db.prepare("SELECT COUNT(*) AS n FROM daily_closings WHERE closing_date = '2026-11-26'").get()).toMatchObject({ n: 0 });
+    expect(signedSum(db, shopId)).toBe(1500);
+  });
+
+  test("count mode computes actual_cash from denominations on server (packs/fractions, piaster denominations)", () => {
+    const db = freshDb();
+    const closing = createClosing(
+      db,
+      {
+        account: "shop",
+        last_tx_id: lastTxId(db, "shop"),
+        denominations: {
+          v: 2,
+          counts: {
+            "20000": { packs: 0, loose: 1 },
+            "10000": { packs: 0, loose: 0 },
+            "5000": { packs: 0, loose: 0 },
+            "2000": { packs: 0, loose: 0 },
+            "1000": { packs: 0, loose: 0 },
+            "500": { packs: 0, loose: 0 },
+            "100": { packs: 0, loose: 0 },
+            "50": { packs: 1, loose: 0 },
+            "25": { packs: 0, loose: 2 },
+          },
+        },
+      },
+      { isOwner: true, now: day1 },
+    );
+    // 200 EGP + (100*0.50) + (2*0.25) = 20000 + 5000 + 50 = 25050 piasters
+    expect(closing.actual_cash).toBe(25050);
+    expect(closing.expected_cash).toBe(0);
+    expect(closing.difference).toBe(25050);
+  });
+
+  test("cashier closing status does not include expected or day summary (owner does)", () => {
+    const db = freshDb();
+    const shopId = accountsRepo.findAccount(db, "shop")!.id;
+    accountsRepo.insertTransaction(db, { accountId: shopId, direction: "in", amount: 1000, kind: "adjustment", refType: "manual", refId: 1, description: "بيع", businessUnit: "shop" });
+
+    const cashier = getClosingStatus(db, { isOwner: false, now: day1 });
+    const shopCashier = cashier.accounts.find((a) => a.code === "shop") as Record<string, unknown>;
+    expect(shopCashier).toBeTruthy();
+    expect("expected_cash" in shopCashier).toBe(false);
+    expect("day" in shopCashier).toBe(false);
+    expect(shopCashier.last_tx_id).toBe(lastTxId(db, "shop"));
+
+    const owner = getClosingStatus(db, { isOwner: true, now: day1 });
+    const shopOwner = owner.accounts.find((a) => a.code === "shop") as Record<string, unknown>;
+    expect(shopOwner.expected_cash).toBe(1000);
+    expect(shopOwner.day).toBeTruthy();
+    expect("balance" in ((owner as unknown as Record<string, unknown>).main as Record<string, unknown>)).toBe(true);
+  });
+
+  test("shop and repair closings are isolated (separate balances/markers)", () => {
+    const db = freshDb();
+    const shopId = accountsRepo.findAccount(db, "shop")!.id;
+    const repairId = accountsRepo.findAccount(db, "repair")!.id;
+    accountsRepo.insertTransaction(db, { accountId: shopId, direction: "in", amount: 1000, kind: "adjustment", refType: "manual", refId: 1, description: "بيع", businessUnit: "shop" });
+    accountsRepo.insertTransaction(db, { accountId: repairId, direction: "in", amount: 2000, kind: "adjustment", refType: "manual", refId: 1, description: "صيانة", businessUnit: "repair" });
+
+    const shopClosing = createClosing(db, { account: "shop", last_tx_id: lastTxId(db, "shop"), actual_cash: 1000 }, { isOwner: false, now: day1 });
+    expect(shopClosing.account).toBe("shop");
+    expect(db.prepare("SELECT COUNT(*) AS n FROM daily_closings WHERE account_id = ?").get(repairId)).toMatchObject({ n: 0 });
+    expect(signedSum(db, repairId)).toBe(2000);
+
+    const repairClosing = createClosing(db, { account: "repair", last_tx_id: lastTxId(db, "repair"), actual_cash: 2000 }, { isOwner: false, now: day1 });
+    expect(repairClosing.account).toBe("repair");
+    expect(signedSum(db, shopId)).toBe(1000);
+    expect(signedSum(db, repairId)).toBe(2000);
   });
 });

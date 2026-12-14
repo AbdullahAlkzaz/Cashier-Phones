@@ -1,10 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Plus } from "lucide-react";
 import type { RecurringPeriod } from "@cashier/shared";
 import { api } from "../../lib/api";
 import { ar } from "../../lib/ar";
 import { usePermissions } from "../../lib/usePermissions";
 import { useToast } from "../../components/Toast";
-import { Button, Card, Input, Select, Table, formatAmountNumber } from "../../components/ui";
+import {
+  Button,
+  Card,
+  Input,
+  Modal,
+  Select,
+  Table,
+  cairoDay as cairoToday,
+  formatAmountNumber,
+} from "../../components/ui";
 import { ErrorSummary } from "../../components/forms/ErrorSummary";
 import { FormField } from "../../components/forms/FormField";
 import { useFormValidation, type FieldSpec, type FormError } from "../../components/forms/useFormValidation";
@@ -48,6 +58,27 @@ const EMPTY = {
   unit: "shop" as "shop" | "repair",
 };
 
+/** Weekly items store 0 = Sunday .. 6 = Saturday (see packages/shared/src/recurring.ts). */
+const WEEKDAYS = ["الأحد", "الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"];
+const MONTHS = [
+  "يناير",
+  "فبراير",
+  "مارس",
+  "أبريل",
+  "مايو",
+  "يونيو",
+  "يوليو",
+  "أغسطس",
+  "سبتمبر",
+  "أكتوبر",
+  "نوفمبر",
+  "ديسمبر",
+];
+const hint = "mt-1 text-xs text-slate-500";
+
+/** A new item starts from today (Africa/Cairo) instead of an empty date. */
+const emptyForm = () => ({ ...EMPTY, startDate: cairoToday() });
+
 export function RecurringExpensesManager({
   accounts,
   onChanged,
@@ -60,12 +91,16 @@ export function RecurringExpensesManager({
   const { toast } = useToast();
   const [items, setItems] = useState<RecurringItem[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
-  const [form, setForm] = useState(EMPTY);
+  const [form, setForm] = useState(emptyForm);
   const [editing, setEditing] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [tick, setTick] = useState(0);
   const busy = useRef(false);
+  const [open, setOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [baseline, setBaseline] = useState(emptyForm);
+  const dirty = open && JSON.stringify(form) !== JSON.stringify(baseline);
   const validation = useFormValidation();
 
   const orderedAccounts = [...accounts].sort(
@@ -93,8 +128,7 @@ export function RecurringExpensesManager({
   }, [load, tick]);
 
   function edit(item: RecurringItem) {
-    setEditing(item.id);
-    setForm({
+    const next: typeof EMPTY = {
       name: item.name,
       categoryId: String(item.category_id ?? ""),
       amount: formatAmountNumber(item.amount),
@@ -106,14 +140,35 @@ export function RecurringExpensesManager({
       remind: String(item.remind_days_before ?? 3),
       account: item.default_account ?? "",
       unit: item.business_unit === "repair" ? "repair" : "shop",
-    });
+    };
+    setEditing(item.id);
+    setForm(next);
+    setBaseline(next);
+    setError("");
     validation.setErrors([]);
+    setOpen(true);
+  }
+
+  function openAdd() {
+    const next = emptyForm();
+    setEditing(null);
+    setForm(next);
+    setBaseline(next);
+    setError("");
+    validation.setErrors([]);
+    setOpen(true);
   }
 
   function reset() {
+    setOpen(false);
     setEditing(null);
-    setForm(EMPTY);
+    setForm(emptyForm());
     validation.setErrors([]);
+  }
+
+  function cancel() {
+    if (dirty && !window.confirm("لديك تعديلات غير محفوظة. هل تريد الإغلاق؟")) return;
+    reset();
   }
 
   async function save() {
@@ -162,6 +217,7 @@ export function RecurringExpensesManager({
       start_date: form.startDate,
     };
     busy.current = true;
+    setSaving(true);
     try {
       await api(
         editing === null ? "/recurring-expenses" : `/recurring-expenses/${editing}`,
@@ -178,6 +234,7 @@ export function RecurringExpensesManager({
       setError(errorText(e));
     } finally {
       busy.current = false;
+      setSaving(false);
     }
   }
 
@@ -194,7 +251,15 @@ export function RecurringExpensesManager({
 
   return (
     <Card>
-      <h2 className="mb-4 text-lg font-bold text-slate-900">{t.recurring.manage}</h2>
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <h2 className="text-lg font-bold text-slate-900">{t.recurring.manage}</h2>
+        {canManage && (
+          <Button type="button" className="h-10" onClick={openAdd}>
+            <Plus className="ml-2 inline-block h-4 w-4" aria-hidden="true" />
+            {t.recurring.add}
+          </Button>
+        )}
+      </div>
       {error && (
         <div className="mb-4">
           <ErrorBox>{error}</ErrorBox>
@@ -220,7 +285,14 @@ export function RecurringExpensesManager({
           </thead>
           <tbody>
             {items.length === 0 && !loading && (
-              <EmptyRow cols={6}>{t.recurring.empty}</EmptyRow>
+              <EmptyRow cols={6}>
+                <p>{t.recurring.empty}</p>
+                {canManage && (
+                  <Button type="button" variant="ghost" className="mt-3 h-9" onClick={openAdd}>
+                    {t.recurring.add}
+                  </Button>
+                )}
+              </EmptyRow>
             )}
             {items.map((item) => {
               const next = item.periods[0];
@@ -271,124 +343,204 @@ export function RecurringExpensesManager({
       </div>
 
       {canManage && (
-        <form
-          className="mt-6 space-y-4 border-t border-slate-100 pt-5"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void save();
-          }}
+        <Modal
+          open={open}
+          mode="form"
+          size="lg"
+          dirty={dirty}
+          title={editing === null ? t.recurring.add : t.recurring.edit}
+          onClose={reset}
         >
-          <h3 className="font-bold text-slate-800">
-            {editing === null ? t.recurring.add : t.recurring.edit}
-          </h3>
-        <ErrorSummary form={validation} />
-        <div className="grid gap-3 md:grid-cols-3">
-          <FormField id="rec-name" label={t.recurring.name} form={validation}>
-            <Input value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} />
-          </FormField>
-          <FormField id="rec-category" label={t.recurring.category} form={validation}>
-            <Select
-              value={form.categoryId}
-              onChange={(event) => setForm({ ...form, categoryId: event.target.value })}
-            >
-              {categories.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </Select>
-          </FormField>
-          <FormField id="rec-amount" label={t.recurring.amount} form={validation}>
-            <Input
-              inputMode="decimal"
-              value={form.amount}
-              onChange={(event) => setForm({ ...form, amount: event.target.value })}
-            />
-          </FormField>
-          <FormField id="rec-period" label={t.recurring.period} form={validation}>
-            <Select
-              value={form.period}
-              onChange={(event) => setForm({ ...form, period: event.target.value as RecurringPeriod })}
-            >
-              {(["weekly", "monthly", "yearly"] as const).map((p) => (
-                <option key={p} value={p}>
-                  {t.recurring.periods[p]}
-                </option>
-              ))}
-            </Select>
-          </FormField>
-          <FormField id="rec-due-day" label={t.recurring.dueDay} form={validation}>
-            <Input
-              inputMode="numeric"
-              value={form.dueDay}
-              onChange={(event) => setForm({ ...form, dueDay: event.target.value })}
-            />
-          </FormField>
-          {form.period === "yearly" && (
-            <FormField id="rec-due-month" label={t.recurring.dueMonth} form={validation}>
-              <Input
-                inputMode="numeric"
-                value={form.dueMonth}
-                onChange={(event) => setForm({ ...form, dueMonth: event.target.value })}
-              />
-            </FormField>
-          )}
-          <FormField id="rec-start" label={t.recurring.startDate} form={validation}>
-            <Input
-              type="date"
-              value={form.startDate}
-              onChange={(event) => setForm({ ...form, startDate: event.target.value })}
-            />
-          </FormField>
-          <FormField id="rec-remind" label={t.recurring.remind} form={validation}>
-            <Input
-              inputMode="numeric"
-              value={form.remind}
-              onChange={(event) => setForm({ ...form, remind: event.target.value })}
-            />
-          </FormField>
-          <FormField id="rec-account" label={t.recurring.defaultAccount} form={validation}>
-            <Select
-              value={form.account}
-              onChange={(event) => setForm({ ...form, account: event.target.value })}
-            >
-              <option value="">—</option>
-              {orderedAccounts.map((a) => (
-                <option key={a.code} value={a.code}>
-                  {a.name}
-                </option>
-              ))}
-            </Select>
-          </FormField>
-          <FormField id="rec-unit" label={t.recurring.unit} form={validation}>
-            <Select
-              value={form.unit}
-              onChange={(event) => setForm({ ...form, unit: event.target.value as "shop" | "repair" })}
-            >
-              <option value="shop">{t.recurring.units.shop}</option>
-              <option value="repair">{t.recurring.units.repair}</option>
-            </Select>
-          </FormField>
-        </div>
-        <label className="flex items-center gap-2 text-sm text-slate-700">
-          <input
-            type="checkbox"
-            checked={form.variable}
-            onChange={(event) => setForm({ ...form, variable: event.target.checked })}
-          />
-          {t.recurring.variable}
-        </label>
-          <div className="flex gap-2">
-            <Button type="submit">
-              {editing === null ? t.recurring.add : t.recurring.edit}
-            </Button>
-            {editing !== null && (
-              <Button type="button" variant="ghost" onClick={reset}>
+          <form
+            className="space-y-5"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void save();
+            }}
+          >
+            <ErrorSummary form={validation} />
+            {error && <ErrorBox>{error}</ErrorBox>}
+
+            <section className="space-y-3">
+              <h3 className="text-sm font-bold text-slate-500">البند</h3>
+              <div className="grid gap-3 md:grid-cols-2">
+                <FormField id="rec-name" label={t.recurring.name} form={validation}>
+                  <Input
+                    autoFocus={editing === null}
+                    value={form.name}
+                    onChange={(event) => setForm({ ...form, name: event.target.value })}
+                  />
+                </FormField>
+                <FormField id="rec-category" label={t.recurring.category} form={validation}>
+                  <Select
+                    value={form.categoryId}
+                    onChange={(event) => setForm({ ...form, categoryId: event.target.value })}
+                  >
+                    {categories.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </Select>
+                </FormField>
+                <div className="space-y-2">
+                  <FormField id="rec-amount" label={t.recurring.amount} form={validation}>
+                    <Input
+                      inputMode="decimal"
+                      value={form.amount}
+                      onChange={(event) => setForm({ ...form, amount: event.target.value })}
+                    />
+                  </FormField>
+                  <label className="flex cursor-pointer items-center gap-2 text-sm text-slate-700">
+                    <input
+                      type="checkbox"
+                      className="h-4 w-4"
+                      checked={form.variable}
+                      onChange={(event) => setForm({ ...form, variable: event.target.checked })}
+                    />
+                    {t.recurring.variable}
+                  </label>
+                </div>
+              </div>
+            </section>
+
+            <section className="space-y-3 border-t border-slate-100 pt-4">
+              <h3 className="text-sm font-bold text-slate-500">موعد الاستحقاق</h3>
+              <div className="grid gap-3 md:grid-cols-2">
+                <FormField id="rec-period" label={t.recurring.period} form={validation}>
+                  <Select
+                    value={form.period}
+                    onChange={(event) => {
+                      const period = event.target.value as RecurringPeriod;
+                      setForm((current) => {
+                        const crossesWeekly = (period === "weekly") !== (current.period === "weekly");
+                        return {
+                          ...current,
+                          period,
+                          dueDay: crossesWeekly ? (period === "weekly" ? "6" : "28") : current.dueDay,
+                          dueMonth: period === "yearly" ? current.dueMonth || "1" : current.dueMonth,
+                        };
+                      });
+                    }}
+                  >
+                    {(["weekly", "monthly", "yearly"] as const).map((p) => (
+                      <option key={p} value={p}>
+                        {t.recurring.periods[p]}
+                      </option>
+                    ))}
+                  </Select>
+                </FormField>
+                <div>
+                  {form.period === "weekly" ? (
+                    <FormField id="rec-due-day" label={t.recurring.dueDay} form={validation}>
+                      <Select
+                        value={form.dueDay}
+                        onChange={(event) => setForm({ ...form, dueDay: event.target.value })}
+                      >
+                        {WEEKDAYS.map((name, index) => (
+                          <option key={name} value={String(index)}>
+                            {name}
+                          </option>
+                        ))}
+                      </Select>
+                    </FormField>
+                  ) : (
+                    <>
+                      <FormField id="rec-due-day" label={t.recurring.dueDay} form={validation}>
+                        <Input
+                          inputMode="numeric"
+                          value={form.dueDay}
+                          onChange={(event) => setForm({ ...form, dueDay: event.target.value })}
+                        />
+                      </FormField>
+                      <p className={hint}>من 1 إلى 28 علشان يصلح لكل الشهور.</p>
+                    </>
+                  )}
+                </div>
+                {form.period === "yearly" && (
+                  <FormField id="rec-due-month" label={t.recurring.dueMonth} form={validation}>
+                    <Select
+                      value={form.dueMonth}
+                      onChange={(event) => setForm({ ...form, dueMonth: event.target.value })}
+                    >
+                      {MONTHS.map((name, index) => (
+                        <option key={name} value={String(index + 1)}>
+                          {name}
+                        </option>
+                      ))}
+                    </Select>
+                  </FormField>
+                )}
+                <div>
+                  <FormField id="rec-start" label={t.recurring.startDate} form={validation}>
+                    <Input
+                      type="date"
+                      value={form.startDate}
+                      onChange={(event) => setForm({ ...form, startDate: event.target.value })}
+                    />
+                  </FormField>
+                  <p className={hint}>أول تاريخ يتحسب منه الاستحقاق، مش يوم الدفع.</p>
+                </div>
+              </div>
+            </section>
+
+            <section className="space-y-3 border-t border-slate-100 pt-4">
+              <h3 className="text-sm font-bold text-slate-500">التنبيه والدفع</h3>
+              <div className="grid gap-3 md:grid-cols-3">
+                <FormField id="rec-remind" label={t.recurring.remind} form={validation}>
+                  <Input
+                    inputMode="numeric"
+                    value={form.remind}
+                    onChange={(event) => setForm({ ...form, remind: event.target.value })}
+                  />
+                </FormField>
+                <div>
+                  <FormField id="rec-account" label={t.recurring.defaultAccount} form={validation}>
+                    <Select
+                      value={form.account}
+                      onChange={(event) => setForm({ ...form, account: event.target.value })}
+                    >
+                      <option value="">—</option>
+                      {orderedAccounts.map((a) => (
+                        <option key={a.code} value={a.code}>
+                          {a.name}
+                        </option>
+                      ))}
+                    </Select>
+                  </FormField>
+                  <p className={hint}>الخزنة اللي بيتسحب منها عند الدفع.</p>
+                </div>
+                <div>
+                  <FormField id="rec-unit" label={t.recurring.unit} form={validation}>
+                    <Select
+                      value={form.unit}
+                      onChange={(event) =>
+                        setForm({ ...form, unit: event.target.value as "shop" | "repair" })
+                      }
+                    >
+                      <option value="shop">{t.recurring.units.shop}</option>
+                      <option value="repair">{t.recurring.units.repair}</option>
+                    </Select>
+                  </FormField>
+                  <p className={hint}>بيحدد البند بيتحسب على أرباح المحل ولا الصيانة.</p>
+                </div>
+              </div>
+            </section>
+
+            <div className="flex flex-wrap gap-2 border-t border-slate-100 pt-4">
+              <Button type="submit" variant="success" disabled={saving}>
+                {saving
+                  ? ar.common.loading
+                  : editing === null
+                    ? t.recurring.add
+                    : t.recurring.edit}
+              </Button>
+              <Button type="button" variant="ghost" onClick={cancel}>
                 {t.recurring.cancel}
               </Button>
-            )}
-          </div>
-        </form>
+            </div>
+          </form>
+        </Modal>
       )}
     </Card>
   );

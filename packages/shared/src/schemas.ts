@@ -192,7 +192,14 @@ export const productCreateSchema = z.object({
     .max(Number.MAX_SAFE_INTEGER)
     .default(0),
 });
-export const productUpdateSchema = productCreateSchema.partial();
+const clearableCode = (max: number) =>
+  z.preprocess(
+    (value) => (value === "" ? null : value),
+    z.string().trim().max(max).nullable().optional(),
+  );
+export const productUpdateSchema = productCreateSchema
+  .partial()
+  .extend({ barcode: clearableCode(80) });
 
 const imei = z
   .string()
@@ -248,6 +255,27 @@ export const movementListSchema = paginationSchema.extend({
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}$/)
     .optional(),
+});
+
+export const shortageListSchema = paginationSchema.extend({
+  search: z.string().trim().max(120).default(""),
+  supplier_id: z.coerce.number().int().min(0).optional(), // 0 = بدون مورد
+  category_id: z.coerce.number().int().positive().optional(),
+  status: z.enum(["all", "out", "low"]).default("all"),
+  page_size: z.coerce.number().int().min(1).max(200).default(100),
+});
+
+export const shortageExportSchema = z.object({
+  items: z
+    .array(
+      z.object({
+        product_id: z.coerce.number().int().positive(),
+        qty_requested: z.coerce.number().int().min(1),
+      }),
+    )
+    .min(1)
+    .max(500),
+  include_last_cost: z.boolean().default(false),
 });
 export const phoneNewBatchItemSchema = z.object({
   storage: optionalText(40),
@@ -1058,21 +1086,60 @@ export const adjustmentCreateSchema = z.object({
   business_unit: acctUnit.optional(),
 });
 
-export const denominationsSchema = z.record(z.string(), z.number().int().nonnegative()).nullable();
+const denominationCountSchema = z.object({
+  packs: z.number().int("عدد الباكو غير صحيح").nonnegative("عدد الباكو لا يمكن أن يكون سالباً"),
+  loose: z.number().int("عدد الفراكشن غير صحيح").nonnegative("عدد الفراكشن لا يمكن أن يكون سالباً"),
+}).strict();
 
-export const closingCreateSchema = z.object({
-  account: acctCode,
-  actual_cash: z.number().int("المبلغ غير صحيح").nonnegative("المبلغ لا يمكن أن يكون سالباً").max(Number.MAX_SAFE_INTEGER),
-  reason: acctReason(300),
-  denominations: denominationsSchema.optional(),
-});
+export const cashCountV2Schema = z.object({
+  v: z.literal(2),
+  counts: z.object({
+    "20000": denominationCountSchema,
+    "10000": denominationCountSchema,
+    "5000": denominationCountSchema,
+    "2000": denominationCountSchema,
+    "1000": denominationCountSchema,
+    "500": denominationCountSchema,
+    "100": denominationCountSchema,
+    "50": denominationCountSchema,
+    "25": denominationCountSchema,
+  }).strict(),
+}).strict();
+
+/** Legacy denomination shape (v1): pound keys + optional loose piasters. Kept for reading old rows only. */
+export const denominationsLegacySchema = z.record(z.string(), z.number().int().nonnegative());
+
+export const denominationsSchema = z.union([cashCountV2Schema, denominationsLegacySchema]).nullable();
+
+const actualCashSchema = z.number().int("المبلغ غير صحيح").nonnegative("المبلغ لا يمكن أن يكون سالباً").max(Number.MAX_SAFE_INTEGER);
+const lastTxIdSchema = z.number().int("حالة الحساب غير صحيحة").nonnegative("حالة الحساب غير صحيحة");
+
+export const closingCreateSchema = z.union([
+  z.object({
+    account: acctCode,
+    denominations: cashCountV2Schema,
+    last_tx_id: lastTxIdSchema,
+    reason: acctReason(300),
+  }).strict(),
+  z.object({
+    account: acctCode,
+    actual_cash: actualCashSchema,
+    last_tx_id: lastTxIdSchema,
+    reason: acctReason(300),
+  }).strict(),
+]);
 
 /** Owner-only main-safe count. Optional, does not block the daily closing of a drawer. */
-export const mainSafeCountSchema = z.object({
-  actual_cash: z.number().int("المبلغ غير صحيح").nonnegative("المبلغ لا يمكن أن يكون سالباً").max(Number.MAX_SAFE_INTEGER),
-  denominations: denominationsSchema.optional(),
-  reason: acctReason(300),
-});
+export const mainSafeCountSchema = z.union([
+  z.object({
+    denominations: cashCountV2Schema,
+    reason: acctReason(300),
+  }).strict(),
+  z.object({
+    actual_cash: actualCashSchema,
+    reason: acctReason(300),
+  }).strict(),
+]);
 
 export const closingListSchema = z.object({ page: acctPage, pageSize: acctPageSize });
 export const closingReviewSchema = z.object({ note: acctReason(300) });

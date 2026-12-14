@@ -11,16 +11,22 @@ import {
   type TextInputInstance,
   type TextInputProps,
   type TextProps,
+  type TextStyle,
+  type StyleProp,
   type ViewStyle,
 } from "react-native";
 import type { ReactElement, ReactNode, RefObject } from "react";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useConnection } from "../../state/ConnectionProvider";
+import { describeConnection } from "../../lib/connectionIndicator";
 import { Icon } from "../Icon";
 import { colors, elevation, radii, spacing, statusColors, typeScale } from "../../theme";
 import { useTabBarHidden } from "../../navigation/TabBarVisibility";
 import { contentBottomPadding, layout } from "../../theme/layout";
 import { getStepperState, type StepperStep } from "../../theme/stepper";
+import { SkeletonList, SkeletonCard, SkeletonSummary } from "../Skeleton";
+import { useDelayedFlag } from "../../ui/useDelayedFlag";
+import { skeletonCount, type LoadingVariant } from "../../ui/loadingLogic";
 
 export { colors } from "../../theme";
 export { getStepperState, type StepperStep, type StepState } from "../../theme/stepper";
@@ -79,16 +85,38 @@ export function Screen({
 }
 
 /** Top bar of a full-screen page: back arrow, title and optional actions. */
+const DOT_COLORS = {
+  ok: colors.green,
+  remote: colors.brand,
+  offline: colors.red,
+} as const;
+
+export function ConnectionDot() {
+  const { mode } = useConnection();
+  const info = describeConnection(mode);
+  const bg = info.tone === "ok" ? DOT_COLORS.ok : info.tone === "remote" ? DOT_COLORS.remote : DOT_COLORS.offline;
+  return (
+    <View
+      accessible
+      accessibilityRole="image"
+      accessibilityLabel={info.label}
+      style={[styles.connectionDot, { backgroundColor: bg }]}
+    />
+  );
+}
+
 export function AppBar({
   title,
   subtitle,
   onBack,
   actions,
+  showConnectionDot = true,
 }: {
   title: string;
   subtitle?: string;
   onBack?: () => void;
   actions?: ReactNode;
+  showConnectionDot?: boolean;
 }) {
   return (
     <View style={styles.appBar}>
@@ -114,6 +142,7 @@ export function AppBar({
         ) : null}
       </View>
       {actions ? <View style={styles.appBarActions}>{actions}</View> : null}
+      {showConnectionDot ? <ConnectionDot /> : null}
     </View>
   );
 }
@@ -217,6 +246,7 @@ export function Field({
   inputRef,
   multiline,
   maxLength,
+  inputStyle,
 }: {
   label: string;
   value: string;
@@ -228,13 +258,14 @@ export function Field({
   inputRef?: RefObject<TextInputInstance | null>;
   multiline?: boolean;
   maxLength?: number;
+  inputStyle?: StyleProp<TextStyle>;
 }) {
   return (
     <View style={styles.field}>
       <AppText style={styles.label}>{label}</AppText>
       <TextInput
         ref={inputRef}
-        style={[styles.input, multiline ? styles.inputMultiline : null, error ? styles.inputError : null]}
+        style={[styles.input, multiline ? styles.inputMultiline : null, error ? styles.inputError : null, inputStyle]}
         value={value}
         onChangeText={onChangeText}
         placeholder={placeholder}
@@ -356,7 +387,7 @@ export function StatusChip({
   tone: StatusTone;
   label?: string;
 }) {
-  const cfg = statusColors[tone];
+  const cfg = statusColors[tone] ?? statusColors.canceled;
   return (
     <View style={[styles.statusChip, { backgroundColor: cfg.bg }]}>
       <AppText style={[styles.statusChipText, { color: cfg.fg }]}>{label ?? cfg.label}</AppText>
@@ -516,11 +547,13 @@ export function SearchBar({
   onChangeText,
   placeholder = "بحث...",
   onFilterPress,
+  onScanPress,
 }: {
   value: string;
   onChangeText: (value: string) => void;
   placeholder?: string;
   onFilterPress?: () => void;
+  onScanPress?: () => void;
 }) {
   return (
     <View style={styles.searchBar}>
@@ -535,6 +568,16 @@ export function SearchBar({
 
         />
       </View>
+      {onScanPress ? (
+        <Pressable
+          onPress={onScanPress}
+          style={styles.searchFilterBtn}
+          accessibilityRole="button"
+          accessibilityLabel="مسح باركود"
+        >
+          <Icon name="scan-barcode" size={20} color={colors.navy} />
+        </Pressable>
+      ) : null}
       {onFilterPress ? (
         <Pressable
           onPress={onFilterPress}
@@ -556,14 +599,16 @@ export function ListRow({
   icon,
   thumbnail,
   status,
+  trailing,
   onPress,
 }: {
   title: string;
-  subtitle?: string;
+  subtitle?: ReactNode;
   value?: string;
   icon?: string;
   thumbnail?: ReactNode;
   status?: { tone: StatusTone; label?: string };
+  trailing?: ReactNode;
   onPress?: () => void;
 }) {
   const content = (
@@ -578,12 +623,19 @@ export function ListRow({
         ) : null}
         <View style={styles.listRowBody}>
           <AppText style={styles.listRowTitle} numberOfLines={1}>{title}</AppText>
-          {subtitle ? <AppText style={styles.listRowSubtitle} numberOfLines={1}>{subtitle}</AppText> : null}
+          {subtitle ? (
+            typeof subtitle === "string" ? (
+              <AppText style={styles.listRowSubtitle} numberOfLines={1}>{subtitle}</AppText>
+            ) : (
+              subtitle
+            )
+          ) : null}
         </View>
       </View>
       <View style={styles.listRowTrailing}>
-        {value ? <AppText style={styles.listRowValue}>{value}</AppText> : null}
-        {status ? <StatusChip tone={status.tone} label={status.label} /> : null}
+        {trailing ? trailing : null}
+        {!trailing && value ? <AppText style={styles.listRowValue}>{value}</AppText> : null}
+        {!trailing && status ? <StatusChip tone={status.tone} label={status.label} /> : null}
       </View>
     </View>
   );
@@ -640,7 +692,16 @@ export function ErrorBanner({
   );
 }
 
-export function LoadingState({ label = "جارٍ التحميل..." }: { label?: string }) {
+function DelayedSkeleton({ variant }: { variant: LoadingVariant }) {
+  const visible = useDelayedFlag(true, 150, 300);
+  if (!visible) return <View style={styles.state} />;
+  if (variant === "summary") return <SkeletonSummary />;
+  if (variant === "details" || variant === "form") return <SkeletonCard lines={skeletonCount(variant)} />;
+  return <SkeletonList count={skeletonCount(variant)} />;
+}
+
+export function LoadingState({ label = "جارٍ التحميل...", variant }: { label?: string; variant?: LoadingVariant }) {
+  if (variant) return <DelayedSkeleton variant={variant} />;
   return (
     <View style={styles.state}>
       <ActivityIndicator color={colors.brand} />
@@ -680,8 +741,8 @@ export function ConnectionChip() {
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.surface },
-  screenWithHeader: { flex: 1, backgroundColor: colors.surface },
+  screen: { flex: 1, backgroundColor: "transparent" },
+  screenWithHeader: { flex: 1, backgroundColor: "transparent" },
   appBar: {
     minHeight: 52,
     flexDirection: "row",
@@ -705,6 +766,7 @@ const styles = StyleSheet.create({
   appBarTitle: { color: colors.navy, ...typeScale.section },
   appBarSubtitle: { color: colors.muted, ...typeScale.secondary },
   appBarActions: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
+  connectionDot: { width: 10, height: 10, borderRadius: radii.pill },
   screenContent: { padding: layout.screenPaddingHorizontal, gap: spacing.sm, paddingBottom: 24 },
   card: {
     backgroundColor: colors.white,

@@ -46,7 +46,6 @@ export const MOBILE_SCREENS: readonly MobileScreenDef[] = [
     icon: "package",
     route: "inventory",
     permissions: ["page.inventory"],
-    placeholder: true,
   },
   {
     id: "accounts",
@@ -64,7 +63,22 @@ export const MOBILE_SCREENS: readonly MobileScreenDef[] = [
     icon: "truck",
     route: "purchases",
     permissions: ["page.purchases"],
-    placeholder: true,
+  },
+  {
+    id: "suppliers",
+    title: "الموردين",
+    tabLabel: "الموردين",
+    icon: "users",
+    route: "suppliers",
+    permissions: ["page.suppliers"],
+  },
+  {
+    id: "customers",
+    title: "العملاء",
+    tabLabel: "العملاء",
+    icon: "contact",
+    route: "customers",
+    permissions: ["page.customers"],
   },
   {
     id: "account",

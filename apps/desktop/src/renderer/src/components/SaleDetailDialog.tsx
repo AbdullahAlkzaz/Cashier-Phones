@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { Printer, RotateCcw } from "lucide-react";
 import { paymentAccountLabel } from "@cashier/shared";
 import { api, ApiRequestError } from "../lib/api";
+import { showsImeiColumn } from "../lib/imeiColumn";
+import { itemCategoryLabel } from "../lib/itemCategory";
 import { usePermissions } from "../lib/usePermissions";
 import {
   Button,
@@ -19,7 +21,9 @@ import { useToast } from "./Toast";
 type Payment = { account: string; name: string; type: string; amount: number };
 type Item = {
   id: number;
+  phone_id?: number | null;
   product_name?: string | null;
+  category_name?: string | null;
   phone_brand?: string | null;
   phone_model?: string | null;
   imei?: string | null;
@@ -127,7 +131,7 @@ export function SaleDetailDialog({
     sale.return_status !== "full" &&
     can("action.sale.return");
   const showTax = (sale?.tax ?? 0) > 0;
-  const showImei = Boolean(sale?.items.some((item) => item.imei));
+  const showImei = showsImeiColumn(sale?.items);
   const itemName = (item: Item) =>
     item.product_name || `${item.phone_brand ?? ""} ${item.phone_model ?? ""}`.trim() || "—";
 
@@ -224,6 +228,7 @@ export function SaleDetailDialog({
               <thead>
                 <tr>
                   <th className="p-3">الصنف</th>
+                  <th className="p-3">التصنيف</th>
                   {showImei && <th className="p-3">IMEI</th>}
                   <th className="p-3">الكمية</th>
                   <th className="p-3">السعر</th>
@@ -234,6 +239,7 @@ export function SaleDetailDialog({
                 {sale.items.map((item) => (
                   <tr key={item.id} className="border-t">
                     <td className="p-3">{itemName(item)}</td>
+                    <td className="p-3">{itemCategoryLabel(item)}</td>
                     {showImei && <td className="p-3" dir="ltr">{item.imei || "—"}</td>}
                     <td className="p-3">{item.qty}</td>
                     <td className="p-3"><Money value={item.unit_price} tone="inherit" /></td>

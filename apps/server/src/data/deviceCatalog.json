@@ -1,0 +1,3758 @@
+{
+  "version": 1,
+  "brands": [
+    {
+      "name": "Apple",
+      "name_norm": "apple",
+      "aliases": [
+        "ابل",
+        "ايفون"
+      ],
+      "models": [
+        {
+          "name": "iPhone 8",
+          "name_norm": "iphone 8",
+          "device_type": "phone",
+          "release_year": 2017,
+          "aliases": [
+            "آيفون 8"
+          ],
+          "search_text": "apple ابل ايفون iphone 8"
+        },
+        {
+          "name": "iPhone 8 Plus",
+          "name_norm": "iphone 8 plus",
+          "device_type": "phone",
+          "release_year": 2017,
+          "aliases": [
+            "آيفون 8 بلس"
+          ],
+          "search_text": "apple ابل ايفون iphone 8 plus بلس"
+        },
+        {
+          "name": "iPhone X",
+          "name_norm": "iphone x",
+          "device_type": "phone",
+          "release_year": 2017,
+          "aliases": [
+            "آيفون إكس",
+            "ايفون 10"
+          ],
+          "search_text": "apple ابل ايفون iphone x اكس 10"
+        },
+        {
+          "name": "iPhone XR",
+          "name_norm": "iphone xr",
+          "device_type": "phone",
+          "release_year": 2018,
+          "aliases": [
+            "آيفون إكس آر"
+          ],
+          "search_text": "apple ابل ايفون iphone xr اكس ار"
+        },
+        {
+          "name": "iPhone XS",
+          "name_norm": "iphone xs",
+          "device_type": "phone",
+          "release_year": 2018,
+          "aliases": [
+            "آيفون إكس إس"
+          ],
+          "search_text": "apple ابل ايفون iphone xs اكس اس"
+        },
+        {
+          "name": "iPhone XS Max",
+          "name_norm": "iphone xs max",
+          "device_type": "phone",
+          "release_year": 2018,
+          "aliases": [
+            "آيفون إكس إس ماكس"
+          ],
+          "search_text": "apple ابل ايفون iphone xs max اكس اس ماكس"
+        },
+        {
+          "name": "iPhone 11",
+          "name_norm": "iphone 11",
+          "device_type": "phone",
+          "release_year": 2019,
+          "aliases": [
+            "آيفون 11"
+          ],
+          "search_text": "apple ابل ايفون iphone 11"
+        },
+        {
+          "name": "iPhone 11 Pro",
+          "name_norm": "iphone 11 pro",
+          "device_type": "phone",
+          "release_year": 2019,
+          "aliases": [
+            "آيفون 11 برو"
+          ],
+          "search_text": "apple ابل ايفون iphone 11 pro برو"
+        },
+        {
+          "name": "iPhone 11 Pro Max",
+          "name_norm": "iphone 11 pro max",
+          "device_type": "phone",
+          "release_year": 2019,
+          "aliases": [
+            "آيفون 11 برو ماكس"
+          ],
+          "search_text": "apple ابل ايفون iphone 11 pro max برو ماكس"
+        },
+        {
+          "name": "iPhone 12",
+          "name_norm": "iphone 12",
+          "device_type": "phone",
+          "release_year": 2020,
+          "aliases": [
+            "آيفون 12"
+          ],
+          "search_text": "apple ابل ايفون iphone 12"
+        },
+        {
+          "name": "iPhone 12 mini",
+          "name_norm": "iphone 12 mini",
+          "device_type": "phone",
+          "release_year": 2020,
+          "aliases": [
+            "آيفون 12 ميني"
+          ],
+          "search_text": "apple ابل ايفون iphone 12 mini ميني"
+        },
+        {
+          "name": "iPhone 12 Pro",
+          "name_norm": "iphone 12 pro",
+          "device_type": "phone",
+          "release_year": 2020,
+          "aliases": [
+            "آيفون 12 برو"
+          ],
+          "search_text": "apple ابل ايفون iphone 12 pro برو"
+        },
+        {
+          "name": "iPhone 12 Pro Max",
+          "name_norm": "iphone 12 pro max",
+          "device_type": "phone",
+          "release_year": 2020,
+          "aliases": [
+            "آيفون 12 برو ماكس"
+          ],
+          "search_text": "apple ابل ايفون iphone 12 pro max برو ماكس"
+        },
+        {
+          "name": "iPhone SE (2nd generation)",
+          "name_norm": "iphone se (2nd generation)",
+          "device_type": "phone",
+          "release_year": 2020,
+          "aliases": [
+            "آيفون إس إي 2020"
+          ],
+          "search_text": "apple ابل ايفون iphone se (2nd generation) اس اي 2020"
+        },
+        {
+          "name": "iPhone 13",
+          "name_norm": "iphone 13",
+          "device_type": "phone",
+          "release_year": 2021,
+          "aliases": [
+            "آيفون 13"
+          ],
+          "search_text": "apple ابل ايفون iphone 13"
+        },
+        {
+          "name": "iPhone 13 mini",
+          "name_norm": "iphone 13 mini",
+          "device_type": "phone",
+          "release_year": 2021,
+          "aliases": [
+            "آيفون 13 ميني"
+          ],
+          "search_text": "apple ابل ايفون iphone 13 mini ميني"
+        },
+        {
+          "name": "iPhone 13 Pro",
+          "name_norm": "iphone 13 pro",
+          "device_type": "phone",
+          "release_year": 2021,
+          "aliases": [
+            "آيفون 13 برو"
+          ],
+          "search_text": "apple ابل ايفون iphone 13 pro برو"
+        },
+        {
+          "name": "iPhone 13 Pro Max",
+          "name_norm": "iphone 13 pro max",
+          "device_type": "phone",
+          "release_year": 2021,
+          "aliases": [
+            "آيفون 13 برو ماكس"
+          ],
+          "search_text": "apple ابل ايفون iphone 13 pro max برو ماكس"
+        },
+        {
+          "name": "iPhone 14",
+          "name_norm": "iphone 14",
+          "device_type": "phone",
+          "release_year": 2022,
+          "aliases": [
+            "آيفون 14"
+          ],
+          "search_text": "apple ابل ايفون iphone 14"
+        },
+        {
+          "name": "iPhone 14 Plus",
+          "name_norm": "iphone 14 plus",
+          "device_type": "phone",
+          "release_year": 2022,
+          "aliases": [
+            "آيفون 14 بلس"
+          ],
+          "search_text": "apple ابل ايفون iphone 14 plus بلس"
+        },
+        {
+          "name": "iPhone 14 Pro",
+          "name_norm": "iphone 14 pro",
+          "device_type": "phone",
+          "release_year": 2022,
+          "aliases": [
+            "آيفون 14 برو"
+          ],
+          "search_text": "apple ابل ايفون iphone 14 pro برو"
+        },
+        {
+          "name": "iPhone 14 Pro Max",
+          "name_norm": "iphone 14 pro max",
+          "device_type": "phone",
+          "release_year": 2022,
+          "aliases": [
+            "آيفون 14 برو ماكس"
+          ],
+          "search_text": "apple ابل ايفون iphone 14 pro max برو ماكس"
+        },
+        {
+          "name": "iPhone SE (3rd generation)",
+          "name_norm": "iphone se (3rd generation)",
+          "device_type": "phone",
+          "release_year": 2022,
+          "aliases": [
+            "آيفون إس إي 2022"
+          ],
+          "search_text": "apple ابل ايفون iphone se (3rd generation) اس اي 2022"
+        },
+        {
+          "name": "iPhone 15",
+          "name_norm": "iphone 15",
+          "device_type": "phone",
+          "release_year": 2023,
+          "aliases": [
+            "آيفون 15"
+          ],
+          "search_text": "apple ابل ايفون iphone 15"
+        },
+        {
+          "name": "iPhone 15 Plus",
+          "name_norm": "iphone 15 plus",
+          "device_type": "phone",
+          "release_year": 2023,
+          "aliases": [
+            "آيفون 15 بلس"
+          ],
+          "search_text": "apple ابل ايفون iphone 15 plus بلس"
+        },
+        {
+          "name": "iPhone 15 Pro",
+          "name_norm": "iphone 15 pro",
+          "device_type": "phone",
+          "release_year": 2023,
+          "aliases": [
+            "آيفون 15 برو"
+          ],
+          "search_text": "apple ابل ايفون iphone 15 pro برو"
+        },
+        {
+          "name": "iPhone 15 Pro Max",
+          "name_norm": "iphone 15 pro max",
+          "device_type": "phone",
+          "release_year": 2023,
+          "aliases": [
+            "آيفون 15 برو ماكس"
+          ],
+          "search_text": "apple ابل ايفون iphone 15 pro max برو ماكس"
+        },
+        {
+          "name": "iPhone 16",
+          "name_norm": "iphone 16",
+          "device_type": "phone",
+          "release_year": 2024,
+          "aliases": [
+            "آيفون 16"
+          ],
+          "search_text": "apple ابل ايفون iphone 16"
+        },
+        {
+          "name": "iPhone 16 Plus",
+          "name_norm": "iphone 16 plus",
+          "device_type": "phone",
+          "release_year": 2024,
+          "aliases": [
+            "آيفون 16 بلس"
+          ],
+          "search_text": "apple ابل ايفون iphone 16 plus بلس"
+        },
+        {
+          "name": "iPhone 16 Pro",
+          "name_norm": "iphone 16 pro",
+          "device_type": "phone",
+          "release_year": 2024,
+          "aliases": [
+            "آيفون 16 برو"
+          ],
+          "search_text": "apple ابل ايفون iphone 16 pro برو"
+        },
+        {
+          "name": "iPhone 16 Pro Max",
+          "name_norm": "iphone 16 pro max",
+          "device_type": "phone",
+          "release_year": 2024,
+          "aliases": [
+            "آيفون 16 برو ماكس"
+          ],
+          "search_text": "apple ابل ايفون iphone 16 pro max برو ماكس"
+        },
+        {
+          "name": "iPhone 16e",
+          "name_norm": "iphone 16e",
+          "device_type": "phone",
+          "release_year": 2025,
+          "aliases": [
+            "آيفون 16 إي"
+          ],
+          "search_text": "apple ابل ايفون iphone 16e 16 اي"
+        },
+        {
+          "name": "iPhone 17",
+          "name_norm": "iphone 17",
+          "device_type": "phone",
+          "release_year": 2025,
+          "aliases": [
+            "آيفون 17"
+          ],
+          "search_text": "apple ابل ايفون iphone 17"
+        },
+        {
+          "name": "iPhone 17 Pro",
+          "name_norm": "iphone 17 pro",
+          "device_type": "phone",
+          "release_year": 2025,
+          "aliases": [
+            "آيفون 17 برو"
+          ],
+          "search_text": "apple ابل ايفون iphone 17 pro برو"
+        },
+        {
+          "name": "iPhone 17 Pro Max",
+          "name_norm": "iphone 17 pro max",
+          "device_type": "phone",
+          "release_year": 2025,
+          "aliases": [
+            "آيفون 17 برو ماكس"
+          ],
+          "search_text": "apple ابل ايفون iphone 17 pro max برو ماكس"
+        },
+        {
+          "name": "iPhone Air",
+          "name_norm": "iphone air",
+          "device_type": "phone",
+          "release_year": 2025,
+          "aliases": [
+            "آيفون إير"
+          ],
+          "search_text": "apple ابل ايفون iphone air اير"
+        },
+        {
+          "name": "iPad (5th generation)",
+          "name_norm": "ipad (5th generation)",
+          "device_type": "tablet",
+          "release_year": 2017,
+          "aliases": [
+            "آيباد 5"
+          ],
+          "search_text": "apple ابل ايفون ipad (5th generation) ايباد 5"
+        },
+        {
+          "name": "iPad Pro 10.5-inch",
+          "name_norm": "ipad pro 10.5-inch",
+          "device_type": "tablet",
+          "release_year": 2017,
+          "aliases": [
+            "آيباد برو 10.5"
+          ],
+          "search_text": "apple ابل ايفون ipad pro 10.5-inch ايباد برو 10.5"
+        },
+        {
+          "name": "iPad Pro 12.9-inch (2nd generation)",
+          "name_norm": "ipad pro 12.9-inch (2nd generation)",
+          "device_type": "tablet",
+          "release_year": 2017,
+          "aliases": [
+            "آيباد برو 12.9 الجيل التاني",
+            "ايباد برو 12.9"
+          ],
+          "search_text": "apple ابل ايفون ipad pro 12.9-inch (2nd generation) ايباد برو 12.9 الجيل التاني"
+        },
+        {
+          "name": "iPad (6th generation)",
+          "name_norm": "ipad (6th generation)",
+          "device_type": "tablet",
+          "release_year": 2018,
+          "aliases": [
+            "آيباد 6"
+          ],
+          "search_text": "apple ابل ايفون ipad (6th generation) ايباد 6"
+        },
+        {
+          "name": "iPad Pro 11-inch (1st generation)",
+          "name_norm": "ipad pro 11-inch (1st generation)",
+          "device_type": "tablet",
+          "release_year": 2018,
+          "aliases": [
+            "آيباد برو 11"
+          ],
+          "search_text": "apple ابل ايفون ipad pro 11-inch (1st generation) ايباد برو 11"
+        },
+        {
+          "name": "iPad Pro 12.9-inch (3rd generation)",
+          "name_norm": "ipad pro 12.9-inch (3rd generation)",
+          "device_type": "tablet",
+          "release_year": 2018,
+          "aliases": [
+            "آيباد برو 12.9 الجيل التالت",
+            "ايباد برو 12.9"
+          ],
+          "search_text": "apple ابل ايفون ipad pro 12.9-inch (3rd generation) ايباد برو 12.9 الجيل التالت"
+        },
+        {
+          "name": "iPad (7th generation)",
+          "name_norm": "ipad (7th generation)",
+          "device_type": "tablet",
+          "release_year": 2019,
+          "aliases": [
+            "آيباد 7"
+          ],
+          "search_text": "apple ابل ايفون ipad (7th generation) ايباد 7"
+        },
+        {
+          "name": "iPad Air (3rd generation)",
+          "name_norm": "ipad air (3rd generation)",
+          "device_type": "tablet",
+          "release_year": 2019,
+          "aliases": [
+            "آيباد إير 3"
+          ],
+          "search_text": "apple ابل ايفون ipad air (3rd generation) ايباد اير 3"
+        },
+        {
+          "name": "iPad mini (5th generation)",
+          "name_norm": "ipad mini (5th generation)",
+          "device_type": "tablet",
+          "release_year": 2019,
+          "aliases": [
+            "آيباد ميني 5"
+          ],
+          "search_text": "apple ابل ايفون ipad mini (5th generation) ايباد ميني 5"
+        },
+        {
+          "name": "iPad (8th generation)",
+          "name_norm": "ipad (8th generation)",
+          "device_type": "tablet",
+          "release_year": 2020,
+          "aliases": [
+            "آيباد 8"
+          ],
+          "search_text": "apple ابل ايفون ipad (8th generation) ايباد 8"
+        },
+        {
+          "name": "iPad Air (4th generation)",
+          "name_norm": "ipad air (4th generation)",
+          "device_type": "tablet",
+          "release_year": 2020,
+          "aliases": [
+            "آيباد إير 4"
+          ],
+          "search_text": "apple ابل ايفون ipad air (4th generation) ايباد اير 4"
+        },
+        {
+          "name": "iPad Pro 11-inch (2nd generation)",
+          "name_norm": "ipad pro 11-inch (2nd generation)",
+          "device_type": "tablet",
+          "release_year": 2020,
+          "aliases": [
+            "آيباد برو 11 الجيل التاني",
+            "ايباد برو 11"
+          ],
+          "search_text": "apple ابل ايفون ipad pro 11-inch (2nd generation) ايباد برو 11 الجيل التاني"
+        },
+        {
+          "name": "iPad Pro 12.9-inch (4th generation)",
+          "name_norm": "ipad pro 12.9-inch (4th generation)",
+          "device_type": "tablet",
+          "release_year": 2020,
+          "aliases": [
+            "آيباد برو 12.9 الجيل الرابع",
+            "ايباد برو 12.9"
+          ],
+          "search_text": "apple ابل ايفون ipad pro 12.9-inch (4th generation) ايباد برو 12.9 الجيل الرابع"
+        },
+        {
+          "name": "iPad (9th generation)",
+          "name_norm": "ipad (9th generation)",
+          "device_type": "tablet",
+          "release_year": 2021,
+          "aliases": [
+            "آيباد 9"
+          ],
+          "search_text": "apple ابل ايفون ipad (9th generation) ايباد 9"
+        },
+        {
+          "name": "iPad mini (6th generation)",
+          "name_norm": "ipad mini (6th generation)",
+          "device_type": "tablet",
+          "release_year": 2021,
+          "aliases": [
+            "آيباد ميني 6"
+          ],
+          "search_text": "apple ابل ايفون ipad mini (6th generation) ايباد ميني 6"
+        },
+        {
+          "name": "iPad Pro 11-inch (3rd generation)",
+          "name_norm": "ipad pro 11-inch (3rd generation)",
+          "device_type": "tablet",
+          "release_year": 2021,
+          "aliases": [
+            "آيباد برو 11 الجيل التالت",
+            "ايباد برو 11 M1"
+          ],
+          "search_text": "apple ابل ايفون ipad pro 11-inch (3rd generation) ايباد برو 11 الجيل التالت m1"
+        },
+        {
+          "name": "iPad Pro 12.9-inch (5th generation)",
+          "name_norm": "ipad pro 12.9-inch (5th generation)",
+          "device_type": "tablet",
+          "release_year": 2021,
+          "aliases": [
+            "آيباد برو 12.9 الجيل الخامس",
+            "ايباد برو 12.9 M1"
+          ],
+          "search_text": "apple ابل ايفون ipad pro 12.9-inch (5th generation) ايباد برو 12.9 الجيل الخامس m1"
+        },
+        {
+          "name": "iPad (10th generation)",
+          "name_norm": "ipad (10th generation)",
+          "device_type": "tablet",
+          "release_year": 2022,
+          "aliases": [
+            "آيباد 10"
+          ],
+          "search_text": "apple ابل ايفون ipad (10th generation) ايباد 10"
+        },
+        {
+          "name": "iPad Air (5th generation)",
+          "name_norm": "ipad air (5th generation)",
+          "device_type": "tablet",
+          "release_year": 2022,
+          "aliases": [
+            "آيباد إير 5"
+          ],
+          "search_text": "apple ابل ايفون ipad air (5th generation) ايباد اير 5"
+        },
+        {
+          "name": "iPad Pro 11-inch (4th generation)",
+          "name_norm": "ipad pro 11-inch (4th generation)",
+          "device_type": "tablet",
+          "release_year": 2022,
+          "aliases": [
+            "آيباد برو 11 الجيل الرابع",
+            "ايباد برو 11 M2"
+          ],
+          "search_text": "apple ابل ايفون ipad pro 11-inch (4th generation) ايباد برو 11 الجيل الرابع m2"
+        },
+        {
+          "name": "iPad Pro 12.9-inch (6th generation)",
+          "name_norm": "ipad pro 12.9-inch (6th generation)",
+          "device_type": "tablet",
+          "release_year": 2022,
+          "aliases": [
+            "آيباد برو 12.9 الجيل السادس",
+            "ايباد برو 12.9 M2"
+          ],
+          "search_text": "apple ابل ايفون ipad pro 12.9-inch (6th generation) ايباد برو 12.9 الجيل السادس m2"
+        },
+        {
+          "name": "iPad Air 11-inch (M2)",
+          "name_norm": "ipad air 11-inch (m2)",
+          "device_type": "tablet",
+          "release_year": 2024,
+          "aliases": [
+            "آيباد إير 11 M2"
+          ],
+          "search_text": "apple ابل ايفون ipad air 11-inch (m2) ايباد اير 11 m2"
+        },
+        {
+          "name": "iPad Air 13-inch (M2)",
+          "name_norm": "ipad air 13-inch (m2)",
+          "device_type": "tablet",
+          "release_year": 2024,
+          "aliases": [
+            "آيباد إير 13 M2"
+          ],
+          "search_text": "apple ابل ايفون ipad air 13-inch (m2) ايباد اير 13 m2"
+        },
+        {
+          "name": "iPad mini (7th generation)",
+          "name_norm": "ipad mini (7th generation)",
+          "device_type": "tablet",
+          "release_year": 2024,
+          "aliases": [
+            "آيباد ميني 7"
+          ],
+          "search_text": "apple ابل ايفون ipad mini (7th generation) ايباد ميني 7"
+        },
+        {
+          "name": "iPad Pro 11-inch (M4)",
+          "name_norm": "ipad pro 11-inch (m4)",
+          "device_type": "tablet",
+          "release_year": 2024,
+          "aliases": [
+            "آيباد برو 11 M4"
+          ],
+          "search_text": "apple ابل ايفون ipad pro 11-inch (m4) ايباد برو 11 m4"
+        },
+        {
+          "name": "iPad Pro 13-inch (M4)",
+          "name_norm": "ipad pro 13-inch (m4)",
+          "device_type": "tablet",
+          "release_year": 2024,
+          "aliases": [
+            "آيباد برو 13 M4"
+          ],
+          "search_text": "apple ابل ايفون ipad pro 13-inch (m4) ايباد برو 13 m4"
+        },
+        {
+          "name": "iPad (A16)",
+          "name_norm": "ipad (a16)",
+          "device_type": "tablet",
+          "release_year": 2025,
+          "aliases": [
+            "آيباد 11 A16",
+            "ايباد 11"
+          ],
+          "search_text": "apple ابل ايفون ipad (a16) ايباد 11 a16"
+        },
+        {
+          "name": "iPad Air 11-inch (M3)",
+          "name_norm": "ipad air 11-inch (m3)",
+          "device_type": "tablet",
+          "release_year": 2025,
+          "aliases": [
+            "آيباد إير 11 M3"
+          ],
+          "search_text": "apple ابل ايفون ipad air 11-inch (m3) ايباد اير 11 m3"
+        },
+        {
+          "name": "iPad Air 13-inch (M3)",
+          "name_norm": "ipad air 13-inch (m3)",
+          "device_type": "tablet",
+          "release_year": 2025,
+          "aliases": [
+            "آيباد إير 13 M3"
+          ],
+          "search_text": "apple ابل ايفون ipad air 13-inch (m3) ايباد اير 13 m3"
+        },
+        {
+          "name": "iPad Pro 11-inch (M5)",
+          "name_norm": "ipad pro 11-inch (m5)",
+          "device_type": "tablet",
+          "release_year": 2025,
+          "aliases": [
+            "آيباد برو 11 M5"
+          ],
+          "search_text": "apple ابل ايفون ipad pro 11-inch (m5) ايباد برو 11 m5"
+        },
+        {
+          "name": "iPad Pro 13-inch (M5)",
+          "name_norm": "ipad pro 13-inch (m5)",
+          "device_type": "tablet",
+          "release_year": 2025,
+          "aliases": [
+            "آيباد برو 13 M5"
+          ],
+          "search_text": "apple ابل ايفون ipad pro 13-inch (m5) ايباد برو 13 m5"
+        }
+      ]
+    },
+    {
+      "name": "Samsung",
+      "name_norm": "samsung",
+      "aliases": [
+        "سامسونج",
+        "سامسونغ"
+      ],
+      "models": [
+        {
+          "name": "Galaxy A3 (2017)",
+          "name_norm": "galaxy a3 (2017)",
+          "device_type": "phone",
+          "release_year": 2017,
+          "aliases": [
+            "سامسونج ايه 3 2017",
+            "جالكسي A3 2017"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy a3 (2017) ايه 3 2017 جالكسي"
+        },
+        {
+          "name": "Galaxy A5 (2017)",
+          "name_norm": "galaxy a5 (2017)",
+          "device_type": "phone",
+          "release_year": 2017,
+          "aliases": [
+            "سامسونج ايه 5 2017",
+            "جالكسي A5 2017"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy a5 (2017) ايه 5 2017 جالكسي"
+        },
+        {
+          "name": "Galaxy A7 (2017)",
+          "name_norm": "galaxy a7 (2017)",
+          "device_type": "phone",
+          "release_year": 2017,
+          "aliases": [
+            "سامسونج ايه 7 2017",
+            "جالكسي A7 2017"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy a7 (2017) ايه 7 2017 جالكسي"
+        },
+        {
+          "name": "Galaxy J3 Pro",
+          "name_norm": "galaxy j3 pro",
+          "device_type": "phone",
+          "release_year": 2017,
+          "aliases": [
+            "سامسونج جي 3 برو",
+            "جالكسي J3 برو"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy j3 pro جي 3 برو جالكسي"
+        },
+        {
+          "name": "Galaxy J5 Pro",
+          "name_norm": "galaxy j5 pro",
+          "device_type": "phone",
+          "release_year": 2017,
+          "aliases": [
+            "سامسونج جي 5 برو",
+            "جالكسي J5 برو"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy j5 pro جي 5 برو جالكسي"
+        },
+        {
+          "name": "Galaxy J7 Max",
+          "name_norm": "galaxy j7 max",
+          "device_type": "phone",
+          "release_year": 2017,
+          "aliases": [
+            "سامسونج جي 7 ماكس",
+            "جالكسي J7 ماكس"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy j7 max جي 7 ماكس جالكسي"
+        },
+        {
+          "name": "Galaxy J7 Pro",
+          "name_norm": "galaxy j7 pro",
+          "device_type": "phone",
+          "release_year": 2017,
+          "aliases": [
+            "سامسونج جي 7 برو",
+            "جالكسي J7 برو"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy j7 pro جي 7 برو جالكسي"
+        },
+        {
+          "name": "Galaxy Note8",
+          "name_norm": "galaxy note8",
+          "device_type": "phone",
+          "release_year": 2017,
+          "aliases": [
+            "سامسونج نوت 8",
+            "جالكسي Note8"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy note8 نوت 8 جالكسي"
+        },
+        {
+          "name": "Galaxy S8",
+          "name_norm": "galaxy s8",
+          "device_type": "phone",
+          "release_year": 2017,
+          "aliases": [
+            "سامسونج اس 8",
+            "جالكسي S8"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy s8 اس 8 جالكسي"
+        },
+        {
+          "name": "Galaxy S8+",
+          "name_norm": "galaxy s8+",
+          "device_type": "phone",
+          "release_year": 2017,
+          "aliases": [
+            "سامسونج اس 8 بلس",
+            "جالكسي S8 بلس"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy s8+ اس 8 بلس جالكسي s8"
+        },
+        {
+          "name": "Galaxy XCover4",
+          "name_norm": "galaxy xcover4",
+          "device_type": "phone",
+          "release_year": 2017,
+          "aliases": [
+            "سامسونج اكس كفر 4",
+            "جالكسي XCover4"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy xcover4 اكس كفر 4 جالكسي"
+        },
+        {
+          "name": "Galaxy A6",
+          "name_norm": "galaxy a6",
+          "device_type": "phone",
+          "release_year": 2018,
+          "aliases": [
+            "سامسونج ايه 6",
+            "جالكسي A6"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy a6 ايه 6 جالكسي"
+        },
+        {
+          "name": "Galaxy A6+",
+          "name_norm": "galaxy a6+",
+          "device_type": "phone",
+          "release_year": 2018,
+          "aliases": [
+            "سامسونج ايه 6 بلس",
+            "جالكسي A6 بلس"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy a6+ ايه 6 بلس جالكسي a6"
+        },
+        {
+          "name": "Galaxy A7 (2018)",
+          "name_norm": "galaxy a7 (2018)",
+          "device_type": "phone",
+          "release_year": 2018,
+          "aliases": [
+            "سامسونج ايه 7 2018",
+            "جالكسي A7 2018"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy a7 (2018) ايه 7 2018 جالكسي"
+        },
+        {
+          "name": "Galaxy A8 (2018)",
+          "name_norm": "galaxy a8 (2018)",
+          "device_type": "phone",
+          "release_year": 2018,
+          "aliases": [
+            "سامسونج ايه 8 2018",
+            "جالكسي A8 2018"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy a8 (2018) ايه 8 2018 جالكسي"
+        },
+        {
+          "name": "Galaxy A8+ (2018)",
+          "name_norm": "galaxy a8+ (2018)",
+          "device_type": "phone",
+          "release_year": 2018,
+          "aliases": [
+            "سامسونج ايه 8 بلس 2018",
+            "جالكسي A8 بلس 2018"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy a8+ (2018) ايه 8 بلس 2018 جالكسي a8"
+        },
+        {
+          "name": "Galaxy A9 (2018)",
+          "name_norm": "galaxy a9 (2018)",
+          "device_type": "phone",
+          "release_year": 2018,
+          "aliases": [
+            "سامسونج ايه 9 2018",
+            "جالكسي A9 2018"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy a9 (2018) ايه 9 2018 جالكسي"
+        },
+        {
+          "name": "Galaxy J2 Core",
+          "name_norm": "galaxy j2 core",
+          "device_type": "phone",
+          "release_year": 2018,
+          "aliases": [
+            "سامسونج جي 2 كور",
+            "جالكسي J2 كور"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy j2 core جي 2 كور جالكسي"
+        },
+        {
+          "name": "Galaxy J2 Pro",
+          "name_norm": "galaxy j2 pro",
+          "device_type": "phone",
+          "release_year": 2018,
+          "aliases": [
+            "سامسونج جي 2 برو",
+            "جالكسي J2 برو"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy j2 pro جي 2 برو جالكسي"
+        },
+        {
+          "name": "Galaxy J4",
+          "name_norm": "galaxy j4",
+          "device_type": "phone",
+          "release_year": 2018,
+          "aliases": [
+            "سامسونج جي 4",
+            "جالكسي J4"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy j4 جي 4 جالكسي"
+        },
+        {
+          "name": "Galaxy J4 Core",
+          "name_norm": "galaxy j4 core",
+          "device_type": "phone",
+          "release_year": 2018,
+          "aliases": [
+            "سامسونج جي 4 كور",
+            "جالكسي J4 كور"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy j4 core جي 4 كور جالكسي"
+        },
+        {
+          "name": "Galaxy J4+",
+          "name_norm": "galaxy j4+",
+          "device_type": "phone",
+          "release_year": 2018,
+          "aliases": [
+            "سامسونج جي 4 بلس",
+            "جالكسي J4 بلس"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy j4+ جي 4 بلس جالكسي j4"
+        },
+        {
+          "name": "Galaxy J6",
+          "name_norm": "galaxy j6",
+          "device_type": "phone",
+          "release_year": 2018,
+          "aliases": [
+            "سامسونج جي 6",
+            "جالكسي J6"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy j6 جي 6 جالكسي"
+        },
+        {
+          "name": "Galaxy J6+",
+          "name_norm": "galaxy j6+",
+          "device_type": "phone",
+          "release_year": 2018,
+          "aliases": [
+            "سامسونج جي 6 بلس",
+            "جالكسي J6 بلس"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy j6+ جي 6 بلس جالكسي j6"
+        },
+        {
+          "name": "Galaxy J7 Duo",
+          "name_norm": "galaxy j7 duo",
+          "device_type": "phone",
+          "release_year": 2018,
+          "aliases": [
+            "سامسونج جي 7 ديو",
+            "جالكسي J7 ديو"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy j7 duo جي 7 ديو جالكسي"
+        },
+        {
+          "name": "Galaxy J7 Prime 2",
+          "name_norm": "galaxy j7 prime 2",
+          "device_type": "phone",
+          "release_year": 2018,
+          "aliases": [
+            "سامسونج جي 7 برايم 2",
+            "جالكسي J7 برايم 2"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy j7 prime 2 جي 7 برايم جالكسي"
+        },
+        {
+          "name": "Galaxy J8",
+          "name_norm": "galaxy j8",
+          "device_type": "phone",
+          "release_year": 2018,
+          "aliases": [
+            "سامسونج جي 8",
+            "جالكسي J8"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy j8 جي 8 جالكسي"
+        },
+        {
+          "name": "Galaxy Note9",
+          "name_norm": "galaxy note9",
+          "device_type": "phone",
+          "release_year": 2018,
+          "aliases": [
+            "سامسونج نوت 9",
+            "جالكسي Note9"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy note9 نوت 9 جالكسي"
+        },
+        {
+          "name": "Galaxy S9",
+          "name_norm": "galaxy s9",
+          "device_type": "phone",
+          "release_year": 2018,
+          "aliases": [
+            "سامسونج اس 9",
+            "جالكسي S9"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy s9 اس 9 جالكسي"
+        },
+        {
+          "name": "Galaxy S9+",
+          "name_norm": "galaxy s9+",
+          "device_type": "phone",
+          "release_year": 2018,
+          "aliases": [
+            "سامسونج اس 9 بلس",
+            "جالكسي S9 بلس"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy s9+ اس 9 بلس جالكسي s9"
+        },
+        {
+          "name": "Galaxy A01",
+          "name_norm": "galaxy a01",
+          "device_type": "phone",
+          "release_year": 2019,
+          "aliases": [
+            "سامسونج ايه 01",
+            "جالكسي A01"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy a01 ايه 01 جالكسي"
+        },
+        {
+          "name": "Galaxy A10",
+          "name_norm": "galaxy a10",
+          "device_type": "phone",
+          "release_year": 2019,
+          "aliases": [
+            "سامسونج ايه 10",
+            "جالكسي A10"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy a10 ايه 10 جالكسي"
+        },
+        {
+          "name": "Galaxy A10s",
+          "name_norm": "galaxy a10s",
+          "device_type": "phone",
+          "release_year": 2019,
+          "aliases": [
+            "سامسونج ايه 10 اس",
+            "جالكسي A10 اس"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy a10s ايه 10 اس جالكسي a10"
+        },
+        {
+          "name": "Galaxy A20",
+          "name_norm": "galaxy a20",
+          "device_type": "phone",
+          "release_year": 2019,
+          "aliases": [
+            "سامسونج ايه 20",
+            "جالكسي A20"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy a20 ايه 20 جالكسي"
+        },
+        {
+          "name": "Galaxy A20e",
+          "name_norm": "galaxy a20e",
+          "device_type": "phone",
+          "release_year": 2019,
+          "aliases": [
+            "سامسونج ايه 20 اي",
+            "جالكسي A20 اي"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy a20e ايه 20 اي جالكسي a20"
+        },
+        {
+          "name": "Galaxy A20s",
+          "name_norm": "galaxy a20s",
+          "device_type": "phone",
+          "release_year": 2019,
+          "aliases": [
+            "سامسونج ايه 20 اس",
+            "جالكسي A20 اس"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy a20s ايه 20 اس جالكسي a20"
+        },
+        {
+          "name": "Galaxy A30",
+          "name_norm": "galaxy a30",
+          "device_type": "phone",
+          "release_year": 2019,
+          "aliases": [
+            "سامسونج ايه 30",
+            "جالكسي A30"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy a30 ايه 30 جالكسي"
+        },
+        {
+          "name": "Galaxy A30s",
+          "name_norm": "galaxy a30s",
+          "device_type": "phone",
+          "release_year": 2019,
+          "aliases": [
+            "سامسونج ايه 30 اس",
+            "جالكسي A30 اس"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy a30s ايه 30 اس جالكسي a30"
+        },
+        {
+          "name": "Galaxy A40",
+          "name_norm": "galaxy a40",
+          "device_type": "phone",
+          "release_year": 2019,
+          "aliases": [
+            "سامسونج ايه 40",
+            "جالكسي A40"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy a40 ايه 40 جالكسي"
+        },
+        {
+          "name": "Galaxy A50",
+          "name_norm": "galaxy a50",
+          "device_type": "phone",
+          "release_year": 2019,
+          "aliases": [
+            "سامسونج ايه 50",
+            "جالكسي A50"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy a50 ايه 50 جالكسي"
+        },
+        {
+          "name": "Galaxy A50s",
+          "name_norm": "galaxy a50s",
+          "device_type": "phone",
+          "release_year": 2019,
+          "aliases": [
+            "سامسونج ايه 50 اس",
+            "جالكسي A50 اس"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy a50s ايه 50 اس جالكسي a50"
+        },
+        {
+          "name": "Galaxy A51",
+          "name_norm": "galaxy a51",
+          "device_type": "phone",
+          "release_year": 2019,
+          "aliases": [
+            "سامسونج ايه 51",
+            "جالكسي A51"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy a51 ايه 51 جالكسي"
+        },
+        {
+          "name": "Galaxy A70",
+          "name_norm": "galaxy a70",
+          "device_type": "phone",
+          "release_year": 2019,
+          "aliases": [
+            "سامسونج ايه 70",
+            "جالكسي A70"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy a70 ايه 70 جالكسي"
+        },
+        {
+          "name": "Galaxy A71",
+          "name_norm": "galaxy a71",
+          "device_type": "phone",
+          "release_year": 2019,
+          "aliases": [
+            "سامسونج ايه 71",
+            "جالكسي A71"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy a71 ايه 71 جالكسي"
+        },
+        {
+          "name": "Galaxy A80",
+          "name_norm": "galaxy a80",
+          "device_type": "phone",
+          "release_year": 2019,
+          "aliases": [
+            "سامسونج ايه 80",
+            "جالكسي A80"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy a80 ايه 80 جالكسي"
+        },
+        {
+          "name": "Galaxy A90 5G",
+          "name_norm": "galaxy a90 5g",
+          "device_type": "phone",
+          "release_year": 2019,
+          "aliases": [
+            "سامسونج ايه 90 5G",
+            "جالكسي A90 5G"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy a90 5g ايه 90 جالكسي"
+        },
+        {
+          "name": "Galaxy Fold",
+          "name_norm": "galaxy fold",
+          "device_type": "phone",
+          "release_year": 2019,
+          "aliases": [
+            "سامسونج فولد",
+            "جالكسي فولد"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy fold فولد جالكسي"
+        },
+        {
+          "name": "Galaxy M10",
+          "name_norm": "galaxy m10",
+          "device_type": "phone",
+          "release_year": 2019,
+          "aliases": [
+            "سامسونج ام 10",
+            "جالكسي M10"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy m10 ام 10 جالكسي"
+        },
+        {
+          "name": "Galaxy M20",
+          "name_norm": "galaxy m20",
+          "device_type": "phone",
+          "release_year": 2019,
+          "aliases": [
+            "سامسونج ام 20",
+            "جالكسي M20"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy m20 ام 20 جالكسي"
+        },
+        {
+          "name": "Galaxy M30",
+          "name_norm": "galaxy m30",
+          "device_type": "phone",
+          "release_year": 2019,
+          "aliases": [
+            "سامسونج ام 30",
+            "جالكسي M30"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy m30 ام 30 جالكسي"
+        },
+        {
+          "name": "Galaxy M30s",
+          "name_norm": "galaxy m30s",
+          "device_type": "phone",
+          "release_year": 2019,
+          "aliases": [
+            "سامسونج ام 30 اس",
+            "جالكسي M30s"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy m30s ام 30 اس جالكسي"
+        },
+        {
+          "name": "Galaxy M40",
+          "name_norm": "galaxy m40",
+          "device_type": "phone",
+          "release_year": 2019,
+          "aliases": [
+            "سامسونج ام 40",
+            "جالكسي M40"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy m40 ام 40 جالكسي"
+        },
+        {
+          "name": "Galaxy Note10",
+          "name_norm": "galaxy note10",
+          "device_type": "phone",
+          "release_year": 2019,
+          "aliases": [
+            "سامسونج نوت 10",
+            "جالكسي Note10"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy note10 نوت 10 جالكسي"
+        },
+        {
+          "name": "Galaxy Note10+",
+          "name_norm": "galaxy note10+",
+          "device_type": "phone",
+          "release_year": 2019,
+          "aliases": [
+            "سامسونج نوت 10 بلس",
+            "جالكسي Note10 بلس"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy note10+ نوت 10 بلس جالكسي note10"
+        },
+        {
+          "name": "Galaxy S10",
+          "name_norm": "galaxy s10",
+          "device_type": "phone",
+          "release_year": 2019,
+          "aliases": [
+            "سامسونج اس 10",
+            "جالكسي S10"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy s10 اس 10 جالكسي"
+        },
+        {
+          "name": "Galaxy S10 5G",
+          "name_norm": "galaxy s10 5g",
+          "device_type": "phone",
+          "release_year": 2019,
+          "aliases": [
+            "سامسونج اس 10 5G",
+            "جالكسي S10 5G"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy s10 5g اس 10 جالكسي"
+        },
+        {
+          "name": "Galaxy S10+",
+          "name_norm": "galaxy s10+",
+          "device_type": "phone",
+          "release_year": 2019,
+          "aliases": [
+            "سامسونج اس 10 بلس",
+            "جالكسي S10 بلس"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy s10+ اس 10 بلس جالكسي s10"
+        },
+        {
+          "name": "Galaxy S10e",
+          "name_norm": "galaxy s10e",
+          "device_type": "phone",
+          "release_year": 2019,
+          "aliases": [
+            "سامسونج اس 10 اي",
+            "جالكسي S10 اي"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy s10e اس 10 اي جالكسي s10"
+        },
+        {
+          "name": "Galaxy XCover4s",
+          "name_norm": "galaxy xcover4s",
+          "device_type": "phone",
+          "release_year": 2019,
+          "aliases": [
+            "سامسونج اكس كفر 4 اس",
+            "جالكسي XCover4s"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy xcover4s اكس كفر 4 اس جالكسي"
+        },
+        {
+          "name": "Galaxy A02s",
+          "name_norm": "galaxy a02s",
+          "device_type": "phone",
+          "release_year": 2020,
+          "aliases": [
+            "سامسونج ايه 02 اس",
+            "جالكسي A02 اس"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy a02s ايه 02 اس جالكسي a02"
+        },
+        {
+          "name": "Galaxy A11",
+          "name_norm": "galaxy a11",
+          "device_type": "phone",
+          "release_year": 2020,
+          "aliases": [
+            "سامسونج ايه 11",
+            "جالكسي A11"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy a11 ايه 11 جالكسي"
+        },
+        {
+          "name": "Galaxy A12",
+          "name_norm": "galaxy a12",
+          "device_type": "phone",
+          "release_year": 2020,
+          "aliases": [
+            "سامسونج ايه 12",
+            "جالكسي A12"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy a12 ايه 12 جالكسي"
+        },
+        {
+          "name": "Galaxy A21",
+          "name_norm": "galaxy a21",
+          "device_type": "phone",
+          "release_year": 2020,
+          "aliases": [
+            "سامسونج ايه 21",
+            "جالكسي A21"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy a21 ايه 21 جالكسي"
+        },
+        {
+          "name": "Galaxy A21s",
+          "name_norm": "galaxy a21s",
+          "device_type": "phone",
+          "release_year": 2020,
+          "aliases": [
+            "سامسونج ايه 21 اس",
+            "جالكسي A21 اس"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy a21s ايه 21 اس جالكسي a21"
+        },
+        {
+          "name": "Galaxy A31",
+          "name_norm": "galaxy a31",
+          "device_type": "phone",
+          "release_year": 2020,
+          "aliases": [
+            "سامسونج ايه 31",
+            "جالكسي A31"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy a31 ايه 31 جالكسي"
+        },
+        {
+          "name": "Galaxy A41",
+          "name_norm": "galaxy a41",
+          "device_type": "phone",
+          "release_year": 2020,
+          "aliases": [
+            "سامسونج ايه 41",
+            "جالكسي A41"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy a41 ايه 41 جالكسي"
+        },
+        {
+          "name": "Galaxy A42 5G",
+          "name_norm": "galaxy a42 5g",
+          "device_type": "phone",
+          "release_year": 2020,
+          "aliases": [
+            "سامسونج ايه 42 5G",
+            "جالكسي A42 5G"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy a42 5g ايه 42 جالكسي"
+        },
+        {
+          "name": "Galaxy A51 5G",
+          "name_norm": "galaxy a51 5g",
+          "device_type": "phone",
+          "release_year": 2020,
+          "aliases": [
+            "سامسونج ايه 51 5G",
+            "جالكسي A51 5G"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy a51 5g ايه 51 جالكسي"
+        },
+        {
+          "name": "Galaxy A71 5G",
+          "name_norm": "galaxy a71 5g",
+          "device_type": "phone",
+          "release_year": 2020,
+          "aliases": [
+            "سامسونج ايه 71 5G",
+            "جالكسي A71 5G"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy a71 5g ايه 71 جالكسي"
+        },
+        {
+          "name": "Galaxy M01",
+          "name_norm": "galaxy m01",
+          "device_type": "phone",
+          "release_year": 2020,
+          "aliases": [
+            "سامسونج ام 01",
+            "جالكسي M01"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy m01 ام 01 جالكسي"
+        },
+        {
+          "name": "Galaxy M11",
+          "name_norm": "galaxy m11",
+          "device_type": "phone",
+          "release_year": 2020,
+          "aliases": [
+            "سامسونج ام 11",
+            "جالكسي M11"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy m11 ام 11 جالكسي"
+        },
+        {
+          "name": "Galaxy M21",
+          "name_norm": "galaxy m21",
+          "device_type": "phone",
+          "release_year": 2020,
+          "aliases": [
+            "سامسونج ام 21",
+            "جالكسي M21"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy m21 ام 21 جالكسي"
+        },
+        {
+          "name": "Galaxy M31",
+          "name_norm": "galaxy m31",
+          "device_type": "phone",
+          "release_year": 2020,
+          "aliases": [
+            "سامسونج ام 31",
+            "جالكسي M31"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy m31 ام 31 جالكسي"
+        },
+        {
+          "name": "Galaxy M31s",
+          "name_norm": "galaxy m31s",
+          "device_type": "phone",
+          "release_year": 2020,
+          "aliases": [
+            "سامسونج ام 31 اس",
+            "جالكسي M31s"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy m31s ام 31 اس جالكسي"
+        },
+        {
+          "name": "Galaxy M51",
+          "name_norm": "galaxy m51",
+          "device_type": "phone",
+          "release_year": 2020,
+          "aliases": [
+            "سامسونج ام 51",
+            "جالكسي M51"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy m51 ام 51 جالكسي"
+        },
+        {
+          "name": "Galaxy Note10 Lite",
+          "name_norm": "galaxy note10 lite",
+          "device_type": "phone",
+          "release_year": 2020,
+          "aliases": [
+            "سامسونج نوت 10 لايت",
+            "جالكسي Note10 لايت"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy note10 lite نوت 10 لايت جالكسي"
+        },
+        {
+          "name": "Galaxy Note20",
+          "name_norm": "galaxy note20",
+          "device_type": "phone",
+          "release_year": 2020,
+          "aliases": [
+            "سامسونج نوت 20",
+            "جالكسي Note20"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy note20 نوت 20 جالكسي"
+        },
+        {
+          "name": "Galaxy Note20 Ultra",
+          "name_norm": "galaxy note20 ultra",
+          "device_type": "phone",
+          "release_year": 2020,
+          "aliases": [
+            "سامسونج نوت 20 الترا",
+            "جالكسي Note20 الترا"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy note20 ultra نوت 20 الترا جالكسي"
+        },
+        {
+          "name": "Galaxy S10 Lite",
+          "name_norm": "galaxy s10 lite",
+          "device_type": "phone",
+          "release_year": 2020,
+          "aliases": [
+            "سامسونج اس 10 لايت",
+            "جالكسي S10 لايت"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy s10 lite اس 10 لايت جالكسي"
+        },
+        {
+          "name": "Galaxy S20",
+          "name_norm": "galaxy s20",
+          "device_type": "phone",
+          "release_year": 2020,
+          "aliases": [
+            "سامسونج اس 20",
+            "جالكسي S20"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy s20 اس 20 جالكسي"
+        },
+        {
+          "name": "Galaxy S20 FE",
+          "name_norm": "galaxy s20 fe",
+          "device_type": "phone",
+          "release_year": 2020,
+          "aliases": [
+            "سامسونج اس 20 اف اي",
+            "جالكسي S20 اف اي"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy s20 fe اس 20 اف اي جالكسي"
+        },
+        {
+          "name": "Galaxy S20 Ultra",
+          "name_norm": "galaxy s20 ultra",
+          "device_type": "phone",
+          "release_year": 2020,
+          "aliases": [
+            "سامسونج اس 20 الترا",
+            "جالكسي S20 الترا"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy s20 ultra اس 20 الترا جالكسي"
+        },
+        {
+          "name": "Galaxy S20+",
+          "name_norm": "galaxy s20+",
+          "device_type": "phone",
+          "release_year": 2020,
+          "aliases": [
+            "سامسونج اس 20 بلس",
+            "جالكسي S20 بلس"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy s20+ اس 20 بلس جالكسي s20"
+        },
+        {
+          "name": "Galaxy XCover Pro",
+          "name_norm": "galaxy xcover pro",
+          "device_type": "phone",
+          "release_year": 2020,
+          "aliases": [
+            "سامسونج اكس كفر برو",
+            "جالكسي اكس كفر برو"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy xcover pro اكس كفر برو جالكسي"
+        },
+        {
+          "name": "Galaxy Z Flip",
+          "name_norm": "galaxy z flip",
+          "device_type": "phone",
+          "release_year": 2020,
+          "aliases": [
+            "سامسونج زد فليب",
+            "جالكسي زد فليب"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy z flip زد فليب جالكسي"
+        },
+        {
+          "name": "Galaxy Z Flip 5G",
+          "name_norm": "galaxy z flip 5g",
+          "device_type": "phone",
+          "release_year": 2020,
+          "aliases": [
+            "سامسونج زد فليب 5G",
+            "جالكسي زد فليب 5G"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy z flip 5g زد فليب جالكسي"
+        },
+        {
+          "name": "Galaxy Z Fold2 5G",
+          "name_norm": "galaxy z fold2 5g",
+          "device_type": "phone",
+          "release_year": 2020,
+          "aliases": [
+            "سامسونج زد فولد 2 5G",
+            "جالكسي Z Fold 2 5G"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy z fold2 5g زد فولد 2 جالكسي fold"
+        },
+        {
+          "name": "Galaxy A02",
+          "name_norm": "galaxy a02",
+          "device_type": "phone",
+          "release_year": 2021,
+          "aliases": [
+            "سامسونج ايه 02",
+            "جالكسي A02"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy a02 ايه 02 جالكسي"
+        },
+        {
+          "name": "Galaxy A03",
+          "name_norm": "galaxy a03",
+          "device_type": "phone",
+          "release_year": 2021,
+          "aliases": [
+            "سامسونج ايه 03",
+            "جالكسي A03"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy a03 ايه 03 جالكسي"
+        },
+        {
+          "name": "Galaxy A03s",
+          "name_norm": "galaxy a03s",
+          "device_type": "phone",
+          "release_year": 2021,
+          "aliases": [
+            "سامسونج ايه 03 اس",
+            "جالكسي A03 اس"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy a03s ايه 03 اس جالكسي a03"
+        },
+        {
+          "name": "Galaxy A13 5G",
+          "name_norm": "galaxy a13 5g",
+          "device_type": "phone",
+          "release_year": 2021,
+          "aliases": [
+            "سامسونج ايه 13 5G",
+            "جالكسي A13 5G"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy a13 5g ايه 13 جالكسي"
+        },
+        {
+          "name": "Galaxy A22",
+          "name_norm": "galaxy a22",
+          "device_type": "phone",
+          "release_year": 2021,
+          "aliases": [
+            "سامسونج ايه 22",
+            "جالكسي A22"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy a22 ايه 22 جالكسي"
+        },
+        {
+          "name": "Galaxy A22 5G",
+          "name_norm": "galaxy a22 5g",
+          "device_type": "phone",
+          "release_year": 2021,
+          "aliases": [
+            "سامسونج ايه 22 5G",
+            "جالكسي A22 5G"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy a22 5g ايه 22 جالكسي"
+        },
+        {
+          "name": "Galaxy A32",
+          "name_norm": "galaxy a32",
+          "device_type": "phone",
+          "release_year": 2021,
+          "aliases": [
+            "سامسونج ايه 32",
+            "جالكسي A32"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy a32 ايه 32 جالكسي"
+        },
+        {
+          "name": "Galaxy A32 5G",
+          "name_norm": "galaxy a32 5g",
+          "device_type": "phone",
+          "release_year": 2021,
+          "aliases": [
+            "سامسونج ايه 32 5G",
+            "جالكسي A32 5G"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy a32 5g ايه 32 جالكسي"
+        },
+        {
+          "name": "Galaxy A52",
+          "name_norm": "galaxy a52",
+          "device_type": "phone",
+          "release_year": 2021,
+          "aliases": [
+            "سامسونج ايه 52",
+            "جالكسي A52"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy a52 ايه 52 جالكسي"
+        },
+        {
+          "name": "Galaxy A52 5G",
+          "name_norm": "galaxy a52 5g",
+          "device_type": "phone",
+          "release_year": 2021,
+          "aliases": [
+            "سامسونج ايه 52 5G",
+            "جالكسي A52 5G"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy a52 5g ايه 52 جالكسي"
+        },
+        {
+          "name": "Galaxy A52s 5G",
+          "name_norm": "galaxy a52s 5g",
+          "device_type": "phone",
+          "release_year": 2021,
+          "aliases": [
+            "سامسونج ايه 52 s 5G",
+            "جالكسي A52 s 5G"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy a52s 5g ايه 52 s جالكسي a52"
+        },
+        {
+          "name": "Galaxy A72",
+          "name_norm": "galaxy a72",
+          "device_type": "phone",
+          "release_year": 2021,
+          "aliases": [
+            "سامسونج ايه 72",
+            "جالكسي A72"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy a72 ايه 72 جالكسي"
+        },
+        {
+          "name": "Galaxy M02",
+          "name_norm": "galaxy m02",
+          "device_type": "phone",
+          "release_year": 2021,
+          "aliases": [
+            "سامسونج ام 02",
+            "جالكسي M02"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy m02 ام 02 جالكسي"
+        },
+        {
+          "name": "Galaxy M12",
+          "name_norm": "galaxy m12",
+          "device_type": "phone",
+          "release_year": 2021,
+          "aliases": [
+            "سامسونج ام 12",
+            "جالكسي M12"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy m12 ام 12 جالكسي"
+        },
+        {
+          "name": "Galaxy M22",
+          "name_norm": "galaxy m22",
+          "device_type": "phone",
+          "release_year": 2021,
+          "aliases": [
+            "سامسونج ام 22",
+            "جالكسي M22"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy m22 ام 22 جالكسي"
+        },
+        {
+          "name": "Galaxy M32",
+          "name_norm": "galaxy m32",
+          "device_type": "phone",
+          "release_year": 2021,
+          "aliases": [
+            "سامسونج ام 32",
+            "جالكسي M32"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy m32 ام 32 جالكسي"
+        },
+        {
+          "name": "Galaxy M42 5G",
+          "name_norm": "galaxy m42 5g",
+          "device_type": "phone",
+          "release_year": 2021,
+          "aliases": [
+            "سامسونج ام 42 5G",
+            "جالكسي M42 5G"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy m42 5g ام 42 جالكسي"
+        },
+        {
+          "name": "Galaxy M52 5G",
+          "name_norm": "galaxy m52 5g",
+          "device_type": "phone",
+          "release_year": 2021,
+          "aliases": [
+            "سامسونج ام 52 5G",
+            "جالكسي M52 5G"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy m52 5g ام 52 جالكسي"
+        },
+        {
+          "name": "Galaxy M62",
+          "name_norm": "galaxy m62",
+          "device_type": "phone",
+          "release_year": 2021,
+          "aliases": [
+            "سامسونج ام 62",
+            "جالكسي M62"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy m62 ام 62 جالكسي"
+        },
+        {
+          "name": "Galaxy S21",
+          "name_norm": "galaxy s21",
+          "device_type": "phone",
+          "release_year": 2021,
+          "aliases": [
+            "سامسونج اس 21",
+            "جالكسي S21"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy s21 اس 21 جالكسي"
+        },
+        {
+          "name": "Galaxy S21 Ultra",
+          "name_norm": "galaxy s21 ultra",
+          "device_type": "phone",
+          "release_year": 2021,
+          "aliases": [
+            "سامسونج اس 21 الترا",
+            "جالكسي S21 الترا"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy s21 ultra اس 21 الترا جالكسي"
+        },
+        {
+          "name": "Galaxy S21+",
+          "name_norm": "galaxy s21+",
+          "device_type": "phone",
+          "release_year": 2021,
+          "aliases": [
+            "سامسونج اس 21 بلس",
+            "جالكسي S21 بلس"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy s21+ اس 21 بلس جالكسي s21"
+        },
+        {
+          "name": "Galaxy XCover5",
+          "name_norm": "galaxy xcover5",
+          "device_type": "phone",
+          "release_year": 2021,
+          "aliases": [
+            "سامسونج اكس كفر 5",
+            "جالكسي XCover5"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy xcover5 اكس كفر 5 جالكسي"
+        },
+        {
+          "name": "Galaxy Z Flip3 5G",
+          "name_norm": "galaxy z flip3 5g",
+          "device_type": "phone",
+          "release_year": 2021,
+          "aliases": [
+            "سامسونج زد فليب 3 5G",
+            "جالكسي Z Flip 3 5G"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy z flip3 5g زد فليب 3 جالكسي flip"
+        },
+        {
+          "name": "Galaxy Z Fold3 5G",
+          "name_norm": "galaxy z fold3 5g",
+          "device_type": "phone",
+          "release_year": 2021,
+          "aliases": [
+            "سامسونج زد فولد 3 5G",
+            "جالكسي Z Fold 3 5G"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy z fold3 5g زد فولد 3 جالكسي fold"
+        },
+        {
+          "name": "Galaxy A04",
+          "name_norm": "galaxy a04",
+          "device_type": "phone",
+          "release_year": 2022,
+          "aliases": [
+            "سامسونج ايه 04",
+            "جالكسي A04"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy a04 ايه 04 جالكسي"
+        },
+        {
+          "name": "Galaxy A04e",
+          "name_norm": "galaxy a04e",
+          "device_type": "phone",
+          "release_year": 2022,
+          "aliases": [
+            "سامسونج ايه 04 اي",
+            "جالكسي A04 اي"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy a04e ايه 04 اي جالكسي a04"
+        },
+        {
+          "name": "Galaxy A04s",
+          "name_norm": "galaxy a04s",
+          "device_type": "phone",
+          "release_year": 2022,
+          "aliases": [
+            "سامسونج ايه 04 اس",
+            "جالكسي A04 اس"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy a04s ايه 04 اس جالكسي a04"
+        },
+        {
+          "name": "Galaxy A13",
+          "name_norm": "galaxy a13",
+          "device_type": "phone",
+          "release_year": 2022,
+          "aliases": [
+            "سامسونج ايه 13",
+            "جالكسي A13"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy a13 ايه 13 جالكسي"
+        },
+        {
+          "name": "Galaxy A14 5G",
+          "name_norm": "galaxy a14 5g",
+          "device_type": "phone",
+          "release_year": 2022,
+          "aliases": [
+            "سامسونج ايه 14 5G",
+            "جالكسي A14 5G"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy a14 5g ايه 14 جالكسي"
+        },
+        {
+          "name": "Galaxy A23",
+          "name_norm": "galaxy a23",
+          "device_type": "phone",
+          "release_year": 2022,
+          "aliases": [
+            "سامسونج ايه 23",
+            "جالكسي A23"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy a23 ايه 23 جالكسي"
+        },
+        {
+          "name": "Galaxy A23 5G",
+          "name_norm": "galaxy a23 5g",
+          "device_type": "phone",
+          "release_year": 2022,
+          "aliases": [
+            "سامسونج ايه 23 5G",
+            "جالكسي A23 5G"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy a23 5g ايه 23 جالكسي"
+        },
+        {
+          "name": "Galaxy A33 5G",
+          "name_norm": "galaxy a33 5g",
+          "device_type": "phone",
+          "release_year": 2022,
+          "aliases": [
+            "سامسونج ايه 33 5G",
+            "جالكسي A33 5G"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy a33 5g ايه 33 جالكسي"
+        },
+        {
+          "name": "Galaxy A53 5G",
+          "name_norm": "galaxy a53 5g",
+          "device_type": "phone",
+          "release_year": 2022,
+          "aliases": [
+            "سامسونج ايه 53 5G",
+            "جالكسي A53 5G"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy a53 5g ايه 53 جالكسي"
+        },
+        {
+          "name": "Galaxy A73 5G",
+          "name_norm": "galaxy a73 5g",
+          "device_type": "phone",
+          "release_year": 2022,
+          "aliases": [
+            "سامسونج ايه 73 5G",
+            "جالكسي A73 5G"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy a73 5g ايه 73 جالكسي"
+        },
+        {
+          "name": "Galaxy M13",
+          "name_norm": "galaxy m13",
+          "device_type": "phone",
+          "release_year": 2022,
+          "aliases": [
+            "سامسونج ام 13",
+            "جالكسي M13"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy m13 ام 13 جالكسي"
+        },
+        {
+          "name": "Galaxy M23 5G",
+          "name_norm": "galaxy m23 5g",
+          "device_type": "phone",
+          "release_year": 2022,
+          "aliases": [
+            "سامسونج ام 23 5G",
+            "جالكسي M23 5G"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy m23 5g ام 23 جالكسي"
+        },
+        {
+          "name": "Galaxy M33 5G",
+          "name_norm": "galaxy m33 5g",
+          "device_type": "phone",
+          "release_year": 2022,
+          "aliases": [
+            "سامسونج ام 33 5G",
+            "جالكسي M33 5G"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy m33 5g ام 33 جالكسي"
+        },
+        {
+          "name": "Galaxy M53 5G",
+          "name_norm": "galaxy m53 5g",
+          "device_type": "phone",
+          "release_year": 2022,
+          "aliases": [
+            "سامسونج ام 53 5G",
+            "جالكسي M53 5G"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy m53 5g ام 53 جالكسي"
+        },
+        {
+          "name": "Galaxy S21 FE 5G",
+          "name_norm": "galaxy s21 fe 5g",
+          "device_type": "phone",
+          "release_year": 2022,
+          "aliases": [
+            "سامسونج اس 21 اف اي 5G",
+            "جالكسي S21 اف اي 5G"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy s21 fe 5g اس 21 اف اي جالكسي"
+        },
+        {
+          "name": "Galaxy S22",
+          "name_norm": "galaxy s22",
+          "device_type": "phone",
+          "release_year": 2022,
+          "aliases": [
+            "سامسونج اس 22",
+            "جالكسي S22"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy s22 اس 22 جالكسي"
+        },
+        {
+          "name": "Galaxy S22 Ultra",
+          "name_norm": "galaxy s22 ultra",
+          "device_type": "phone",
+          "release_year": 2022,
+          "aliases": [
+            "سامسونج اس 22 الترا",
+            "جالكسي S22 الترا"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy s22 ultra اس 22 الترا جالكسي"
+        },
+        {
+          "name": "Galaxy S22+",
+          "name_norm": "galaxy s22+",
+          "device_type": "phone",
+          "release_year": 2022,
+          "aliases": [
+            "سامسونج اس 22 بلس",
+            "جالكسي S22 بلس"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy s22+ اس 22 بلس جالكسي s22"
+        },
+        {
+          "name": "Galaxy XCover6 Pro",
+          "name_norm": "galaxy xcover6 pro",
+          "device_type": "phone",
+          "release_year": 2022,
+          "aliases": [
+            "سامسونج اكس كفر 6 برو",
+            "جالكسي XCover6 برو"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy xcover6 pro اكس كفر 6 برو جالكسي"
+        },
+        {
+          "name": "Galaxy Z Flip4",
+          "name_norm": "galaxy z flip4",
+          "device_type": "phone",
+          "release_year": 2022,
+          "aliases": [
+            "سامسونج زد فليب 4",
+            "جالكسي Z Flip 4"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy z flip4 زد فليب 4 جالكسي flip"
+        },
+        {
+          "name": "Galaxy Z Fold4",
+          "name_norm": "galaxy z fold4",
+          "device_type": "phone",
+          "release_year": 2022,
+          "aliases": [
+            "سامسونج زد فولد 4",
+            "جالكسي Z Fold 4"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy z fold4 زد فولد 4 جالكسي fold"
+        },
+        {
+          "name": "Galaxy A05",
+          "name_norm": "galaxy a05",
+          "device_type": "phone",
+          "release_year": 2023,
+          "aliases": [
+            "سامسونج ايه 05",
+            "جالكسي A05"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy a05 ايه 05 جالكسي"
+        },
+        {
+          "name": "Galaxy A05s",
+          "name_norm": "galaxy a05s",
+          "device_type": "phone",
+          "release_year": 2023,
+          "aliases": [
+            "سامسونج ايه 05 اس",
+            "جالكسي A05 اس"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy a05s ايه 05 اس جالكسي a05"
+        },
+        {
+          "name": "Galaxy A14",
+          "name_norm": "galaxy a14",
+          "device_type": "phone",
+          "release_year": 2023,
+          "aliases": [
+            "سامسونج ايه 14",
+            "جالكسي A14"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy a14 ايه 14 جالكسي"
+        },
+        {
+          "name": "Galaxy A15",
+          "name_norm": "galaxy a15",
+          "device_type": "phone",
+          "release_year": 2023,
+          "aliases": [
+            "سامسونج ايه 15",
+            "جالكسي A15"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy a15 ايه 15 جالكسي"
+        },
+        {
+          "name": "Galaxy A15 5G",
+          "name_norm": "galaxy a15 5g",
+          "device_type": "phone",
+          "release_year": 2023,
+          "aliases": [
+            "سامسونج ايه 15 5G",
+            "جالكسي A15 5G"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy a15 5g ايه 15 جالكسي"
+        },
+        {
+          "name": "Galaxy A24",
+          "name_norm": "galaxy a24",
+          "device_type": "phone",
+          "release_year": 2023,
+          "aliases": [
+            "سامسونج ايه 24",
+            "جالكسي A24"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy a24 ايه 24 جالكسي"
+        },
+        {
+          "name": "Galaxy A25 5G",
+          "name_norm": "galaxy a25 5g",
+          "device_type": "phone",
+          "release_year": 2023,
+          "aliases": [
+            "سامسونج ايه 25 5G",
+            "جالكسي A25 5G"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy a25 5g ايه 25 جالكسي"
+        },
+        {
+          "name": "Galaxy A34 5G",
+          "name_norm": "galaxy a34 5g",
+          "device_type": "phone",
+          "release_year": 2023,
+          "aliases": [
+            "سامسونج ايه 34 5G",
+            "جالكسي A34 5G"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy a34 5g ايه 34 جالكسي"
+        },
+        {
+          "name": "Galaxy A54 5G",
+          "name_norm": "galaxy a54 5g",
+          "device_type": "phone",
+          "release_year": 2023,
+          "aliases": [
+            "سامسونج ايه 54 5G",
+            "جالكسي A54 5G"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy a54 5g ايه 54 جالكسي"
+        },
+        {
+          "name": "Galaxy M14 5G",
+          "name_norm": "galaxy m14 5g",
+          "device_type": "phone",
+          "release_year": 2023,
+          "aliases": [
+            "سامسونج ام 14 5G",
+            "جالكسي M14 5G"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy m14 5g ام 14 جالكسي"
+        },
+        {
+          "name": "Galaxy M34 5G",
+          "name_norm": "galaxy m34 5g",
+          "device_type": "phone",
+          "release_year": 2023,
+          "aliases": [
+            "سامسونج ام 34 5G",
+            "جالكسي M34 5G"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy m34 5g ام 34 جالكسي"
+        },
+        {
+          "name": "Galaxy M54 5G",
+          "name_norm": "galaxy m54 5g",
+          "device_type": "phone",
+          "release_year": 2023,
+          "aliases": [
+            "سامسونج ام 54 5G",
+            "جالكسي M54 5G"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy m54 5g ام 54 جالكسي"
+        },
+        {
+          "name": "Galaxy S23",
+          "name_norm": "galaxy s23",
+          "device_type": "phone",
+          "release_year": 2023,
+          "aliases": [
+            "سامسونج اس 23",
+            "جالكسي S23"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy s23 اس 23 جالكسي"
+        },
+        {
+          "name": "Galaxy S23 FE",
+          "name_norm": "galaxy s23 fe",
+          "device_type": "phone",
+          "release_year": 2023,
+          "aliases": [
+            "سامسونج اس 23 اف اي",
+            "جالكسي S23 اف اي"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy s23 fe اس 23 اف اي جالكسي"
+        },
+        {
+          "name": "Galaxy S23 Ultra",
+          "name_norm": "galaxy s23 ultra",
+          "device_type": "phone",
+          "release_year": 2023,
+          "aliases": [
+            "سامسونج اس 23 الترا",
+            "جالكسي S23 الترا"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy s23 ultra اس 23 الترا جالكسي"
+        },
+        {
+          "name": "Galaxy S23+",
+          "name_norm": "galaxy s23+",
+          "device_type": "phone",
+          "release_year": 2023,
+          "aliases": [
+            "سامسونج اس 23 بلس",
+            "جالكسي S23 بلس"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy s23+ اس 23 بلس جالكسي s23"
+        },
+        {
+          "name": "Galaxy Z Flip5",
+          "name_norm": "galaxy z flip5",
+          "device_type": "phone",
+          "release_year": 2023,
+          "aliases": [
+            "سامسونج زد فليب 5",
+            "جالكسي Z Flip 5"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy z flip5 زد فليب 5 جالكسي flip"
+        },
+        {
+          "name": "Galaxy Z Fold5",
+          "name_norm": "galaxy z fold5",
+          "device_type": "phone",
+          "release_year": 2023,
+          "aliases": [
+            "سامسونج زد فولد 5",
+            "جالكسي Z Fold 5"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy z fold5 زد فولد 5 جالكسي fold"
+        },
+        {
+          "name": "Galaxy A06",
+          "name_norm": "galaxy a06",
+          "device_type": "phone",
+          "release_year": 2024,
+          "aliases": [
+            "سامسونج ايه 06",
+            "جالكسي A06"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy a06 ايه 06 جالكسي"
+        },
+        {
+          "name": "Galaxy A16",
+          "name_norm": "galaxy a16",
+          "device_type": "phone",
+          "release_year": 2024,
+          "aliases": [
+            "سامسونج ايه 16",
+            "جالكسي A16"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy a16 ايه 16 جالكسي"
+        },
+        {
+          "name": "Galaxy A16 5G",
+          "name_norm": "galaxy a16 5g",
+          "device_type": "phone",
+          "release_year": 2024,
+          "aliases": [
+            "سامسونج ايه 16 5G",
+            "جالكسي A16 5G"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy a16 5g ايه 16 جالكسي"
+        },
+        {
+          "name": "Galaxy A35 5G",
+          "name_norm": "galaxy a35 5g",
+          "device_type": "phone",
+          "release_year": 2024,
+          "aliases": [
+            "سامسونج ايه 35 5G",
+            "جالكسي A35 5G"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy a35 5g ايه 35 جالكسي"
+        },
+        {
+          "name": "Galaxy A55 5G",
+          "name_norm": "galaxy a55 5g",
+          "device_type": "phone",
+          "release_year": 2024,
+          "aliases": [
+            "سامسونج ايه 55 5G",
+            "جالكسي A55 5G"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy a55 5g ايه 55 جالكسي"
+        },
+        {
+          "name": "Galaxy M05",
+          "name_norm": "galaxy m05",
+          "device_type": "phone",
+          "release_year": 2024,
+          "aliases": [
+            "سامسونج ام 05",
+            "جالكسي M05"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy m05 ام 05 جالكسي"
+        },
+        {
+          "name": "Galaxy M15 5G",
+          "name_norm": "galaxy m15 5g",
+          "device_type": "phone",
+          "release_year": 2024,
+          "aliases": [
+            "سامسونج ام 15 5G",
+            "جالكسي M15 5G"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy m15 5g ام 15 جالكسي"
+        },
+        {
+          "name": "Galaxy M35 5G",
+          "name_norm": "galaxy m35 5g",
+          "device_type": "phone",
+          "release_year": 2024,
+          "aliases": [
+            "سامسونج ام 35 5G",
+            "جالكسي M35 5G"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy m35 5g ام 35 جالكسي"
+        },
+        {
+          "name": "Galaxy M55 5G",
+          "name_norm": "galaxy m55 5g",
+          "device_type": "phone",
+          "release_year": 2024,
+          "aliases": [
+            "سامسونج ام 55 5G",
+            "جالكسي M55 5G"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy m55 5g ام 55 جالكسي"
+        },
+        {
+          "name": "Galaxy S24",
+          "name_norm": "galaxy s24",
+          "device_type": "phone",
+          "release_year": 2024,
+          "aliases": [
+            "سامسونج اس 24",
+            "جالكسي S24"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy s24 اس 24 جالكسي"
+        },
+        {
+          "name": "Galaxy S24 FE",
+          "name_norm": "galaxy s24 fe",
+          "device_type": "phone",
+          "release_year": 2024,
+          "aliases": [
+            "سامسونج اس 24 اف اي",
+            "جالكسي S24 اف اي"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy s24 fe اس 24 اف اي جالكسي"
+        },
+        {
+          "name": "Galaxy S24 Ultra",
+          "name_norm": "galaxy s24 ultra",
+          "device_type": "phone",
+          "release_year": 2024,
+          "aliases": [
+            "سامسونج اس 24 الترا",
+            "جالكسي S24 الترا"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy s24 ultra اس 24 الترا جالكسي"
+        },
+        {
+          "name": "Galaxy S24+",
+          "name_norm": "galaxy s24+",
+          "device_type": "phone",
+          "release_year": 2024,
+          "aliases": [
+            "سامسونج اس 24 بلس",
+            "جالكسي S24 بلس"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy s24+ اس 24 بلس جالكسي s24"
+        },
+        {
+          "name": "Galaxy XCover7",
+          "name_norm": "galaxy xcover7",
+          "device_type": "phone",
+          "release_year": 2024,
+          "aliases": [
+            "سامسونج اكس كفر 7",
+            "جالكسي XCover7"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy xcover7 اكس كفر 7 جالكسي"
+        },
+        {
+          "name": "Galaxy Z Flip6",
+          "name_norm": "galaxy z flip6",
+          "device_type": "phone",
+          "release_year": 2024,
+          "aliases": [
+            "سامسونج زد فليب 6",
+            "جالكسي Z Flip 6"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy z flip6 زد فليب 6 جالكسي flip"
+        },
+        {
+          "name": "Galaxy Z Fold6",
+          "name_norm": "galaxy z fold6",
+          "device_type": "phone",
+          "release_year": 2024,
+          "aliases": [
+            "سامسونج زد فولد 6",
+            "جالكسي Z Fold 6"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy z fold6 زد فولد 6 جالكسي fold"
+        },
+        {
+          "name": "Galaxy A07",
+          "name_norm": "galaxy a07",
+          "device_type": "phone",
+          "release_year": 2025,
+          "aliases": [
+            "سامسونج ايه 07",
+            "جالكسي A07"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy a07 ايه 07 جالكسي"
+        },
+        {
+          "name": "Galaxy A17 5G",
+          "name_norm": "galaxy a17 5g",
+          "device_type": "phone",
+          "release_year": 2025,
+          "aliases": [
+            "سامسونج ايه 17 5G",
+            "جالكسي A17 5G"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy a17 5g ايه 17 جالكسي"
+        },
+        {
+          "name": "Galaxy A26 5G",
+          "name_norm": "galaxy a26 5g",
+          "device_type": "phone",
+          "release_year": 2025,
+          "aliases": [
+            "سامسونج ايه 26 5G",
+            "جالكسي A26 5G"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy a26 5g ايه 26 جالكسي"
+        },
+        {
+          "name": "Galaxy A36 5G",
+          "name_norm": "galaxy a36 5g",
+          "device_type": "phone",
+          "release_year": 2025,
+          "aliases": [
+            "سامسونج ايه 36 5G",
+            "جالكسي A36 5G"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy a36 5g ايه 36 جالكسي"
+        },
+        {
+          "name": "Galaxy A56 5G",
+          "name_norm": "galaxy a56 5g",
+          "device_type": "phone",
+          "release_year": 2025,
+          "aliases": [
+            "سامسونج ايه 56 5G",
+            "جالكسي A56 5G"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy a56 5g ايه 56 جالكسي"
+        },
+        {
+          "name": "Galaxy S25",
+          "name_norm": "galaxy s25",
+          "device_type": "phone",
+          "release_year": 2025,
+          "aliases": [
+            "سامسونج اس 25",
+            "جالكسي S25"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy s25 اس 25 جالكسي"
+        },
+        {
+          "name": "Galaxy S25 Edge",
+          "name_norm": "galaxy s25 edge",
+          "device_type": "phone",
+          "release_year": 2025,
+          "aliases": [
+            "سامسونج اس 25 ايدج",
+            "جالكسي S25 ايدج"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy s25 edge اس 25 ايدج جالكسي"
+        },
+        {
+          "name": "Galaxy S25 FE",
+          "name_norm": "galaxy s25 fe",
+          "device_type": "phone",
+          "release_year": 2025,
+          "aliases": [
+            "سامسونج اس 25 اف اي",
+            "جالكسي S25 اف اي"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy s25 fe اس 25 اف اي جالكسي"
+        },
+        {
+          "name": "Galaxy S25 Ultra",
+          "name_norm": "galaxy s25 ultra",
+          "device_type": "phone",
+          "release_year": 2025,
+          "aliases": [
+            "سامسونج اس 25 الترا",
+            "جالكسي S25 الترا"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy s25 ultra اس 25 الترا جالكسي"
+        },
+        {
+          "name": "Galaxy S25+",
+          "name_norm": "galaxy s25+",
+          "device_type": "phone",
+          "release_year": 2025,
+          "aliases": [
+            "سامسونج اس 25 بلس",
+            "جالكسي S25 بلس"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy s25+ اس 25 بلس جالكسي s25"
+        },
+        {
+          "name": "Galaxy Z Flip7",
+          "name_norm": "galaxy z flip7",
+          "device_type": "phone",
+          "release_year": 2025,
+          "aliases": [
+            "سامسونج زد فليب 7",
+            "جالكسي Z Flip 7"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy z flip7 زد فليب 7 جالكسي flip"
+        },
+        {
+          "name": "Galaxy Z Flip7 FE",
+          "name_norm": "galaxy z flip7 fe",
+          "device_type": "phone",
+          "release_year": 2025,
+          "aliases": [
+            "سامسونج زد فليب 7 اف اي",
+            "جالكسي Z Flip 7 اف اي"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy z flip7 fe زد فليب 7 اف اي جالكسي flip"
+        },
+        {
+          "name": "Galaxy Z Fold7",
+          "name_norm": "galaxy z fold7",
+          "device_type": "phone",
+          "release_year": 2025,
+          "aliases": [
+            "سامسونج زد فولد 7",
+            "جالكسي Z Fold 7"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy z fold7 زد فولد 7 جالكسي fold"
+        },
+        {
+          "name": "Galaxy Tab A 8.0 (2017)",
+          "name_norm": "galaxy tab a 8.0 (2017)",
+          "device_type": "tablet",
+          "release_year": 2017,
+          "aliases": [
+            "سامسونج تاب ايه 8.0 2017",
+            "جالكسي تاب A 8.0 (2017)"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy tab a 8.0 (2017) تاب ايه 2017 جالكسي"
+        },
+        {
+          "name": "Galaxy Tab Active2",
+          "name_norm": "galaxy tab active2",
+          "device_type": "tablet",
+          "release_year": 2017,
+          "aliases": [
+            "سامسونج تاب اكتيف 2",
+            "جالكسي تاب Active2"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy tab active2 تاب اكتيف 2 جالكسي"
+        },
+        {
+          "name": "Galaxy Tab S3",
+          "name_norm": "galaxy tab s3",
+          "device_type": "tablet",
+          "release_year": 2017,
+          "aliases": [
+            "سامسونج تاب اس 3",
+            "جالكسي تاب S3"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy tab s3 تاب اس 3 جالكسي"
+        },
+        {
+          "name": "Galaxy Tab A 10.5 (2018)",
+          "name_norm": "galaxy tab a 10.5 (2018)",
+          "device_type": "tablet",
+          "release_year": 2018,
+          "aliases": [
+            "سامسونج تاب ايه 10.5 2018",
+            "جالكسي تاب A 10.5 (2018)"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy tab a 10.5 (2018) تاب ايه 2018 جالكسي"
+        },
+        {
+          "name": "Galaxy Tab S4",
+          "name_norm": "galaxy tab s4",
+          "device_type": "tablet",
+          "release_year": 2018,
+          "aliases": [
+            "سامسونج تاب اس 4",
+            "جالكسي تاب S4"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy tab s4 تاب اس 4 جالكسي"
+        },
+        {
+          "name": "Galaxy Tab A 10.1 (2019)",
+          "name_norm": "galaxy tab a 10.1 (2019)",
+          "device_type": "tablet",
+          "release_year": 2019,
+          "aliases": [
+            "سامسونج تاب ايه 10.1 2019",
+            "جالكسي تاب A 10.1 (2019)"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy tab a 10.1 (2019) تاب ايه 2019 جالكسي"
+        },
+        {
+          "name": "Galaxy Tab A 8.0 (2019)",
+          "name_norm": "galaxy tab a 8.0 (2019)",
+          "device_type": "tablet",
+          "release_year": 2019,
+          "aliases": [
+            "سامسونج تاب ايه 8.0 2019",
+            "جالكسي تاب A 8.0 (2019)"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy tab a 8.0 (2019) تاب ايه 2019 جالكسي"
+        },
+        {
+          "name": "Galaxy Tab S5e",
+          "name_norm": "galaxy tab s5e",
+          "device_type": "tablet",
+          "release_year": 2019,
+          "aliases": [
+            "سامسونج تاب اس 5 اي",
+            "جالكسي تاب S5e"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy tab s5e تاب اس 5 اي جالكسي"
+        },
+        {
+          "name": "Galaxy Tab S6",
+          "name_norm": "galaxy tab s6",
+          "device_type": "tablet",
+          "release_year": 2019,
+          "aliases": [
+            "سامسونج تاب اس 6",
+            "جالكسي تاب S6"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy tab s6 تاب اس 6 جالكسي"
+        },
+        {
+          "name": "Galaxy Tab A 8.4 (2020)",
+          "name_norm": "galaxy tab a 8.4 (2020)",
+          "device_type": "tablet",
+          "release_year": 2020,
+          "aliases": [
+            "سامسونج تاب ايه 8.4 2020",
+            "جالكسي تاب A 8.4 (2020)"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy tab a 8.4 (2020) تاب ايه 2020 جالكسي"
+        },
+        {
+          "name": "Galaxy Tab A7",
+          "name_norm": "galaxy tab a7",
+          "device_type": "tablet",
+          "release_year": 2020,
+          "aliases": [
+            "سامسونج تاب ايه 7",
+            "جالكسي تاب A7"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy tab a7 تاب ايه 7 جالكسي"
+        },
+        {
+          "name": "Galaxy Tab Active3",
+          "name_norm": "galaxy tab active3",
+          "device_type": "tablet",
+          "release_year": 2020,
+          "aliases": [
+            "سامسونج تاب اكتيف 3",
+            "جالكسي تاب Active3"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy tab active3 تاب اكتيف 3 جالكسي"
+        },
+        {
+          "name": "Galaxy Tab S6 Lite",
+          "name_norm": "galaxy tab s6 lite",
+          "device_type": "tablet",
+          "release_year": 2020,
+          "aliases": [
+            "سامسونج تاب اس 6 لايت",
+            "جالكسي تاب S6 لايت"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy tab s6 lite تاب اس 6 لايت جالكسي"
+        },
+        {
+          "name": "Galaxy Tab S7",
+          "name_norm": "galaxy tab s7",
+          "device_type": "tablet",
+          "release_year": 2020,
+          "aliases": [
+            "سامسونج تاب اس 7",
+            "جالكسي تاب S7"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy tab s7 تاب اس 7 جالكسي"
+        },
+        {
+          "name": "Galaxy Tab S7+",
+          "name_norm": "galaxy tab s7+",
+          "device_type": "tablet",
+          "release_year": 2020,
+          "aliases": [
+            "سامسونج تاب اس 7 بلس",
+            "جالكسي تاب S7 بلس"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy tab s7+ تاب اس 7 بلس جالكسي s7"
+        },
+        {
+          "name": "Galaxy Tab A7 Lite",
+          "name_norm": "galaxy tab a7 lite",
+          "device_type": "tablet",
+          "release_year": 2021,
+          "aliases": [
+            "سامسونج تاب ايه 7 لايت",
+            "جالكسي تاب A7 لايت"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy tab a7 lite تاب ايه 7 لايت جالكسي"
+        },
+        {
+          "name": "Galaxy Tab A8 (2021)",
+          "name_norm": "galaxy tab a8 (2021)",
+          "device_type": "tablet",
+          "release_year": 2021,
+          "aliases": [
+            "سامسونج تاب ايه 8 2021",
+            "جالكسي تاب A8 (2021)"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy tab a8 (2021) تاب ايه 8 2021 جالكسي"
+        },
+        {
+          "name": "Galaxy Tab S7 FE",
+          "name_norm": "galaxy tab s7 fe",
+          "device_type": "tablet",
+          "release_year": 2021,
+          "aliases": [
+            "سامسونج تاب اس 7 اف اي",
+            "جالكسي تاب S7 اف اي"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy tab s7 fe تاب اس 7 اف اي جالكسي"
+        },
+        {
+          "name": "Galaxy Tab Active4 Pro",
+          "name_norm": "galaxy tab active4 pro",
+          "device_type": "tablet",
+          "release_year": 2022,
+          "aliases": [
+            "سامسونج تاب اكتيف 4 برو",
+            "جالكسي تاب Active4 برو"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy tab active4 pro تاب اكتيف 4 برو جالكسي"
+        },
+        {
+          "name": "Galaxy Tab S8",
+          "name_norm": "galaxy tab s8",
+          "device_type": "tablet",
+          "release_year": 2022,
+          "aliases": [
+            "سامسونج تاب اس 8",
+            "جالكسي تاب S8"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy tab s8 تاب اس 8 جالكسي"
+        },
+        {
+          "name": "Galaxy Tab S8 Ultra",
+          "name_norm": "galaxy tab s8 ultra",
+          "device_type": "tablet",
+          "release_year": 2022,
+          "aliases": [
+            "سامسونج تاب اس 8 الترا",
+            "جالكسي تاب S8 الترا"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy tab s8 ultra تاب اس 8 الترا جالكسي"
+        },
+        {
+          "name": "Galaxy Tab S8+",
+          "name_norm": "galaxy tab s8+",
+          "device_type": "tablet",
+          "release_year": 2022,
+          "aliases": [
+            "سامسونج تاب اس 8 بلس",
+            "جالكسي تاب S8 بلس"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy tab s8+ تاب اس 8 بلس جالكسي s8"
+        },
+        {
+          "name": "Galaxy Tab A9",
+          "name_norm": "galaxy tab a9",
+          "device_type": "tablet",
+          "release_year": 2023,
+          "aliases": [
+            "سامسونج تاب ايه 9",
+            "جالكسي تاب A9"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy tab a9 تاب ايه 9 جالكسي"
+        },
+        {
+          "name": "Galaxy Tab A9+",
+          "name_norm": "galaxy tab a9+",
+          "device_type": "tablet",
+          "release_year": 2023,
+          "aliases": [
+            "سامسونج تاب ايه 9 بلس",
+            "جالكسي تاب A9 بلس"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy tab a9+ تاب ايه 9 بلس جالكسي a9"
+        },
+        {
+          "name": "Galaxy Tab S9",
+          "name_norm": "galaxy tab s9",
+          "device_type": "tablet",
+          "release_year": 2023,
+          "aliases": [
+            "سامسونج تاب اس 9",
+            "جالكسي تاب S9"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy tab s9 تاب اس 9 جالكسي"
+        },
+        {
+          "name": "Galaxy Tab S9 FE",
+          "name_norm": "galaxy tab s9 fe",
+          "device_type": "tablet",
+          "release_year": 2023,
+          "aliases": [
+            "سامسونج تاب اس 9 اف اي",
+            "جالكسي تاب S9 اف اي"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy tab s9 fe تاب اس 9 اف اي جالكسي"
+        },
+        {
+          "name": "Galaxy Tab S9 FE+",
+          "name_norm": "galaxy tab s9 fe+",
+          "device_type": "tablet",
+          "release_year": 2023,
+          "aliases": [
+            "سامسونج تاب اس 9 اف اي بلس",
+            "جالكسي تاب S9 FE بلس"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy tab s9 fe+ تاب اس 9 اف اي بلس جالكسي fe"
+        },
+        {
+          "name": "Galaxy Tab S9 Ultra",
+          "name_norm": "galaxy tab s9 ultra",
+          "device_type": "tablet",
+          "release_year": 2023,
+          "aliases": [
+            "سامسونج تاب اس 9 الترا",
+            "جالكسي تاب S9 الترا"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy tab s9 ultra تاب اس 9 الترا جالكسي"
+        },
+        {
+          "name": "Galaxy Tab S9+",
+          "name_norm": "galaxy tab s9+",
+          "device_type": "tablet",
+          "release_year": 2023,
+          "aliases": [
+            "سامسونج تاب اس 9 بلس",
+            "جالكسي تاب S9 بلس"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy tab s9+ تاب اس 9 بلس جالكسي s9"
+        },
+        {
+          "name": "Galaxy Tab Active5",
+          "name_norm": "galaxy tab active5",
+          "device_type": "tablet",
+          "release_year": 2024,
+          "aliases": [
+            "سامسونج تاب اكتيف 5",
+            "جالكسي تاب Active5"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy tab active5 تاب اكتيف 5 جالكسي"
+        },
+        {
+          "name": "Galaxy Tab S10 Ultra",
+          "name_norm": "galaxy tab s10 ultra",
+          "device_type": "tablet",
+          "release_year": 2024,
+          "aliases": [
+            "سامسونج تاب اس 10 الترا",
+            "جالكسي تاب S10 الترا"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy tab s10 ultra تاب اس 10 الترا جالكسي"
+        },
+        {
+          "name": "Galaxy Tab S10+",
+          "name_norm": "galaxy tab s10+",
+          "device_type": "tablet",
+          "release_year": 2024,
+          "aliases": [
+            "سامسونج تاب اس 10 بلس",
+            "جالكسي تاب S10 بلس"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy tab s10+ تاب اس 10 بلس جالكسي s10"
+        },
+        {
+          "name": "Galaxy Tab S10 FE",
+          "name_norm": "galaxy tab s10 fe",
+          "device_type": "tablet",
+          "release_year": 2025,
+          "aliases": [
+            "سامسونج تاب اس 10 اف اي",
+            "جالكسي تاب S10 اف اي"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy tab s10 fe تاب اس 10 اف اي جالكسي"
+        },
+        {
+          "name": "Galaxy Tab S10 FE+",
+          "name_norm": "galaxy tab s10 fe+",
+          "device_type": "tablet",
+          "release_year": 2025,
+          "aliases": [
+            "سامسونج تاب اس 10 اف اي بلس",
+            "جالكسي تاب S10 FE بلس"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy tab s10 fe+ تاب اس 10 اف اي بلس جالكسي fe"
+        },
+        {
+          "name": "Galaxy Tab S11",
+          "name_norm": "galaxy tab s11",
+          "device_type": "tablet",
+          "release_year": 2025,
+          "aliases": [
+            "سامسونج تاب اس 11",
+            "جالكسي تاب S11"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy tab s11 تاب اس 11 جالكسي"
+        },
+        {
+          "name": "Galaxy Tab S11 Ultra",
+          "name_norm": "galaxy tab s11 ultra",
+          "device_type": "tablet",
+          "release_year": 2025,
+          "aliases": [
+            "سامسونج تاب اس 11 الترا",
+            "جالكسي تاب S11 الترا"
+          ],
+          "search_text": "samsung سامسونج سامسونغ galaxy tab s11 ultra تاب اس 11 الترا جالكسي"
+        }
+      ]
+    },
+    {
+      "name": "Xiaomi",
+      "name_norm": "xiaomi",
+      "aliases": [
+        "شاومي",
+        "شياومي"
+      ],
+      "models": [
+        {
+          "name": "Mi 6",
+          "name_norm": "mi 6",
+          "device_type": "phone",
+          "release_year": 2017,
+          "aliases": [
+            "شاومي مي 6",
+            "شاومي Mi 6"
+          ],
+          "search_text": "xiaomi شاومي شياومي mi 6 مي"
+        },
+        {
+          "name": "Mi A1",
+          "name_norm": "mi a1",
+          "device_type": "phone",
+          "release_year": 2017,
+          "aliases": [
+            "شاومي مي ايه 1",
+            "شاومي Mi A1"
+          ],
+          "search_text": "xiaomi شاومي شياومي mi a1 مي ايه 1"
+        },
+        {
+          "name": "Mi Max 2",
+          "name_norm": "mi max 2",
+          "device_type": "phone",
+          "release_year": 2017,
+          "aliases": [
+            "شاومي مي ماكس 2",
+            "شاومي Mi Max 2"
+          ],
+          "search_text": "xiaomi شاومي شياومي mi max 2 مي ماكس"
+        },
+        {
+          "name": "Mi Mix 2",
+          "name_norm": "mi mix 2",
+          "device_type": "phone",
+          "release_year": 2017,
+          "aliases": [
+            "شاومي مي ميكس 2",
+            "شاومي Mi Mix 2"
+          ],
+          "search_text": "xiaomi شاومي شياومي mi mix 2 مي ميكس"
+        },
+        {
+          "name": "Mi 8",
+          "name_norm": "mi 8",
+          "device_type": "phone",
+          "release_year": 2018,
+          "aliases": [
+            "شاومي مي 8",
+            "شاومي Mi 8"
+          ],
+          "search_text": "xiaomi شاومي شياومي mi 8 مي"
+        },
+        {
+          "name": "Mi 8 Lite",
+          "name_norm": "mi 8 lite",
+          "device_type": "phone",
+          "release_year": 2018,
+          "aliases": [
+            "شاومي مي 8 لايت",
+            "شاومي Mi 8 Lite"
+          ],
+          "search_text": "xiaomi شاومي شياومي mi 8 lite مي لايت"
+        },
+        {
+          "name": "Mi A2",
+          "name_norm": "mi a2",
+          "device_type": "phone",
+          "release_year": 2018,
+          "aliases": [
+            "شاومي مي ايه 2",
+            "شاومي Mi A2"
+          ],
+          "search_text": "xiaomi شاومي شياومي mi a2 مي ايه 2"
+        },
+        {
+          "name": "Mi A2 Lite",
+          "name_norm": "mi a2 lite",
+          "device_type": "phone",
+          "release_year": 2018,
+          "aliases": [
+            "شاومي مي ايه 2 لايت",
+            "شاومي Mi A2 Lite"
+          ],
+          "search_text": "xiaomi شاومي شياومي mi a2 lite مي ايه 2 لايت"
+        },
+        {
+          "name": "Mi Max 3",
+          "name_norm": "mi max 3",
+          "device_type": "phone",
+          "release_year": 2018,
+          "aliases": [
+            "شاومي مي ماكس 3",
+            "شاومي Mi Max 3"
+          ],
+          "search_text": "xiaomi شاومي شياومي mi max 3 مي ماكس"
+        },
+        {
+          "name": "Mi Mix 2S",
+          "name_norm": "mi mix 2s",
+          "device_type": "phone",
+          "release_year": 2018,
+          "aliases": [
+            "شاومي مي ميكس 2 اس",
+            "شاومي Mi Mix 2S"
+          ],
+          "search_text": "xiaomi شاومي شياومي mi mix 2s مي ميكس 2 اس"
+        },
+        {
+          "name": "Mi Mix 3",
+          "name_norm": "mi mix 3",
+          "device_type": "phone",
+          "release_year": 2018,
+          "aliases": [
+            "شاومي مي ميكس 3",
+            "شاومي Mi Mix 3"
+          ],
+          "search_text": "xiaomi شاومي شياومي mi mix 3 مي ميكس"
+        },
+        {
+          "name": "Mi 9",
+          "name_norm": "mi 9",
+          "device_type": "phone",
+          "release_year": 2019,
+          "aliases": [
+            "شاومي مي 9",
+            "شاومي Mi 9"
+          ],
+          "search_text": "xiaomi شاومي شياومي mi 9 مي"
+        },
+        {
+          "name": "Mi 9 Lite",
+          "name_norm": "mi 9 lite",
+          "device_type": "phone",
+          "release_year": 2019,
+          "aliases": [
+            "شاومي مي 9 لايت",
+            "شاومي Mi 9 Lite"
+          ],
+          "search_text": "xiaomi شاومي شياومي mi 9 lite مي لايت"
+        },
+        {
+          "name": "Mi 9 SE",
+          "name_norm": "mi 9 se",
+          "device_type": "phone",
+          "release_year": 2019,
+          "aliases": [
+            "شاومي مي 9 اس اي",
+            "شاومي Mi 9 SE"
+          ],
+          "search_text": "xiaomi شاومي شياومي mi 9 se مي اس اي"
+        },
+        {
+          "name": "Mi 9T",
+          "name_norm": "mi 9t",
+          "device_type": "phone",
+          "release_year": 2019,
+          "aliases": [
+            "شاومي مي 9 تي",
+            "شاومي Mi 9T"
+          ],
+          "search_text": "xiaomi شاومي شياومي mi 9t مي 9 تي"
+        },
+        {
+          "name": "Mi 9T Pro",
+          "name_norm": "mi 9t pro",
+          "device_type": "phone",
+          "release_year": 2019,
+          "aliases": [
+            "شاومي مي 9 تي برو",
+            "شاومي Mi 9T Pro"
+          ],
+          "search_text": "xiaomi شاومي شياومي mi 9t pro مي 9 تي برو"
+        },
+        {
+          "name": "Mi A3",
+          "name_norm": "mi a3",
+          "device_type": "phone",
+          "release_year": 2019,
+          "aliases": [
+            "شاومي مي ايه 3",
+            "شاومي Mi A3"
+          ],
+          "search_text": "xiaomi شاومي شياومي mi a3 مي ايه 3"
+        },
+        {
+          "name": "Mi Mix 3 5G",
+          "name_norm": "mi mix 3 5g",
+          "device_type": "phone",
+          "release_year": 2019,
+          "aliases": [
+            "شاومي مي ميكس 3 5G",
+            "شاومي Mi Mix 3 5G"
+          ],
+          "search_text": "xiaomi شاومي شياومي mi mix 3 5g مي ميكس"
+        },
+        {
+          "name": "Mi Note 10",
+          "name_norm": "mi note 10",
+          "device_type": "phone",
+          "release_year": 2019,
+          "aliases": [
+            "شاومي مي نوت 10",
+            "شاومي Mi Note 10"
+          ],
+          "search_text": "xiaomi شاومي شياومي mi note 10 مي نوت"
+        },
+        {
+          "name": "Mi Note 10 Pro",
+          "name_norm": "mi note 10 pro",
+          "device_type": "phone",
+          "release_year": 2019,
+          "aliases": [
+            "شاومي مي نوت 10 برو",
+            "شاومي Mi Note 10 Pro"
+          ],
+          "search_text": "xiaomi شاومي شياومي mi note 10 pro مي نوت برو"
+        },
+        {
+          "name": "Mi 10",
+          "name_norm": "mi 10",
+          "device_type": "phone",
+          "release_year": 2020,
+          "aliases": [
+            "شاومي مي 10",
+            "شاومي Mi 10"
+          ],
+          "search_text": "xiaomi شاومي شياومي mi 10 مي"
+        },
+        {
+          "name": "Mi 10 Lite 5G",
+          "name_norm": "mi 10 lite 5g",
+          "device_type": "phone",
+          "release_year": 2020,
+          "aliases": [
+            "شاومي مي 10 لايت 5G",
+            "شاومي Mi 10 Lite 5G"
+          ],
+          "search_text": "xiaomi شاومي شياومي mi 10 lite 5g مي لايت"
+        },
+        {
+          "name": "Mi 10 Pro",
+          "name_norm": "mi 10 pro",
+          "device_type": "phone",
+          "release_year": 2020,
+          "aliases": [
+            "شاومي مي 10 برو",
+            "شاومي Mi 10 Pro"
+          ],
+          "search_text": "xiaomi شاومي شياومي mi 10 pro مي برو"
+        },
+        {
+          "name": "Mi 10T",
+          "name_norm": "mi 10t",
+          "device_type": "phone",
+          "release_year": 2020,
+          "aliases": [
+            "شاومي مي 10 تي",
+            "شاومي Mi 10T"
+          ],
+          "search_text": "xiaomi شاومي شياومي mi 10t مي 10 تي"
+        },
+        {
+          "name": "Mi 10T Lite 5G",
+          "name_norm": "mi 10t lite 5g",
+          "device_type": "phone",
+          "release_year": 2020,
+          "aliases": [
+            "شاومي مي 10 تي لايت 5G",
+            "شاومي Mi 10T Lite 5G"
+          ],
+          "search_text": "xiaomi شاومي شياومي mi 10t lite 5g مي 10 تي لايت"
+        },
+        {
+          "name": "Mi 10T Pro",
+          "name_norm": "mi 10t pro",
+          "device_type": "phone",
+          "release_year": 2020,
+          "aliases": [
+            "شاومي مي 10 تي برو",
+            "شاومي Mi 10T Pro"
+          ],
+          "search_text": "xiaomi شاومي شياومي mi 10t pro مي 10 تي برو"
+        },
+        {
+          "name": "Mi Note 10 Lite",
+          "name_norm": "mi note 10 lite",
+          "device_type": "phone",
+          "release_year": 2020,
+          "aliases": [
+            "شاومي مي نوت 10 لايت",
+            "شاومي Mi Note 10 Lite"
+          ],
+          "search_text": "xiaomi شاومي شياومي mi note 10 lite مي نوت لايت"
+        },
+        {
+          "name": "11 Lite 5G NE",
+          "name_norm": "11 lite 5g ne",
+          "device_type": "phone",
+          "release_year": 2021,
+          "aliases": [
+            "شاومي 11 لايت 5G NE",
+            "شاومي 11 Lite 5G NE"
+          ],
+          "search_text": "xiaomi شاومي شياومي 11 lite 5g ne لايت"
+        },
+        {
+          "name": "11T",
+          "name_norm": "11t",
+          "device_type": "phone",
+          "release_year": 2021,
+          "aliases": [
+            "شاومي 11 تي",
+            "شاومي 11T"
+          ],
+          "search_text": "xiaomi شاومي شياومي 11t 11 تي"
+        },
+        {
+          "name": "11T Pro",
+          "name_norm": "11t pro",
+          "device_type": "phone",
+          "release_year": 2021,
+          "aliases": [
+            "شاومي 11 تي برو",
+            "شاومي 11T Pro"
+          ],
+          "search_text": "xiaomi شاومي شياومي 11t pro 11 تي برو"
+        },
+        {
+          "name": "Mi 11",
+          "name_norm": "mi 11",
+          "device_type": "phone",
+          "release_year": 2021,
+          "aliases": [
+            "شاومي مي 11",
+            "شاومي Mi 11"
+          ],
+          "search_text": "xiaomi شاومي شياومي mi 11 مي"
+        },
+        {
+          "name": "Mi 11 Lite",
+          "name_norm": "mi 11 lite",
+          "device_type": "phone",
+          "release_year": 2021,
+          "aliases": [
+            "شاومي مي 11 لايت",
+            "شاومي Mi 11 Lite"
+          ],
+          "search_text": "xiaomi شاومي شياومي mi 11 lite مي لايت"
+        },
+        {
+          "name": "Mi 11 Lite 5G",
+          "name_norm": "mi 11 lite 5g",
+          "device_type": "phone",
+          "release_year": 2021,
+          "aliases": [
+            "شاومي مي 11 لايت 5G",
+            "شاومي Mi 11 Lite 5G"
+          ],
+          "search_text": "xiaomi شاومي شياومي mi 11 lite 5g مي لايت"
+        },
+        {
+          "name": "Mi 11 Ultra",
+          "name_norm": "mi 11 ultra",
+          "device_type": "phone",
+          "release_year": 2021,
+          "aliases": [
+            "شاومي مي 11 الترا",
+            "شاومي Mi 11 Ultra"
+          ],
+          "search_text": "xiaomi شاومي شياومي mi 11 ultra مي الترا"
+        },
+        {
+          "name": "12",
+          "name_norm": "12",
+          "device_type": "phone",
+          "release_year": 2022,
+          "aliases": [
+            "شاومي 12"
+          ],
+          "search_text": "xiaomi شاومي شياومي 12"
+        },
+        {
+          "name": "12 Lite",
+          "name_norm": "12 lite",
+          "device_type": "phone",
+          "release_year": 2022,
+          "aliases": [
+            "شاومي 12 لايت",
+            "شاومي 12 Lite"
+          ],
+          "search_text": "xiaomi شاومي شياومي 12 lite لايت"
+        },
+        {
+          "name": "12 Pro",
+          "name_norm": "12 pro",
+          "device_type": "phone",
+          "release_year": 2022,
+          "aliases": [
+            "شاومي 12 برو",
+            "شاومي 12 Pro"
+          ],
+          "search_text": "xiaomi شاومي شياومي 12 pro برو"
+        },
+        {
+          "name": "12T",
+          "name_norm": "12t",
+          "device_type": "phone",
+          "release_year": 2022,
+          "aliases": [
+            "شاومي 12 تي",
+            "شاومي 12T"
+          ],
+          "search_text": "xiaomi شاومي شياومي 12t 12 تي"
+        },
+        {
+          "name": "12T Pro",
+          "name_norm": "12t pro",
+          "device_type": "phone",
+          "release_year": 2022,
+          "aliases": [
+            "شاومي 12 تي برو",
+            "شاومي 12T Pro"
+          ],
+          "search_text": "xiaomi شاومي شياومي 12t pro 12 تي برو"
+        },
+        {
+          "name": "13",
+          "name_norm": "13",
+          "device_type": "phone",
+          "release_year": 2023,
+          "aliases": [
+            "شاومي 13"
+          ],
+          "search_text": "xiaomi شاومي شياومي 13"
+        },
+        {
+          "name": "13 Lite",
+          "name_norm": "13 lite",
+          "device_type": "phone",
+          "release_year": 2023,
+          "aliases": [
+            "شاومي 13 لايت",
+            "شاومي 13 Lite"
+          ],
+          "search_text": "xiaomi شاومي شياومي 13 lite لايت"
+        },
+        {
+          "name": "13 Pro",
+          "name_norm": "13 pro",
+          "device_type": "phone",
+          "release_year": 2023,
+          "aliases": [
+            "شاومي 13 برو",
+            "شاومي 13 Pro"
+          ],
+          "search_text": "xiaomi شاومي شياومي 13 pro برو"
+        },
+        {
+          "name": "13 Ultra",
+          "name_norm": "13 ultra",
+          "device_type": "phone",
+          "release_year": 2023,
+          "aliases": [
+            "شاومي 13 الترا",
+            "شاومي 13 Ultra"
+          ],
+          "search_text": "xiaomi شاومي شياومي 13 ultra الترا"
+        },
+        {
+          "name": "13T",
+          "name_norm": "13t",
+          "device_type": "phone",
+          "release_year": 2023,
+          "aliases": [
+            "شاومي 13 تي",
+            "شاومي 13T"
+          ],
+          "search_text": "xiaomi شاومي شياومي 13t 13 تي"
+        },
+        {
+          "name": "13T Pro",
+          "name_norm": "13t pro",
+          "device_type": "phone",
+          "release_year": 2023,
+          "aliases": [
+            "شاومي 13 تي برو",
+            "شاومي 13T Pro"
+          ],
+          "search_text": "xiaomi شاومي شياومي 13t pro 13 تي برو"
+        },
+        {
+          "name": "14",
+          "name_norm": "14",
+          "device_type": "phone",
+          "release_year": 2024,
+          "aliases": [
+            "شاومي 14"
+          ],
+          "search_text": "xiaomi شاومي شياومي 14"
+        },
+        {
+          "name": "14 Civi",
+          "name_norm": "14 civi",
+          "device_type": "phone",
+          "release_year": 2024,
+          "aliases": [
+            "شاومي 14 سيفي",
+            "شاومي 14 Civi"
+          ],
+          "search_text": "xiaomi شاومي شياومي 14 civi سيفي"
+        },
+        {
+          "name": "14 Ultra",
+          "name_norm": "14 ultra",
+          "device_type": "phone",
+          "release_year": 2024,
+          "aliases": [
+            "شاومي 14 الترا",
+            "شاومي 14 Ultra"
+          ],
+          "search_text": "xiaomi شاومي شياومي 14 ultra الترا"
+        },
+        {
+          "name": "14T",
+          "name_norm": "14t",
+          "device_type": "phone",
+          "release_year": 2024,
+          "aliases": [
+            "شاومي 14 تي",
+            "شاومي 14T"
+          ],
+          "search_text": "xiaomi شاومي شياومي 14t 14 تي"
+        },
+        {
+          "name": "14T Pro",
+          "name_norm": "14t pro",
+          "device_type": "phone",
+          "release_year": 2024,
+          "aliases": [
+            "شاومي 14 تي برو",
+            "شاومي 14T Pro"
+          ],
+          "search_text": "xiaomi شاومي شياومي 14t pro 14 تي برو"
+        },
+        {
+          "name": "15",
+          "name_norm": "15",
+          "device_type": "phone",
+          "release_year": 2025,
+          "aliases": [
+            "شاومي 15"
+          ],
+          "search_text": "xiaomi شاومي شياومي 15"
+        },
+        {
+          "name": "15 Ultra",
+          "name_norm": "15 ultra",
+          "device_type": "phone",
+          "release_year": 2025,
+          "aliases": [
+            "شاومي 15 الترا",
+            "شاومي 15 Ultra"
+          ],
+          "search_text": "xiaomi شاومي شياومي 15 ultra الترا"
+        },
+        {
+          "name": "15T",
+          "name_norm": "15t",
+          "device_type": "phone",
+          "release_year": 2025,
+          "aliases": [
+            "شاومي 15 تي",
+            "شاومي 15T"
+          ],
+          "search_text": "xiaomi شاومي شياومي 15t 15 تي"
+        },
+        {
+          "name": "15T Pro",
+          "name_norm": "15t pro",
+          "device_type": "phone",
+          "release_year": 2025,
+          "aliases": [
+            "شاومي 15 تي برو",
+            "شاومي 15T Pro"
+          ],
+          "search_text": "xiaomi شاومي شياومي 15t pro 15 تي برو"
+        },
+        {
+          "name": "Mi Pad 4",
+          "name_norm": "mi pad 4",
+          "device_type": "tablet",
+          "release_year": 2018,
+          "aliases": [
+            "شاومي مي باد 4",
+            "شاومي Mi Pad 4"
+          ],
+          "search_text": "xiaomi شاومي شياومي mi pad 4 مي باد"
+        },
+        {
+          "name": "Mi Pad 4 Plus",
+          "name_norm": "mi pad 4 plus",
+          "device_type": "tablet",
+          "release_year": 2018,
+          "aliases": [
+            "شاومي مي باد 4 بلس",
+            "شاومي Mi Pad 4 Plus"
+          ],
+          "search_text": "xiaomi شاومي شياومي mi pad 4 plus مي باد بلس"
+        },
+        {
+          "name": "Pad 5",
+          "name_norm": "pad 5",
+          "device_type": "tablet",
+          "release_year": 2021,
+          "aliases": [
+            "شاومي باد 5",
+            "شاومي Pad 5"
+          ],
+          "search_text": "xiaomi شاومي شياومي pad 5 باد"
+        },
+        {
+          "name": "Pad 6",
+          "name_norm": "pad 6",
+          "device_type": "tablet",
+          "release_year": 2023,
+          "aliases": [
+            "شاومي باد 6",
+            "شاومي Pad 6"
+          ],
+          "search_text": "xiaomi شاومي شياومي pad 6 باد"
+        },
+        {
+          "name": "Pad 6S Pro",
+          "name_norm": "pad 6s pro",
+          "device_type": "tablet",
+          "release_year": 2024,
+          "aliases": [
+            "شاومي باد 6 اس برو",
+            "شاومي Pad 6S Pro"
+          ],
+          "search_text": "xiaomi شاومي شياومي pad 6s pro باد 6 اس برو"
+        },
+        {
+          "name": "Pad 7",
+          "name_norm": "pad 7",
+          "device_type": "tablet",
+          "release_year": 2025,
+          "aliases": [
+            "شاومي باد 7",
+            "شاومي Pad 7"
+          ],
+          "search_text": "xiaomi شاومي شياومي pad 7 باد"
+        },
+        {
+          "name": "Pad 7 Pro",
+          "name_norm": "pad 7 pro",
+          "device_type": "tablet",
+          "release_year": 2025,
+          "aliases": [
+            "شاومي باد 7 برو",
+            "شاومي Pad 7 Pro"
+          ],
+          "search_text": "xiaomi شاومي شياومي pad 7 pro باد برو"
+        }
+      ]
+    }
+  ]
+}

@@ -71,6 +71,8 @@ const E = {
     new AppError(400, "REPAIR_LOCK_CODE_TOO_LONG", `كود القفل أطول من ${LOCK_TEXT_MAX} حرف`),
   lockPatternInvalid: () =>
     new AppError(400, "REPAIR_LOCK_PATTERN_INVALID", "نقش القفل لازم من 4 إلى 9 نقط بدون تكرار"),
+  catalogModelNotFound: () =>
+    new AppError(400, "REPAIR_CATALOG_MODEL_NOT_FOUND", "موديل الجهاز المختار من الكتالوج غير موجود"),
 };
 
 const clean = (value: string | null | undefined): string | null =>
@@ -198,6 +200,7 @@ type CreateInput = {
   customer_name: string;
   customer_phone: string;
   device_model: string;
+  catalog_model_id?: number | undefined;
   fault: string;
   accessories?: string | undefined;
   lock_type?: LockType | undefined;
@@ -215,6 +218,9 @@ export function createRepair(db: Db, input: CreateInput, viewer: RepairViewer = 
     }
     if (input.related_ticket_id !== undefined && !repo.getTicket(db, input.related_ticket_id))
       throw E.relatedNotFound();
+    if (input.catalog_model_id !== undefined && !repo.catalogModelExists(db, input.catalog_model_id)) {
+      throw E.catalogModelNotFound();
+    }
     // Old clients send only lock_code: a code is a PIN/password, no code means no lock.
     const lock = lockValues(
       input.lock_type ?? (clean(input.lock_code) ? "text" : "none"),
@@ -227,6 +233,7 @@ export function createRepair(db: Db, input: CreateInput, viewer: RepairViewer = 
       customer_name: input.customer_name.trim(),
       customer_phone: input.customer_phone.trim(),
       device_model: input.device_model.trim(),
+      catalog_model_id: input.catalog_model_id ?? null,
       fault: input.fault.trim(),
       accessories: clean(input.accessories),
       lock_code: lock.lock_code,
@@ -239,9 +246,9 @@ export function createRepair(db: Db, input: CreateInput, viewer: RepairViewer = 
       action: "repair.create",
       entity: "repair_ticket",
       entityId: id,
-      after: { number, device_model: input.device_model.trim() },
+      after: { number, device_model: input.device_model.trim(), catalog_model_id: input.catalog_model_id ?? null },
     });
-    return detail(db, id);
+    return detail(db, id, viewer);
   })();
 }
 
@@ -253,6 +260,12 @@ export function updateRepair(db: Db, id: number, input: UpdateInput, viewer: Rep
       const byState = repairActions({ ...ticket, technician_id: ticket.technician_id }, { ...viewer, isOwner: true, can: () => true });
       if (!byState["edit"]) throw E.badTransition();
       throw Errors.permissionRequired();
+    }
+    if (input.catalog_model_id !== undefined && input.catalog_model_id !== null) {
+      const catalogModelId = input.catalog_model_id;
+      if (typeof catalogModelId !== "number" || !repo.catalogModelExists(db, catalogModelId)) {
+        throw E.catalogModelNotFound();
+      }
     }
     const fields: Partial<Record<repo.UpdatableField, string | number | null>> = {};
     for (const key of repo.UPDATABLE) {

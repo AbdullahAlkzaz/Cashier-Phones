@@ -28,6 +28,7 @@ import {
   CONDITION_OPTIONS,
   MAX_PHONE_DEVICES,
   MAX_PHONE_IMAGES,
+  applyPhoneModelSuggestion,
   buildNewPhonesPayload,
   buildUsedPhonePayload,
   emptyPhoneDevice,
@@ -42,6 +43,8 @@ import {
   type PhoneFormErrors,
   type PhoneFormValues,
 } from "./phoneForm";
+import { applyCatalogTextInput, type CatalogSuggestion } from "../catalog/logic";
+import { DeviceModelPicker } from "../components/DeviceModelPicker";
 
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 const ALLOWED_IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
@@ -84,6 +87,7 @@ export function PhoneFormScreen({
   const [formError, setFormError] = useState<string | null>(null);
   const [imageError, setImageError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [modelSelectedLabel, setModelSelectedLabel] = useState<string | null>(null);
 
   const { open: scanOpen, setOpen: setScanOpen, permission, openScanner } = useBarcodeScanner();
   const [scanTarget, setScanTarget] = useState<ScanTarget | null>(null);
@@ -383,13 +387,26 @@ export function PhoneFormScreen({
             </AppText>
           </View>
 
-          <Field
+          <DeviceModelPicker
             label="اسم الموديل"
             value={values.model_name}
-            onChangeText={(value) => setScalar("model_name", value)}
+            onChangeText={(text) => {
+              const next = applyCatalogTextInput(text, {
+                value: values.model_name,
+                catalog_model_id: null,
+                selectedLabel: modelSelectedLabel,
+              });
+              setModelSelectedLabel(next.selectedLabel);
+              setScalar("model_name", next.value);
+            }}
+            onPick={(item: CatalogSuggestion) => {
+              setModelSelectedLabel(item.label);
+              setValues((current) => applyPhoneModelSuggestion(current, item.label));
+              setErrors((current) => ({ ...current, model_name: undefined }));
+            }}
             placeholder="مثال: iPhone 13 Pro Max"
             error={errors.model_name}
-            maxLength={120}
+            selectedLabel={modelSelectedLabel}
           />
 
           <View style={styles.group}>

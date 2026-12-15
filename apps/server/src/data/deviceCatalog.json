@@ -5,8 +5,7 @@
       "name": "Apple",
       "name_norm": "apple",
       "aliases": [
-        "ابل",
-        "ايفون"
+        "ابل"
       ],
       "models": [
         {
@@ -17,7 +16,7 @@
           "aliases": [
             "آيفون 8"
           ],
-          "search_text": "apple ابل ايفون iphone 8"
+          "search_text": "apple ابل iphone 8 ايفون"
         },
         {
           "name": "iPhone 8 Plus",
@@ -27,7 +26,7 @@
           "aliases": [
             "آيفون 8 بلس"
           ],
-          "search_text": "apple ابل ايفون iphone 8 plus بلس"
+          "search_text": "apple ابل iphone 8 plus ايفون بلس"
         },
         {
           "name": "iPhone X",
@@ -38,7 +37,7 @@
             "آيفون إكس",
             "ايفون 10"
           ],
-          "search_text": "apple ابل ايفون iphone x اكس 10"
+          "search_text": "apple ابل iphone x ايفون اكس 10"
         },
         {
           "name": "iPhone XR",
@@ -48,7 +47,7 @@
           "aliases": [
             "آيفون إكس آر"
           ],
-          "search_text": "apple ابل ايفون iphone xr اكس ار"
+          "search_text": "apple ابل iphone xr ايفون اكس ار"
         },
         {
           "name": "iPhone XS",
@@ -58,7 +57,7 @@
           "aliases": [
             "آيفون إكس إس"
           ],
-          "search_text": "apple ابل ايفون iphone xs اكس اس"
+          "search_text": "apple ابل iphone xs ايفون اكس اس"
         },
         {
           "name": "iPhone XS Max",
@@ -68,7 +67,7 @@
           "aliases": [
             "آيفون إكس إس ماكس"
           ],
-          "search_text": "apple ابل ايفون iphone xs max اكس اس ماكس"
+          "search_text": "apple ابل iphone xs max ايفون اكس اس ماكس"
         },
         {
           "name": "iPhone 11",
@@ -78,7 +77,7 @@
           "aliases": [
             "آيفون 11"
           ],
-          "search_text": "apple ابل ايفون iphone 11"
+          "search_text": "apple ابل iphone 11 ايفون"
         },
         {
           "name": "iPhone 11 Pro",
@@ -88,7 +87,7 @@
           "aliases": [
             "آيفون 11 برو"
           ],
-          "search_text": "apple ابل ايفون iphone 11 pro برو"
+          "search_text": "apple ابل iphone 11 pro ايفون برو"
         },
         {
           "name": "iPhone 11 Pro Max",
@@ -98,7 +97,7 @@
           "aliases": [
             "آيفون 11 برو ماكس"
           ],
-          "search_text": "apple ابل ايفون iphone 11 pro max برو ماكس"
+          "search_text": "apple ابل iphone 11 pro max ايفون برو ماكس"
         },
         {
           "name": "iPhone 12",
@@ -108,7 +107,7 @@
           "aliases": [
             "آيفون 12"
           ],
-          "search_text": "apple ابل ايفون iphone 12"
+          "search_text": "apple ابل iphone 12 ايفون"
         },
         {
           "name": "iPhone 12 mini",
@@ -118,7 +117,7 @@
           "aliases": [
             "آيفون 12 ميني"
           ],
-          "search_text": "apple ابل ايفون iphone 12 mini ميني"
+          "search_text": "apple ابل iphone 12 mini ايفون ميني"
         },
         {
           "name": "iPhone 12 Pro",
@@ -128,7 +127,7 @@
           "aliases": [
             "آيفون 12 برو"
           ],
-          "search_text": "apple ابل ايفون iphone 12 pro برو"
+          "search_text": "apple ابل iphone 12 pro ايفون برو"
         },
         {
           "name": "iPhone 12 Pro Max",
@@ -138,7 +137,7 @@
           "aliases": [
             "آيفون 12 برو ماكس"
           ],
-          "search_text": "apple ابل ايفون iphone 12 pro max برو ماكس"
+          "search_text": "apple ابل iphone 12 pro max ايفون برو ماكس"
         },
         {
           "name": "iPhone SE (2nd generation)",
@@ -148,7 +147,7 @@
           "aliases": [
             "آيفون إس إي 2020"
           ],
-          "search_text": "apple ابل ايفون iphone se (2nd generation) اس اي 2020"
+          "search_text": "apple ابل iphone se (2nd generation) ايفون اس اي 2020"
         },
         {
           "name": "iPhone 13",
@@ -158,7 +157,7 @@
           "aliases": [
             "آيفون 13"
           ],
-          "search_text": "apple ابل ايفون iphone 13"
+          "search_text": "apple ابل iphone 13 ايفون"
         },
         {
           "name": "iPhone 13 mini",
@@ -168,7 +167,7 @@
           "aliases": [
             "آيفون 13 ميني"
           ],
-          "search_text": "apple ابل ايفون iphone 13 mini ميني"
+          "search_text": "apple ابل iphone 13 mini ايفون ميني"
         },
         {
           "name": "iPhone 13 Pro",
@@ -178,7 +177,7 @@
           "aliases": [
             "آيفون 13 برو"
           ],
-          "search_text": "apple ابل ايفون iphone 13 pro برو"
+          "search_text": "apple ابل iphone 13 pro ايفون برو"
         },
         {
           "name": "iPhone 13 Pro Max",
@@ -188,7 +187,7 @@
           "aliases": [
             "آيفون 13 برو ماكس"
           ],
-          "search_text": "apple ابل ايفون iphone 13 pro max برو ماكس"
+          "search_text": "apple ابل iphone 13 pro max ايفون برو ماكس"
         },
         {
           "name": "iPhone 14",
@@ -198,7 +197,7 @@
           "aliases": [
             "آيفون 14"
           ],
-          "search_text": "apple ابل ايفون iphone 14"
+          "search_text": "apple ابل iphone 14 ايفون"
         },
         {
           "name": "iPhone 14 Plus",
@@ -208,7 +207,7 @@
           "aliases": [
             "آيفون 14 بلس"
           ],
-          "search_text": "apple ابل ايفون iphone 14 plus بلس"
+          "search_text": "apple ابل iphone 14 plus ايفون بلس"
         },
         {
           "name": "iPhone 14 Pro",
@@ -218,7 +217,7 @@
           "aliases": [
             "آيفون 14 برو"
           ],
-          "search_text": "apple ابل ايفون iphone 14 pro برو"
+          "search_text": "apple ابل iphone 14 pro ايفون برو"
         },
         {
           "name": "iPhone 14 Pro Max",
@@ -228,7 +227,7 @@
           "aliases": [
             "آيفون 14 برو ماكس"
           ],
-          "search_text": "apple ابل ايفون iphone 14 pro max برو ماكس"
+          "search_text": "apple ابل iphone 14 pro max ايفون برو ماكس"
         },
         {
           "name": "iPhone SE (3rd generation)",
@@ -238,7 +237,7 @@
           "aliases": [
             "آيفون إس إي 2022"
           ],
-          "search_text": "apple ابل ايفون iphone se (3rd generation) اس اي 2022"
+          "search_text": "apple ابل iphone se (3rd generation) ايفون اس اي 2022"
         },
         {
           "name": "iPhone 15",
@@ -248,7 +247,7 @@
           "aliases": [
             "آيفون 15"
           ],
-          "search_text": "apple ابل ايفون iphone 15"
+          "search_text": "apple ابل iphone 15 ايفون"
         },
         {
           "name": "iPhone 15 Plus",
@@ -258,7 +257,7 @@
           "aliases": [
             "آيفون 15 بلس"
           ],
-          "search_text": "apple ابل ايفون iphone 15 plus بلس"
+          "search_text": "apple ابل iphone 15 plus ايفون بلس"
         },
         {
           "name": "iPhone 15 Pro",
@@ -268,7 +267,7 @@
           "aliases": [
             "آيفون 15 برو"
           ],
-          "search_text": "apple ابل ايفون iphone 15 pro برو"
+          "search_text": "apple ابل iphone 15 pro ايفون برو"
         },
         {
           "name": "iPhone 15 Pro Max",
@@ -278,7 +277,7 @@
           "aliases": [
             "آيفون 15 برو ماكس"
           ],
-          "search_text": "apple ابل ايفون iphone 15 pro max برو ماكس"
+          "search_text": "apple ابل iphone 15 pro max ايفون برو ماكس"
         },
         {
           "name": "iPhone 16",
@@ -288,7 +287,7 @@
           "aliases": [
             "آيفون 16"
           ],
-          "search_text": "apple ابل ايفون iphone 16"
+          "search_text": "apple ابل iphone 16 ايفون"
         },
         {
           "name": "iPhone 16 Plus",
@@ -298,7 +297,7 @@
           "aliases": [
             "آيفون 16 بلس"
           ],
-          "search_text": "apple ابل ايفون iphone 16 plus بلس"
+          "search_text": "apple ابل iphone 16 plus ايفون بلس"
         },
         {
           "name": "iPhone 16 Pro",
@@ -308,7 +307,7 @@
           "aliases": [
             "آيفون 16 برو"
           ],
-          "search_text": "apple ابل ايفون iphone 16 pro برو"
+          "search_text": "apple ابل iphone 16 pro ايفون برو"
         },
         {
           "name": "iPhone 16 Pro Max",
@@ -318,7 +317,7 @@
           "aliases": [
             "آيفون 16 برو ماكس"
           ],
-          "search_text": "apple ابل ايفون iphone 16 pro max برو ماكس"
+          "search_text": "apple ابل iphone 16 pro max ايفون برو ماكس"
         },
         {
           "name": "iPhone 16e",
@@ -328,7 +327,7 @@
           "aliases": [
             "آيفون 16 إي"
           ],
-          "search_text": "apple ابل ايفون iphone 16e 16 اي"
+          "search_text": "apple ابل iphone 16e ايفون 16 اي"
         },
         {
           "name": "iPhone 17",
@@ -338,7 +337,7 @@
           "aliases": [
             "آيفون 17"
           ],
-          "search_text": "apple ابل ايفون iphone 17"
+          "search_text": "apple ابل iphone 17 ايفون"
         },
         {
           "name": "iPhone 17 Pro",
@@ -348,7 +347,7 @@
           "aliases": [
             "آيفون 17 برو"
           ],
-          "search_text": "apple ابل ايفون iphone 17 pro برو"
+          "search_text": "apple ابل iphone 17 pro ايفون برو"
         },
         {
           "name": "iPhone 17 Pro Max",
@@ -358,7 +357,7 @@
           "aliases": [
             "آيفون 17 برو ماكس"
           ],
-          "search_text": "apple ابل ايفون iphone 17 pro max برو ماكس"
+          "search_text": "apple ابل iphone 17 pro max ايفون برو ماكس"
         },
         {
           "name": "iPhone Air",
@@ -368,7 +367,7 @@
           "aliases": [
             "آيفون إير"
           ],
-          "search_text": "apple ابل ايفون iphone air اير"
+          "search_text": "apple ابل iphone air ايفون اير"
         },
         {
           "name": "iPad (5th generation)",
@@ -378,7 +377,7 @@
           "aliases": [
             "آيباد 5"
           ],
-          "search_text": "apple ابل ايفون ipad (5th generation) ايباد 5"
+          "search_text": "apple ابل ipad (5th generation) ايباد 5"
         },
         {
           "name": "iPad Pro 10.5-inch",
@@ -388,7 +387,7 @@
           "aliases": [
             "آيباد برو 10.5"
           ],
-          "search_text": "apple ابل ايفون ipad pro 10.5-inch ايباد برو 10.5"
+          "search_text": "apple ابل ipad pro 10.5-inch ايباد برو 10.5"
         },
         {
           "name": "iPad Pro 12.9-inch (2nd generation)",
@@ -399,7 +398,7 @@
             "آيباد برو 12.9 الجيل التاني",
             "ايباد برو 12.9"
           ],
-          "search_text": "apple ابل ايفون ipad pro 12.9-inch (2nd generation) ايباد برو 12.9 الجيل التاني"
+          "search_text": "apple ابل ipad pro 12.9-inch (2nd generation) ايباد برو 12.9 الجيل التاني"
         },
         {
           "name": "iPad (6th generation)",
@@ -409,7 +408,7 @@
           "aliases": [
             "آيباد 6"
           ],
-          "search_text": "apple ابل ايفون ipad (6th generation) ايباد 6"
+          "search_text": "apple ابل ipad (6th generation) ايباد 6"
         },
         {
           "name": "iPad Pro 11-inch (1st generation)",
@@ -419,7 +418,7 @@
           "aliases": [
             "آيباد برو 11"
           ],
-          "search_text": "apple ابل ايفون ipad pro 11-inch (1st generation) ايباد برو 11"
+          "search_text": "apple ابل ipad pro 11-inch (1st generation) ايباد برو 11"
         },
         {
           "name": "iPad Pro 12.9-inch (3rd generation)",
@@ -430,7 +429,7 @@
             "آيباد برو 12.9 الجيل التالت",
             "ايباد برو 12.9"
           ],
-          "search_text": "apple ابل ايفون ipad pro 12.9-inch (3rd generation) ايباد برو 12.9 الجيل التالت"
+          "search_text": "apple ابل ipad pro 12.9-inch (3rd generation) ايباد برو 12.9 الجيل التالت"
         },
         {
           "name": "iPad (7th generation)",
@@ -440,7 +439,7 @@
           "aliases": [
             "آيباد 7"
           ],
-          "search_text": "apple ابل ايفون ipad (7th generation) ايباد 7"
+          "search_text": "apple ابل ipad (7th generation) ايباد 7"
         },
         {
           "name": "iPad Air (3rd generation)",
@@ -450,7 +449,7 @@
           "aliases": [
             "آيباد إير 3"
           ],
-          "search_text": "apple ابل ايفون ipad air (3rd generation) ايباد اير 3"
+          "search_text": "apple ابل ipad air (3rd generation) ايباد اير 3"
         },
         {
           "name": "iPad mini (5th generation)",
@@ -460,7 +459,7 @@
           "aliases": [
             "آيباد ميني 5"
           ],
-          "search_text": "apple ابل ايفون ipad mini (5th generation) ايباد ميني 5"
+          "search_text": "apple ابل ipad mini (5th generation) ايباد ميني 5"
         },
         {
           "name": "iPad (8th generation)",
@@ -470,7 +469,7 @@
           "aliases": [
             "آيباد 8"
           ],
-          "search_text": "apple ابل ايفون ipad (8th generation) ايباد 8"
+          "search_text": "apple ابل ipad (8th generation) ايباد 8"
         },
         {
           "name": "iPad Air (4th generation)",
@@ -480,7 +479,7 @@
           "aliases": [
             "آيباد إير 4"
           ],
-          "search_text": "apple ابل ايفون ipad air (4th generation) ايباد اير 4"
+          "search_text": "apple ابل ipad air (4th generation) ايباد اير 4"
         },
         {
           "name": "iPad Pro 11-inch (2nd generation)",
@@ -491,7 +490,7 @@
             "آيباد برو 11 الجيل التاني",
             "ايباد برو 11"
           ],
-          "search_text": "apple ابل ايفون ipad pro 11-inch (2nd generation) ايباد برو 11 الجيل التاني"
+          "search_text": "apple ابل ipad pro 11-inch (2nd generation) ايباد برو 11 الجيل التاني"
         },
         {
           "name": "iPad Pro 12.9-inch (4th generation)",
@@ -502,7 +501,7 @@
             "آيباد برو 12.9 الجيل الرابع",
             "ايباد برو 12.9"
           ],
-          "search_text": "apple ابل ايفون ipad pro 12.9-inch (4th generation) ايباد برو 12.9 الجيل الرابع"
+          "search_text": "apple ابل ipad pro 12.9-inch (4th generation) ايباد برو 12.9 الجيل الرابع"
         },
         {
           "name": "iPad (9th generation)",
@@ -512,7 +511,7 @@
           "aliases": [
             "آيباد 9"
           ],
-          "search_text": "apple ابل ايفون ipad (9th generation) ايباد 9"
+          "search_text": "apple ابل ipad (9th generation) ايباد 9"
         },
         {
           "name": "iPad mini (6th generation)",
@@ -522,7 +521,7 @@
           "aliases": [
             "آيباد ميني 6"
           ],
-          "search_text": "apple ابل ايفون ipad mini (6th generation) ايباد ميني 6"
+          "search_text": "apple ابل ipad mini (6th generation) ايباد ميني 6"
         },
         {
           "name": "iPad Pro 11-inch (3rd generation)",
@@ -533,7 +532,7 @@
             "آيباد برو 11 الجيل التالت",
             "ايباد برو 11 M1"
           ],
-          "search_text": "apple ابل ايفون ipad pro 11-inch (3rd generation) ايباد برو 11 الجيل التالت m1"
+          "search_text": "apple ابل ipad pro 11-inch (3rd generation) ايباد برو 11 الجيل التالت m1"
         },
         {
           "name": "iPad Pro 12.9-inch (5th generation)",
@@ -544,7 +543,7 @@
             "آيباد برو 12.9 الجيل الخامس",
             "ايباد برو 12.9 M1"
           ],
-          "search_text": "apple ابل ايفون ipad pro 12.9-inch (5th generation) ايباد برو 12.9 الجيل الخامس m1"
+          "search_text": "apple ابل ipad pro 12.9-inch (5th generation) ايباد برو 12.9 الجيل الخامس m1"
         },
         {
           "name": "iPad (10th generation)",
@@ -554,7 +553,7 @@
           "aliases": [
             "آيباد 10"
           ],
-          "search_text": "apple ابل ايفون ipad (10th generation) ايباد 10"
+          "search_text": "apple ابل ipad (10th generation) ايباد 10"
         },
         {
           "name": "iPad Air (5th generation)",
@@ -564,7 +563,7 @@
           "aliases": [
             "آيباد إير 5"
           ],
-          "search_text": "apple ابل ايفون ipad air (5th generation) ايباد اير 5"
+          "search_text": "apple ابل ipad air (5th generation) ايباد اير 5"
         },
         {
           "name": "iPad Pro 11-inch (4th generation)",
@@ -575,7 +574,7 @@
             "آيباد برو 11 الجيل الرابع",
             "ايباد برو 11 M2"
           ],
-          "search_text": "apple ابل ايفون ipad pro 11-inch (4th generation) ايباد برو 11 الجيل الرابع m2"
+          "search_text": "apple ابل ipad pro 11-inch (4th generation) ايباد برو 11 الجيل الرابع m2"
         },
         {
           "name": "iPad Pro 12.9-inch (6th generation)",
@@ -586,7 +585,7 @@
             "آيباد برو 12.9 الجيل السادس",
             "ايباد برو 12.9 M2"
           ],
-          "search_text": "apple ابل ايفون ipad pro 12.9-inch (6th generation) ايباد برو 12.9 الجيل السادس m2"
+          "search_text": "apple ابل ipad pro 12.9-inch (6th generation) ايباد برو 12.9 الجيل السادس m2"
         },
         {
           "name": "iPad Air 11-inch (M2)",
@@ -596,7 +595,7 @@
           "aliases": [
             "آيباد إير 11 M2"
           ],
-          "search_text": "apple ابل ايفون ipad air 11-inch (m2) ايباد اير 11 m2"
+          "search_text": "apple ابل ipad air 11-inch (m2) ايباد اير 11 m2"
         },
         {
           "name": "iPad Air 13-inch (M2)",
@@ -606,7 +605,7 @@
           "aliases": [
             "آيباد إير 13 M2"
           ],
-          "search_text": "apple ابل ايفون ipad air 13-inch (m2) ايباد اير 13 m2"
+          "search_text": "apple ابل ipad air 13-inch (m2) ايباد اير 13 m2"
         },
         {
           "name": "iPad mini (7th generation)",
@@ -616,7 +615,7 @@
           "aliases": [
             "آيباد ميني 7"
           ],
-          "search_text": "apple ابل ايفون ipad mini (7th generation) ايباد ميني 7"
+          "search_text": "apple ابل ipad mini (7th generation) ايباد ميني 7"
         },
         {
           "name": "iPad Pro 11-inch (M4)",
@@ -626,7 +625,7 @@
           "aliases": [
             "آيباد برو 11 M4"
           ],
-          "search_text": "apple ابل ايفون ipad pro 11-inch (m4) ايباد برو 11 m4"
+          "search_text": "apple ابل ipad pro 11-inch (m4) ايباد برو 11 m4"
         },
         {
           "name": "iPad Pro 13-inch (M4)",
@@ -636,7 +635,7 @@
           "aliases": [
             "آيباد برو 13 M4"
           ],
-          "search_text": "apple ابل ايفون ipad pro 13-inch (m4) ايباد برو 13 m4"
+          "search_text": "apple ابل ipad pro 13-inch (m4) ايباد برو 13 m4"
         },
         {
           "name": "iPad (A16)",
@@ -647,7 +646,7 @@
             "آيباد 11 A16",
             "ايباد 11"
           ],
-          "search_text": "apple ابل ايفون ipad (a16) ايباد 11 a16"
+          "search_text": "apple ابل ipad (a16) ايباد 11 a16"
         },
         {
           "name": "iPad Air 11-inch (M3)",
@@ -657,7 +656,7 @@
           "aliases": [
             "آيباد إير 11 M3"
           ],
-          "search_text": "apple ابل ايفون ipad air 11-inch (m3) ايباد اير 11 m3"
+          "search_text": "apple ابل ipad air 11-inch (m3) ايباد اير 11 m3"
         },
         {
           "name": "iPad Air 13-inch (M3)",
@@ -667,7 +666,7 @@
           "aliases": [
             "آيباد إير 13 M3"
           ],
-          "search_text": "apple ابل ايفون ipad air 13-inch (m3) ايباد اير 13 m3"
+          "search_text": "apple ابل ipad air 13-inch (m3) ايباد اير 13 m3"
         },
         {
           "name": "iPad Pro 11-inch (M5)",
@@ -677,7 +676,7 @@
           "aliases": [
             "آيباد برو 11 M5"
           ],
-          "search_text": "apple ابل ايفون ipad pro 11-inch (m5) ايباد برو 11 m5"
+          "search_text": "apple ابل ipad pro 11-inch (m5) ايباد برو 11 m5"
         },
         {
           "name": "iPad Pro 13-inch (M5)",
@@ -687,7 +686,7 @@
           "aliases": [
             "آيباد برو 13 M5"
           ],
-          "search_text": "apple ابل ايفون ipad pro 13-inch (m5) ايباد برو 13 m5"
+          "search_text": "apple ابل ipad pro 13-inch (m5) ايباد برو 13 m5"
         }
       ]
     },

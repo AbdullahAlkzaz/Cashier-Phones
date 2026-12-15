@@ -23,6 +23,7 @@ export type TicketRow = {
   customer_name: string;
   customer_phone: string;
   device_model: string;
+  catalog_model_id: number | null;
   fault: string;
   accessories: string | null;
   lock_code: string | null;
@@ -58,6 +59,7 @@ export const UPDATABLE = [
   "customer_name",
   "customer_phone",
   "device_model",
+  "catalog_model_id",
   "fault",
   "accessories",
   "lock_code",
@@ -106,6 +108,7 @@ export function insertTicket(
     customer_name: string;
     customer_phone: string;
     device_model: string;
+    catalog_model_id: number | null;
     fault: string;
     accessories: string | null;
     lock_code: string | null;
@@ -117,9 +120,9 @@ export function insertTicket(
 ): number {
   const result = db
     .prepare(
-      `INSERT INTO repair_tickets(number, request_id, customer_name, customer_phone, device_model, fault,
+      `INSERT INTO repair_tickets(number, request_id, customer_name, customer_phone, device_model, catalog_model_id, fault,
          accessories, lock_code, lock_type, estimated_price, related_ticket_id, notes, received_by)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       input.number,
@@ -127,6 +130,7 @@ export function insertTicket(
       input.customer_name,
       input.customer_phone,
       input.device_model,
+      input.catalog_model_id,
       input.fault,
       input.accessories,
       input.lock_code,
@@ -445,6 +449,10 @@ export function restorePartLots(db: Db, partId: number): void {
 
 export function markPartVoided(db: Db, id: number): void {
   db.prepare("UPDATE repair_parts SET voided_at = datetime('now') WHERE id = ?").run(id);
+}
+
+export function catalogModelExists(db: Db, id: number): boolean {
+  return !!db.prepare("SELECT 1 FROM device_models WHERE id = ?").get(id);
 }
 
 export function insertStockMovement(

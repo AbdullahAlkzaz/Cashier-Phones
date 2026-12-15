@@ -1023,6 +1023,8 @@ export const api = {
     request<SearchResponse>(
       `/search?q=${encodeURIComponent(q)}&limit=${limit}`,
     ),
+  searchDeviceCatalog: (q: string, limit = 8) =>
+    request<unknown>(`/device-catalog/search?q=${encodeURIComponent(q)}&limit=${limit}`),
   listProducts: (params: {
     search?: string;
     page?: number;

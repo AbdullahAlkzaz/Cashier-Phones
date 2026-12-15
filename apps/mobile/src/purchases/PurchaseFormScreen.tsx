@@ -27,6 +27,8 @@ import {
 } from "../components/ui";
 import { useHideTabBar } from "../navigation/TabBarVisibility";
 import { useFeedback } from "../ui/FeedbackProvider";
+import { DeviceModelPicker } from "../components/DeviceModelPicker";
+import { applyCatalogTextInput, suggestionBrandModel, type CatalogSuggestion } from "../catalog/logic";
 import { invalidateCache } from "../lib/memoryCache";
 import { api, ApiError, type PaymentMethod, type PurchaseCreateResponse, type UploadFile } from "../lib/api";
 import { FORBIDDEN_SCREEN_MESSAGE } from "../lib/errors";
@@ -168,8 +170,13 @@ export function PurchaseFormScreen({
   const [phoneScanTarget, setPhoneScanTarget] = useState<{ index: number; field: "imei" | "imei2" } | null>(null);
 
   const [phoneSheetId, setPhoneSheetId] = useState<string | null>(null);
+  const [phoneModelSelectedLabel, setPhoneModelSelectedLabel] = useState<string | null>(null);
   const phoneSheetLine = values.phoneLines.find((l) => l.localId === phoneSheetId) ?? null;
   const phoneSheetIndex = values.phoneLines.findIndex((l) => l.localId === phoneSheetId);
+
+  useEffect(() => {
+    setPhoneModelSelectedLabel(null);
+  }, [phoneSheetId]);
 
   // individual seller lookup
   const sellerLookupTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -1396,7 +1403,26 @@ export function PurchaseFormScreen({
           <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
             <View style={styles.block}>
               <Field label="العلامة التجارية" value={phoneSheetLine.brand} onChangeText={(t) => setPhoneLine(phoneSheetLine.localId, { brand: t })} error={errors.phoneLines[phoneSheetIndex]?.brand} />
-              <Field label="الموديل" value={phoneSheetLine.model} onChangeText={(t) => setPhoneLine(phoneSheetLine.localId, { model: t })} error={errors.phoneLines[phoneSheetIndex]?.model} />
+              <DeviceModelPicker
+                label="الموديل"
+                value={phoneSheetLine.model}
+                onChangeText={(t) => {
+                  const next = applyCatalogTextInput(t, {
+                    value: phoneSheetLine.model,
+                    catalog_model_id: null,
+                    selectedLabel: phoneModelSelectedLabel,
+                  });
+                  setPhoneModelSelectedLabel(next.selectedLabel);
+                  setPhoneLine(phoneSheetLine.localId, { model: next.value });
+                }}
+                onPick={(item: CatalogSuggestion) => {
+                  const bm = suggestionBrandModel(item);
+                  setPhoneModelSelectedLabel(item.label);
+                  setPhoneLine(phoneSheetLine.localId, { brand: bm.brand || phoneSheetLine.brand, model: bm.model || item.label });
+                }}
+                error={errors.phoneLines[phoneSheetIndex]?.model}
+                selectedLabel={phoneModelSelectedLabel}
+              />
               <Field label="السعة (اختياري)" value={phoneSheetLine.storage} onChangeText={(t) => setPhoneLine(phoneSheetLine.localId, { storage: t })} error={errors.phoneLines[phoneSheetIndex]?.storage} />
               <Field label="اللون (اختياري)" value={phoneSheetLine.color} onChangeText={(t) => setPhoneLine(phoneSheetLine.localId, { color: t })} error={errors.phoneLines[phoneSheetIndex]?.color} />
               <View style={styles.imeiRow}>

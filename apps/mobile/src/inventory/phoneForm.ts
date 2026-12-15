@@ -293,6 +293,11 @@ const DEVICE_FIELDS: PhoneDeviceField[] = [
 ];
 
 /** Server VALIDATION errors use API paths ("items.0.imei", "min_sale_price", ...). */
+/** Explicit catalog suggestion fills the phone model name (brand+model label). */
+export function applyPhoneModelSuggestion(values: PhoneFormValues, label: string): PhoneFormValues {
+  return { ...values, model_name: label };
+}
+
 export function serverPhoneFieldErrors(fields: Array<{ path: string; message_ar: string }> | undefined): PhoneFormErrors {
   const errors: PhoneFormErrors = { devices: [] };
   const deviceError = (index: number): PhoneDeviceErrors => {

@@ -49,6 +49,8 @@ import {
   type RepairDetail,
   type RepairRow,
 } from "./logic";
+import { applyCatalogPick, applyCatalogTextInput, type CatalogSuggestion } from "../catalog/logic";
+import { DeviceModelPicker } from "../components/DeviceModelPicker";
 import type { LockType } from "@cashier/shared";
 
 const LOCK_ITEMS: Array<{ key: LockType; label: string; icon: string }> = [
@@ -97,6 +99,7 @@ export function IntakeForm({
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [previous, setPrevious] = useState<RepairRow[] | null>(null);
+  const [selectedModelLabel, setSelectedModelLabel] = useState<string | null>(null);
   const [step, setStep] = useState<IntakeStepKey>("customer");
   const scrollRef = useRef<ScrollViewInstance>(null);
   // One request id per form: a retry after a timeout can never create a second ticket.
@@ -117,6 +120,32 @@ export function IntakeForm({
       return rest;
     });
   };
+
+  function onDeviceModelChange(text: string) {
+    const next = applyCatalogTextInput(text, {
+      value: values.device_model,
+      catalog_model_id: values.catalog_model_id,
+      selectedLabel: selectedModelLabel,
+    });
+    setSelectedModelLabel(next.selectedLabel);
+    setValues((current) => ({ ...current, device_model: next.value, catalog_model_id: next.catalog_model_id }));
+    setErrors((current) => {
+      if (!current.device_model) return current;
+      const { device_model: _removed, ...rest } = current;
+      return rest;
+    });
+  }
+
+  function pickCatalogSuggestion(item: CatalogSuggestion) {
+    const picked = applyCatalogPick(item);
+    setSelectedModelLabel(picked.selectedLabel);
+    setValues((current) => ({ ...current, device_model: picked.value, catalog_model_id: picked.catalog_model_id }));
+    setErrors((current) => {
+      if (!current.device_model) return current;
+      const { device_model: _removed, ...rest } = current;
+      return rest;
+    });
+  }
 
   const goTo = (key: IntakeStepKey) => {
     setStep(key);
@@ -247,7 +276,7 @@ export function IntakeForm({
       <ScrollView
         ref={scrollRef}
         style={styles.body}
-        contentContainerStyle={styles.bodyContent}
+        contentContainerStyle={[styles.bodyContent, { paddingBottom: spacing.xl + keyboardLift(keyboardHeight, insets.bottom, Platform.OS) }]}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
         showsVerticalScrollIndicator={false}
@@ -299,11 +328,13 @@ export function IntakeForm({
           <>
             <Card>
               <SectionHeader title="الجهاز" />
-              <Field
+              <DeviceModelPicker
                 label="موديل الجهاز"
                 value={values.device_model}
-                onChangeText={(text) => set("device_model", text)}
+                onChangeText={onDeviceModelChange}
+                onPick={pickCatalogSuggestion}
                 error={errors.device_model}
+                selectedLabel={selectedModelLabel}
               />
               <AppText style={styles.label}>الملحقات المستلمة</AppText>
               <View style={styles.chips}>
@@ -488,7 +519,33 @@ const styles = StyleSheet.create({
   previousTitle: { color: colors.navy, ...typeScale.label },
   previousRow: { gap: 2 },
   previousNumber: { color: colors.brand, ...typeScale.label },
-  previousText: { color: colors.text, ...typeScale.body },
+  previousText: { color: colors.text, ...typeScale.body, flex: 1 },
+  modelWrap: { gap: spacing.xs },
+  suggestBox: {
+    borderWidth: 1,
+    borderColor: colors.lineSoft,
+    borderRadius: radii.input,
+    backgroundColor: colors.white,
+    overflow: "hidden",
+  },
+  suggestRow: {
+    minHeight: 44,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.sm,
+  },
+  suggestItem: {
+    minHeight: 44,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    justifyContent: "center",
+    borderBottomWidth: 1,
+    borderBottomColor: colors.lineSoft,
+  },
+  suggestText: { color: colors.text, ...typeScale.body, writingDirection: "ltr", textAlign: "left" },
+  suggestMuted: { color: colors.muted, ...typeScale.secondary },
   summaryLine: {
     flexDirection: "row",
     justifyContent: "space-between",

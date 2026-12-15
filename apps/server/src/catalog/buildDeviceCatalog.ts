@@ -43,8 +43,9 @@ const EXPECTED_HEADER = [
 ] as const;
 
 // Small explicit map (script-owned). Keys are brand_norm.
+// Brand alias = company name only (not product names like iPhone/iPad).
 const BRAND_AR_ALIASES: Record<string, string[]> = {
-  apple: ["ابل", "ايفون", "أبل", "أيفون", "آيفون"],
+  apple: ["ابل", "أبل"],
   samsung: ["سامسونج", "سامسونغ"],
   xiaomi: ["شاومي", "شياومي"],
 };

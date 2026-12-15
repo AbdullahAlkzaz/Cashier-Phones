@@ -98,6 +98,47 @@ describe("device catalog sync", () => {
     expect(models2).toBe(expectedModels);
   });
 
+  it("repairs stale brand alias/search_text from old DBs but does not touch owner rows", () => {
+    const db = freshDb();
+    const base = buildDeviceCatalog().catalog;
+    syncDeviceCatalog(db, base);
+
+    // Simulate an old DB that already had bad Apple brand aliases and polluted search_text.
+    db.prepare("UPDATE device_brands SET aliases = ? WHERE name_norm = 'apple' AND source='seed'")
+      .run(JSON.stringify(["ابل", "ايفون", "أيفون"]));
+    db.prepare(
+      "UPDATE device_models SET search_text = 'apple ابل ايفون ipad 5 ايباد 5' WHERE name_norm = 'ipad (5th generation)' AND source='seed'",
+    ).run();
+    // Owner rows must remain untouched.
+    const appleId = (db.prepare("SELECT id FROM device_brands WHERE name_norm='apple'").get() as { id: number }).id;
+    db.prepare(
+      `INSERT INTO device_brands(name,name_norm,aliases,source,is_active) VALUES ('MyBrand','mybrand','["ماي"]','owner',1)`,
+    ).run();
+    const myBrandId = (db.prepare("SELECT id FROM device_brands WHERE name_norm='mybrand'").get() as { id: number }).id;
+    db.prepare(
+      `INSERT INTO device_models(brand_id,name,name_norm,device_type,release_year,aliases,search_text,source,is_active)
+       VALUES (?, 'My Phone', 'my phone', 'phone', 2024, '["ماي فون"]', 'mybrand my phone ماي فون', 'owner', 1)`,
+    ).run(myBrandId);
+
+    // Force sync by using a different hash (simulates new JSON/code deploy).
+    syncDeviceCatalog(db, base, { hash: "force-fix" });
+
+    const apple = db.prepare("SELECT aliases, source FROM device_brands WHERE name_norm='apple'").get() as { aliases: string; source: string };
+    expect(apple.source).toBe("seed");
+    expect(JSON.parse(apple.aliases)).toEqual(["ابل"]);
+
+    const ipad = db.prepare("SELECT search_text, source FROM device_models WHERE name_norm='ipad (5th generation)'").get() as { search_text: string; source: string };
+    expect(ipad.source).toBe("seed");
+    expect(ipad.search_text).not.toContain("ايفون");
+    expect(ipad.search_text).toContain("ايباد");
+
+    const ownerBrand = db.prepare("SELECT aliases FROM device_brands WHERE name_norm='mybrand'").get() as { aliases: string };
+    expect(ownerBrand.aliases).toBe('["ماي"]');
+    const ownerModel = db.prepare("SELECT search_text, name FROM device_models WHERE name_norm='my phone'").get() as { search_text: string; name: string };
+    expect(ownerModel.name).toBe("My Phone");
+    expect(ownerModel.search_text).toBe("mybrand my phone ماي فون");
+  });
+
   it("adds only new models when catalog JSON changes, keeps hidden models hidden and owner models untouched", () => {
     const db = freshDb();
     const base = buildDeviceCatalog().catalog;
@@ -198,6 +239,31 @@ describe("device catalog search", () => {
 
     const differentOrder = searchDeviceCatalog(db, { q: "pro 15 iphone", limit: 10 });
     expect(differentOrder.items.some((i) => i.model === "iPhone 15 Pro")).toBe(true);
+  });
+
+  it("brand alias is company-only: ايفون=>iPhone only, ايباد=>iPad only, ابل=>all Apple", () => {
+    const db = freshDb();
+    syncBundledDeviceCatalog(db);
+
+    const iphone = searchDeviceCatalog(db, { q: "ايفون", limit: 50 });
+    expect(iphone.items.length).toBeGreaterThan(0);
+    expect(iphone.items.every((i) => i.model.toLowerCase().includes("iphone"))).toBe(true);
+
+    const iphone15 = searchDeviceCatalog(db, { q: "ايفون 15", limit: 20 });
+    expect(iphone15.items.length).toBeGreaterThan(0);
+    expect(iphone15.items.every((i) => i.model.toLowerCase().includes("iphone 15"))).toBe(true);
+
+    const iphonePro = searchDeviceCatalog(db, { q: "ايفون برو", limit: 50 });
+    expect(iphonePro.items.length).toBeGreaterThan(0);
+    expect(iphonePro.items.every((i) => /iphone/i.test(i.model) && /pro/i.test(i.model))).toBe(true);
+
+    const ipad = searchDeviceCatalog(db, { q: "ايباد", limit: 50 });
+    expect(ipad.items.length).toBeGreaterThan(0);
+    expect(ipad.items.every((i) => i.model.toLowerCase().includes("ipad"))).toBe(true);
+
+    const apple = searchDeviceCatalog(db, { q: "ابل", limit: 50 });
+    expect(apple.items.some((i) => i.model.toLowerCase().includes("iphone"))).toBe(true);
+    expect(apple.items.some((i) => i.model.toLowerCase().includes("ipad"))).toBe(true);
   });
 
   it("returns English names and respects type filter and limit", () => {

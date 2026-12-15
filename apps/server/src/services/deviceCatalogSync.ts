@@ -5,6 +5,7 @@ import catalogJson from "../data/deviceCatalog.json";
 import type { DeviceCatalog } from "../catalog/buildDeviceCatalog.js";
 
 export const DEVICE_CATALOG_HASH_KEY = "device_catalog_hash";
+const CATALOG_SYNC_VERSION = "2"; // bump when sync semantics change and existing DBs must re-apply
 
 export interface DeviceCatalogSyncResult {
   status: "skipped" | "applied" | "failed";
@@ -17,6 +18,10 @@ export interface DeviceCatalogSyncResult {
 
 function sha256(text: string): string {
   return createHash("sha256").update(text).digest("hex");
+}
+
+function catalogContentHash(catalog: DeviceCatalog): string {
+  return sha256(`${CATALOG_SYNC_VERSION}:${JSON.stringify(catalog)}`);
 }
 
 function asCatalog(value: unknown): DeviceCatalog {
@@ -80,7 +85,7 @@ export function bundledDeviceCatalog(): DeviceCatalog {
 }
 
 export function deviceCatalogHash(catalog: DeviceCatalog = bundledDeviceCatalog()): string {
-  return sha256(JSON.stringify(catalog));
+  return catalogContentHash(catalog);
 }
 
 export function syncDeviceCatalog(
@@ -89,7 +94,7 @@ export function syncDeviceCatalog(
   options?: { hash?: string },
 ): DeviceCatalogSyncResult {
   const catalog = asCatalog(catalogInput);
-  const hash = options?.hash ?? sha256(JSON.stringify(catalog));
+  const hash = options?.hash ?? catalogContentHash(catalog);
   const current = getSetting(db, DEVICE_CATALOG_HASH_KEY);
   if (current === hash) {
     return { status: "skipped", hash, brandsInserted: 0, modelsInserted: 0, modelsUpdated: 0 };
@@ -141,10 +146,13 @@ export function syncDeviceCatalog(
         brandsInserted++;
       } else {
         brandId = existingBrand.id;
-        // Never touch owner-modified rows' name; merge new aliases only.
-        const merged = mergeAliases(existingBrand.aliases, brand.aliases ?? []);
-        if (merged !== (existingBrand.aliases ?? "[]")) {
-          updateBrand.run(merged, brandId);
+        // Seed brand aliases must match bundled JSON exactly (fixes stale aliases in old DBs).
+        // Owner rows are never touched.
+        if (existingBrand.source === "seed") {
+          const nextAliases = JSON.stringify(brand.aliases ?? []);
+          if (nextAliases !== (existingBrand.aliases ?? "[]")) {
+            updateBrand.run(nextAliases, brandId);
+          }
         }
         // Never change is_active. Never change name.
       }
@@ -177,26 +185,25 @@ export function syncDeviceCatalog(
         }
 
         // Existing row: keep is_active as-is. Do not delete/hide/re-activate.
-        // Do not modify name for source='owner' or owner-modified rows.
-        // Merge new aliases; update release_year/search_text if missing.
+        // Owner rows are never touched.
+        if (existingModel.source === "owner") continue;
+
+        // Seed rows: rebuild search_text to canonical JSON (fixes stale brand-alias tokens),
+        // merge aliases, and fill missing release_year.
         const mergedAliases = mergeAliases(existingModel.aliases, model.aliases ?? []);
         const nextReleaseYear =
           existingModel.release_year == null && model.release_year != null
             ? model.release_year
             : existingModel.release_year;
-        const nextSearchText =
-          !existingModel.search_text && model.search_text
-            ? model.search_text
-            : existingModel.search_text;
+        const nextSearchText = model.search_text ?? existingModel.search_text ?? "";
 
-        // Only update when something actually missing/mergeable changes.
         if (
           mergedAliases !== (existingModel.aliases ?? "[]") ||
           nextReleaseYear !== existingModel.release_year ||
-          nextSearchText !== existingModel.search_text
+          nextSearchText !== (existingModel.search_text ?? "")
         ) {
-          // We never touch name or is_active. Owner rows get alias merge + missing fields only.
-          updateModel.run(mergedAliases, nextReleaseYear ?? null, nextSearchText ?? "", existingModel.id);
+          // Never touch name or is_active.
+          updateModel.run(mergedAliases, nextReleaseYear ?? null, nextSearchText, existingModel.id);
           modelsUpdated++;
         }
       }

@@ -335,6 +335,7 @@ export interface IntakeValues {
   customer_name: string;
   customer_phone: string;
   device_model: string;
+  catalog_model_id: number | null;
   fault: string;
   accessories: string;
   lock_type: LockType;
@@ -348,6 +349,7 @@ export const EMPTY_INTAKE: IntakeValues = {
   customer_name: "",
   customer_phone: "",
   device_model: "",
+  catalog_model_id: null,
   fault: "",
   accessories: "",
   lock_type: "none",
@@ -386,6 +388,7 @@ export interface IntakeBody {
   customer_name: string;
   customer_phone: string;
   device_model: string;
+  catalog_model_id?: number | null;
   fault: string;
   accessories?: string;
   lock_type: LockType;
@@ -403,6 +406,7 @@ export function buildIntakeBody(values: IntakeValues, requestId: string): Intake
     fault: values.fault.trim(),
     lock_type: values.lock_type,
   };
+  if (values.catalog_model_id != null) body.catalog_model_id = values.catalog_model_id;
   if (values.accessories.trim()) body.accessories = values.accessories.trim();
   if (values.lock_type !== "none" && values.lock_code.trim()) body.lock_code = values.lock_code.trim();
   if (values.notes.trim()) body.notes = values.notes.trim();
@@ -465,4 +469,39 @@ export function lockGridRows(isRTL: boolean): number[][] {
     [7, 8, 9],
   ];
   return isRTL ? rows : rows.map((row) => [...row].reverse());
+}
+
+
+// Catalog helpers moved to ../catalog/logic.ts (shared by repair/phone/purchase forms).
+export {
+  CATALOG_DEBOUNCE_MS,
+  CATALOG_LIMIT,
+  CATALOG_QUERY_MAX,
+  CATALOG_QUERY_MIN,
+  applyCatalogPick,
+  applyCatalogTextInput,
+  buildCatalogSearchPath,
+  canSearchCatalog,
+  mapCatalogSuggestions,
+  normalizeCatalogQuery,
+  shouldApplyCatalogResponse,
+  type CatalogSuggestion,
+  type CatalogPickState,
+} from "../catalog/logic";
+
+export function applyCatalogSelection(values: IntakeValues, item: { model_id: number; label: string }): IntakeValues {
+  return { ...values, device_model: item.label, catalog_model_id: item.model_id };
+}
+
+export function applyDeviceModelInput(
+  values: IntakeValues,
+  text: string,
+  selectedLabel: string | null,
+): { values: IntakeValues; selectedLabel: string | null } {
+  const next = toLatinDigits(text);
+  const keep = selectedLabel != null && next === selectedLabel;
+  return {
+    values: { ...values, device_model: next, catalog_model_id: keep ? values.catalog_model_id : null },
+    selectedLabel: keep ? selectedLabel : null,
+  };
 }

@@ -199,6 +199,7 @@ export function TicketDetail({
           customer_name: values.customer_name,
           customer_phone: values.customer_phone,
           device_model: values.device_model,
+          catalog_model_id: values.catalog_model_id ?? null,
           fault: values.fault,
           accessories: values.accessories || null,
           lock_type: values.lock_type,

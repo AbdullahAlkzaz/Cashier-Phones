@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Pressable, StyleSheet, View } from "react-native";
+import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import type { LockType } from "@cashier/shared";
 import {
   AppText,
@@ -10,8 +10,10 @@ import {
   FilterChips,
 } from "../components/ui";
 import { api, ApiError } from "../lib/api";
+import { keyboardLift } from "../lib/keyboardLift";
+import { useKeyboardHeight } from "../lib/useKeyboardHeight";
 import { useAuth } from "../state/AuthProvider";
-import { colors, spacing, typeScale } from "../theme";
+import { colors, radii, spacing, typeScale } from "../theme";
 import { LockPatternInput } from "./LockPatternInput";
 import {
   ACCESSORY_OPTIONS,
@@ -24,6 +26,14 @@ import {
   type IntakeValues,
   type RepairDetail,
 } from "./logic";
+import {
+  applyCatalogPick,
+  applyCatalogTextInput,
+  buildRepairEditBody,
+  repairEditDevicePatch,
+  type CatalogSuggestion,
+} from "../catalog/logic";
+import { DeviceModelPicker } from "../components/DeviceModelPicker";
 
 const LOCK_ITEMS: Array<{ key: LockType; label: string; icon: string }> = [
   { key: "none", label: "بدون قفل", icon: "x" },
@@ -49,6 +59,7 @@ function valuesFromTicket(ticket: RepairDetail): IntakeValues {
     customer_name: ticket.customer_name,
     customer_phone: ticket.customer_phone,
     device_model: ticket.device_model,
+    catalog_model_id: null,
     fault: ticket.fault,
     accessories: ticket.accessories ?? "",
     lock_type: (ticket.lock_type ?? "none") as LockType,
@@ -70,10 +81,13 @@ export function EditDataSheet({
   onSaved: (next: RepairDetail) => void;
 }) {
   const { handleError } = useAuth();
+  const keyboardHeight = useKeyboardHeight();
   const [values, setValues] = useState<IntakeValues>(() => valuesFromTicket(ticket));
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [selectedModelLabel, setSelectedModelLabel] = useState<string | null>(null);
+  const originalDeviceModelRef = useRef(ticket.device_model);
   const inFlight = useRef(false);
 
   useEffect(() => {
@@ -81,6 +95,8 @@ export function EditDataSheet({
     setValues(valuesFromTicket(ticket));
     setErrors({});
     setSubmitError(null);
+    setSelectedModelLabel(null);
+    originalDeviceModelRef.current = ticket.device_model;
   }, [visible, ticket]);
 
   const set = <K extends keyof IntakeValues>(key: K, value: IntakeValues[K]) => {
@@ -91,6 +107,32 @@ export function EditDataSheet({
       return rest;
     });
   };
+
+  function onDeviceModelChange(text: string) {
+    const next = applyCatalogTextInput(text, {
+      value: values.device_model,
+      catalog_model_id: values.catalog_model_id,
+      selectedLabel: selectedModelLabel,
+    });
+    setSelectedModelLabel(next.selectedLabel);
+    setValues((current) => ({ ...current, device_model: next.value, catalog_model_id: next.catalog_model_id }));
+    setErrors((current) => {
+      if (!current.device_model) return current;
+      const { device_model: _removed, ...rest } = current;
+      return rest;
+    });
+  }
+
+  function pickCatalogSuggestion(item: CatalogSuggestion) {
+    const picked = applyCatalogPick(item);
+    setSelectedModelLabel(picked.selectedLabel);
+    setValues((current) => ({ ...current, device_model: picked.value, catalog_model_id: picked.catalog_model_id }));
+    setErrors((current) => {
+      if (!current.device_model) return current;
+      const { device_model: _removed, ...rest } = current;
+      return rest;
+    });
+  }
 
   async function save() {
     if (inFlight.current) return;
@@ -106,7 +148,7 @@ export function EditDataSheet({
     inFlight.current = true;
     setSaving(true);
     try {
-      const next = await api.updateRepair(ticket.id, {
+      const baseBody = {
         customer_name: values.customer_name.trim(),
         customer_phone: values.customer_phone.trim(),
         device_model: values.device_model.trim(),
@@ -115,7 +157,14 @@ export function EditDataSheet({
         lock_type: values.lock_type,
         lock_code: values.lock_type === "none" ? null : values.lock_code.trim() || null,
         notes: values.notes.trim() || null,
+      };
+      const patch = repairEditDevicePatch({
+        originalDeviceModel: originalDeviceModelRef.current,
+        currentDeviceModel: values.device_model,
+        catalogModelId: values.catalog_model_id,
+        selectedLabel: selectedModelLabel,
       });
+      const next = await api.updateRepair(ticket.id, buildRepairEditBody(baseBody, patch));
       onSaved(next);
     } catch (e) {
       if (e instanceof ApiError && (e.status === 0 || e.code === "TIMEOUT")) {
@@ -136,6 +185,11 @@ export function EditDataSheet({
 
   return (
     <BottomSheet visible={visible} onClose={saving ? () => undefined : onClose} title="تعديل بيانات التذكرة">
+      <ScrollView
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={{ gap: spacing.md, paddingBottom: spacing.md + keyboardLift(keyboardHeight, 0, Platform.OS) }}
+      >
       {submitError ? <ErrorBanner message={submitError} /> : null}
       <Field
         label="اسم العميل"
@@ -150,11 +204,13 @@ export function EditDataSheet({
         keyboardType="phone-pad"
         error={errors.customer_phone}
       />
-      <Field
+      <DeviceModelPicker
         label="موديل الجهاز"
         value={values.device_model}
-        onChangeText={(text) => set("device_model", text)}
+        onChangeText={onDeviceModelChange}
+        onPick={pickCatalogSuggestion}
         error={errors.device_model}
+        selectedLabel={selectedModelLabel}
       />
       <Field
         label="وصف العطل"
@@ -222,6 +278,7 @@ export function EditDataSheet({
         maxLength={500}
       />
       <Button label="حفظ التعديلات" tone="confirm" loading={saving} onPress={() => void save()} />
+      </ScrollView>
     </BottomSheet>
   );
 }
@@ -243,4 +300,30 @@ const styles = StyleSheet.create({
   chipActive: { borderColor: colors.brand, backgroundColor: colors.brandSoft },
   chipText: { color: colors.text, ...typeScale.secondary },
   chipTextActive: { color: colors.brandDark, ...typeScale.label },
+  modelWrap: { gap: spacing.xs },
+  suggestBox: {
+    borderWidth: 1,
+    borderColor: colors.lineSoft,
+    borderRadius: radii.input,
+    backgroundColor: colors.white,
+    overflow: "hidden",
+  },
+  suggestRow: {
+    minHeight: 44,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.sm,
+  },
+  suggestItem: {
+    minHeight: 44,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    justifyContent: "center",
+    borderBottomWidth: 1,
+    borderBottomColor: colors.lineSoft,
+  },
+  suggestText: { color: colors.text, ...typeScale.body, writingDirection: "ltr", textAlign: "left" },
+  suggestMuted: { color: colors.muted, ...typeScale.secondary },
 });

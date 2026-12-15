@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ChangeEvent } from "react";
+import { useEffect, useRef, useState, type ChangeEvent, type KeyboardEvent } from "react";
 import { History, Lock, Smartphone, User, Wallet, Wrench } from "lucide-react";
 import { egpToPiasters, lockPatternError, lockPatternPoints, type LockType } from "@cashier/shared";
 import { api } from "../../lib/api";
@@ -32,6 +32,7 @@ export type FormValues = {
   customer_name: string;
   customer_phone: string;
   device_model: string;
+  catalog_model_id: number | null;
   fault: string;
   accessories: string;
   lock_type: LockType;
@@ -108,6 +109,17 @@ export function TicketForm({
   const [previous, setPrevious] = useState<Row[] | null>(null);
   const [previousLoading, setPreviousLoading] = useState(false);
   const [previousError, setPreviousError] = useState("");
+  const [catalogModelId, setCatalogModelId] = useState<number | null>(null);
+  const catalogModelIdRef = useRef<number | null>(null);
+  const selectedModelLabelRef = useRef<string | null>(null);
+  const justPickedAtRef = useRef(0);
+  const [modelSuggestions, setModelSuggestions] = useState<Array<{ model_id: number; label: string }>>([]);
+  const [modelSuggestOpen, setModelSuggestOpen] = useState(false);
+  const [modelSuggestLoading, setModelSuggestLoading] = useState(false);
+  const [modelActiveIndex, setModelActiveIndex] = useState(0);
+  const modelSuggestReq = useRef(0);
+  const modelBoxRef = useRef<HTMLDivElement>(null);
+  const skipNextModelSearch = useRef(false);
 
   const set =
     (key: keyof typeof f) =>
@@ -158,6 +170,54 @@ export function TicketForm({
     };
   }, [f.customer_phone, initial, isIntake]);
 
+  useEffect(() => {
+    if (!modelSuggestOpen) return;
+    function onMouseDown(event: MouseEvent) {
+      if (!modelBoxRef.current?.contains(event.target as Node)) setModelSuggestOpen(false);
+    }
+    document.addEventListener("mousedown", onMouseDown);
+    return () => document.removeEventListener("mousedown", onMouseDown);
+  }, [modelSuggestOpen]);
+
+  useEffect(() => {
+    const q = f.device_model.trim();
+    if (skipNextModelSearch.current) {
+      // keep skip flag until real user edit; just clear suggestions
+      setModelSuggestions([]);
+      setModelSuggestLoading(false);
+      return;
+    }
+    if (q.length < 2) {
+      setModelSuggestions([]);
+      setModelSuggestLoading(false);
+      return;
+    }
+    const id = ++modelSuggestReq.current;
+    setModelSuggestLoading(true);
+    setModelSuggestions([]);
+    const timer = window.setTimeout(() => {
+      void api<{ items: Array<{ model_id: number; label: string }> }>(
+        `/device-catalog/search?q=${encodeURIComponent(q)}&limit=8`,
+      )
+        .then((res) => {
+          if (id !== modelSuggestReq.current) return;
+          setModelSuggestions(Array.isArray(res?.items) ? res.items.slice(0, 8) : []);
+          setModelActiveIndex(0);
+        })
+        .catch(() => {
+          if (id !== modelSuggestReq.current) return;
+          // كتالوج غير متاح: لا نمنع الكتابة اليدوية.
+          setModelSuggestions([]);
+        })
+        .finally(() => {
+          if (id === modelSuggestReq.current) setModelSuggestLoading(false);
+        });
+    }, 250);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [f.device_model]);
+
   function toggleFault(token: string) {
     setF((prev) => {
       const tokens = chipsOf(prev.fault);
@@ -177,6 +237,63 @@ export function TicketForm({
     if (tokens.includes(dot) || tokens.length >= 9) return;
     const next = [...tokens, dot];
     setF((prev) => ({ ...prev, lock_type: "pattern", lock_code: next.join("-") }));
+  }
+
+  function onDeviceModelChange(value: string) {
+    const next = toLatinDigits(value);
+    if (skipNextModelSearch.current) {
+      // ignore spurious controlled-input change events right after selection
+      if (Date.now() - justPickedAtRef.current < 400 || next === selectedModelLabelRef.current) {
+        setF((prev) => ({ ...prev, device_model: next }));
+        return;
+      }
+      // user continued typing after a selection
+      skipNextModelSearch.current = false;
+    }
+    if (next !== selectedModelLabelRef.current) {
+      catalogModelIdRef.current = null;
+      selectedModelLabelRef.current = null;
+      setCatalogModelId(null);
+    }
+    setF((prev) => ({ ...prev, device_model: next }));
+    setModelSuggestOpen(true);
+    setModelActiveIndex(0);
+  }
+
+  function pickModelSuggestion(item: { model_id: number; label: string }) {
+    skipNextModelSearch.current = true;
+    justPickedAtRef.current = Date.now();
+    catalogModelIdRef.current = item.model_id;
+    selectedModelLabelRef.current = item.label;
+    setCatalogModelId(item.model_id);
+    setF((prev) => ({ ...prev, device_model: item.label }));
+    setModelSuggestions([]);
+    setModelSuggestOpen(false);
+    form.clear("device_model");
+  }
+
+  function onDeviceModelKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {
+    if (!modelSuggestOpen && event.key === "ArrowDown" && modelSuggestions.length > 0) {
+      setModelSuggestOpen(true);
+      return;
+    }
+    if (!modelSuggestOpen) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      setModelSuggestOpen(false);
+    } else if (event.key === "ArrowDown") {
+      event.preventDefault();
+      setModelActiveIndex((i) => Math.min(modelSuggestions.length - 1, i + 1));
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      setModelActiveIndex((i) => Math.max(0, i - 1));
+    } else if (event.key === "Enter") {
+      const item = modelSuggestions[modelActiveIndex];
+      if (item && modelSuggestions.length > 0) {
+        event.preventDefault();
+        pickModelSuggestion(item);
+      }
+    }
   }
 
   function submit() {
@@ -216,6 +333,7 @@ export function TicketForm({
         customer_name: name,
         customer_phone: phone,
         device_model: model,
+        catalog_model_id: catalogModelIdRef.current,
         fault,
         accessories: f.accessories.trim(),
         lock_type: f.lock_type,
@@ -336,9 +454,74 @@ export function TicketForm({
 
           <Section title="الجهاز" icon={Smartphone} hint="اختار الملحقات اللي استلمتها مع الجهاز.">
             <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-              <FormField id="device_model" label="موديل الجهاز" form={form}>
-                <Input maxLength={120} value={f.device_model} onChange={set("device_model")} />
-              </FormField>
+              <div className="space-y-1">
+                <label htmlFor="device_model" className="block text-[13px] font-semibold text-slate-600">
+                  موديل الجهاز
+                </label>
+                <div ref={modelBoxRef} className="relative">
+                  <Input
+                    id="device_model"
+                    maxLength={120}
+                    dir="ltr"
+                    autoComplete="off"
+                    role="combobox"
+                    aria-invalid={form.of("device_model")[0] ? true : undefined}
+                    aria-describedby={form.of("device_model")[0] ? "device_model-err" : undefined}
+                    aria-expanded={modelSuggestOpen && f.device_model.trim().length >= 2}
+                    aria-controls="device-model-suggestions"
+                    aria-autocomplete="list"
+                    value={f.device_model}
+                    onChange={(e) => {
+                      onDeviceModelChange(e.target.value);
+                      if (form.of("device_model")[0]) form.clear("device_model");
+                    }}
+                    onFocus={() => {
+                      if (f.device_model.trim().length >= 2) setModelSuggestOpen(true);
+                    }}
+                    onKeyDown={onDeviceModelKeyDown}
+                    placeholder="iPhone 13 Pro / ايفون 13"
+                  />
+                  {modelSuggestOpen && f.device_model.trim().length >= 2 && (
+                    <div
+                      id="device-model-suggestions"
+                      role="listbox"
+                      className="absolute z-30 mt-1 w-full overflow-hidden rounded-xl border border-slate-200 bg-white shadow-lg"
+                    >
+                      {modelSuggestLoading && modelSuggestions.length === 0 ? (
+                        <div className="px-3 py-2 text-sm text-slate-500">جارٍ البحث…</div>
+                      ) : modelSuggestions.length > 0 ? (
+                        <ul className="max-h-56 overflow-y-auto py-1">
+                          {modelSuggestions.map((item, index) => (
+                            <li
+                              key={item.model_id}
+                              role="option"
+                              aria-selected={index === modelActiveIndex}
+                              className={`cursor-pointer px-3 py-2 text-left text-sm ${
+                                index === modelActiveIndex ? "bg-brand/10 text-brand" : "text-slate-800 hover:bg-slate-50"
+                              }`}
+                              dir="ltr"
+                              onMouseEnter={() => setModelActiveIndex(index)}
+                              onMouseDown={(e) => {
+                                e.preventDefault();
+                              }}
+                              onClick={() => pickModelSuggestion(item)}
+                            >
+                              {item.label}
+                            </li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <div className="px-3 py-2 text-sm text-slate-500">لا نتائج، اكتب الاسم يدويًا</div>
+                      )}
+                    </div>
+                  )}
+                </div>
+                {form.of("device_model")[0] && (
+                  <div id="device_model-err" role="alert" className="text-sm text-red-600">
+                    {form.of("device_model")[0]!.message}
+                  </div>
+                )}
+              </div>
               <div>
                 <div className="mb-2 text-[13px] font-semibold text-slate-600">الملحقات المستلمة</div>
                 <div className="flex flex-wrap gap-2" role="group" aria-label="الملحقات المستلمة">

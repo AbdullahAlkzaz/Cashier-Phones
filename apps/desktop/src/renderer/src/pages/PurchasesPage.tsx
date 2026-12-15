@@ -35,6 +35,7 @@ import {
   type PayRow,
 } from "../components/PaymentPanel";
 import { useToast } from "../components/Toast";
+import { DeviceModelPicker } from "../components/DeviceModelPicker";
 import { FilePlus2, FileText, RotateCcw, ShoppingCart, UserRound, X } from "lucide-react";
 import { IndividualPurchases } from "./IndividualPurchases";
 import { ErrorSummary } from "../components/forms/ErrorSummary";
@@ -1615,6 +1616,7 @@ function PhoneLines({
   setLines: (v: PhoneLine[]) => void;
   individual: boolean;
 }) {
+  const [phoneModelSelectedLabels, setPhoneModelSelectedLabels] = useState<Record<string, string | null>>({});
   useEffect(() => {
     if (individual && lines.some((l) => l.condition !== "used"))
       setLines(lines.map((l) => ({ ...l, condition: "used" as const })));
@@ -1668,21 +1670,36 @@ function PhoneLines({
                 }
               />
             </Field>
-            <Field label="الموديل">
-              <Input
-                required
-                value={line.model}
-                onChange={(e) =>
-                  setLines(
-                    lines.map((item) =>
-                      item.localId === line.localId
-                        ? { ...item, model: e.target.value }
-                        : item,
-                    ),
-                  )
+            <DeviceModelPicker
+              id={`purchase-phone-model-${line.localId}`}
+              label="الموديل"
+              value={line.model}
+              selectedLabel={phoneModelSelectedLabels[line.localId] ?? null}
+              onChangeText={(next) => {
+                const selected = phoneModelSelectedLabels[line.localId] ?? null;
+                const same = selected != null && next.trim() === selected.trim();
+                if (!same) {
+                  setPhoneModelSelectedLabels((prev) => ({ ...prev, [line.localId]: null }));
                 }
-              />
-            </Field>
+                setLines(
+                  lines.map((item) =>
+                    item.localId === line.localId ? { ...item, model: next } : item,
+                  ),
+                );
+              }}
+              onPick={(item) => {
+                const brand = (item.brand || "").trim();
+                const model = (item.model || "").trim() || item.label;
+                setPhoneModelSelectedLabels((prev) => ({ ...prev, [line.localId]: model }));
+                setLines(
+                  lines.map((it) =>
+                    it.localId === line.localId
+                      ? { ...it, brand: brand || it.brand, model }
+                      : it,
+                  ),
+                );
+              }}
+            />
             <Field label="السعة">
               <Input
                 value={line.storage}

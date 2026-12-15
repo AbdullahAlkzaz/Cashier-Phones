@@ -21,6 +21,7 @@ import { Plus, Smartphone, Trash2, Upload, X } from "lucide-react";
 import { ErrorSummary } from "../components/forms/ErrorSummary";
 import { useFormValidation, type FieldSpec, type FormError } from "../components/forms/useFormValidation";
 import type { InventorySummary } from "./InventoryPage";
+import { DeviceModelPicker } from "../components/DeviceModelPicker";
 
 type Phone = {
   id: number;
@@ -621,6 +622,7 @@ function PhonesEditor({
 }) {
   const toast = useToast();
   const [modelName, setModelName] = useState(modelNameProp);
+  const [modelSelectedLabel, setModelSelectedLabel] = useState<string | null>(null);
   const [modeToggle, setModeToggle] = useState<"new" | "used">(mode);
   const [rows, setRows] = useState<Row[]>(
     mode === "used"
@@ -763,14 +765,22 @@ function PhonesEditor({
         للشراء الفعلي استخدم فاتورة شراء من صفحة المشتريات.
       </div>
       <Card className="space-y-3">
-        <div className="grid gap-3 md:grid-cols-2"><Field label={ar.phones.model}>
-          <Input
-            required
+        <div className="grid gap-3 md:grid-cols-2"><DeviceModelPicker
+            id="phone-model-name"
+            label={ar.phones.model}
             value={modelName}
-            onChange={(e) => setModelName(e.target.value)}
+            selectedLabel={modelSelectedLabel}
+            onChangeText={(next) => {
+              const same = modelSelectedLabel != null && next.trim() === modelSelectedLabel.trim();
+              if (!same) setModelSelectedLabel(null);
+              setModelName(next);
+            }}
+            onPick={(item) => {
+              setModelSelectedLabel(item.label);
+              setModelName(item.label);
+            }}
             placeholder="اسم الموديل"
           />
-        </Field>
         <Field label={ar.phones.typeLabel}>
           <Select
             value={modeToggle}

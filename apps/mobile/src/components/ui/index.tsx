@@ -478,6 +478,40 @@ export function Stepper({
   );
 }
 
+export function SegmentedControl({
+  items,
+  selected,
+  onSelect,
+}: {
+  items: Array<{ key: string; label: string; icon?: string | undefined }>;
+  selected: string;
+  onSelect: (key: string) => void;
+}) {
+  return (
+    <View style={styles.segmented}>
+      {items.map((item) => {
+        const active = item.key === selected;
+        return (
+          <Pressable
+            key={item.key}
+            onPress={() => onSelect(item.key)}
+            style={[styles.segmentedBtn, active ? styles.segmentedBtnActive : null]}
+            accessibilityRole="button"
+            accessibilityState={{ selected: active }}
+          >
+            {item.icon ? (
+              <Icon name={item.icon} size={16} color={active ? colors.white : colors.muted} />
+            ) : null}
+            <AppText style={[styles.segmentedText, active ? styles.segmentedTextActive : null]} numberOfLines={1}>
+              {item.label}
+            </AppText>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
 export function FilterChips({
   items,
   selected,
@@ -877,6 +911,28 @@ const styles = StyleSheet.create({
   stepperLabel: { color: colors.muted, fontSize: 12, textAlign: "center" },
   stepperLabelCurrent: { color: colors.brandDark, fontWeight: "700" },
   stepperLabelDone: { color: colors.navy, fontWeight: "600" },
+  segmented: {
+    flexDirection: "row",
+    backgroundColor: colors.surface,
+    borderRadius: radii.input,
+    borderWidth: 1,
+    borderColor: colors.lineSoft,
+    padding: 3,
+    gap: 4,
+  },
+  segmentedBtn: {
+    flex: 1,
+    minHeight: 44,
+    borderRadius: 10,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: spacing.sm,
+    flexDirection: "row",
+    gap: spacing.xs,
+  },
+  segmentedBtnActive: { backgroundColor: colors.brand },
+  segmentedText: { color: colors.muted, fontSize: 13, fontWeight: "700" },
+  segmentedTextActive: { color: colors.white },
   filterScroll: { flexGrow: 0 },
   filterChips: { gap: spacing.sm, paddingVertical: spacing.xs },
   filterChip: {

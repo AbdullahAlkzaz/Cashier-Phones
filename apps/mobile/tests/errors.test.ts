@@ -93,4 +93,13 @@ describe("mapApiError", () => {
       action: "none",
     });
   });
+
+  it("clears session on confirmed SESSION_LOCKED (idle/explicit lock)", () => {
+    expect(
+      mapApiError(new ApiError(423, "SESSION_LOCKED", "الجلسة مقفلة. افتحها بـ PIN")),
+    ).toEqual({
+      message: "الجلسة اتقفلت بعد فترة خمول. سجّل الدخول من جديد.",
+      action: "clearSession",
+    });
+  });
 });

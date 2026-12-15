@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { useHideTabBar } from "../navigation/TabBarVisibility";
-import { consumeRepairIntake, onRepairIntakeRequest } from "../repairs/intent";
+import { consumeOpenRepair, consumeRepairIntake, onRepairIntakeRequest } from "../repairs/intent";
 import { defaultRepairTab } from "../repairs/logic";
 import { IntakeForm } from "../repairs/IntakeForm";
 import { RepairDetails } from "../repairs/RepairDetails";
@@ -18,9 +18,11 @@ export function RepairsScreen() {
   const { can } = usePermissions();
   const [tab, setTab] = useState(() => defaultRepairTab(can));
   const [search, setSearch] = useState("");
-  const [mode, setMode] = useState<Mode>(() =>
-    consumeRepairIntake() && can("action.repair.intake") ? { kind: "intake" } : { kind: "list" },
-  );
+  const [mode, setMode] = useState<Mode>(() => {
+    const openId = consumeOpenRepair();
+    if (openId) return { kind: "detail", id: openId, deposit: false };
+    return consumeRepairIntake() && can("action.repair.intake") ? { kind: "intake" } : { kind: "list" };
+  });
   const safeTab = tab === "work" && !can("action.repair.work") ? defaultRepairTab(can) : tab;
   const back = useCallback(() => setMode({ kind: "list" }), []);
   // Intake form and ticket details are full-screen: no bottom bar, no "+".
@@ -29,6 +31,11 @@ export function RepairsScreen() {
   useEffect(
     () =>
       onRepairIntakeRequest(() => {
+        const openId = consumeOpenRepair();
+        if (openId) {
+          setMode({ kind: "detail", id: openId, deposit: false });
+          return;
+        }
         if (consumeRepairIntake() && can("action.repair.intake")) setMode({ kind: "intake" });
       }),
     [can],

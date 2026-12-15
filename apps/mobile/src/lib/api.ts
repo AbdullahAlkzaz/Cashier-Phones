@@ -1010,6 +1010,32 @@ export async function getApiImageContext(): Promise<{
   return { baseUrl, headers: buildHeaders(secrets) };
 }
 
+export interface SalesReportSummary {
+  invoice_count: number;
+  sales_total: number;
+  returns_count: number;
+  returns_total: number;
+  net_total: number;
+}
+
+export interface SalesReport {
+  period: { from: string; to: string };
+  summary: SalesReportSummary;
+  days: Array<{
+    date: string;
+    invoice_count: number;
+    sales_total: number;
+    returns_count: number;
+    returns_total: number;
+    net_total: number;
+  }>;
+}
+
+export interface RepairsReport {
+  period: { from: string; to: string };
+  open_now: { received: number; in_progress: number; ready: number; total: number };
+}
+
 export const api = {
   me: () => request<Me>("/auth/me"),
   login: (secret: string) =>
@@ -1275,6 +1301,16 @@ export const api = {
     request<unknown>(`/suppliers/${id}`, { method: "PATCH", body }),
   setSupplierStatus: (id: number, body: { is_active: boolean; reason?: string }) =>
     request<unknown>(`/suppliers/${id}/status`, { method: "PATCH", body }),
+  getSalesReport: (from: string, to: string) =>
+    request<SalesReport>(
+      `/reports/sales?date_from=${encodeURIComponent(from)}&date_to=${encodeURIComponent(to)}`,
+    ),
+  getRepairsReport: (from: string, to: string) =>
+    request<RepairsReport>(
+      `/reports/repairs?date_from=${encodeURIComponent(from)}&date_to=${encodeURIComponent(to)}`,
+    ),
+  listReadyRepairs: (pageSize: number) =>
+    request<RepairPage>(`/repairs?status=ready&page=1&page_size=${pageSize}`),
   listRepairs: (params: { status: string; search: string; page: number }) =>
     request<RepairPage>(`/repairs?${repairQuery(params)}`),
   repairStats: (params: { status: string; search: string }) =>

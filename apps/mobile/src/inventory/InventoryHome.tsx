@@ -7,7 +7,7 @@ import { useHideTabBar } from "../navigation/TabBarVisibility";
 import { useAuth } from "../state/AuthProvider";
 import { usePermissions } from "../state/PermissionsProvider";
 import { colors, layout, radii, spacing, typeScale } from "../theme";
-import { consumeAddPhone, consumeAddProduct, onAddPhoneRequest, onAddProductRequest } from "./intent";
+import { consumeAddPhone, consumeAddProduct, consumeOpenProduct, onAddPhoneRequest, onAddProductRequest } from "./intent";
 import { visibleInventoryTabs, type InventoryTab } from "./logic";
 import { PhoneFormScreen } from "./PhoneFormScreen";
 import { PhonesList } from "./PhonesList";
@@ -31,6 +31,8 @@ export function InventoryHome() {
   const canManageProducts = can("action.product.manage");
   const canManagePhones = can("action.phone.manage");
   const [mode, setMode] = useState<Mode>(() => {
+    const openProductId = consumeOpenProduct();
+    if (openProductId) return { kind: "detail", id: openProductId };
     if (consumeAddProduct() && canManageProducts) return { kind: "add" };
     if (consumeAddPhone() && canManagePhones) return { kind: "addPhone" };
     return { kind: "list" };
@@ -47,6 +49,8 @@ export function InventoryHome() {
   useEffect(
     () =>
       onAddProductRequest(() => {
+        const openProductId = consumeOpenProduct();
+        if (openProductId) { setMode({ kind: "detail", id: openProductId }); return; }
         if (consumeAddProduct() && canManageProducts) setMode({ kind: "add" });
       }),
     [canManageProducts],

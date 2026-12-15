@@ -35,7 +35,8 @@ export function isConfirmedDeviceInvalidation(error: unknown): boolean {
 /** Confirmed by server code only (not HTTP status): BAD_ACCESS_KEY is also 401 but must stay suppressed on remote/tailscale. */
 export function isConfirmedSessionInvalidation(error: unknown): boolean {
   if (!error || typeof error !== "object") return false;
-  return (error as { code?: unknown }).code === "SESSION_INVALID";
+  const code = (error as { code?: unknown }).code;
+  return code === "SESSION_INVALID" || code === "SESSION_LOCKED";
 }
 
 export const NO_CONNECTION_RETRY_MESSAGE = "لا يوجد اتصال بالخادم. حاول مرة أخرى.";
@@ -45,7 +46,7 @@ export function shouldSuppressPairingAction(mode: ConnectionMode): boolean {
   return mode === "tailscale" || mode === "remote";
 }
 
-/** Tailscale/remote transient/unconfirmed failures: suppress pairing/session clear. SESSION_INVALID is confirmed and must NOT be suppressed. */
+/** Tailscale/remote transient/unconfirmed failures: suppress pairing/session clear. SESSION_INVALID/SESSION_LOCKED are confirmed and must NOT be suppressed. */
 export function shouldSuppressTransientRemoteError(mode: ConnectionMode, error: unknown): boolean {
   return shouldSuppressPairingAction(mode)
     && !isConfirmedDeviceInvalidation(error)

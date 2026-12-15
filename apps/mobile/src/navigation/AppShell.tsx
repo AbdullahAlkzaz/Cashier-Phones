@@ -6,11 +6,11 @@ import { Icon } from "../components/Icon";
 import { SalesCartProvider } from "../sales/SalesCartContext";
 import { useAuth } from "../state/AuthProvider";
 import { AccountScreen } from "../screens/AccountScreen";
+import { DashboardScreen } from "../screens/DashboardScreen";
 import { ForbiddenScreen } from "../screens/ForbiddenScreen";
 import { PlaceholderScreen } from "../screens/PlaceholderScreen";
 import { RepairsScreen } from "../screens/RepairsScreen";
 import { SalesHome as SalesScreen } from "../sales/SalesHome";
-import { SearchScreen } from "../screens/SearchScreen";
 import { InventoryHome } from "../inventory/InventoryHome";
 import { PurchasesHome } from "../purchases/PurchasesHome";
 import { SuppliersHome } from "../suppliers/SuppliersHome";
@@ -60,7 +60,7 @@ function CurrentScreen() {
   if (!currentScreen) return <ForbiddenScreen />;
   if (!canAccessCurrent) return <ForbiddenScreen />;
 
-  if (currentScreen.route === "dashboard") return <SearchScreen />;
+  if (currentScreen.route === "dashboard") return <DashboardScreen />;
   if (currentScreen.route === "sales") return <SalesScreen />;
   if (currentScreen.route === "repairs") return <RepairsScreen />;
   if (currentScreen.route === "inventory") return <InventoryHome />;

@@ -5,7 +5,7 @@ import { AppText, EmptyState } from "../components/ui";
 import { useHideTabBar } from "../navigation/TabBarVisibility";
 import { usePermissions } from "../state/PermissionsProvider";
 import { colors, layout, radii, spacing, typeScale } from "../theme";
-import { consumeAddPurchase, onAddPurchaseRequest } from "./intent";
+import { consumeAddPurchase, consumeOpenPurchase, onAddPurchaseRequest } from "./intent";
 import { IndividualPurchasesList } from "./IndividualPurchasesList";
 import { PurchaseDetails } from "./PurchaseDetails";
 import { PurchaseReturnDetails, PurchaseReturnsList } from "./PurchaseReturnsList";
@@ -41,9 +41,11 @@ export function PurchasesHome() {
   const [tab, setTab] = useState<PurchaseTab>("invoices");
   const activeTab = tabs.some((item) => item.key === tab) ? tab : tabs[0]?.key;
   const canCreate = can("action.purchase.create");
-  const [mode, setMode] = useState<Mode>(() =>
-    consumeAddPurchase() && canCreate ? { kind: "add" } : { kind: "list" },
-  );
+  const [mode, setMode] = useState<Mode>(() => {
+    const openId = consumeOpenPurchase();
+    if (openId) return { kind: "purchase", id: openId, row: null };
+    return consumeAddPurchase() && canCreate ? { kind: "add" } : { kind: "list" };
+  });
   const [refreshTick, setRefreshTick] = useState(0);
 
   useHideTabBar(mode.kind !== "list");
@@ -51,6 +53,8 @@ export function PurchasesHome() {
   useEffect(
     () =>
       onAddPurchaseRequest(() => {
+        const openId = consumeOpenPurchase();
+        if (openId) { setMode({ kind: "purchase", id: openId, row: null }); return; }
         if (consumeAddPurchase() && canCreate) setMode({ kind: "add" });
       }),
     [canCreate],

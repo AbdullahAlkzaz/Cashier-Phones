@@ -337,9 +337,24 @@ function resolveModelName(
   return name;
 }
 
+function resolvePhoneBrandModel(
+  db: Db,
+  input: { brand?: string; model_id?: number; model_name?: string },
+): { brand: string; model: string } {
+  const resolved = resolveModelName(db, input.model_id, input.model_name);
+  const brand = input.brand?.trim();
+  if (brand) {
+    // Explicit split from catalog/client: brand is authoritative, model is model_name.
+    return { brand, model: input.model_name?.trim() || resolved };
+  }
+  // Backward-compatible: older clients send only model_name (or model_id).
+  return { brand: resolved, model: resolved };
+}
+
 export function createPhonesNew(
   db: Db,
   input: {
+    brand?: string;
     model_name?: string;
     model_id?: number;
     items: Array<{
@@ -353,7 +368,7 @@ export function createPhonesNew(
     }>;
   },
 ): Array<Record<string, unknown>> {
-  const model = resolveModelName(db, input.model_id, input.model_name);
+  const { brand, model } = resolvePhoneBrandModel(db, input);
   const imeis = input.items.flatMap((item) =>
     [item.imei, item.imei2].filter(Boolean),
   ) as string[];
@@ -367,7 +382,7 @@ export function createPhonesNew(
       throw Errors.duplicateImei();
     const created = input.items.map((item) =>
       repo.insertPhone(db, {
-        brand: model,
+        brand,
         model,
         storage: item.storage ?? null,
         color: item.color ?? null,
@@ -389,6 +404,7 @@ export function createPhonesNew(
 export function createUsedPhone(
   db: Db,
   input: {
+    brand?: string;
     model_name?: string;
     model_id?: number;
     imei: string;
@@ -400,13 +416,13 @@ export function createUsedPhone(
     condition_notes?: string | null;
   },
 ): Record<string, unknown> {
-  const model = resolveModelName(db, input.model_id, input.model_name);
+  const { brand, model } = resolvePhoneBrandModel(db, input);
   return db.transaction(() => {
     const imeis = [input.imei, input.imei2].filter(Boolean) as string[];
     if (repo.findPhonesByImeis(db, imeis).length > 0)
       throw Errors.duplicateImei();
     const id = repo.insertPhone(db, {
-      brand: model,
+      brand,
       model,
       storage: null,
       color: null,

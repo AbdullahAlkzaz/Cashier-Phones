@@ -9,11 +9,12 @@ import {
 } from "./phoneForm";
 
 describe("phone form + catalog (pure)", () => {
-  it("اختيار صريح من الاقتراح يملأ اسم الموديل (ماركة+موديل) حتى لو كان فيه نص يدوي", () => {
+  it("اختيار صريح من الاقتراح يخزن الماركة والموديل منفصلين (مش الـ label)", () => {
     const typed = { ...emptyPhoneForm(), model_name: "اسم كتبته بإيدي" };
     const picked = applyCatalogPick({ model_id: 7, label: "Apple iPhone 15 Pro", brand: "Apple", model: "iPhone 15 Pro" });
-    const next = applyPhoneModelSuggestion(typed, picked.value);
-    expect(next.model_name).toBe("Apple iPhone 15 Pro");
+    const next = applyPhoneModelSuggestion(typed, { label: picked.value, brand: "Apple", model: "iPhone 15 Pro" });
+    expect(next.brand).toBe("Apple");
+    expect(next.model_name).toBe("iPhone 15 Pro");
     // other fields unchanged
     expect(next.condition).toBe("new");
     expect(next.devices).toEqual(typed.devices);

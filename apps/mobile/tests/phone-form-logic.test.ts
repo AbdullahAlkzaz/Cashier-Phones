@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  applyPhoneModelSuggestion,
   buildNewPhonesPayload,
   buildUsedPhonePayload,
+  clearPickedPhoneBrand,
   emptyPhoneDevice,
   emptyPhoneForm,
   imeiScanConflict,
@@ -222,5 +224,55 @@ describe("server errors and dirty state", () => {
     expect(phoneFormIsDirty(emptyPhoneForm(), 0)).toBe(false);
     expect(phoneFormIsDirty(newForm(), 0)).toBe(true);
     expect(phoneFormIsDirty(emptyPhoneForm(), 1)).toBe(true);
+  });
+});
+
+describe("catalog pick vs manual typing (opening phone)", () => {
+  it("stores brand+model from an explicit catalog pick and sends them separately", () => {
+    const values = newForm();
+    const picked = applyPhoneModelSuggestion(values, {
+      label: "Xiaomi 15 Ultra",
+      brand: "Xiaomi",
+      model: "15 Ultra",
+      model_id: 1,
+    } as never);
+    expect(picked.brand).toBe("Xiaomi");
+    expect(picked.model_name).toBe("15 Ultra");
+
+    const result = validatePhoneForm(picked, { imageCounts: [0] });
+    const payload = buildNewPhonesPayload(result.parsed!);
+    expect(payload.brand).toBe("Xiaomi");
+    expect(payload.model_name).toBe("15 Ultra");
+  });
+
+  it("manual typing after a pick clears brand so body stays legacy-compatible", () => {
+    const picked = applyPhoneModelSuggestion(newForm(), {
+      label: "Xiaomi 15 Ultra",
+      brand: "Xiaomi",
+      model: "15 Ultra",
+    });
+    const typed = clearPickedPhoneBrand({ ...picked, model_name: "Xiaomi 15 Ultra Special" });
+    expect(typed.brand).toBe("");
+    expect(typed.model_name).toBe("Xiaomi 15 Ultra Special");
+
+    const result = validatePhoneForm(typed, { imageCounts: [0] });
+    const payload = buildNewPhonesPayload(result.parsed!);
+    expect(payload).not.toHaveProperty("brand");
+    expect(payload.model_name).toBe("Xiaomi 15 Ultra Special");
+  });
+
+  it("builds used payload with brand only when picked", () => {
+    const picked = applyPhoneModelSuggestion(usedForm(), {
+      label: "Samsung A52",
+      brand: "Samsung",
+      model: "A52",
+    });
+    const payload = buildUsedPhonePayload(validatePhoneForm(picked, { imageCounts: [1] }).parsed!);
+    expect(payload.brand).toBe("Samsung");
+    expect(payload.model_name).toBe("A52");
+
+    const manual = { ...usedForm(), brand: "", model_name: "Samsung A52" };
+    const legacy = buildUsedPhonePayload(validatePhoneForm(manual, { imageCounts: [1] }).parsed!);
+    expect(legacy).not.toHaveProperty("brand");
   });
 });

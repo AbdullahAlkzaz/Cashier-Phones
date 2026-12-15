@@ -289,11 +289,15 @@ export interface NewPhoneItemBody {
 }
 
 export interface NewPhonesBody {
+  /** Explicit brand from catalog pick; omitted for manual/legacy input. */
+  brand?: string;
   model_name: string;
   items: NewPhoneItemBody[];
 }
 
 export interface UsedPhoneBody {
+  /** Explicit brand from catalog pick; omitted for manual/legacy input. */
+  brand?: string;
   model_name: string;
   imei: string;
   imei2?: string;

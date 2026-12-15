@@ -18,6 +18,8 @@ export type PhoneDeviceField = keyof PhoneDeviceValues;
 export type PhoneDeviceErrors = Partial<Record<PhoneDeviceField, string>>;
 
 export interface PhoneFormValues {
+  /** Explicit brand from a catalog pick; cleared on manual model-name edits. */
+  brand: string;
   model_name: string;
   condition: PhoneCondition;
   devices: PhoneDeviceValues[];
@@ -47,6 +49,8 @@ export interface ParsedPhoneDevice {
 }
 
 export interface PhoneFormParsed {
+  /** Set only when the user picked a catalog suggestion (no guessing). */
+  brand?: string;
   modelName: string;
   condition: PhoneCondition;
   devices: ParsedPhoneDevice[];
@@ -78,6 +82,7 @@ export function emptyPhoneDevice(): PhoneDeviceValues {
 
 export function emptyPhoneForm(): PhoneFormValues {
   return {
+    brand: "",
     model_name: "",
     condition: "new",
     devices: [emptyPhoneDevice()],
@@ -89,7 +94,7 @@ export function emptyPhoneForm(): PhoneFormValues {
 /** Any typed value or chosen photo means leaving the form must ask first. */
 export function phoneFormIsDirty(values: PhoneFormValues, imageCount: number): boolean {
   if (imageCount > 0) return true;
-  if (values.model_name.trim() || values.condition_notes.trim() || values.min_sale_price.trim()) return true;
+  if (values.brand.trim() || values.model_name.trim() || values.condition_notes.trim() || values.min_sale_price.trim()) return true;
   if (values.condition !== "new") return true;
   if (values.devices.length !== 1) return true;
   const [device] = values.devices;
@@ -222,9 +227,11 @@ export function validatePhoneForm(
 
   if (sumErrors(errors)) return { errors };
 
+  const brand = values.brand.trim();
   return {
     errors,
     parsed: {
+      ...(brand ? { brand } : {}),
       modelName,
       condition: values.condition,
       devices: parsedDevices,
@@ -244,12 +251,17 @@ export function buildNewPhonesPayload(parsed: PhoneFormParsed): NewPhonesBody {
     cost_price: device.costPrice,
     sale_price: device.salePrice,
   }));
-  return { model_name: parsed.modelName, items };
+  return {
+    ...(parsed.brand ? { brand: parsed.brand } : {}),
+    model_name: parsed.modelName,
+    items,
+  };
 }
 
 export function buildUsedPhonePayload(parsed: PhoneFormParsed): UsedPhoneBody {
   const device = parsed.devices[0];
   return {
+    ...(parsed.brand ? { brand: parsed.brand } : {}),
     model_name: parsed.modelName,
     imei: device?.imei ?? "",
     ...(device?.imei2 ? { imei2: device.imei2 } : {}),
@@ -293,9 +305,19 @@ const DEVICE_FIELDS: PhoneDeviceField[] = [
 ];
 
 /** Server VALIDATION errors use API paths ("items.0.imei", "min_sale_price", ...). */
-/** Explicit catalog suggestion fills the phone model name (brand+model label). */
-export function applyPhoneModelSuggestion(values: PhoneFormValues, label: string): PhoneFormValues {
-  return { ...values, model_name: label };
+/** Explicit catalog pick stores brand+model (never the combined label). */
+export function applyPhoneModelSuggestion(
+  values: PhoneFormValues,
+  item: { brand?: string; model?: string; label: string },
+): PhoneFormValues {
+  const brand = item.brand?.trim() ?? "";
+  const model = item.model?.trim() || item.label;
+  return { ...values, brand, model_name: model };
+}
+
+/** Manual typing after a pick clears the stored brand (model name may mean something else). */
+export function clearPickedPhoneBrand(values: PhoneFormValues): PhoneFormValues {
+  return values.brand ? { ...values, brand: "" } : values;
 }
 
 export function serverPhoneFieldErrors(fields: Array<{ path: string; message_ar: string }> | undefined): PhoneFormErrors {

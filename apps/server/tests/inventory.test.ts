@@ -521,6 +521,88 @@ describe("phones & ledger", () => {
     expect(images).toHaveLength(0);
   });
 
+  it("stores brand and model separately when brand is provided (new/used) and keeps legacy behavior when omitted", async () => {
+    const headers = await ownerHeaders();
+    const model = await postProductModel(headers, "موديل فصل الماركة");
+
+    const createdNew = json(
+      await app.inject({
+        method: "POST",
+        url: "/api/v1/phones/new",
+        headers,
+        payload: {
+          brand: "Xiaomi",
+          model_name: "15 Ultra",
+          items: [{ imei: makeImei(20), cost_price: 1000 }],
+        },
+      }),
+    );
+    expect(createdNew[0]).toMatchObject({ brand: "Xiaomi", model: "15 Ultra" });
+
+    const createdUsed = json(
+      await app.inject({
+        method: "POST",
+        url: "/api/v1/phones/used",
+        headers,
+        payload: {
+          brand: "Samsung",
+          model_name: "A52",
+          imei: makeImei(21),
+          cost_price: 800,
+          condition_notes: "مستعمل",
+        },
+      }),
+    );
+    expect(createdUsed).toMatchObject({ brand: "Samsung", model: "A52" });
+
+    // legacy clients (no brand) keep the old behavior: brand=model=model_name
+    const legacyNew = json(
+      await app.inject({
+        method: "POST",
+        url: "/api/v1/phones/new",
+        headers,
+        payload: {
+          model_name: "Xiaomi 15 Ultra",
+          items: [{ imei: makeImei(22), cost_price: 1000 }],
+        },
+      }),
+    );
+    expect(legacyNew[0]).toMatchObject({
+      brand: "Xiaomi 15 Ultra",
+      model: "Xiaomi 15 Ultra",
+    });
+
+    const legacyUsed = json(
+      await app.inject({
+        method: "POST",
+        url: "/api/v1/phones/used",
+        headers,
+        payload: {
+          model_name: "Old Model",
+          imei: makeImei(23),
+          cost_price: 500,
+          condition_notes: "قديم",
+        },
+      }),
+    );
+    expect(legacyUsed).toMatchObject({ brand: "Old Model", model: "Old Model" });
+
+    // blank brand behaves like omitted (schema trims to undefined)
+    const blankBrand = json(
+      await app.inject({
+        method: "POST",
+        url: "/api/v1/phones/new",
+        headers,
+        payload: {
+          brand: "   ",
+          model_name: "Nokia 3310",
+          items: [{ imei: makeImei(24), cost_price: 100 }],
+        },
+      }),
+    );
+    expect(blankBrand[0]).toMatchObject({ brand: "Nokia 3310", model: "Nokia 3310" });
+  });
+
   it("shows product movements and phone sales merged in the ledger without duplication", async () => {
     const headers = await ownerHeaders();
     const model = await postProductModel(headers, "موديل جرد");

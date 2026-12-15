@@ -287,12 +287,14 @@ export const phoneNewBatchItemSchema = z.object({
   sale_price: piasters.default(0),
 });
 export const phoneNewBatchSchema = z.object({
+  brand: optionalText(80),
   model_name: z.string().trim().min(1, "اسم الموديل مطلوب").max(120).optional(),
   model_id: z.number().int().positive().optional(),
   items: z.array(phoneNewBatchItemSchema).min(1).max(100),
 });
 export const phoneUsedCreateSchema = z
   .object({
+    brand: optionalText(80),
     model_name: z
       .string()
       .trim()

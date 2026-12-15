@@ -31,6 +31,7 @@ import {
   applyPhoneModelSuggestion,
   buildNewPhonesPayload,
   buildUsedPhonePayload,
+  clearPickedPhoneBrand,
   emptyPhoneDevice,
   emptyPhoneForm,
   hasPhoneErrors,
@@ -397,17 +398,23 @@ export function PhoneFormScreen({
                 selectedLabel: modelSelectedLabel,
               });
               setModelSelectedLabel(next.selectedLabel);
-              setScalar("model_name", next.value);
+              setValues((current) => {
+                const withName = { ...current, model_name: next.value };
+                return next.selectedLabel ? withName : clearPickedPhoneBrand(withName);
+              });
+              if (errors.model_name) setErrors((current) => ({ ...current, model_name: undefined }));
             }}
             onPick={(item: CatalogSuggestion) => {
-              setModelSelectedLabel(item.label);
-              setValues((current) => applyPhoneModelSuggestion(current, item.label));
+              const model = item.model?.trim() || item.label;
+              setModelSelectedLabel(model);
+              setValues((current) => applyPhoneModelSuggestion(current, item));
               setErrors((current) => ({ ...current, model_name: undefined }));
             }}
             placeholder="مثال: iPhone 13 Pro Max"
             error={errors.model_name}
             selectedLabel={modelSelectedLabel}
           />
+          {values.brand ? <AppText style={styles.brandHint}>الماركة: {values.brand}</AppText> : null}
 
           <View style={styles.group}>
             <AppText style={styles.groupLabel}>النوع</AppText>
@@ -673,6 +680,7 @@ const styles = StyleSheet.create({
     padding: spacing.md,
   },
   noteText: { flex: 1, color: colors.text, ...typeScale.secondary },
+  brandHint: { marginTop: -spacing.xs, color: colors.muted, ...typeScale.caption },
   group: { gap: spacing.sm },
   groupLabel: { color: colors.text, ...typeScale.label },
   deviceCard: {

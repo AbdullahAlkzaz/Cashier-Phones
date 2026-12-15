@@ -22,6 +22,7 @@ import { ErrorSummary } from "../components/forms/ErrorSummary";
 import { useFormValidation, type FieldSpec, type FormError } from "../components/forms/useFormValidation";
 import type { InventorySummary } from "./InventoryPage";
 import { DeviceModelPicker } from "../components/DeviceModelPicker";
+import { buildNewPhoneBatchBody, buildUsedPhoneBody, shouldClearPickedBrand } from "./phonesPanelLogic";
 
 type Phone = {
   id: number;
@@ -623,6 +624,7 @@ function PhonesEditor({
   const toast = useToast();
   const [modelName, setModelName] = useState(modelNameProp);
   const [modelSelectedLabel, setModelSelectedLabel] = useState<string | null>(null);
+  const [modelBrand, setModelBrand] = useState<string | null>(null);
   const [modeToggle, setModeToggle] = useState<"new" | "used">(mode);
   const [rows, setRows] = useState<Row[]>(
     mode === "used"
@@ -679,18 +681,7 @@ function PhonesEditor({
       if (modeToggle === "new") {
         const created = await api<Array<{ id: number }>>("/phones/new", {
           method: "POST",
-          body: {
-            model_name: modelName.trim(),
-            items: rows.map((r, i) => ({
-              storage: r.storage || undefined,
-              color: r.color || undefined,
-              serial: r.serial || undefined,
-              imei: r.imei,
-              imei2: r.imei2 || undefined,
-              cost_price: costs[i]!,
-              sale_price: sales[i]!,
-            })),
-          },
+          body: buildNewPhoneBatchBody({ modelName, brand: modelBrand, rows }),
         });
         for (const [i, phone] of created.entries()) {
           if (!rows[i]!.files.length) continue;
@@ -706,16 +697,13 @@ function PhonesEditor({
       } else {
         const created = await api<{ id: number }>("/phones/used", {
           method: "POST",
-          body: {
-            model_name: modelName.trim(),
-            imei: rows[0]!.imei,
-            imei2: rows[0]!.imei2 || undefined,
-            serial: rows[0]!.serial || undefined,
-            cost_price: costs[0]!,
-            sale_price: sales[0]!,
-            min_sale_price: mins[0]!,
-            condition_notes: notes || undefined,
-          },
+          body: buildUsedPhoneBody({
+            modelName,
+            brand: modelBrand,
+            row: rows[0]!,
+            minSale: rows[0]!.minSale,
+            conditionNotes: notes,
+          }),
         });
         if (rows[0]!.files.length) {
           try {
@@ -765,22 +753,32 @@ function PhonesEditor({
         للشراء الفعلي استخدم فاتورة شراء من صفحة المشتريات.
       </div>
       <Card className="space-y-3">
-        <div className="grid gap-3 md:grid-cols-2"><DeviceModelPicker
-            id="phone-model-name"
-            label={ar.phones.model}
-            value={modelName}
-            selectedLabel={modelSelectedLabel}
-            onChangeText={(next) => {
-              const same = modelSelectedLabel != null && next.trim() === modelSelectedLabel.trim();
-              if (!same) setModelSelectedLabel(null);
-              setModelName(next);
-            }}
-            onPick={(item) => {
-              setModelSelectedLabel(item.label);
-              setModelName(item.label);
-            }}
-            placeholder="اسم الموديل"
-          />
+        <div className="grid gap-3 md:grid-cols-2">
+          <div className="space-y-1">
+            <DeviceModelPicker
+              id="phone-model-name"
+              label={ar.phones.model}
+              value={modelName}
+              selectedLabel={modelSelectedLabel}
+              onChangeText={(next) => {
+                if (shouldClearPickedBrand(modelSelectedLabel, next)) {
+                  setModelSelectedLabel(null);
+                  setModelBrand(null);
+                }
+                setModelName(next);
+              }}
+              onPick={(item) => {
+                const model = item.model?.trim() || item.label;
+                setModelSelectedLabel(model);
+                setModelBrand(item.brand?.trim() || null);
+                setModelName(model);
+              }}
+              placeholder="اسم الموديل"
+            />
+            {modelBrand ? (
+              <p className="px-1 text-xs text-slate-500">الماركة: {modelBrand}</p>
+            ) : null}
+          </div>
         <Field label={ar.phones.typeLabel}>
           <Select
             value={modeToggle}

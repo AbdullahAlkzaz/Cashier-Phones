@@ -112,14 +112,12 @@ export function TicketForm({
   const [catalogModelId, setCatalogModelId] = useState<number | null>(null);
   const catalogModelIdRef = useRef<number | null>(null);
   const selectedModelLabelRef = useRef<string | null>(null);
-  const justPickedAtRef = useRef(0);
   const [modelSuggestions, setModelSuggestions] = useState<Array<{ model_id: number; label: string }>>([]);
   const [modelSuggestOpen, setModelSuggestOpen] = useState(false);
   const [modelSuggestLoading, setModelSuggestLoading] = useState(false);
   const [modelActiveIndex, setModelActiveIndex] = useState(0);
   const modelSuggestReq = useRef(0);
   const modelBoxRef = useRef<HTMLDivElement>(null);
-  const skipNextModelSearch = useRef(false);
 
   const set =
     (key: keyof typeof f) =>
@@ -181,8 +179,8 @@ export function TicketForm({
 
   useEffect(() => {
     const q = f.device_model.trim();
-    if (skipNextModelSearch.current) {
-      // keep skip flag until real user edit; just clear suggestions
+    const selected = selectedModelLabelRef.current;
+    if (selected && toLatinDigits(f.device_model).trim() === toLatinDigits(selected).trim()) {
       setModelSuggestions([]);
       setModelSuggestLoading(false);
       return;
@@ -194,7 +192,6 @@ export function TicketForm({
     }
     const id = ++modelSuggestReq.current;
     setModelSuggestLoading(true);
-    setModelSuggestions([]);
     const timer = window.setTimeout(() => {
       void api<{ items: Array<{ model_id: number; label: string }> }>(
         `/device-catalog/search?q=${encodeURIComponent(q)}&limit=8`,
@@ -241,28 +238,29 @@ export function TicketForm({
 
   function onDeviceModelChange(value: string) {
     const next = toLatinDigits(value);
-    if (skipNextModelSearch.current) {
-      // ignore spurious controlled-input change events right after selection
-      if (Date.now() - justPickedAtRef.current < 400 || next === selectedModelLabelRef.current) {
-        setF((prev) => ({ ...prev, device_model: next }));
-        return;
-      }
-      // user continued typing after a selection
-      skipNextModelSearch.current = false;
+    const selected = selectedModelLabelRef.current;
+    const sameAsSelected = selected != null && next.trim() === toLatinDigits(selected).trim();
+
+    if (sameAsSelected) {
+      // Keep selected catalog id; ignore spurious change/blur normalization.
+      setF((prev) => ({ ...prev, device_model: next }));
+      setModelSuggestOpen(false);
+      setModelSuggestions([]);
+      return;
     }
-    if (next !== selectedModelLabelRef.current) {
+
+    if (catalogModelIdRef.current != null || selected != null) {
       catalogModelIdRef.current = null;
       selectedModelLabelRef.current = null;
       setCatalogModelId(null);
     }
+
     setF((prev) => ({ ...prev, device_model: next }));
     setModelSuggestOpen(true);
     setModelActiveIndex(0);
   }
 
   function pickModelSuggestion(item: { model_id: number; label: string }) {
-    skipNextModelSearch.current = true;
-    justPickedAtRef.current = Date.now();
     catalogModelIdRef.current = item.model_id;
     selectedModelLabelRef.current = item.label;
     setCatalogModelId(item.model_id);
@@ -358,6 +356,7 @@ export function TicketForm({
         device_model: values.device_model,
         fault: values.fault,
       };
+      if (values.catalog_model_id != null) body.catalog_model_id = values.catalog_model_id;
       if (values.accessories) body.accessories = values.accessories;
       body.lock_type = values.lock_type;
       if (values.lock_code) body.lock_code = values.lock_code;

@@ -38,6 +38,7 @@ import { DepositForm } from "./DepositForm";
 import { DeliverForm } from "./DeliverForm";
 import { PriceDialog } from "./PriceDialog";
 import { TicketForm, type FormValues } from "./IntakeForm";
+import { buildRepairEditBody, repairEditCatalogPatch } from "./repairEditCatalog";
 import { priceRequestDecisionPath } from "./PriceRequestForm";
 import {
   agreedPrice,
@@ -193,22 +194,32 @@ export function TicketDetail({
     api<Detail>(`/repairs/${ticket.id}${path}`, { method: "POST", body: body ?? {} });
 
   function saveEdit(values: FormValues, variant: "intake" | "edit" = "intake") {
+    const patch = repairEditCatalogPatch({
+      originalDeviceModel: ticket.device_model,
+      currentDeviceModel: values.device_model,
+      catalogModelId: values.catalog_model_id ?? null,
+    });
     void act(
       () =>
-        post("/update", {
-          customer_name: values.customer_name,
-          customer_phone: values.customer_phone,
-          device_model: values.device_model,
-          catalog_model_id: values.catalog_model_id ?? null,
-          fault: values.fault,
-          accessories: values.accessories || null,
-          lock_type: values.lock_type,
-          lock_code: values.lock_type === "none" ? null : values.lock_code || null,
-          notes: values.notes || null,
-          ...(variant === "intake" && canSeeMoney
-            ? { estimated_price: values.estimated, final_price: values.final }
-            : {}),
-        }),
+        post(
+          "/update",
+          buildRepairEditBody(
+            {
+              customer_name: values.customer_name,
+              customer_phone: values.customer_phone,
+              device_model: values.device_model,
+              fault: values.fault,
+              accessories: values.accessories || null,
+              lock_type: values.lock_type,
+              lock_code: values.lock_type === "none" ? null : values.lock_code || null,
+              notes: values.notes || null,
+              ...(variant === "intake" && canSeeMoney
+                ? { estimated_price: values.estimated, final_price: values.final }
+                : {}),
+            },
+            patch,
+          ),
+        ),
       "تم حفظ التعديلات",
     );
   }

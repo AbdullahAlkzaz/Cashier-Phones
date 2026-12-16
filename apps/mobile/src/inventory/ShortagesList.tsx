@@ -146,10 +146,12 @@ export function ShortagesList({
   const renderItem = ({ item, index }: { item: ShortageRow; index: number }) => {
     const selected = isShortageSelected(selection, item.product_id);
     const qty = selectedQtyFor(selection, item);
-    const supplier = item.last_supplier_name?.trim() || "بدون مورد";
+    const supplier = (item.saved_supplier_name ?? item.last_supplier_name)?.trim() || "بدون مورد";
     const statusChip = item.status === "out"
       ? { tone: "out" as const, label: "نفد" }
-      : { tone: "low" as const, label: "منخفض" };
+      : item.status === "manual"
+        ? { tone: "in_progress" as const, label: "محفوظ" }
+        : { tone: "low" as const, label: "منخفض" };
     return (
       <Pressable
         onPress={() => {

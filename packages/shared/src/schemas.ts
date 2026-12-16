@@ -271,11 +271,23 @@ export const shortageExportSchema = z.object({
       z.object({
         product_id: z.coerce.number().int().positive(),
         qty_requested: z.coerce.number().int().min(1),
+        supplier_id: z.coerce.number().int().positive().optional(),
       }),
     )
     .min(1)
     .max(500),
   include_last_cost: z.boolean().default(false),
+});
+
+export const shortageItemUpsertSchema = z.object({
+  product_id: z.coerce.number().int().positive(),
+  qty_needed: z.coerce.number().int().min(1),
+  supplier_id: z.coerce.number().int().positive().nullable().optional(),
+  note: z.string().trim().max(300).optional().default(""),
+});
+
+export const shortageItemStatusSchema = z.object({
+  status: z.enum(["open", "ordered"]),
 });
 export const phoneNewBatchItemSchema = z.object({
   storage: optionalText(40),

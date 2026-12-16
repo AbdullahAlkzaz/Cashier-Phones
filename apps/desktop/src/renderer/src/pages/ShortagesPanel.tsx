@@ -15,11 +15,18 @@ type ShortageRow = {
   category_name: string | null;
   current_qty: number;
   min_qty: number;
-  status: "out" | "low";
+  status: "out" | "low" | "manual";
   suggested_qty: number;
   last_supplier_id: number | null;
   last_supplier_name: string | null;
   last_unit_cost?: number | null;
+  shortage_item_id?: number | null;
+  saved_qty_needed?: number | null;
+  saved_supplier_id?: number | null;
+  saved_supplier_name?: string | null;
+  saved_note?: string | null;
+  saved_status?: "open" | "ordered" | null;
+  is_auto_shortage?: number;
 };
 type Page<T> = { items: T[]; page: number; page_size: number; total: number; out_count: number; low_count: number };
 
@@ -368,6 +375,9 @@ export function ShortagesPanel() {
                     const checked = selected.has(r.product_id);
                     const qty = qtyById.get(r.product_id) ?? r.suggested_qty;
                     const shortage = Math.max(r.min_qty - r.current_qty, 0);
+                    const statusLabel = r.status === "out" ? "نفد" : r.status === "manual" ? "محفوظ" : "منخفض";
+                    const statusClass = r.status === "out" ? "bg-red-50 text-red-700" : r.status === "manual" ? "bg-blue-50 text-blue-700" : "bg-amber-50 text-amber-700";
+                    const supplierLabel = (r.saved_supplier_name ?? r.last_supplier_name) || "بدون مورد";
                     return (
                       <tr
                         key={r.product_id}

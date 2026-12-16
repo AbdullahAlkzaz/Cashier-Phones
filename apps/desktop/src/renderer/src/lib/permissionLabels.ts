@@ -57,6 +57,7 @@ export const PERMISSION_LABELS: Record<string, string> = {
   "action.product.manage": "إدارة المنتجات",
   "action.inventory.import": "استيراد المخزون",
   "action.shortages.export": "تصدير النواقص إلى Excel",
+  "action.shortages.manage": "إدارة قائمة النواقص",
   "action.stocktake.count": "عدّ الجرد",
   "action.stocktake.approve": "اعتماد الجرد",
   "action.phone.manage": "إدارة الهواتف",

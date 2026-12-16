@@ -61,6 +61,7 @@ describe("migrations", () => {
       "0039_stocktake.sql",
       "0040_idempotency_keys.sql",
       "0041_device_catalog.sql",
+      "0042_shortage_items.sql",
     ]);
     expect(migrate(d)).toEqual([]);
     const n = (
@@ -70,7 +71,7 @@ describe("migrations", () => {
         )
         .get() as { c: number }
     ).c;
-    expect(n).toBe(59); // ... 0036 adds search_fts plus its five FTS5 shadow tables; 0039 adds stock_count_unknowns; 0040 adds idempotency_keys; 0041 adds device_brands and device_models
+    expect(n).toBe(60); // ... 0036 adds search_fts plus its five FTS5 shadow tables; 0039 adds stock_count_unknowns; 0040 adds idempotency_keys; 0041 adds device_brands and device_models; 0042 adds shortage_items
     expect(
       (
         d

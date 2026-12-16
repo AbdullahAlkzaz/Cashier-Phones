@@ -18,6 +18,8 @@ import {
   productListSchema,
   productUpdateSchema,
   shortageExportSchema,
+  shortageItemStatusSchema,
+  shortageItemUpsertSchema,
   shortageListSchema,
   can,
 } from "@cashier/shared";
@@ -217,6 +219,23 @@ export function registerInventoryRoutes(
       .header("content-disposition", 'attachment; filename="shortages.xlsx"')
       .type(IMPORT_XLSX_TYPE)
       .send(buffer);
+  });
+  app.get("/api/v1/inventory/shortages/items", async () => {
+    return shortagesService.listShortageItems(db);
+  });
+  app.post("/api/v1/inventory/shortages/items", async (request) => {
+    const body = shortageItemUpsertSchema.parse(request.body);
+    const ctx = requestAuth(request);
+    return shortagesService.upsertShortageItem(db, body, { user_id: ctx?.userId ?? null, device_id: ctx?.deviceId ?? null });
+  });
+  app.patch("/api/v1/inventory/shortages/items/:id", async (request) => {
+    const body = shortageItemStatusSchema.parse(request.body);
+    const ctx = requestAuth(request);
+    return shortagesService.setShortageItemStatus(db, id(request), body.status, { user_id: ctx?.userId ?? null, device_id: ctx?.deviceId ?? null });
+  });
+  app.delete("/api/v1/inventory/shortages/items/:id", async (request) => {
+    const ctx = requestAuth(request);
+    return shortagesService.deleteShortageItem(db, id(request), { user_id: ctx?.userId ?? null, device_id: ctx?.deviceId ?? null });
   });
   app.get(
     "/api/v1/inventory/import/template",

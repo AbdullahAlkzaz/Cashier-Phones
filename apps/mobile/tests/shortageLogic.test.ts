@@ -99,10 +99,10 @@ describe("shortageSummaryCounts", () => {
 });
 
 describe("shortageExportItems", () => {
-  it("maps selection to export payload items", () => {
+  it("maps selection to export payload items (includes supplier when known)", () => {
     let s = emptyShortageSelection();
     s = toggleShortageRow(s, rows[0]!, true);
     s = setShortageQty(s, rows[0]!, 7);
-    expect(shortageExportItems(s)).toEqual([{ product_id: 1, qty_requested: 7 }]);
+    expect(shortageExportItems(s)).toEqual([{ product_id: 1, qty_requested: 7, supplier_id: 10 }]);
   });
 });

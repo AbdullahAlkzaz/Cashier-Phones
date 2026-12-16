@@ -53,6 +53,7 @@ export const PERMISSION_GROUPS: PermissionGroup[] = [
       "action.product.manage",
       "action.phone.manage",
       "action.shortages.export",
+      "action.shortages.manage",
       "view.cost",
       "view.shortages",
     ],
@@ -170,6 +171,7 @@ export function permissionLabel(name: string): string {
     "settings.read_minimal": "قراءة الأساسيات",
     "view.shortages": "عرض النواقص",
     "action.shortages.export": "تصدير النواقص إلى Excel",
+    "action.shortages.manage": "إدارة قائمة النواقص",
   };
   if (labels[name]) return labels[name]!;
   const areas: Record<string, string> = {

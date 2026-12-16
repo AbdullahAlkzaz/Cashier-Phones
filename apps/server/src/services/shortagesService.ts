@@ -1,6 +1,6 @@
 import ExcelJS from "exceljs";
 import type { Db } from "../db/index.js";
-import { Errors } from "../errors.js";
+import { AppError, Errors } from "../errors.js";
 import * as repo from "../repositories/inventoryRepository.js";
 
 export function getShortages(
@@ -15,6 +15,108 @@ export function getShortages(
     page: input.page,
     pageSize: input.page_size,
   });
+}
+
+export function listShortageItems(db: Db) {
+  return repo.listShortageItems(db);
+}
+
+export function upsertShortageItem(
+  db: Db,
+  input: { product_id: number; qty_needed: number; supplier_id?: number | null; note?: string },
+  actor?: { user_id?: number | null; device_id?: number | null },
+) {
+  const product = db.prepare("SELECT id, name FROM products WHERE id = ? AND is_active = 1").get(input.product_id) as { id: number; name: string } | undefined;
+  if (!product) throw Errors.productNotFound();
+  const supplierId = input.supplier_id ?? null;
+  if (supplierId != null) {
+    const supplier = db.prepare("SELECT id FROM suppliers WHERE id = ?").get(supplierId) as { id: number } | undefined;
+    if (!supplier) throw Errors.supplierNotFound();
+  }
+  const note = input.note?.trim() || null;
+  return db.transaction(() => {
+    const existing = repo.findOpenShortageItemByProduct(db, input.product_id);
+    let id: number;
+    let action: "shortage_item.create" | "shortage_item.update";
+    if (existing) {
+      repo.updateShortageItem(db, existing.id, { qty_needed: input.qty_needed, supplier_id: supplierId, note });
+      id = existing.id;
+      action = "shortage_item.update";
+    } else {
+      id = repo.insertShortageItem(db, {
+        product_id: input.product_id,
+        qty_needed: input.qty_needed,
+        supplier_id: supplierId,
+        note,
+        created_by: actor?.user_id ?? null,
+      });
+      action = "shortage_item.create";
+    }
+    db.prepare(
+      "INSERT INTO audit_log(at, device_name, action, entity, entity_id, before_json, after_json, user_id, device_id) VALUES (datetime('now'), NULL, ?, 'shortage_item', ?, ?, ?, ?, ?)"
+    ).run(
+      action,
+      id,
+      existing ? JSON.stringify({ qty_needed: existing.qty_needed, supplier_id: existing.supplier_id, note: existing.note, status: existing.status }) : null,
+      JSON.stringify({ product_id: input.product_id, qty_needed: input.qty_needed, supplier_id: supplierId, note, status: "open" }),
+      actor?.user_id ?? null,
+      actor?.device_id ?? null,
+    );
+    return repo.findShortageItemById(db, id);
+  })();
+}
+
+export function setShortageItemStatus(
+  db: Db,
+  id: number,
+  status: "open" | "ordered",
+  actor?: { user_id?: number | null; device_id?: number | null },
+) {
+  const existing = repo.findShortageItemById(db, id);
+  if (!existing) throw new AppError(404, "SHORTAGE_ITEM_NOT_FOUND", "عنصر النواقص غير موجود");
+  if (status === "open") {
+    const other = repo.findOpenShortageItemByProduct(db, existing.product_id);
+    if (other && other.id !== id) {
+      throw new AppError(409, "SHORTAGE_ITEM_ALREADY_OPEN", "هذا الصنف موجود بالفعل في النواقص المفتوحة");
+    }
+  }
+  return db.transaction(() => {
+    repo.setShortageItemStatus(db, id, status);
+    db.prepare(
+      "INSERT INTO audit_log(at, device_name, action, entity, entity_id, before_json, after_json, user_id, device_id) VALUES (datetime('now'), NULL, ?, 'shortage_item', ?, ?, ?, ?, ?)"
+    ).run(
+      status === "ordered" ? "shortage_item.order" : "shortage_item.reopen",
+      id,
+      JSON.stringify({ status: existing.status }),
+      JSON.stringify({ status }),
+      actor?.user_id ?? null,
+      actor?.device_id ?? null,
+    );
+    return repo.findShortageItemById(db, id);
+  })();
+}
+
+export function deleteShortageItem(
+  db: Db,
+  id: number,
+  actor?: { user_id?: number | null; device_id?: number | null },
+) {
+  const existing = repo.findShortageItemById(db, id);
+  if (!existing) throw new AppError(404, "SHORTAGE_ITEM_NOT_FOUND", "عنصر النواقص غير موجود");
+  return db.transaction(() => {
+    repo.deleteShortageItem(db, id);
+    db.prepare(
+      "INSERT INTO audit_log(at, device_name, action, entity, entity_id, before_json, after_json, user_id, device_id) VALUES (datetime('now'), NULL, ?, 'shortage_item', ?, ?, ?, ?, ?)"
+    ).run(
+      "shortage_item.delete",
+      id,
+      JSON.stringify({ product_id: existing.product_id, qty_needed: existing.qty_needed, supplier_id: existing.supplier_id, status: existing.status }),
+      null,
+      actor?.user_id ?? null,
+      actor?.device_id ?? null,
+    );
+    return { ok: true as const };
+  })();
 }
 
 function cairoDate(now = new Date()): string {
@@ -54,7 +156,7 @@ async function xlsxBuffer(workbook: ExcelJS.Workbook): Promise<Buffer> {
 
 export async function buildShortagesExport(
   db: Db,
-  input: { items: Array<{ product_id: number; qty_requested: number }>; include_last_cost: boolean },
+  input: { items: Array<{ product_id: number; qty_requested: number; supplier_id?: number }>; include_last_cost: boolean },
   now = new Date(),
 ): Promise<Buffer> {
   const ids = input.items.map((i) => i.product_id);
@@ -69,10 +171,24 @@ export async function buildShortagesExport(
 
   // Preserve client order but use server data. Merge duplicate product_ids by summing qty.
   const qtyById = new Map<number, number>();
+  // manual supplier override: first explicit supplier_id wins for a duplicated product
+  const supplierOverrideById = new Map<number, number>();
   for (const item of input.items) {
     qtyById.set(item.product_id, (qtyById.get(item.product_id) ?? 0) + item.qty_requested);
+    if (item.supplier_id != null && !supplierOverrideById.has(item.product_id)) {
+      supplierOverrideById.set(item.product_id, item.supplier_id);
+    }
   }
   const orderedIds = uniqueIds;
+
+  const supplierNameCache = new Map<number, string | null>();
+  const supplierName = (supplierId: number): string | null => {
+    if (supplierNameCache.has(supplierId)) return supplierNameCache.get(supplierId) ?? null;
+    const row = db.prepare("SELECT name FROM suppliers WHERE id = ?").get(supplierId) as { name: string } | undefined;
+    const name = row?.name?.trim() || null;
+    supplierNameCache.set(supplierId, name);
+    return name;
+  };
 
   type ExportRow = {
     name: string;
@@ -83,12 +199,16 @@ export async function buildShortagesExport(
   };
   const exportRows: ExportRow[] = orderedIds.map((id) => {
     const row = byId.get(id)!;
+    const overrideId = supplierOverrideById.get(id);
+    const supplier_name = overrideId != null
+      ? (supplierName(overrideId) ?? row.saved_supplier_name?.trim() ?? row.last_supplier_name?.trim() ?? null)
+      : (row.saved_supplier_name?.trim() ?? row.last_supplier_name?.trim() ?? null);
     return {
       name: row.name,
       barcode: row.barcode,
       qty_requested: qtyById.get(id)!,
       last_unit_cost: row.last_unit_cost,
-      supplier_name: row.last_supplier_name?.trim() || null,
+      supplier_name,
     };
   });
 

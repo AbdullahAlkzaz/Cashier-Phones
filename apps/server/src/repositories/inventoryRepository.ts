@@ -815,11 +815,18 @@ export interface ShortageRow {
   category_name: string | null;
   current_qty: number;
   min_qty: number;
-  status: "out" | "low";
+  status: "out" | "low" | "manual";
   suggested_qty: number;
   last_supplier_id: number | null;
   last_supplier_name: string | null;
   last_unit_cost: number | null;
+  shortage_item_id: number | null;
+  saved_qty_needed: number | null;
+  saved_supplier_id: number | null;
+  saved_supplier_name: string | null;
+  saved_note: string | null;
+  saved_status: "open" | "ordered" | null;
+  is_auto_shortage: number;
 }
 
 export interface ShortagePage extends Page<ShortageRow> {
@@ -838,31 +845,28 @@ export function listShortages(
     pageSize: number;
   },
 ): ShortagePage {
-  const where = ["b.current_qty <= b.min_qty"];
+  const where = ["1=1"];
   const params: Array<string | number> = [];
   if (input.search) {
     const pattern = likePattern(input.search);
     where.push(
-      "(b.name LIKE ? ESCAPE '\\' COLLATE NOCASE OR COALESCE(b.sku, '') LIKE ? ESCAPE '\\' COLLATE NOCASE OR COALESCE(b.barcode, '') LIKE ? ESCAPE '\\' COLLATE NOCASE)",
+      "(name LIKE ? ESCAPE '\\' COLLATE NOCASE OR COALESCE(sku, '') LIKE ? ESCAPE '\\' COLLATE NOCASE OR COALESCE(barcode, '') LIKE ? ESCAPE '\\' COLLATE NOCASE)",
     );
     params.push(pattern, pattern, pattern);
   }
   if (input.categoryId !== undefined) {
-    where.push("b.category_id = ?");
+    where.push("category_id = ?");
     params.push(input.categoryId);
   }
   if (input.supplierId === 0) {
-    where.push("lp.last_supplier_id IS NULL");
+    where.push("effective_supplier_id IS NULL");
   } else if (input.supplierId !== undefined) {
-    where.push("lp.last_supplier_id = ?");
+    where.push("effective_supplier_id = ?");
     params.push(input.supplierId);
   }
   const filter = where.join(" AND ");
   const base = `
     WITH balances AS (${SHORTAGE_BALANCES_CTE}),
-    shortages AS (
-      SELECT * FROM balances WHERE current_qty <= min_qty
-    ),
     last_purchase AS (
       SELECT pi.product_id,
              pi.unit_cost AS last_unit_cost,
@@ -872,7 +876,7 @@ export function listShortages(
       JOIN purchase_invoices pur ON pur.id = pi.invoice_id
       LEFT JOIN suppliers s ON s.id = pur.supplier_id
       WHERE pur.status = 'posted'
-        AND pi.product_id IN (SELECT id FROM shortages)
+        AND pi.product_id IN (SELECT id FROM balances)
         AND pi.id = (
           SELECT pi2.id FROM purchase_items pi2
           JOIN purchase_invoices pur2 ON pur2.id = pi2.invoice_id
@@ -880,17 +884,46 @@ export function listShortages(
           ORDER BY pur2.invoice_date DESC, pur2.id DESC, pi2.id DESC
           LIMIT 1
         )
+    ),
+    saved AS (
+      SELECT si.id AS shortage_item_id,
+             si.product_id,
+             si.qty_needed AS saved_qty_needed,
+             si.supplier_id AS saved_supplier_id,
+             ss.name AS saved_supplier_name,
+             si.note AS saved_note,
+             si.status AS saved_status
+      FROM shortage_items si
+      LEFT JOIN suppliers ss ON ss.id = si.supplier_id
+      WHERE si.status = 'open'
+    ),
+    merged AS (
+      SELECT b.id AS product_id, b.name, b.sku, b.barcode, b.category_name,
+             b.current_qty, b.min_qty,
+             CASE
+               WHEN b.current_qty <= 0 THEN 'out'
+               WHEN b.current_qty <= b.min_qty THEN 'low'
+               ELSE 'manual'
+             END AS status,
+             CASE WHEN b.current_qty <= b.min_qty THEN 1 ELSE 0 END AS is_auto_shortage,
+             COALESCE(sv.saved_qty_needed, MAX(b.min_qty - b.current_qty, 1)) AS suggested_qty,
+             COALESCE(sv.saved_supplier_id, lp.last_supplier_id) AS effective_supplier_id,
+             COALESCE(sv.saved_supplier_name, lp.last_supplier_name) AS effective_supplier_name,
+             lp.last_supplier_id,
+             lp.last_supplier_name,
+             lp.last_unit_cost,
+             sv.shortage_item_id,
+             sv.saved_qty_needed,
+             sv.saved_supplier_id,
+             sv.saved_supplier_name,
+             sv.saved_note,
+             sv.saved_status
+      FROM balances b
+      LEFT JOIN last_purchase lp ON lp.product_id = b.id
+      LEFT JOIN saved sv ON sv.product_id = b.id
+      WHERE b.current_qty <= b.min_qty OR sv.shortage_item_id IS NOT NULL
     )
-    SELECT b.id AS product_id, b.name, b.sku, b.barcode, b.category_name,
-           b.current_qty, b.min_qty,
-           CASE WHEN b.current_qty <= 0 THEN 'out' ELSE 'low' END AS status,
-           MAX(b.min_qty - b.current_qty, 1) AS suggested_qty,
-           lp.last_supplier_id,
-           lp.last_supplier_name,
-           lp.last_unit_cost
-    FROM shortages b
-    LEFT JOIN last_purchase lp ON lp.product_id = b.id
-    WHERE ${filter}
+    SELECT * FROM merged WHERE ${filter}
   `;
   const counts = db
     .prepare(
@@ -909,8 +942,12 @@ export function listShortages(
   const offset = (input.page - 1) * input.pageSize;
   const items = db
     .prepare(
-      `SELECT * FROM (${base}) WHERE 1=1${statusFilter}
-       ORDER BY CASE WHEN status = 'out' THEN 0 ELSE 1 END, (min_qty - current_qty) DESC, name COLLATE NOCASE, product_id
+      `SELECT * FROM (${base} ${statusFilter})
+       ORDER BY CASE WHEN status = 'out' THEN 0 WHEN status = 'low' THEN 1 ELSE 2 END,
+                CASE WHEN is_auto_shortage = 1 THEN 0 ELSE 1 END,
+                (min_qty - current_qty) DESC,
+                name COLLATE NOCASE,
+                product_id
        LIMIT ? OFFSET ?`,
     )
     .all(...params, input.pageSize, offset) as ShortageRow[];
@@ -931,6 +968,8 @@ export interface ShortageExportRow {
   last_supplier_id: number | null;
   last_supplier_name: string | null;
   last_unit_cost: number | null;
+  saved_supplier_id: number | null;
+  saved_supplier_name: string | null;
 }
 
 export function getProductsForShortageExport(
@@ -964,14 +1003,109 @@ export function getProductsForShortageExport(
           ORDER BY pur2.invoice_date DESC, pur2.id DESC, pi2.id DESC
           LIMIT 1
         )
+    ),
+    saved AS (
+      SELECT si.product_id, si.supplier_id AS saved_supplier_id, ss.name AS saved_supplier_name
+      FROM shortage_items si
+      LEFT JOIN suppliers ss ON ss.id = si.supplier_id
+      WHERE si.status = 'open' AND si.product_id IN (${placeholders})
     )
     SELECT t.id AS product_id, t.name, t.barcode,
            lp.last_supplier_id,
            lp.last_supplier_name,
-           lp.last_unit_cost
+           lp.last_unit_cost,
+           sv.saved_supplier_id,
+           sv.saved_supplier_name
     FROM target t
     LEFT JOIN last_purchase lp ON lp.product_id = t.id
+    LEFT JOIN saved sv ON sv.product_id = t.id
   `,
     )
-    .all(...productIds, ...productIds) as ShortageExportRow[];
+    .all(...productIds, ...productIds, ...productIds) as ShortageExportRow[];
+}
+
+export interface ShortageItemRow {
+  id: number;
+  product_id: number;
+  product_name: string;
+  current_qty: number;
+  min_qty: number;
+  qty_needed: number;
+  supplier_id: number | null;
+  supplier_name: string | null;
+  note: string | null;
+  status: "open" | "ordered";
+  created_by: number | null;
+  created_at: string;
+  ordered_at: string | null;
+}
+
+export function listShortageItems(db: Db): ShortageItemRow[] {
+  return db.prepare(`
+    SELECT si.id, si.product_id, p.name AS product_name,
+           COALESCE((SELECT SUM(sm.qty_change) FROM stock_movements sm WHERE sm.product_id = p.id), 0) AS current_qty,
+           p.min_qty, si.qty_needed, si.supplier_id, s.name AS supplier_name,
+           si.note, si.status, si.created_by, si.created_at, si.ordered_at
+    FROM shortage_items si
+    JOIN products p ON p.id = si.product_id
+    LEFT JOIN suppliers s ON s.id = si.supplier_id
+    ORDER BY CASE WHEN si.status='open' THEN 0 ELSE 1 END, si.created_at DESC, si.id DESC
+  `).all() as ShortageItemRow[];
+}
+
+export function findShortageItemById(db: Db, id: number): ShortageItemRow | undefined {
+  return db.prepare(`
+    SELECT si.id, si.product_id, p.name AS product_name,
+           COALESCE((SELECT SUM(sm.qty_change) FROM stock_movements sm WHERE sm.product_id = p.id), 0) AS current_qty,
+           p.min_qty, si.qty_needed, si.supplier_id, s.name AS supplier_name,
+           si.note, si.status, si.created_by, si.created_at, si.ordered_at
+    FROM shortage_items si
+    JOIN products p ON p.id = si.product_id
+    LEFT JOIN suppliers s ON s.id = si.supplier_id
+    WHERE si.id = ?
+  `).get(id) as ShortageItemRow | undefined;
+}
+
+export function findOpenShortageItemByProduct(db: Db, productId: number): ShortageItemRow | undefined {
+  return db.prepare(`
+    SELECT si.id, si.product_id, p.name AS product_name,
+           COALESCE((SELECT SUM(sm.qty_change) FROM stock_movements sm WHERE sm.product_id = p.id), 0) AS current_qty,
+           p.min_qty, si.qty_needed, si.supplier_id, s.name AS supplier_name,
+           si.note, si.status, si.created_by, si.created_at, si.ordered_at
+    FROM shortage_items si
+    JOIN products p ON p.id = si.product_id
+    LEFT JOIN suppliers s ON s.id = si.supplier_id
+    WHERE si.product_id = ? AND si.status = 'open'
+    LIMIT 1
+  `).get(productId) as ShortageItemRow | undefined;
+}
+
+export function insertShortageItem(db: Db, input: {
+  product_id: number; qty_needed: number; supplier_id: number | null; note: string | null; created_by: number | null;
+}): number {
+  const info = db.prepare(`
+    INSERT INTO shortage_items(product_id, qty_needed, supplier_id, note, status, created_by, created_at)
+    VALUES (?, ?, ?, ?, 'open', ?, datetime('now'))
+  `).run(input.product_id, input.qty_needed, input.supplier_id, input.note, input.created_by);
+  return Number(info.lastInsertRowid);
+}
+
+export function updateShortageItem(db: Db, id: number, input: {
+  qty_needed: number; supplier_id: number | null; note: string | null;
+}): void {
+  db.prepare(`
+    UPDATE shortage_items SET qty_needed = ?, supplier_id = ?, note = ? WHERE id = ?
+  `).run(input.qty_needed, input.supplier_id, input.note, id);
+}
+
+export function setShortageItemStatus(db: Db, id: number, status: "open" | "ordered"): void {
+  db.prepare(`
+    UPDATE shortage_items
+    SET status = ?, ordered_at = CASE WHEN ? = 'ordered' THEN datetime('now') ELSE NULL END
+    WHERE id = ?
+  `).run(status, status, id);
+}
+
+export function deleteShortageItem(db: Db, id: number): void {
+  db.prepare(`DELETE FROM shortage_items WHERE id = ?`).run(id);
 }

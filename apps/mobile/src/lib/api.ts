@@ -140,11 +140,18 @@ export interface ShortageRow {
   category_name: string | null;
   current_qty: number;
   min_qty: number;
-  status: "out" | "low";
+  status: "out" | "low" | "manual";
   suggested_qty: number;
   last_supplier_id: number | null;
   last_supplier_name: string | null;
   last_unit_cost?: number | null;
+  shortage_item_id?: number | null;
+  saved_qty_needed?: number | null;
+  saved_supplier_id?: number | null;
+  saved_supplier_name?: string | null;
+  saved_note?: string | null;
+  saved_status?: "open" | "ordered" | null;
+  is_auto_shortage?: number;
 }
 
 export interface ShortagePage {
@@ -1184,7 +1191,7 @@ export const api = {
     const suffix = qs.toString();
     return request<ShortagePage>(`/inventory/shortages${suffix ? `?${suffix}` : ""}`);
   },
-  exportShortages: async (body: { items: Array<{ product_id: number; qty_requested: number }>; include_last_cost: boolean }) =>
+  exportShortages: async (body: { items: Array<{ product_id: number; qty_requested: number; supplier_id?: number }>; include_last_cost: boolean }) =>
     apiDownloadPost(await appDeps(), "/inventory/shortages/export", body),
   listCategories: () => request<CategoryListItem[]>("/categories"),
   createProduct: (body: ProductWriteBody) =>

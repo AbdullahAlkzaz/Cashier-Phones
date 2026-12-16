@@ -6,6 +6,8 @@ export interface ShortageRowLike {
   suggested_qty: number;
   last_supplier_id: number | null;
   last_supplier_name: string | null;
+  saved_supplier_id?: number | null;
+  saved_supplier_name?: string | null;
 }
 
 export interface SelectedShortage {
@@ -63,11 +65,13 @@ export function toggleShortageRow(
 ): ShortageSelectionState {
   const next = { ...state.selected };
   if (selected) {
+    const supplierId = row.saved_supplier_id ?? row.last_supplier_id ?? null;
+    const supplierName = (row.saved_supplier_name ?? row.last_supplier_name) ?? null;
     next[row.product_id] = {
       product_id: row.product_id,
       name: row.name,
-      last_supplier_id: row.last_supplier_id ?? null,
-      last_supplier_name: row.last_supplier_name ?? null,
+      last_supplier_id: supplierId,
+      last_supplier_name: supplierName,
       qty_requested: next[row.product_id]?.qty_requested ?? clampQty(row.suggested_qty),
     };
   } else {
@@ -168,9 +172,10 @@ export function shortageSummaryCounts(input: {
   return { out, low, total: out + low };
 }
 
-export function shortageExportItems(state: ShortageSelectionState): Array<{ product_id: number; qty_requested: number }> {
+export function shortageExportItems(state: ShortageSelectionState): Array<{ product_id: number; qty_requested: number; supplier_id?: number }> {
   return selectedShortages(state).map((row) => ({
     product_id: row.product_id,
     qty_requested: clampQty(row.qty_requested),
+    ...(row.last_supplier_id != null ? { supplier_id: row.last_supplier_id } : {}),
   }));
 }

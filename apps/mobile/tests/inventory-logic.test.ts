@@ -20,7 +20,9 @@ describe("inventory tabs", () => {
   it("shows only the tabs the user may open", () => {
     const onlyPhones = (name: string) => name === "tab.inventory.phones";
     expect(visibleInventoryTabs(onlyPhones).map((tab) => tab.key)).toEqual(["phones"]);
-    expect(visibleInventoryTabs(() => true).map((tab) => tab.key)).toEqual(["products", "phones"]);
+    expect(visibleInventoryTabs(() => true).map((tab) => tab.key)).toEqual(["products", "phones", "shortages"]);
+    const onlyShortages = (name: string) => name === "view.shortages";
+    expect(visibleInventoryTabs(onlyShortages).map((tab) => tab.key)).toEqual(["shortages"]);
     expect(visibleInventoryTabs(() => false)).toEqual([]);
   });
 });

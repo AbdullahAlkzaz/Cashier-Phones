@@ -7,13 +7,14 @@ import { useHideTabBar } from "../navigation/TabBarVisibility";
 import { useAuth } from "../state/AuthProvider";
 import { usePermissions } from "../state/PermissionsProvider";
 import { colors, layout, radii, spacing, typeScale } from "../theme";
-import { consumeAddPhone, consumeAddProduct, consumeOpenProduct, onAddPhoneRequest, onAddProductRequest } from "./intent";
+import { consumeAddPhone, consumeAddProduct, consumeOpenProduct, consumeOpenShortages, onAddPhoneRequest, onAddProductRequest, onOpenShortagesRequest } from "./intent";
 import { visibleInventoryTabs, type InventoryTab } from "./logic";
 import { PhoneFormScreen } from "./PhoneFormScreen";
 import { PhonesList } from "./PhonesList";
 import { ProductFormScreen } from "./ProductFormScreen";
 import { ProductProfile } from "./ProductProfile";
 import { ProductsList } from "./ProductsList";
+import { ShortagesList } from "./ShortagesList";
 
 type Mode =
   | { kind: "list" }
@@ -27,9 +28,10 @@ export function InventoryHome() {
   const { can } = usePermissions();
   const { handleError } = useAuth();
   const tabs = visibleInventoryTabs(can);
-  const [tab, setTab] = useState<InventoryTab>("products");
+  const [tab, setTab] = useState<InventoryTab>(() => (consumeOpenShortages() ? "shortages" : "products"));
   const canManageProducts = can("action.product.manage");
   const canManagePhones = can("action.phone.manage");
+  const canExportShortages = can("action.shortages.export");
   const [mode, setMode] = useState<Mode>(() => {
     const openProductId = consumeOpenProduct();
     if (openProductId) return { kind: "detail", id: openProductId };
@@ -62,6 +64,17 @@ export function InventoryHome() {
         if (consumeAddPhone() && canManagePhones) setMode({ kind: "addPhone" });
       }),
     [canManagePhones],
+  );
+
+  useEffect(
+    () =>
+      onOpenShortagesRequest(() => {
+        if (consumeOpenShortages()) {
+          setMode({ kind: "list" });
+          setTab("shortages");
+        }
+      }),
+    [],
   );
 
   const [summary, setSummary] = useState<InventorySummary | null>(null);
@@ -194,6 +207,7 @@ export function InventoryHome() {
         />
       ) : null}
       {activeTab === "phones" ? <PhonesList {...shared} initialSearch={listSearch} /> : null}
+      {activeTab === "shortages" ? <ShortagesList {...shared} canExport={canExportShortages} /> : null}
       {activeTab === undefined ? <EmptyState message="لا توجد أقسام متاحة لحسابك في المخزون" /> : null}
     </View>
   );

@@ -1,7 +1,7 @@
 import { formatEGP } from "@cashier/shared";
 import type { PhoneListItem, ProductListItem } from "../lib/api";
 
-export type InventoryTab = "products" | "phones";
+export type InventoryTab = "products" | "phones" | "shortages";
 export type StockFilter = "all" | "low" | "out";
 export type ProductStatusFilter = "all" | "active" | "inactive";
 export type PhoneStatusFilter = "all" | PhoneListItem["status"];
@@ -10,6 +10,7 @@ export type ChipTone = "available" | "low" | "out" | "in_progress" | "canceled";
 export const INVENTORY_TABS = [
   { key: "products", label: "المنتجات", icon: "package", permission: "tab.inventory.products" },
   { key: "phones", label: "الهواتف", icon: "smartphone", permission: "tab.inventory.phones" },
+  { key: "shortages", label: "النواقص", icon: "triangle-alert", permission: "view.shortages" },
 ] as const;
 
 export function visibleInventoryTabs(can: (name: string) => boolean) {

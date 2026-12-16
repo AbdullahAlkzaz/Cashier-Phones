@@ -132,6 +132,31 @@ export interface InventorySummary {
   month: string;
 }
 
+export interface ShortageRow {
+  product_id: number;
+  name: string;
+  sku: string | null;
+  barcode: string | null;
+  category_name: string | null;
+  current_qty: number;
+  min_qty: number;
+  status: "out" | "low";
+  suggested_qty: number;
+  last_supplier_id: number | null;
+  last_supplier_name: string | null;
+  last_unit_cost?: number | null;
+}
+
+export interface ShortagePage {
+  items: ShortageRow[];
+  page: number;
+  page_size: number;
+  total: number;
+  out_count: number;
+  low_count: number;
+}
+
+
 export interface ProductListResponse {
   items: ProductListItem[];
   page: number;
@@ -863,6 +888,73 @@ async function fetchOnce(
   }
 }
 
+async function fetchBinaryOnce(
+  fetcher: FetchLike,
+  url: string,
+  init: RequestInit,
+  timeoutMs: number = REQUEST_TIMEOUT_MS,
+): Promise<{ response: FetchResponseLike; bytes: ArrayBuffer; text: string | null; contentDisposition: string | null }> {
+  const controller = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+
+  try {
+    const response = await fetcher(url, { ...init, signal: controller.signal });
+    const full = response as unknown as {
+      arrayBuffer?: () => Promise<ArrayBuffer>;
+      text?: () => Promise<string>;
+      headers?: { get?: (name: string) => string | null };
+    };
+    const bytes = full.arrayBuffer ? await full.arrayBuffer() : new ArrayBuffer(0);
+    let text: string | null = null;
+    try {
+      text = new TextDecoder().decode(bytes);
+    } catch {
+      text = null;
+    }
+    if (timedOut) throw new ApiError(0, "TIMEOUT", "انتهت مهلة الاتصال بالخادم");
+    const contentDisposition = full.headers?.get?.("content-disposition") ?? null;
+    return { response, bytes, text, contentDisposition };
+  } catch (error) {
+    if (timedOut) throw new ApiError(0, "TIMEOUT", "انتهت مهلة الاتصال بالخادم");
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Binary POST (e.g. xlsx export). Same credentials/headers as apiRequest; never retried automatically. */
+export async function apiDownloadPost(
+  deps: ApiDeps,
+  path: string,
+  body: unknown,
+): Promise<{ bytes: ArrayBuffer; filename: string | null }> {
+  const baseUrl = await deps.baseUrl();
+  if (!baseUrl) throw new ApiError(0, "NO_CONNECTION", "لا يوجد اتصال بالخادم");
+
+  const secrets = await deps.getSecrets();
+  const fetcher: FetchLike = deps.fetcher ?? ((url, init) => globalThis.fetch(url, init));
+  const baseHeaders = buildHeaders(secrets, {}, true);
+  const init: RequestInit = {
+    method: "POST",
+    headers: baseHeaders,
+    body: JSON.stringify(body),
+  };
+  const result = await fetchBinaryOnce(fetcher, `${baseUrl}/api/v1${path}`, init, 60_000);
+  if (!result.response.ok) {
+    let payload: unknown = undefined;
+    if (result.text) {
+      try { payload = JSON.parse(result.text); } catch { payload = undefined; }
+    }
+    throw errorFromResponse(result.response.status, payload);
+  }
+  const match = result.contentDisposition?.match(/filename="?([^";]+)"?/i) ?? null;
+  return { bytes: result.bytes, filename: match?.[1] ?? null };
+}
+
 export async function apiRequest<T>(
   deps: ApiDeps,
   path: string,
@@ -1074,6 +1166,26 @@ export const api = {
     return request<ProductListResponse>(`/products${suffix ? `?${suffix}` : ""}`);
   },
   getInventorySummary: () => request<InventorySummary>("/inventory/summary"),
+  listShortages: (params: {
+    search?: string;
+    supplier_id?: number;
+    category_id?: number;
+    status?: "all" | "out" | "low";
+    page?: number;
+    page_size?: number;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params.search) qs.set("search", params.search);
+    if (params.supplier_id !== undefined) qs.set("supplier_id", String(params.supplier_id));
+    if (params.category_id !== undefined) qs.set("category_id", String(params.category_id));
+    if (params.status) qs.set("status", params.status);
+    if (params.page) qs.set("page", String(params.page));
+    if (params.page_size) qs.set("page_size", String(params.page_size));
+    const suffix = qs.toString();
+    return request<ShortagePage>(`/inventory/shortages${suffix ? `?${suffix}` : ""}`);
+  },
+  exportShortages: async (body: { items: Array<{ product_id: number; qty_requested: number }>; include_last_cost: boolean }) =>
+    apiDownloadPost(await appDeps(), "/inventory/shortages/export", body),
   listCategories: () => request<CategoryListItem[]>("/categories"),
   createProduct: (body: ProductWriteBody) =>
     request<SavedProduct>("/products", { method: "POST", body }),

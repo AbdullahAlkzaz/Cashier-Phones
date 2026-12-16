@@ -58,3 +58,25 @@ export function onAddPhoneRequest(listener: () => void): () => void {
     phoneListeners.delete(listener);
   };
 }
+
+let requestedShortagesAt: number | null = null;
+const shortagesListeners = new Set<() => void>();
+
+export function requestOpenShortages(now: number = Date.now()): void {
+  requestedShortagesAt = now;
+  shortagesListeners.forEach((listener) => listener());
+}
+
+/** true once per request; a request nobody picked up for a while is dropped. */
+export function consumeOpenShortages(now: number = Date.now()): boolean {
+  const fresh = requestedShortagesAt !== null && now - requestedShortagesAt <= MAX_AGE_MS;
+  requestedShortagesAt = null;
+  return fresh;
+}
+
+export function onOpenShortagesRequest(listener: () => void): () => void {
+  shortagesListeners.add(listener);
+  return () => {
+    shortagesListeners.delete(listener);
+  };
+}

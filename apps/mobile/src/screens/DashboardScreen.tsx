@@ -26,7 +26,7 @@ import { colors, layout, radii, spacing, typeScale } from "../theme";
 import { GlobalSearchResults } from "./GlobalSearchResults";
 import { useGlobalSearch } from "./useGlobalSearch";
 import { searchResultNavigationTarget } from "./dashboardLogic";
-import { requestOpenProduct } from "../inventory/intent";
+import { requestOpenProduct, requestOpenShortages } from "../inventory/intent";
 import { requestOpenPurchase } from "../purchases/intent";
 import { requestOpenRepair } from "../repairs/intent";
 import { requestOpenSale } from "../sales/intent";
@@ -94,11 +94,15 @@ export function DashboardScreen() {
   const canSalesReport = can("tab.reports.sales");
   const canRepairsReport = can("tab.reports.repairs");
   const canReadyRepairs = can("page.repairs") && can("action.repair.deliver");
+  const canViewShortages = can("view.shortages");
 
   const [sales, setSales] = useState<LoadState<SalesReport>>({ status: "idle" });
   const [prevSales, setPrevSales] = useState<LoadState<SalesReport>>({ status: "idle" });
   const [repairs, setRepairs] = useState<LoadState<RepairsReport>>({ status: "idle" });
   const [ready, setReady] = useState<LoadState<RepairPage>>({ status: "idle" });
+
+  const [shortages, setShortages] = useState<LoadState<{ out_count: number; low_count: number }>>({ status: "idle" });
+  const shortagesSeq = useRef(0);
 
   const salesSeq = useRef(0);
   const repairsSeq = useRef(0);
@@ -179,6 +183,24 @@ export function DashboardScreen() {
     }
   }, [handleError]);
 
+  const loadShortages = useCallback(async () => {
+    const token = ++shortagesSeq.current;
+    setShortages({ status: "loading" });
+    try {
+      const data = await api.listShortages({ page: 1, page_size: 1, status: "all" });
+      if (token !== shortagesSeq.current) return;
+      setShortages({ status: "ready", data: { out_count: data.out_count ?? 0, low_count: data.low_count ?? 0 } });
+    } catch (e) {
+      const view = await handleError(e);
+      if (token !== shortagesSeq.current) return;
+      if (view.action !== "pairing" && view.action !== "reenterKey" && view.action !== "clearSession") {
+        setShortages({ status: "error", message: view.message });
+      } else {
+        setShortages({ status: "idle" });
+      }
+    }
+  }, [handleError]);
+
   useEffect(() => {
     if (canSalesReport) void loadSales(range);
     else {
@@ -204,17 +226,26 @@ export function DashboardScreen() {
     }
   }, [canReadyRepairs, loadReady]);
 
+  useEffect(() => {
+    if (canViewShortages) void loadShortages();
+    else {
+      shortagesSeq.current += 1;
+      setShortages({ status: "idle" });
+    }
+  }, [canViewShortages, loadShortages]);
+
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
     const jobs: Promise<void>[] = [];
     if (canSalesReport) jobs.push(loadSales(range));
     if (canRepairsReport) jobs.push(loadRepairs(range));
     if (canReadyRepairs) jobs.push(loadReady());
+    if (canViewShortages) jobs.push(loadShortages());
     await Promise.allSettled(jobs);
     setRefreshing(false);
-  }, [canSalesReport, canRepairsReport, canReadyRepairs, loadSales, loadRepairs, loadReady, range]);
+  }, [canSalesReport, canRepairsReport, canReadyRepairs, canViewShortages, loadSales, loadRepairs, loadReady, loadShortages, range]);
 
-  const hasAnyCard = canSalesReport || canRepairsReport || canReadyRepairs || search.hasQuery;
+  const hasAnyCard = canSalesReport || canRepairsReport || canReadyRepairs || canViewShortages || search.hasQuery;
 
   const readyItems: RepairRow[] = ready.status === "ready" ? ready.data.items.slice(0, 5) : [];
   const readyTotal = ready.status === "ready" ? ready.data.total : 0;
@@ -313,6 +344,34 @@ export function DashboardScreen() {
           />
         ) : null}
       </View>
+
+      {canViewShortages ? (
+        <Card style={styles.card}>
+          <SectionHeader
+            title="النواقص"
+            actionLabel="عرض النواقص"
+            onAction={() => {
+              requestOpenShortages();
+              navigate("inventory");
+            }}
+          />
+          {shortages.status === "loading" ? <LoadingState variant="summary" /> : null}
+          {shortages.status === "error" ? <CardError message={shortages.message} onRetry={() => void loadShortages()} /> : null}
+          {shortages.status === "ready" ? (
+            <View style={styles.shortageRow}>
+              <View style={styles.shortageMetric}>
+                <AppText style={[styles.shortageValue, { color: colors.red }]}>{formatCount(shortages.data.out_count)}</AppText>
+                <AppText style={styles.shortageLabel}>منتهي</AppText>
+              </View>
+              <View style={styles.metricDivider} />
+              <View style={styles.shortageMetric}>
+                <AppText style={[styles.shortageValue, { color: colors.amber }]}>{formatCount(shortages.data.low_count)}</AppText>
+                <AppText style={styles.shortageLabel}>قارب يخلص</AppText>
+              </View>
+            </View>
+          ) : null}
+        </Card>
+      ) : null}
 
       {canSalesReport ? (
         <Card style={styles.card}>
@@ -614,6 +673,25 @@ const styles = StyleSheet.create({
   changeValueWrap: { minWidth: 64, alignItems: "flex-end" },
   changeValue: { fontSize: 18, fontWeight: "800" },
   changeMuted: { color: colors.muted, ...typeScale.secondary },
+  shortageRow: {
+    flexDirection: "row",
+    alignItems: "stretch",
+    gap: spacing.sm,
+  },
+  shortageMetric: {
+    flex: 1,
+    minWidth: 0,
+    borderRadius: radii.input,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.lineSoft,
+    padding: spacing.md,
+    gap: 4,
+    alignItems: "center",
+  },
+  shortageValue: { fontSize: 22, fontWeight: "800", lineHeight: 28 },
+  shortageLabel: { color: colors.muted, ...typeScale.caption },
+  metricDivider: { width: 0 },
   chartSummaryRow: {
     gap: spacing.xs,
   },

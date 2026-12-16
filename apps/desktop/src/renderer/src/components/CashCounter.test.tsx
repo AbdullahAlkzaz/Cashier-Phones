@@ -10,9 +10,12 @@ describe("CashCounter", () => {
     const user = userEvent.setup();
     render(<CashCounter onChange={onChange} />);
 
-    await user.type(screen.getByLabelText("200 ج.م"), "٢");
-    await user.type(screen.getByLabelText("50 ج.م"), "1");
-    await user.type(screen.getByLabelText("0.50 ج.م"), "3");
+    await user.type(screen.getByLabelText("200 ج.م — باكو"), "0");
+    await user.type(screen.getByLabelText("200 ج.م — فراكشن"), "٢");
+    await user.type(screen.getByLabelText("50 ج.م — باكو"), "0");
+    await user.type(screen.getByLabelText("50 ج.م — فراكشن"), "1");
+    await user.type(screen.getByLabelText("0.50 ج.م — باكو"), "0");
+    await user.type(screen.getByLabelText("0.50 ج.م — فراكشن"), "3");
 
     expect(onChange).toHaveBeenLastCalledWith({
       total: 45150,
@@ -30,6 +33,7 @@ describe("CashCounter", () => {
           "25": { packs: 0, loose: 0 },
         },
       },
+      invalid: false,
     });
     expect(screen.getByText(/451.50/)).toBeTruthy();
   });

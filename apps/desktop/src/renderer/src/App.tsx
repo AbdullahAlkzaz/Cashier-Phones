@@ -60,6 +60,7 @@ function AppContent() {
   const [purchaseSupplierId, setPurchaseSupplierId] = useState<number | null>(
     null,
   );
+  const [receivePurchaseOrderId, setReceivePurchaseOrderId] = useState<number | null>(null);
   const [supplierFocusId, setSupplierFocusId] = useState<number | null>(null);
   // customer focus is managed inside AuthenticatedApp (debts tab)
   const [customerForSale, setCustomerForSale] = useState<SaleCustomer | null>(
@@ -137,6 +138,8 @@ function AppContent() {
         setPage={setPage}
         purchaseSupplierId={purchaseSupplierId}
         setPurchaseSupplierId={setPurchaseSupplierId}
+        receivePurchaseOrderId={receivePurchaseOrderId}
+        setReceivePurchaseOrderId={setReceivePurchaseOrderId}
         supplierFocusId={supplierFocusId}
         setSupplierFocusId={setSupplierFocusId}
         customerForSale={customerForSale}
@@ -152,6 +155,8 @@ export function AuthenticatedApp({
   setPage,
   purchaseSupplierId,
   setPurchaseSupplierId,
+  receivePurchaseOrderId = null,
+  setReceivePurchaseOrderId,
   supplierFocusId,
   setSupplierFocusId,
   customerForSale = null,
@@ -162,6 +167,8 @@ export function AuthenticatedApp({
   setPage: (page: PageKey) => void;
   purchaseSupplierId: number | null;
   setPurchaseSupplierId: (id: number | null) => void;
+  receivePurchaseOrderId?: number | null;
+  setReceivePurchaseOrderId?: (id: number | null) => void;
   supplierFocusId: number | null;
   setSupplierFocusId: (id: number | null) => void;
   customerForSale?: SaleCustomer | null;
@@ -229,11 +236,14 @@ export function AuthenticatedApp({
         focusProductId={focusOf("product")}
         focusPhoneId={focusOf("phone")}
         onFocusUsed={clearTarget}
+        onReceiveOrder={(id: number) => { setReceivePurchaseOrderId?.(id); setPage("purchases"); }}
       />
     ) : page === "purchases" ? (
       <PurchasesPage
         prefillSupplierId={purchaseSupplierId}
         onPrefillUsed={() => setPurchaseSupplierId(null)}
+        receiveOrderId={receivePurchaseOrderId}
+        onReceiveOrderUsed={() => setReceivePurchaseOrderId?.(null)}
         focusPurchaseId={focusOf("purchase")}
         onFocusUsed={clearTarget}
       />

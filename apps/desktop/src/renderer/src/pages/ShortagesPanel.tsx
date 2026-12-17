@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Download, Minus, Plus } from "lucide-react";
 import { api, apiBlobPost, ApiRequestError } from "../lib/api";
 import { usePermissions } from "../lib/usePermissions";
@@ -35,12 +35,14 @@ type ReviewItem = { product_id: number; name: string; qty_requested: number; sup
 
 const PAGE_SIZE = 20;
 
-export function ShortagesPanel() {
+type OpenPo = { id: number; number: number; supplier_name: string; kind: 'products'|'phones'; created_at: string; item_count: number; total_remaining: number; items?: Array<{ id:number; product_name:string|null; description:string|null; device_brand_name:string|null; device_model_name:string|null; qty_ordered:number; qty_received:number; qty_remaining:number; }>; };
+export function ShortagesPanel({ onReceiveOrder }: { onReceiveOrder?: (orderId: number) => void } = {}) {
   const { can } = usePermissions();
   const { toast } = useToast();
   const canViewCost = can("view.cost");
   const canExport = can("action.shortages.export");
   const canManage = can("action.shortages.manage");
+  const canManagePurchaseOrders = can("action.purchase_order.manage");
 
   const [categories, setCategories] = useState<Category[]>([]);
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
@@ -55,8 +57,9 @@ export function ShortagesPanel() {
   const [supplierId, setSupplierId] = useState("");
   const [categoryId, setCategoryId] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | "out" | "low" | "ordered">("all");
-  const [orderedItems, setOrderedItems] = useState<Array<{ id: number; product_id: number; product_name: string; qty_needed: number; supplier_name: string | null; status: "open" | "ordered"; ordered_at: string | null; note: string | null }>>([]);
+  const [openOrders, setOpenOrders] = useState<OpenPo[]>([]);
   const [orderedLoading, setOrderedLoading] = useState(false);
+  const [expandedPo, setExpandedPo] = useState<Set<number>>(new Set());
   const [page, setPage] = useState(1);
 
   const [selected, setSelected] = useState<Set<number>>(new Set());
@@ -88,6 +91,10 @@ export function ShortagesPanel() {
   const [reviewNotice, setReviewNotice] = useState<string | null>(null);
   const [reviewConflict, setReviewConflict] = useState<{ count: number; supplierId: number | null; supplierName: string } | null>(null);
   const [pendingExportDecision, setPendingExportDecision] = useState(false);
+  const [poRequestIds, setPoRequestIds] = useState<Record<number, string>>({});
+  const [poConflict, setPoConflict] = useState<{ supplierId: number; supplierName: string; openOrderNumber: number; openOrderId: number; items: ReviewItem[] } | null>(null);
+  const [poSaveNotice, setPoSaveNotice] = useState<string | null>(null);
+  const poRequestIdsRef = useRef<Record<number, string>>({});
 
   const loadSuppliers = useCallback(async () => {
     setSuppliersLoading(true);
@@ -157,17 +164,22 @@ export function ShortagesPanel() {
     setOrderedLoading(true);
     setError(null);
     try {
-      const data = await api<Array<{ id: number; product_id: number; product_name: string; qty_needed: number; supplier_name: string | null; status: "open" | "ordered"; ordered_at: string | null; note: string | null }>>("/inventory/shortages/items");
-      setOrderedItems((Array.isArray(data) ? data : []).filter((x) => x.status === "ordered"));
+      const data = await api<{ items: OpenPo[] }>("/purchase-orders?status=open&page=1&page_size=100");
+      const items = Array.isArray((data as any)?.items) ? (data as any).items : [];
+      // load details for remaining/items display
+      const detailed = await Promise.all(items.map(async (o: any) => {
+        try { return await api<OpenPo>(`/purchase-orders/${o.id}`); } catch { return o as OpenPo; }
+      }));
+      setOpenOrders(detailed);
     } catch (e) {
-      setError(e instanceof ApiRequestError ? e.messageAr : "تعذر تحميل الأصناف تحت الطلب");
+      setError(e instanceof ApiRequestError ? e.messageAr : "تعذر تحميل أوامر الشراء المفتوحة");
     } finally {
       setOrderedLoading(false);
     }
   }
 
   useEffect(() => {
-    if (statusFilter === "ordered") { void loadOrdered(); return; }
+    if (statusFilter === "ordered") { if (can("view.purchase_orders")) void loadOrdered(); return; }
     void load(page);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [page, debouncedSearch, supplierId, categoryId, statusFilter]);
@@ -434,6 +446,10 @@ export function ShortagesPanel() {
     setReviewSaveDefault(false);
     setReviewNotice(null);
     setReviewConflict(null);
+    setPoSaveNotice(null);
+    setPoConflict(null);
+    poRequestIdsRef.current = {};
+    setPoRequestIds({});
     setReviewOpen(true);
   }
 
@@ -466,79 +482,156 @@ export function ShortagesPanel() {
     if (reviewItems.length === 0 || reviewBusy) return;
     const missingSupplier = reviewItems.filter((it) => it.supplier_id == null).length;
     setReviewNotice(missingSupplier > 0 ? `${formatCount(missingSupplier)} صنف بدون مورد.` : null);
-    if (canManage) {
+    if (canManagePurchaseOrders) {
       setPendingExportDecision(true);
       return;
     }
     void runReviewExport(false);
   }
 
-  async function markReviewItemsOrdered(items: ReviewItem[]): Promise<{ ok: number; fail: number; remaining: ReviewItem[] }> {
-    let existing: any[] = [];
-    try {
-      const res = await api("/inventory/shortages/items");
-      existing = Array.isArray(res) ? res : [];
-    } catch {
-      existing = [];
+  async function createPurchaseOrdersFromReview(items: ReviewItem[]): Promise<{ okSuppliers: number; failed: Array<{ supplierId: number; supplierName: string; items: ReviewItem[]; message: string }>; skippedNoSupplier: number; conflict: boolean }> {
+    const withSupplier = items.filter((it) => it.supplier_id != null);
+    const skippedNoSupplier = items.length - withSupplier.length;
+    const groups = new Map<number, ReviewItem[]>();
+    for (const it of withSupplier) {
+      const sid = it.supplier_id as number;
+      const arr = groups.get(sid) ?? [];
+      arr.push(it);
+      groups.set(sid, arr);
     }
-    const byProduct = new Map<number, any>();
-    for (const row of existing) byProduct.set(Number(row.product_id), row);
-    const remaining: ReviewItem[] = [];
-    let ok = 0;
-    let fail = 0;
-    for (const it of items) {
-      try {
-        const ex = byProduct.get(it.product_id);
-        let savedId: number | null = null;
-        if (ex && ex.status === "ordered") {
-          await api(`/inventory/shortages/items/${ex.id}`, { method: "PATCH", body: { status: "open" } });
-          const saved = await api<{ id: number }>(`/inventory/shortages/items`, {
-            method: "POST",
-            body: {
-              product_id: it.product_id,
-              qty_needed: Math.max(1, Math.floor(Number(it.qty_requested) || 1)),
-              supplier_id: it.supplier_id ?? null,
-              note: it.saved_note ?? "",
-            },
-          });
-          savedId = Number(saved.id);
-        } else {
-          const saved = await api<{ id: number }>(`/inventory/shortages/items`, {
-            method: "POST",
-            body: {
-              product_id: it.product_id,
-              qty_needed: Math.max(1, Math.floor(Number(it.qty_requested) || 1)),
-              supplier_id: it.supplier_id ?? null,
-              ...(it.saved_note ? { note: it.saved_note } : {}),
-            },
-          });
-          savedId = Number(saved.id);
-        }
-        await api(`/inventory/shortages/items/${savedId}`, { method: "PATCH", body: { status: "ordered" } });
-        ok += 1;
-      } catch {
-        fail += 1;
-        remaining.push(it);
+    const failed: Array<{ supplierId: number; supplierName: string; items: ReviewItem[]; message: string }> = [];
+    let okSuppliers = 0;
+    // snapshot request ids so retry reuses them
+    const reqIds = { ...poRequestIdsRef.current };
+    for (const [supplierId] of groups.entries()) {
+      if (!reqIds[supplierId]) {
+        reqIds[supplierId] = (globalThis.crypto?.randomUUID?.() ?? `po-${Date.now()}-${Math.random()}-${supplierId}`).toString();
       }
     }
-    return { ok, fail, remaining };
+    if (Object.keys(reqIds).length !== Object.keys(poRequestIdsRef.current).length) { poRequestIdsRef.current = reqIds; setPoRequestIds(reqIds); }
+
+    for (const [supplierId, groupItems] of groups.entries()) {
+      const supplierName = reviewSupplierName(supplierId);
+      const request_id = reqIds[supplierId]!;
+      const payload = {
+        request_id,
+        supplier_id: supplierId,
+        kind: "products" as const,
+        items: groupItems.map((it) => ({ product_id: it.product_id, qty_ordered: Math.max(1, Math.floor(it.qty_requested || 1)) })),
+      };
+      try {
+        await api("/purchase-orders", { method: "POST", body: payload });
+        okSuppliers += 1;
+      } catch (e) {
+        if (e instanceof ApiRequestError && e.code === "OPEN_ORDER_EXISTS") {
+          const details = (e.details ?? {}) as any;
+          const openOrder = details.open_order ?? {};
+          setPoConflict({
+            supplierId,
+            supplierName,
+            openOrderNumber: Number(openOrder.number ?? 0),
+            openOrderId: Number(openOrder.id ?? 0),
+            items: groupItems,
+          });
+          // stop here; keep remaining suppliers unprocessed for retry after user decides
+          const remainingGroups = Array.from(groups.entries()).filter(([sid]) => sid !== supplierId && !failed.some((f) => f.supplierId === sid) && sid > supplierId);
+          // record groups not attempted yet as pending by returning them as failed-with-special code? simpler: just stop and let user retry.
+          // Mark unattempted suppliers (after this one) as failed so user can retry.
+          let seenCurrent = false;
+          for (const [sid, gItems] of groups.entries()) {
+            if (sid === supplierId) { seenCurrent = true; continue; }
+            if (seenCurrent) {
+              failed.push({ supplierId: sid, supplierName: reviewSupplierName(sid), items: gItems, message: "لم يتم الحفظ بعد — أعد المحاولة." });
+            }
+          }
+          return { okSuppliers, failed, skippedNoSupplier, conflict: true };
+        }
+        failed.push({ supplierId, supplierName, items: groupItems, message: e instanceof ApiRequestError ? e.messageAr : "تعذر حفظ أمر الشراء" });
+      }
+    }
+    return { okSuppliers, failed, skippedNoSupplier, conflict: false };
   }
 
-  async function runReviewExport(markOrdered: boolean) {
-    if (reviewItems.length === 0 || reviewBusy) return;
-    setPendingExportDecision(false);
+  async function resolvePoConflict(mode: "append" | "create_new") {
+    if (!poConflict || reviewBusy) return;
     setReviewBusy(true);
     try {
-      let markOk = 0;
-      let markFail = 0;
-      if (markOrdered && canManage) {
-        const markRes = await markReviewItemsOrdered(reviewItems);
-        markOk = markRes.ok;
-        markFail = markRes.fail;
-        if (markFail > 0) {
-          toast({ kind: "error", title: "تم جزئيًا", message: `تم تسجيل ${formatCount(markOk)} وباقي ${formatCount(markFail)}. هيكمل التصدير.` });
-        } else if (markOk > 0) {
-          toast({ kind: "success", title: "تم التسجيل", message: `تم تسجيل ${formatCount(markOk)} صنف كـ تحت الطلب.` });
+      const reqIds = { ...poRequestIdsRef.current };
+      if (!reqIds[poConflict.supplierId]) reqIds[poConflict.supplierId] = (globalThis.crypto?.randomUUID?.() ?? `po-${Date.now()}-${Math.random()}-${poConflict.supplierId}`).toString();
+      poRequestIdsRef.current = reqIds; setPoRequestIds(reqIds);
+      const body: any = {
+        request_id: reqIds[poConflict.supplierId],
+        supplier_id: poConflict.supplierId,
+        kind: "products",
+        items: poConflict.items.map((it) => ({ product_id: it.product_id, qty_ordered: Math.max(1, Math.floor(it.qty_requested || 1)) })),
+      };
+      if (mode === "append") body.append_to_order_id = poConflict.openOrderId;
+      if (mode === "create_new") body.create_new = true;
+      await api("/purchase-orders", { method: "POST", body });
+      toast({ kind: "success", title: "تم حفظ أمر الشراء", message: poConflict.supplierName });
+      setPoRequestIds(reqIds);
+      // remove resolved items from review list
+      const resolvedIds = new Set(poConflict.items.map((i) => i.product_id));
+      const remaining = reviewItems.filter((it) => !(it.supplier_id === poConflict.supplierId && resolvedIds.has(it.product_id)));
+      setReviewItems(remaining);
+      setPoConflict(null);
+      // continue saving remaining groups
+      if (remaining.some((it) => it.supplier_id != null)) {
+        const res = await createPurchaseOrdersFromReview(remaining);
+        if (res.okSuppliers > 0) toast({ kind: "success", title: "تم حفظ أوامر الشراء", message: `تم حفظ ${formatCount(res.okSuppliers)} أمر.` });
+        if (res.failed.length > 0) {
+          setPoSaveNotice(`باقي ${formatCount(res.failed.length)} مورد لم يتم حفظ أمره. أعد المحاولة.`);
+          // keep only failed supplier items + items without supplier
+          const failedSupplierIds = new Set(res.failed.map((f) => f.supplierId));
+          setReviewItems((prev) => prev.filter((it) => it.supplier_id == null || failedSupplierIds.has(it.supplier_id)));
+        } else if (!poConflict) {
+          // all saved
+        }
+        if (res.skippedNoSupplier > 0) {
+          setPoSaveNotice((prev) => [prev, `${formatCount(res.skippedNoSupplier)} صنف بدون مورد لم يُحفظ.`].filter(Boolean).join(" "));
+        }
+      } else {
+        const noSupplier = remaining.filter((it) => it.supplier_id == null).length;
+        if (noSupplier > 0) setPoSaveNotice(`${formatCount(noSupplier)} صنف بدون مورد لم يُحفظ.`);
+      }
+    } catch (e) {
+      toast({ kind: "error", title: "تعذر حفظ أمر الشراء", message: e instanceof ApiRequestError ? e.messageAr : "حاول مرة تانية" });
+    } finally {
+      setReviewBusy(false);
+    }
+  }
+
+  async function runReviewExport(saveAsPurchaseOrders: boolean) {
+    if (reviewItems.length === 0 || reviewBusy) return;
+    setPendingExportDecision(false);
+    setPoSaveNotice(null);
+    setReviewBusy(true);
+    try {
+      let poFailed = false;
+      if (saveAsPurchaseOrders && canManagePurchaseOrders) {
+        const noSupplierCount = reviewItems.filter((it) => it.supplier_id == null).length;
+        const res = await createPurchaseOrdersFromReview(reviewItems);
+        if (res.okSuppliers > 0) {
+          toast({ kind: "success", title: "تم حفظ أوامر الشراء", message: `تم حفظ ${formatCount(res.okSuppliers)} أمر شراء.` });
+        }
+        const notes: string[] = [];
+        if (res.skippedNoSupplier > 0) notes.push(`${formatCount(res.skippedNoSupplier)} صنف بدون مورد لم يُحفظ.`);
+        if (res.failed.length > 0) {
+          poFailed = true;
+          notes.push(`باقي ${formatCount(res.failed.length)} مورد لم يتم حفظ أمره. أعد المحاولة.`);
+          // keep failed items + no-supplier items for retry
+          const failedIds = new Set<number>();
+          for (const f of res.failed) for (const it of f.items) failedIds.add(it.product_id);
+          setReviewItems((prev) => prev.filter((it) => it.supplier_id == null || failedIds.has(it.product_id)));
+        }
+        if (notes.length > 0) setPoSaveNotice(notes.join(" "));
+        if (poFailed || res.conflict) {
+          // don't export yet; user can resolve conflict / retry saving
+          setReviewBusy(false);
+          return;
+        }
+        if (noSupplierCount > 0 && res.skippedNoSupplier > 0) {
+          // info only; continue to export
         }
       }
 
@@ -572,9 +665,9 @@ export function ShortagesPanel() {
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
       toast({ kind: "success", title: "تم تصدير النواقص", message: `تم تجهيز ملف Excel لعدد ${formatCount(items.length)} صنف.` });
       setReviewOpen(false);
-      if (markOrdered && markFail === 0) {
-        clearSelection();
-      }
+      poRequestIdsRef.current = {};
+      setPoRequestIds({});
+      clearSelection();
       await load(page);
     } catch (e) {
       toast({ kind: "error", title: "فشل التصدير", message: e instanceof ApiRequestError ? e.messageAr : "تعذر تصدير النواقص" });
@@ -747,36 +840,73 @@ export function ShortagesPanel() {
 
       {statusFilter === "ordered" ? (
         <Card className="p-0 overflow-hidden">
-          {orderedLoading ? (
-            <div className="p-4 text-sm text-slate-500">جارٍ تحميل الأصناف تحت الطلب...</div>
-          ) : orderedItems.length === 0 ? (
+          {!can("view.purchase_orders") ? (
+            <div className="p-6 text-center text-slate-600">لا تملك صلاحية عرض أوامر الشراء.</div>
+          ) : orderedLoading ? (
+            <div className="p-4 text-sm text-slate-500">جارٍ تحميل أوامر الشراء المفتوحة...</div>
+          ) : openOrders.length === 0 ? (
             <div className="py-14 text-center">
-              <div className="text-base font-bold text-slate-800">مفيش أصناف تحت الطلب</div>
-              <div className="mt-1 text-sm text-slate-500">لما تعلّم صنفًا محفوظًا بأنه تم طلبه هيظهر هنا.</div>
+              <div className="text-base font-bold text-slate-800">مفيش أوامر شراء مفتوحة</div>
+              <div className="mt-1 text-sm text-slate-500">لما تحفظ أمر شراء من النواقص هيظهر هنا.</div>
             </div>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b border-slate-200 bg-slate-50/80">
-                    <th className="px-3 py-3 text-right font-semibold text-slate-600">الصنف</th>
-                    <th className="px-3 py-3 text-right font-semibold text-slate-600">الكمية المطلوبة</th>
+                    <th className="px-3 py-3 text-right font-semibold text-slate-600">رقم الأمر</th>
                     <th className="px-3 py-3 text-right font-semibold text-slate-600">المورد</th>
-                    <th className="px-3 py-3 text-right font-semibold text-slate-600">تاريخ الطلب</th>
-                    <th className="px-3 py-3 text-right font-semibold text-slate-600">منذ</th>
+                    <th className="px-3 py-3 text-right font-semibold text-slate-600">التاريخ</th>
+                    <th className="px-3 py-3 text-right font-semibold text-slate-600">الأصناف / المتبقي</th>
+                    <th className="px-3 py-3 text-right font-semibold text-slate-600">إجراء</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {orderedItems.map((it) => {
-                    const days = it.ordered_at ? Math.max(0, Math.floor((Date.now() - Date.parse(it.ordered_at)) / 86400000)) : null;
+                  {openOrders.map((o) => {
+                    const isOpen = expandedPo.has(o.id);
+                    const items = o.items ?? [];
                     return (
-                      <tr key={it.id} className="border-b border-slate-100">
-                        <td className="px-3 py-3 font-medium text-slate-900">{it.product_name}</td>
-                        <td className="px-3 py-3 tabular-nums">{formatCount(it.qty_needed)}</td>
-                        <td className="px-3 py-3 text-slate-700">{it.supplier_name || "بدون مورد"}</td>
-                        <td className="px-3 py-3 text-slate-600" dir="ltr">{it.ordered_at ? it.ordered_at.slice(0, 10) : "—"}</td>
-                        <td className="px-3 py-3 text-slate-600">{days == null ? "—" : `${formatCount(days)} يوم`}</td>
-                      </tr>
+                      <Fragment key={o.id}>
+                        <tr className="border-b border-slate-100 hover:bg-slate-50">
+                          <td className="px-3 py-3 font-bold text-slate-900">#{o.number}</td>
+                          <td className="px-3 py-3 text-slate-800">{o.supplier_name}</td>
+                          <td className="px-3 py-3 text-slate-600" dir="ltr">{(o.created_at || "").slice(0, 10) || "—"}</td>
+                          <td className="px-3 py-3 text-slate-700">
+                            <button type="button" className="font-semibold text-blue-700 underline underline-offset-2" onClick={() => setExpandedPo((prev) => { const n = new Set(prev); if (n.has(o.id)) n.delete(o.id); else n.add(o.id); return n; })}>
+                              {formatCount(o.item_count ?? items.length)} صنف / متبقي {formatCount(o.total_remaining ?? items.reduce((s,it)=>s+Number(it.qty_remaining||0),0))}
+                            </button>
+                          </td>
+                          <td className="px-3 py-3 text-xs text-slate-500">عرض فقط</td>
+                        </tr>
+                        {isOpen && (
+                          <tr className="border-b border-slate-200 bg-slate-50/60">
+                            <td colSpan={5} className="px-4 py-3">
+                              {items.length === 0 ? <div className="text-sm text-slate-500">لا توجد أصناف.</div> : (
+                                <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
+                                  <table className="w-full text-sm">
+                                    <thead><tr className="border-b border-slate-200 text-right text-slate-600">
+                                      <th className="px-3 py-2 font-semibold">الصنف</th>
+                                      <th className="px-3 py-2 font-semibold">مطلوب</th>
+                                      <th className="px-3 py-2 font-semibold">مستلم</th>
+                                      <th className="px-3 py-2 font-semibold">متبقي</th>
+                                    </tr></thead>
+                                    <tbody>
+                                      {items.map((it) => (
+                                        <tr key={it.id} className="border-b border-slate-100 last:border-b-0">
+                                          <td className="px-3 py-2 text-slate-800">{it.product_name ?? it.description ?? [it.device_brand_name, it.device_model_name].filter(Boolean).join(" ") ?? "—"}</td>
+                                          <td className="px-3 py-2">{formatCount(it.qty_ordered)}</td>
+                                          <td className="px-3 py-2">{formatCount(it.qty_received)}</td>
+                                          <td className="px-3 py-2 font-semibold">{formatCount(it.qty_remaining)}</td>
+                                        </tr>
+                                      ))}
+                                    </tbody>
+                                  </table>
+                                </div>
+                              )}
+                            </td>
+                          </tr>
+                        )}
+                      </Fragment>
                     );
                   })}
                 </tbody>
@@ -1105,6 +1235,9 @@ export function ShortagesPanel() {
         {reviewItems.some((it) => it.supplier_id == null) && (
           <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">فيه أصناف بدون مورد — هتتصدّر في ورقة “بدون مورد”.</div>
         )}
+        {poSaveNotice && (
+          <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">{poSaveNotice}</div>
+        )}
 
         {canManage && (
           <label className="mt-3 flex items-center gap-2 text-sm text-slate-700">
@@ -1116,19 +1249,45 @@ export function ShortagesPanel() {
 
       <Modal
         open={pendingExportDecision}
-        title="سجّل الأصناف تحت الطلب؟"
+        title="احفظ كأمر شراء؟"
         size="sm"
         mode="form"
         dirty={false}
         onClose={() => { if (!reviewBusy) setPendingExportDecision(false); }}
         footer={(
           <div className="flex items-center gap-2 justify-end">
-            <button type="button" className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700" onClick={() => void runReviewExport(false)} disabled={reviewBusy}>لا، كمل التصدير</button>
-            <Button type="button" onClick={() => void runReviewExport(true)} disabled={reviewBusy || reviewItems.length === 0}>{reviewBusy ? "جارٍ التنفيذ..." : "نعم، سجّل وصدّر"}</Button>
+            <button type="button" className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700" onClick={() => void runReviewExport(false)} disabled={reviewBusy}>لا، صدّر بدون حفظ أمر شراء</button>
+            <Button type="button" onClick={() => void runReviewExport(true)} disabled={reviewBusy || reviewItems.length === 0}>{reviewBusy ? "جارٍ التنفيذ..." : "احفظ كأمر شراء وصدّر"}</Button>
           </div>
         )}
       >
-        <div className="text-sm text-slate-600">قبل التصدير: لو وافقت هنسجّل {formatCount(reviewItems.length)} صنف كـ "تحت الطلب" بالمورد والكمية اللي اخترتهم، وبعدين نكمّل التصدير.</div>
+        <div className="space-y-2 text-sm text-slate-600">
+          <div>هيتم إنشاء أمر شراء لكل مورد بالأصناف المحددة. الأصناف بدون مورد لن تُحفظ في أمر شراء.</div>
+          {reviewItems.some((it) => it.supplier_id == null) && (
+            <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-amber-800">
+              {formatCount(reviewItems.filter((it) => it.supplier_id == null).length)} صنف بدون مورد لن يُحفظ في أمر شراء.
+            </div>
+          )}
+        </div>
+      </Modal>
+
+      <Modal
+        open={!!poConflict}
+        title="يوجد أمر شراء مفتوح لهذا المورد"
+        size="sm"
+        mode="form"
+        dirty={false}
+        onClose={() => { if (!reviewBusy) setPoConflict(null); }}
+        footer={(
+          <div className="flex items-center gap-2 justify-end">
+            <button type="button" className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700" onClick={() => void resolvePoConflict("create_new")} disabled={reviewBusy}>أعمل أمر جديد</button>
+            <Button type="button" onClick={() => void resolvePoConflict("append")} disabled={reviewBusy}>{reviewBusy ? "جارٍ التنفيذ..." : "أضيف على المفتوح"}</Button>
+          </div>
+        )}
+      >
+        <div className="text-sm text-slate-600">
+          يوجد أمر شراء مفتوح للمورد {poConflict?.supplierName} (رقم {poConflict?.openOrderNumber ?? "—"}). أضيف الأصناف على الأمر المفتوح ولا أعمل أمر جديد؟
+        </div>
       </Modal>
 
       {canExport && selectedCount > 0 && (

@@ -37,6 +37,9 @@ export const PERMISSION_GROUPS: PermissionGroup[] = [
       "action.purchase.void",
       "action.purchase.return",
       "action.purchase.attachment",
+      "view.purchase_orders",
+      "action.purchase_order.manage",
+      "action.purchase_order.receive",
     ],
   },
   {
@@ -172,6 +175,9 @@ export function permissionLabel(name: string): string {
     "view.shortages": "عرض النواقص",
     "action.shortages.export": "تصدير النواقص إلى Excel",
     "action.shortages.manage": "إدارة قائمة النواقص",
+    "view.purchase_orders": "عرض أوامر الشراء",
+    "action.purchase_order.manage": "إدارة أوامر الشراء",
+    "action.purchase_order.receive": "استلام أمر شراء",
   };
   if (labels[name]) return labels[name]!;
   const areas: Record<string, string> = {

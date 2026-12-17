@@ -1,6 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import type { Db } from "../db/index.js";
-import { Errors } from "../errors.js";
+import { Errors, AppError } from "../errors.js";
+import { requestAuth } from "../auth/requestContext.js";
 import * as service from "../services/purchaseOrdersService.js";
 
 function id(raw: string, code = "INVALID_ID", msg = "المعرف غير صحيح"): number {
@@ -25,14 +26,22 @@ export function registerPurchaseOrdersRoutes(app: FastifyInstance, deps: { db: D
   app.post("/api/v1/purchase-orders/:id/cancel", async (request) =>
     service.cancelPurchaseOrder(deps.db, id((request.params as { id: string }).id)),
   );
-  app.post("/api/v1/purchase-orders/:id/convert", async (request) =>
-    service.convertPurchaseOrder(
+  app.post("/api/v1/purchase-orders/:id/convert", async (request) => {
+    const body = request.body as any;
+    const extrasPresent = Boolean((body?.extras?.product_items?.length ?? 0) > 0 || (body?.extras?.phone_items?.length ?? 0) > 0);
+    const auth = requestAuth(request);
+    const perms = Array.isArray(auth?.permissions) ? auth.permissions : [];
+    const canManage = deps.isOwner(request) || perms.includes("action.purchase_order.manage");
+    if (extrasPresent && !canManage) {
+      throw new AppError(403, "FORBIDDEN", "تحتاج صلاحية إدارة أوامر الشراء لإضافة أصناف وقت الاستلام");
+    }
+    return service.convertPurchaseOrder(
       deps.db,
       id((request.params as { id: string }).id),
-      request.body,
-      { isOwner: deps.isOwner(request) },
-    ),
-  );
+      body,
+      { isOwner: deps.isOwner(request), canManage },
+    );
+  });
   app.post("/api/v1/purchase-orders/:id/items", async (request) =>
     service.addPurchaseOrderItems(deps.db, id((request.params as { id: string }).id), request.body),
   );

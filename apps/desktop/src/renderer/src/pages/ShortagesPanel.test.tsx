@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import userEvent from "@testing-library/user-event";
 import { PermissionsProvider } from "../lib/usePermissions";
 import { InventoryPage } from "./InventoryPage";
+import { ApiRequestError } from "../lib/api";
 
 const apiMock = vi.hoisted(() => vi.fn());
 const apiBlobPostMock = vi.hoisted(() => vi.fn());
@@ -19,11 +20,13 @@ vi.mock("../lib/api", () => ({
     status: number;
     code: string;
     messageAr: string;
-    constructor(status: number, code: string, messageAr: string) {
+    details?: unknown;
+    constructor(status: number, code: string, messageAr: string, details?: unknown) {
       super(messageAr);
       this.status = status;
       this.code = code;
       this.messageAr = messageAr;
+      this.details = details;
     }
   },
 }));
@@ -233,7 +236,7 @@ describe("ShortagesPanel", () => {
     });
   });
 
-  it("asks before export to mark ordered, then upserts+patches all review items and exports on confirm", async () => {
+  it("asks before export to save as purchase order, then creates PO and exports on confirm", async () => {
     const user = userEvent.setup();
     const calls: Array<{ path: string; options?: any }> = [];
     apiMock.mockImplementation((path: string, options?: any) => {
@@ -253,14 +256,14 @@ describe("ShortagesPanel", () => {
       if (path === "/inventory/shortages/items" && options?.method === "POST") {
         return Promise.resolve({ id: 77, product_id: 1, qty_needed: 4, supplier_id: 10, status: "open" });
       }
-      if (path === "/inventory/shortages/items/77" && options?.method === "PATCH") {
-        return Promise.resolve({ id: 77, status: "ordered" });
+      if (path === "/purchase-orders" && options?.method === "POST") {
+        return Promise.resolve({ id: 501, number: 9, status: "open", supplier_id: 10, kind: "products", items: [{ id: 1, product_id: 1, qty_ordered: 4, qty_received: 0 }] });
       }
       return Promise.resolve({ items: [], page: 1, page_size: 20, total: 0, out_count: 0, low_count: 0 });
     });
     apiBlobPostMock.mockResolvedValue(new Blob(["x"]));
 
-    renderPage(["page.inventory", "view.shortages", "action.shortages.export", "action.shortages.manage", "view.cost"], false);
+    renderPage(["page.inventory", "view.shortages", "action.shortages.export", "action.shortages.manage", "action.purchase_order.manage", "view.cost"], false);
     expect(await screen.findByText("كابل USB")).toBeTruthy();
 
     await user.click(screen.getByLabelText("تحديد كابل USB"));
@@ -268,22 +271,21 @@ describe("ShortagesPanel", () => {
     expect(await screen.findByText("مراجعة قبل التصدير")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "تصدير إلى Excel" }));
 
-    expect(await screen.findByText("سجّل الأصناف تحت الطلب؟")).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "نعم، سجّل وصدّر" }));
+    expect(await screen.findByText("احفظ كأمر شراء؟")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "احفظ كأمر شراء وصدّر" }));
 
     await waitFor(() => {
       expect(apiMock).toHaveBeenCalledWith(
-        "/inventory/shortages/items",
+        "/purchase-orders",
         expect.objectContaining({
           method: "POST",
-          body: expect.objectContaining({ product_id: 1, qty_needed: 4, supplier_id: 10 }),
+          body: expect.objectContaining({
+            supplier_id: 10,
+            kind: "products",
+            request_id: expect.any(String),
+            items: [expect.objectContaining({ product_id: 1, qty_ordered: 4 })],
+          }),
         }),
-      );
-    });
-    await waitFor(() => {
-      expect(apiMock).toHaveBeenCalledWith(
-        "/inventory/shortages/items/77",
-        expect.objectContaining({ method: "PATCH", body: { status: "ordered" } }),
       );
     });
     await waitFor(() => {
@@ -293,10 +295,156 @@ describe("ShortagesPanel", () => {
       );
     });
 
-    const postIndex = calls.findIndex((c) => c.path === "/inventory/shortages/items" && c.options?.method === "POST");
-    const patchIndex = calls.findIndex((c) => c.path === "/inventory/shortages/items/77" && c.options?.method === "PATCH");
-    const exportIndex = calls.findIndex((c) => c.path === "/inventory/shortages/export");
-    expect(postIndex).toBeGreaterThan(-1);
-    expect(patchIndex).toBeGreaterThan(postIndex);
+    const poIndex = calls.findIndex((c) => c.path === "/purchase-orders" && c.options?.method === "POST");
+    expect(poIndex).toBeGreaterThan(-1);
+    // export is asserted via apiBlobPostMock above
   });
+
+  it("OPEN_ORDER_EXISTS: append path sends append_to_order_id and same request_id", async () => {
+    const user = userEvent.setup();
+    const calls: Array<{ path: string; options?: any }> = [];
+    let poCall = 0;
+    apiMock.mockImplementation((path: string, options?: any) => {
+      calls.push({ path, options });
+      if (path.startsWith("/inventory/shortages?")) return Promise.resolve(page1);
+      if (path === "/inventory/shortages/suppliers") return Promise.resolve([{ id: 10, name: "مورد أ" }]);
+      if (path.startsWith("/suppliers")) return Promise.resolve({ items: [{ id: 10, name: "مورد أ" }], page: 1, page_size: 100, total: 1 });
+      if (path.startsWith("/categories")) return Promise.resolve([{ id: 1, name: "إكسسوارات" }]);
+      if (path.startsWith("/inventory/summary")) return Promise.resolve({ products: 0, phones: 0, low_stock: 0 });
+      if (path === "/inventory/shortages/items" && !options?.method) return Promise.resolve([]);
+      if (path === "/purchase-orders" && options?.method === "POST") {
+        poCall += 1;
+        if (poCall === 1) return Promise.reject(new ApiRequestError(409, "OPEN_ORDER_EXISTS", "يوجد أمر شراء مفتوح لهذا المورد", { open_order: { id: 88, number: 3 } }));
+        return Promise.resolve({ id: 88, number: 3, status: "open" });
+      }
+      return Promise.resolve({ items: [], page: 1, page_size: 20, total: 0, out_count: 0, low_count: 0 });
+    });
+    apiBlobPostMock.mockResolvedValue(new Blob(["x"]));
+
+    renderPage(["page.inventory", "view.shortages", "action.shortages.export", "action.shortages.manage", "action.purchase_order.manage", "view.cost"], false);
+    expect(await screen.findByText("كابل USB")).toBeTruthy();
+    await user.click(screen.getByLabelText("تحديد كابل USB"));
+    await user.click(screen.getByRole("button", { name: "مراجعة وتصدير" }));
+    await user.click(screen.getByRole("button", { name: "تصدير إلى Excel" }));
+    expect(await screen.findByText("احفظ كأمر شراء؟")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "احفظ كأمر شراء وصدّر" }));
+
+    expect(await screen.findByText("يوجد أمر شراء مفتوح لهذا المورد")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "أضيف على المفتوح" }));
+
+    await waitFor(() => {
+      const poCalls = calls.filter((c) => c.path === "/purchase-orders" && c.options?.method === "POST");
+      expect(poCalls.length).toBe(2);
+      expect(poCalls[0]!.options.body.request_id).toBe(poCalls[1]!.options.body.request_id);
+      expect(poCalls[1]!.options.body.append_to_order_id).toBe(88);
+      expect(poCalls[1]!.options.body.create_new).toBeUndefined();
+    });
+  });
+
+  it("OPEN_ORDER_EXISTS: create_new path sends create_new and same request_id", async () => {
+    const user = userEvent.setup();
+    const calls: Array<{ path: string; options?: any }> = [];
+    let poCall = 0;
+    apiMock.mockImplementation((path: string, options?: any) => {
+      calls.push({ path, options });
+      if (path.startsWith("/inventory/shortages?")) return Promise.resolve(page1);
+      if (path === "/inventory/shortages/suppliers") return Promise.resolve([{ id: 10, name: "مورد أ" }]);
+      if (path.startsWith("/suppliers")) return Promise.resolve({ items: [{ id: 10, name: "مورد أ" }], page: 1, page_size: 100, total: 1 });
+      if (path.startsWith("/categories")) return Promise.resolve([{ id: 1, name: "إكسسوارات" }]);
+      if (path.startsWith("/inventory/summary")) return Promise.resolve({ products: 0, phones: 0, low_stock: 0 });
+      if (path === "/inventory/shortages/items" && !options?.method) return Promise.resolve([]);
+      if (path === "/purchase-orders" && options?.method === "POST") {
+        poCall += 1;
+        if (poCall === 1) return Promise.reject(new ApiRequestError(409, "OPEN_ORDER_EXISTS", "يوجد أمر شراء مفتوح لهذا المورد", { open_order: { id: 88, number: 3 } }));
+        return Promise.resolve({ id: 99, number: 4, status: "open" });
+      }
+      return Promise.resolve({ items: [], page: 1, page_size: 20, total: 0, out_count: 0, low_count: 0 });
+    });
+    apiBlobPostMock.mockResolvedValue(new Blob(["x"]));
+
+    renderPage(["page.inventory", "view.shortages", "action.shortages.export", "action.shortages.manage", "action.purchase_order.manage", "view.cost"], false);
+    expect(await screen.findByText("كابل USB")).toBeTruthy();
+    await user.click(screen.getByLabelText("تحديد كابل USB"));
+    await user.click(screen.getByRole("button", { name: "مراجعة وتصدير" }));
+    await user.click(screen.getByRole("button", { name: "تصدير إلى Excel" }));
+    await user.click(await screen.findByRole("button", { name: "احفظ كأمر شراء وصدّر" }));
+
+    expect(await screen.findByText("يوجد أمر شراء مفتوح لهذا المورد")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "أعمل أمر جديد" }));
+
+    await waitFor(() => {
+      const poCalls = calls.filter((c) => c.path === "/purchase-orders" && c.options?.method === "POST");
+      expect(poCalls.length).toBe(2);
+      expect(poCalls[0]!.options.body.request_id).toBe(poCalls[1]!.options.body.request_id);
+      expect(poCalls[1]!.options.body.create_new).toBe(true);
+      expect(poCalls[1]!.options.body.append_to_order_id).toBeUndefined();
+    });
+  });
+
+  it("partial failure keeps remaining supplier and retries with same request_id; items without supplier are not saved", async () => {
+    const user = userEvent.setup();
+    const calls: Array<{ path: string; options?: any }> = [];
+    const twoSuppliers = {
+      items: [
+        { product_id: 1, name: "كابل USB", sku: "S1", barcode: "111", category_name: "إكسسوارات", current_qty: 1, min_qty: 5, status: "low", suggested_qty: 4, last_supplier_id: 10, last_supplier_name: "مورد أ", last_unit_cost: 1500 },
+        { product_id: 2, name: "سماعة", sku: "S2", barcode: "222", category_name: "إكسسوارات", current_qty: 0, min_qty: 2, status: "out", suggested_qty: 2, last_supplier_id: 20, last_supplier_name: "مورد ب", last_unit_cost: 2000 },
+        { product_id: 3, name: "غطاء", sku: "S3", barcode: "333", category_name: "إكسسوارات", current_qty: 0, min_qty: 1, status: "out", suggested_qty: 1, last_supplier_id: null, last_supplier_name: null, last_unit_cost: 500 },
+      ],
+      page: 1, page_size: 20, total: 3, out_count: 2, low_count: 1,
+    };
+    const supplier10ReqIds: string[] = [];
+    apiMock.mockImplementation((path: string, options?: any) => {
+      calls.push({ path, options });
+      if (path.startsWith("/inventory/shortages?")) return Promise.resolve(twoSuppliers);
+      if (path === "/inventory/shortages/suppliers") return Promise.resolve([{ id: 10, name: "مورد أ" }, { id: 20, name: "مورد ب" }]);
+      if (path.startsWith("/suppliers")) return Promise.resolve({ items: [{ id: 10, name: "مورد أ" }, { id: 20, name: "مورد ب" }], page: 1, page_size: 100, total: 2 });
+      if (path.startsWith("/categories")) return Promise.resolve([]);
+      if (path.startsWith("/inventory/summary")) return Promise.resolve({ products: 0, phones: 0, low_stock: 0 });
+      if (path === "/inventory/shortages/items" && !options?.method) return Promise.resolve([]);
+      if (path === "/purchase-orders" && options?.method === "POST") {
+        const body = options.body;
+        if (body.supplier_id === 10) {
+          supplier10ReqIds.push(body.request_id);
+          return Promise.reject(new ApiRequestError(500, "INTERNAL", "فشل مؤقت"));
+        }
+        if (body.supplier_id === 20) return Promise.resolve({ id: 501, number: 1, status: "open" });
+        return Promise.resolve({ id: 502, number: 2, status: "open" });
+      }
+      return Promise.resolve({});
+    });
+    apiBlobPostMock.mockResolvedValue(new Blob(["x"]));
+
+    renderPage(["page.inventory", "view.shortages", "action.shortages.export", "action.shortages.manage", "action.purchase_order.manage", "view.cost"], false);
+    expect(await screen.findByText("كابل USB")).toBeTruthy();
+    await user.click(screen.getByLabelText("تحديد كابل USB"));
+    await user.click(screen.getByLabelText("تحديد سماعة"));
+    await user.click(screen.getByLabelText("تحديد غطاء"));
+    await user.click(screen.getByRole("button", { name: "مراجعة وتصدير" }));
+    await user.click(screen.getByRole("button", { name: "تصدير إلى Excel" }));
+    await user.click(await screen.findByRole("button", { name: "احفظ كأمر شراء وصدّر" }));
+
+    // supplier 20 succeeded, supplier 10 failed, item without supplier not saved
+    await waitFor(() => {
+      const poCalls = calls.filter((c) => c.path === "/purchase-orders" && c.options?.method === "POST");
+      expect(poCalls.some((c) => c.options.body.supplier_id === 20)).toBe(true);
+      expect(poCalls.some((c) => c.options.body.supplier_id === 10)).toBe(true);
+      expect(poCalls.some((c) => c.options.body.supplier_id == null)).toBe(false);
+      // no product without supplier was sent
+      const allItems = poCalls.flatMap((c) => c.options.body.items);
+      expect(allItems.some((it: any) => it.product_id === 3)).toBe(false);
+    });
+    // notice shown and no export yet (partial failure blocks export)
+    expect(await screen.findByText(/لم يتم حفظ أمره/)).toBeTruthy();
+
+    // retry: click save as PO again -> same request_id for supplier 10
+    // The decision modal is closed after first attempt; reopen via export again
+    await user.click(screen.getByRole("button", { name: "تصدير إلى Excel" }));
+    await user.click(await screen.findByRole("button", { name: "احفظ كأمر شراء وصدّر" }));
+
+    await waitFor(() => {
+      expect(supplier10ReqIds.length).toBeGreaterThanOrEqual(2);
+      expect(supplier10ReqIds[0]).toBe(supplier10ReqIds[1]);
+    });
+  });
+
 });

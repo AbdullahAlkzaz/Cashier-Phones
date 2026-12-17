@@ -17,3 +17,38 @@ export function peekQuickAction(action: QuickAction, now: number = Date.now()): 
 export function clearQuickAction(action: QuickAction): void {
   if (pending?.action === action) pending = null;
 }
+
+export type ReceivePurchaseOrderPayload = {
+  id: number;
+  number: number;
+  kind: "products" | "phones";
+  supplier_id: number;
+  supplier_name: string;
+  items: Array<{
+    id: number;
+    product_id: number | null;
+    product_name: string | null;
+    description: string | null;
+    device_brand_name: string | null;
+    device_model_name: string | null;
+    qty_ordered: number;
+    qty_received: number;
+    qty_remaining: number;
+  }>;
+};
+
+let pendingReceive: { payload: ReceivePurchaseOrderPayload; at: number } | null = null;
+
+export function requestReceivePurchaseOrder(payload: ReceivePurchaseOrderPayload, now: number = Date.now()): void {
+  pendingReceive = { payload, at: now };
+}
+
+export function peekReceivePurchaseOrder(now: number = Date.now()): ReceivePurchaseOrderPayload | null {
+  if (!pendingReceive) return null;
+  if (now - pendingReceive.at > TTL_MS) return null;
+  return pendingReceive.payload;
+}
+
+export function clearReceivePurchaseOrder(): void {
+  pendingReceive = null;
+}

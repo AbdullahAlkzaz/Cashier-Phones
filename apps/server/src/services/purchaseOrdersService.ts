@@ -4,7 +4,7 @@ import * as repo from "../repositories/purchaseOrdersRepository.js";
 import * as suppliersRepo from "../repositories/suppliersRepository.js";
 import * as inventoryRepo from "../repositories/inventoryRepository.js";
 import { audit } from "./auditService.js";
-import { createPurchaseInTx } from "./purchasesService.js";
+import { createPurchaseInTx, getPurchaseById } from "./purchasesService.js";
 import {
   purchaseOrderCreateSchema,
   purchaseOrderListSchema,
@@ -211,19 +211,41 @@ export function cancelPurchaseOrder(db: Db, id: number) {
   })();
 }
 
-export function convertPurchaseOrder(db: Db, id: number, raw: unknown, ctx?: { isOwner?: boolean }) {
+export function convertPurchaseOrder(db: Db, id: number, raw: unknown, ctx?: { isOwner?: boolean; canManage?: boolean }) {
   const input = purchaseOrderConvertSchema.parse(raw);
   return db.transaction(() => {
     const order = repo.getOrder(db, id);
     if (!order) throw new AppError(404, "PURCHASE_ORDER_NOT_FOUND", "أمر الشراء غير موجود");
+
+    // Idempotent retry: same request_id returns the already-recorded invoice
+    // without applying quantities or recording a payment again.
+    if (input.request_id) {
+      const existing = db
+        .prepare("SELECT id, purchase_order_id FROM purchase_invoices WHERE request_id = ?")
+        .get(input.request_id) as { id: number; purchase_order_id: number | null } | undefined;
+      if (existing) {
+        if (existing.purchase_order_id == null || Number(existing.purchase_order_id) !== id) {
+          throw new AppError(409, "DUPLICATE_PURCHASE_REQUEST", "تم تسجيل طلب الشراء من قبل");
+        }
+        const invoice = getPurchaseById(db, Number(existing.id)) as any;
+        return { order: detail(db, id), invoice: { ...invoice, purchase_order_id: id } };
+      }
+    }
+
     if (order.status !== "open") throw new AppError(409, "PURCHASE_ORDER_NOT_OPEN", "لا يمكن تحويل أمر شراء مغلق");
+
+    const extras = input.extras;
+    const hasExtraItems = Boolean((extras?.product_items?.length ?? 0) > 0 || (extras?.phone_items?.length ?? 0) > 0);
+    const canManage = Boolean(ctx?.isOwner || ctx?.canManage);
 
     const orderItems = repo.getOrderItems(db, id) as Array<any>;
     const byId = new Map(orderItems.map((it) => [Number(it.id), it]));
 
     // Build purchase items and compute received deltas.
     const purchaseItems: Array<any> = [];
-    const updates: Array<{ itemId: number; newReceived: number }> = [];
+    // Received quantity per order line: a line can be hit twice (normal + extra).
+    const deltas = new Map<number, number>();
+    const addDelta = (itemId: number, qty: number) => deltas.set(itemId, (deltas.get(itemId) ?? 0) + qty);
     let anyReceived = false;
 
     const seen = new Set<number>();
@@ -235,7 +257,9 @@ export function convertPurchaseOrder(db: Db, id: number, raw: unknown, ctx?: { i
       const remaining = Number(oi.qty_ordered) - Number(oi.qty_received);
       if (line.qty_received < 0) throw new AppError(400, "VALIDATION", "الكمية المستلمة غير صحيحة");
       if (line.qty_received === 0) continue;
-      if (line.qty_received > remaining) throw new AppError(400, "RECEIVED_EXCEEDS_REMAINING", "الكمية المستلمة أكبر من المتبقي");
+      if (line.qty_received > remaining && !canManage) {
+        throw new AppError(403, "FORBIDDEN", "تحتاج صلاحية إدارة أوامر الشراء لاستلام كمية أكبر من المتبقي");
+      }
       anyReceived = true;
 
       if (order.kind === "products") {
@@ -251,7 +275,41 @@ export function convertPurchaseOrder(db: Db, id: number, raw: unknown, ctx?: { i
           purchaseItems.push({ kind: "phone", unit_cost: ph.unit_cost, phone: ph.phone });
         }
       }
-      updates.push({ itemId: line.order_item_id, newReceived: Number(oi.qty_received) + line.qty_received });
+      addDelta(line.order_item_id, line.qty_received);
+    }
+
+    // Extras: new items added at receive time (requires manage)
+    if (hasExtraItems) {
+      if (!canManage) throw new AppError(403, "FORBIDDEN", "تحتاج صلاحية إدارة أوامر الشراء لإضافة أصناف وقت الاستلام");
+      if (order.kind === "products") {
+        for (const ex of (extras?.product_items ?? [])) {
+          ensureProduct(db, ex.product_id);
+          const existing = repo.findProductItem(db, id, ex.product_id);
+          const itemId = existing
+            ? Number(existing.id)
+            : Number(repo.insertProductItem(db, { order_id: id, product_id: ex.product_id, qty_ordered: ex.qty_received, note: "إضافة وقت الاستلام" }));
+          addDelta(itemId, ex.qty_received);
+          purchaseItems.push({ kind: "product", product_id: ex.product_id, qty: ex.qty_received, unit_cost: ex.unit_cost });
+          anyReceived = true;
+        }
+        if ((extras?.phone_items?.length ?? 0) > 0) throw new AppError(400, "VALIDATION", "لا يمكن إضافة هواتف لأمر شراء منتجات");
+      } else {
+        for (const ex of (extras?.phone_items ?? [])) {
+          ensureDeviceModel(db, ex.device_model_id);
+          const qty = ex.phones.length;
+          const existing = repo.findPhoneItem(db, id, ex.device_model_id);
+          const itemId = existing
+            ? Number(existing.id)
+            : Number(repo.insertPhoneItem(db, { order_id: id, device_model_id: ex.device_model_id, description: ex.description, qty_ordered: qty, note: "إضافة وقت الاستلام" }));
+          addDelta(itemId, qty);
+          for (const ph of ex.phones) {
+            purchaseItems.push({ kind: "phone", unit_cost: ph.unit_cost, phone: ph.phone });
+          }
+          anyReceived = true;
+        }
+        if ((extras?.product_items?.length ?? 0) > 0) throw new AppError(400, "VALIDATION", "لا يمكن إضافة منتجات لأمر شراء هواتف");
+      }
+      repo.touchOrder(db, id);
     }
 
     if (!anyReceived || purchaseItems.length === 0) {
@@ -278,7 +336,13 @@ export function convertPurchaseOrder(db: Db, id: number, raw: unknown, ctx?: { i
     db.prepare("UPDATE purchase_invoices SET purchase_order_id = ? WHERE id = ?").run(id, invoiceId);
     invoice.purchase_order_id = id;
 
-    for (const u of updates) repo.setItemReceived(db, u.itemId, u.newReceived);
+    for (const [itemId, delta] of deltas) {
+      const row = (repo.getOrderItems(db, id) as Array<any>).find((it) => Number(it.id) === itemId);
+      const received = Number(row.qty_received) + delta;
+      // Over-receive raises the ordered quantity, only as much as needed.
+      if (received > Number(row.qty_ordered)) repo.updateItem(db, itemId, { qty_ordered: received });
+      repo.setItemReceived(db, itemId, received);
+    }
     repo.touchOrder(db, id);
 
     // Convert/close logic
@@ -288,7 +352,7 @@ export function convertPurchaseOrder(db: Db, id: number, raw: unknown, ctx?: { i
       repo.markConverted(db, id);
     }
 
-    audit(db, { action: "purchase_order.convert", entity: "purchase_order", entityId: id, after: { invoice_id: invoiceId, closed: input.close_with_received || allDone } });
+    audit(db, { action: "purchase_order.convert", entity: "purchase_order", entityId: id, after: { invoice_id: invoiceId, closed: input.close_with_received || allDone, extras: hasExtraItems } });
     return { order: detail(db, id), invoice };
   })();
 }

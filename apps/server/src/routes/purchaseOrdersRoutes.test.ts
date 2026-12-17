@@ -371,4 +371,138 @@ describe("purchase orders routes", () => {
     expect(poCounter).toBe(2);
     expect(purchaseCounter).toBe(1);
   });
+
+  test("partial receive with close_with_received=true converts order and remainder returns to shortages by balance", async () => {
+    const { app, db, owner } = await setupApp();
+    apps.push(app);
+    const supplier = seedSupplier(db, "مورد");
+    // min 5, qty 0 => shortage (out). Order 5 covers it as on_order.
+    const p1 = seedProduct(db, "صنف ناقص جزئي", 5);
+
+    const po = (await app.inject({
+      method: "POST",
+      url: "/api/v1/purchase-orders",
+      headers: owner,
+      payload: { supplier_id: supplier, kind: "products", items: [{ product_id: p1, qty_ordered: 5 }] },
+    })).json() as any;
+    expect(po.status).toBe("open");
+
+    const convert = await app.inject({
+      method: "POST",
+      url: `/api/v1/purchase-orders/${po.id}/convert`,
+      headers: owner,
+      payload: {
+        invoice_date: "2026-12-17",
+        paid_now: 3000,
+        items: [{ order_item_id: po.items[0].id, qty_received: 3, unit_cost: 1000 }],
+        close_with_received: true,
+      },
+    });
+    expect(convert.statusCode).toBe(200);
+    const body = convert.json() as any;
+    expect(body.order.status).toBe("converted");
+    expect(body.order.items[0].qty_ordered).toBe(5);
+    expect(body.order.items[0].qty_received).toBe(3);
+    expect(body.order.items[0].qty_remaining).toBe(2);
+
+    // Stock reflects what was actually received.
+    const stock = (db.prepare("SELECT qty FROM products WHERE id=?").get(p1) as any).qty;
+    expect(stock).toBe(3);
+
+    // Remainder must show in shortages by balance (PO closed => no on_order coverage).
+    const shortages = await app.inject({ method: "GET", url: "/api/v1/inventory/shortages?status=all", headers: owner });
+    expect(shortages.statusCode).toBe(200);
+    const row = (shortages.json() as any).items.find((r: any) => r.product_id === p1);
+    expect(row).toBeTruthy();
+    expect(row.status).not.toBe("on_order");
+    expect(row.on_order_qty).toBe(0);
+    expect(row.current_qty).toBe(3);
+    expect(row.min_qty).toBe(5);
+    expect(row.suggested_qty).toBe(2);
+  });
+
+  test("convert allows over-receive and extra product when manager receives (and rolls back on failure)", async () => {
+    const { app, db, owner } = await setupApp();
+    await enableAuth(app, owner);
+    const staff = await makeStaff(app, owner, "مستلم", "cashier", ["action.purchase_order.receive", "action.purchase_order.manage", "action.purchase.create"]);
+
+    const supplierId = seedSupplier(db, "مورد");
+    const p1 = seedProduct(db, "صنف1");
+    const pExtra = seedProduct(db, "صنف زيادة");
+
+    const created = await app.inject({ method: "POST", url: "/api/v1/purchase-orders", headers: owner, payload: { supplier_id: supplierId, kind: "products", items: [{ product_id: p1, qty_ordered: 2 }] } });
+    expect(created.statusCode).toBe(201);
+    const orderId = (created.json() as any).id;
+
+    // over-receive qty (3 > remaining 2) + extra product
+    const ok = await app.inject({
+      method: "POST",
+      url: `/api/v1/purchase-orders/${orderId}/convert`,
+      headers: staff.headers,
+      payload: {
+        invoice_date: "2026-12-17",
+        paid_now: 3500,
+        items: [{ order_item_id: (created.json() as any).items[0].id, qty_received: 3, unit_cost: 1000 }],
+        extras: { product_items: [{ product_id: pExtra, qty_received: 1, unit_cost: 500 }], phone_items: [] },
+      },
+    });
+    expect(ok.statusCode).toBe(200);
+    const body = ok.json() as any;
+    expect(body.order.status).toBe("converted");
+    expect(body.invoice.items.length).toBe(2); // 3 of p1 + 1 extra
+    // order has extra line
+    const detail = await app.inject({ method: "GET", url: `/api/v1/purchase-orders/${orderId}`, headers: owner });
+    const items = (detail.json() as any).items;
+    expect(items.length).toBe(2);
+    const extraLine = items.find((it: any) => it.product_id === pExtra);
+    expect(extraLine.qty_ordered).toBe(1);
+    expect(extraLine.qty_received).toBe(1);
+
+    // rollback: over-receive on a fresh order but cause purchase failure via invalid payments account
+    const p2 = seedProduct(db, "صنف2");
+    const created2 = await app.inject({ method: "POST", url: "/api/v1/purchase-orders", headers: owner, payload: { supplier_id: supplierId, kind: "products", items: [{ product_id: p2, qty_ordered: 2 }] } });
+    const order2 = created2.json() as any;
+    const bad = await app.inject({
+      method: "POST",
+      url: `/api/v1/purchase-orders/${order2.id}/convert`,
+      headers: staff.headers,
+      payload: {
+        invoice_date: "2026-12-17",
+        items: [{ order_item_id: order2.items[0].id, qty_received: 3, unit_cost: 1000 }],
+        payments: [{ account_id: 999999, amount: 3000 }],
+        paid_now: 3000,
+      },
+    });
+    expect(bad.statusCode).toBeGreaterThanOrEqual(400);
+    const after = (await app.inject({ method: "GET", url: `/api/v1/purchase-orders/${order2.id}`, headers: owner })).json() as any;
+    expect(after.status).toBe("open");
+    expect(after.items[0].qty_ordered).toBe(2); // not expanded
+    expect(after.items[0].qty_received).toBe(0);
+    await app.close();
+  });
+
+  test("convert rejects extras/over-receive without manage permission", async () => {
+    const { app, db, owner } = await setupApp();
+    await enableAuth(app, owner);
+    const receiverOnly = await makeStaff(app, owner, "مستلم فقط", "cashier", ["action.purchase_order.receive", "action.purchase.create"]);
+
+    const supplierId = seedSupplier(db, "مورد2");
+    const p1 = seedProduct(db, "صنف أ");
+    const pExtra = seedProduct(db, "صنف ب");
+    const created = await app.inject({ method: "POST", url: "/api/v1/purchase-orders", headers: owner, payload: { supplier_id: supplierId, kind: "products", items: [{ product_id: p1, qty_ordered: 1 }] } });
+    const order = (created.json() as any);
+
+    const over = await app.inject({
+      method: "POST", url: `/api/v1/purchase-orders/${order.id}/convert`, headers: receiverOnly.headers,
+      payload: { invoice_date: "2026-12-17", items: [{ order_item_id: order.items[0].id, qty_received: 2, unit_cost: 1000 }] },
+    });
+    expect(over.statusCode).toBe(403);
+
+    const extra = await app.inject({
+      method: "POST", url: `/api/v1/purchase-orders/${order.id}/convert`, headers: receiverOnly.headers,
+      payload: { invoice_date: "2026-12-17", paid_now: 1500, items: [{ order_item_id: order.items[0].id, qty_received: 1, unit_cost: 1000 }], extras: { product_items: [{ product_id: pExtra, qty_received: 1, unit_cost: 500 }], phone_items: [] } },
+    });
+    expect(extra.statusCode).toBe(403);
+    await app.close();
+  });
 });

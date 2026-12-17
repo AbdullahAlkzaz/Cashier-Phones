@@ -82,7 +82,7 @@ export type Product = {
 };
 type Page<T> = { items: T[]; page: number; page_size: number; total: number };
 
-function InventoryPageInner() {
+function InventoryPageInner({ onReceiveOrder }: { onReceiveOrder?: (orderId: number) => void } = {}) {
   const { can } = usePermissions();
   const canManageProducts = can("action.product.manage");
   const canManageCategories = can("action.category.manage");
@@ -512,7 +512,7 @@ function InventoryPageInner() {
       {activeTab === "movements" && can("tab.inventory.movements") && (
         <MovementsPanel />
       )}
-      {activeTab === "shortages" && can("view.shortages") && <ShortagesPanel />}
+      {activeTab === "shortages" && can("view.shortages") && <ShortagesPanel onReceiveOrder={onReceiveOrder} />}
       {canImport && (
         <ProductImportWizard
           open={importOpen}
@@ -1329,12 +1329,14 @@ export function InventoryPage({
   focusProductId = null,
   focusPhoneId = null,
   onFocusUsed,
+  onReceiveOrder,
 }: {
   /** Product chosen in the global search: open its profile. */
   focusProductId?: number | null;
   /** Phone chosen in the global search: show the phones tab. */
   focusPhoneId?: number | null;
   onFocusUsed?: () => void;
+  onReceiveOrder?: (orderId: number) => void;
 } = {}) {
   const { can } = usePermissions();
   const [profileId, setProfileId] = useState<number | null>(null);
@@ -1359,7 +1361,7 @@ export function InventoryPage({
     <>
       <div className={profileId !== null ? "hidden" : ""} data-testid="inventory-view">
         <ProfileCtx.Provider value={setProfileId}>
-          <InventoryPageInner key={innerKey} />
+          <InventoryPageInner key={innerKey} onReceiveOrder={onReceiveOrder} />
         </ProfileCtx.Provider>
       </div>
       {profileId !== null && (

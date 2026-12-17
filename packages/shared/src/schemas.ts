@@ -1450,6 +1450,19 @@ export const purchaseOrderConvertItemSchema = z.object({
     phone: purchasePhoneItemSchema.shape.phone,
   })).max(200).optional(),
 });
+export const purchaseOrderConvertExtraProductSchema = z.object({
+  product_id: z.number().int().positive(),
+  qty_received: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+  unit_cost: piasters.int().positive(),
+});
+export const purchaseOrderConvertExtraPhoneSchema = z.object({
+  device_model_id: z.number().int().positive(),
+  description: z.string().trim().min(1, "اسم الموديل مطلوب").max(200),
+  phones: z.array(z.object({
+    unit_cost: piasters.int().positive(),
+    phone: purchasePhoneItemSchema.shape.phone,
+  })).min(1).max(200),
+});
 export const purchaseOrderConvertSchema = z.object({
   request_id: z.string().trim().min(1).max(100).optional(),
   invoice_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "تاريخ الفاتورة غير صحيح"),
@@ -1458,4 +1471,8 @@ export const purchaseOrderConvertSchema = z.object({
   payments: paymentsSchema,
   items: z.array(purchaseOrderConvertItemSchema).min(1).max(500),
   close_with_received: z.boolean().optional(),
+  extras: z.object({
+    product_items: z.array(purchaseOrderConvertExtraProductSchema).max(200).default([]),
+    phone_items: z.array(purchaseOrderConvertExtraPhoneSchema).max(200).default([]),
+  }).optional(),
 });

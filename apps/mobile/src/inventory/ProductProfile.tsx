@@ -26,8 +26,7 @@ import {
 } from "../theme";
 import { useHideTabBar } from "../navigation/TabBarVisibility";
 import { useImageContext } from "./ProductThumb";
-import { buildShortageUpsertBody } from "./shortageLogic";
-import { normalizeSupplierListResponse, type SupplierListRow } from "../suppliers/logic";
+import { buildShortageUpsertBody, normalizeShortageSupplierOptions, type ShortageSupplierOption } from "./shortageLogic";
 import { FORBIDDEN_SCREEN_MESSAGE } from "../lib/errors";
 import { useFeedback } from "../ui/FeedbackProvider";
 import {
@@ -112,7 +111,7 @@ export function ProductProfile({
   const [shortageNote, setShortageNote] = useState("");
   const [shortageSaving, setShortageSaving] = useState(false);
   const [shortageError, setShortageError] = useState<string | null>(null);
-  const [suppliers, setSuppliers] = useState<SupplierListRow[]>([]);
+  const [suppliers, setSuppliers] = useState<ShortageSupplierOption[]>([]);
   const [suppliersLoading, setSuppliersLoading] = useState(false);
   const [suppliersError, setSuppliersError] = useState<string | null>(null);
 
@@ -168,8 +167,8 @@ export function ProductProfile({
     setSuppliersLoading(true);
     setSuppliersError(null);
     try {
-      const raw = await api.listSuppliers({ status: "active" });
-      setSuppliers(normalizeSupplierListResponse(raw));
+      const raw = await api.listShortageSuppliers();
+      setSuppliers(normalizeShortageSupplierOptions(raw));
     } catch (err) {
       const view = await handleError(err);
       if (view.action === "pairing" || view.action === "reenterKey" || view.action === "clearSession") return;

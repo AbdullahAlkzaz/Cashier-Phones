@@ -1,4 +1,4 @@
-export type ShortageStatusFilter = "all" | "out" | "low";
+export type ShortageStatusFilter = "all" | "out" | "low" | "ordered";
 
 export interface ShortageRowLike {
   product_id: number;
@@ -211,4 +211,147 @@ export function nextShortageStatus(status: "open" | "ordered"): "open" | "ordere
 
 export function shortageStatusActionLabel(status: "open" | "ordered"): string {
   return status === "open" ? "تم الطلب" : "إعادة فتح";
+}
+
+export type ShortageSupplierOption = { id: number; name: string };
+
+export function normalizeShortageSupplierOptions(raw: unknown): ShortageSupplierOption[] {
+  const arr = Array.isArray(raw)
+    ? raw
+    : raw && typeof raw === "object" && Array.isArray((raw as { items?: unknown }).items)
+      ? ((raw as { items: unknown[] }).items)
+      : [];
+  const out: ShortageSupplierOption[] = [];
+  for (const item of arr) {
+    if (!item || typeof item !== "object") continue;
+    const r = item as Record<string, unknown>;
+    const id = typeof r.id === "number" ? r.id : Number(r.id);
+    const name = typeof r.name === "string" ? r.name.trim() : "";
+    if (Number.isFinite(id) && id > 0 && name) out.push({ id, name });
+  }
+  return out;
+}
+
+export interface ShortageReviewItem {
+  product_id: number;
+  name: string;
+  qty_requested: number;
+  /** Supplier chosen in review (null = بدون مورد). */
+  supplier_id: number | null;
+  /** Last/saved supplier for conflict warning. */
+  last_supplier_id: number | null;
+  last_supplier_name: string | null;
+  /** Saved shortage item id (if any) so we can mark ordered / save supplier. */
+  shortage_item_id: number | null;
+  saved_status?: "open" | "ordered" | null;
+}
+
+export interface SupplierGroupSummary {
+  key: string;
+  supplier_id: number | null;
+  label: string;
+  count: number;
+}
+
+export function groupReviewBySupplier(
+  items: ShortageReviewItem[],
+  supplierNameById: Map<number, string>,
+): SupplierGroupSummary[] {
+  const map = new Map<string, SupplierGroupSummary>();
+  for (const item of items) {
+    const key = item.supplier_id == null ? "__none__" : String(item.supplier_id);
+    const label = item.supplier_id == null ? "بدون مورد" : (supplierNameById.get(item.supplier_id) ?? "مورد");
+    const cur = map.get(key) ?? { key, supplier_id: item.supplier_id, label, count: 0 };
+    cur.count += 1;
+    map.set(key, cur);
+  }
+  return [...map.values()].sort((a, b) => {
+    if (a.supplier_id === null && b.supplier_id === null) return 0;
+    if (a.supplier_id === null) return 1;
+    if (b.supplier_id === null) return -1;
+    return a.label.localeCompare(b.label, "ar");
+  });
+}
+
+export function supplierConflicts(items: ShortageReviewItem[]): ShortageReviewItem[] {
+  return items.filter((item) => item.supplier_id != null && item.last_supplier_id != null && item.supplier_id !== item.last_supplier_id);
+}
+
+export function itemsWithoutSupplier(items: ShortageReviewItem[]): number {
+  return items.filter((item) => item.supplier_id == null).length;
+}
+
+export function assignSupplierToReview(
+  items: ShortageReviewItem[],
+  supplierId: number | null,
+  mode: "all" | "missing_only",
+): ShortageReviewItem[] {
+  return items.map((item) => {
+    if (mode === "missing_only" && item.supplier_id != null) return item;
+    return { ...item, supplier_id: supplierId };
+  });
+}
+
+export function buildReviewExportItems(
+  items: ShortageReviewItem[],
+): Array<{ product_id: number; qty_requested: number; supplier_id?: number }> {
+  return items.map((item) => ({
+    product_id: item.product_id,
+    qty_requested: clampQty(item.qty_requested),
+    ...(item.supplier_id != null ? { supplier_id: item.supplier_id } : {}),
+  }));
+}
+
+export function buildReviewWhatsAppText(input: {
+  shopName?: string | null;
+  items: ShortageReviewItem[];
+  supplierNameById: Map<number, string>;
+  maxChars?: number;
+}): string {
+  const maxChars = input.maxChars ?? 3500;
+  const groups = groupReviewBySupplier(input.items, input.supplierNameById);
+  const byKey = new Map<string, ShortageReviewItem[]>();
+  for (const item of input.items) {
+    const key = item.supplier_id == null ? "__none__" : String(item.supplier_id);
+    const arr = byKey.get(key) ?? [];
+    arr.push(item);
+    byKey.set(key, arr);
+  }
+  const lines: string[] = [];
+  lines.push(input.shopName?.trim() ? `نواقص ${input.shopName.trim()}` : "نواقص المحل");
+  lines.push("");
+  if (groups.length === 0) {
+    lines.push("لا توجد أصناف محددة.");
+  } else {
+    for (const group of groups) {
+      lines.push(`المورد: ${group.label}`);
+      for (const item of byKey.get(group.key) ?? []) {
+        lines.push(`- ${item.name} × ${clampQty(item.qty_requested)}`);
+      }
+      lines.push("");
+    }
+  }
+  let text = lines.join("\n").trim();
+  if (text.length <= maxChars) return text;
+  const suffix = "\n\n... تم اختصار القائمة";
+  return text.slice(0, Math.max(0, maxChars - suffix.length)).trimEnd() + suffix;
+}
+
+export function daysSinceOrdered(orderedAt: string | null | undefined, nowMs = Date.now()): number | null {
+  if (!orderedAt) return null;
+  const ms = Date.parse(orderedAt);
+  if (!Number.isFinite(ms)) return null;
+  const diff = nowMs - ms;
+  if (diff < 0) return 0;
+  return Math.floor(diff / (24 * 60 * 60 * 1000));
+}
+
+export function changedSupplierItemIds(items: ShortageReviewItem[]): number[] {
+  const out: number[] = [];
+  for (const item of items) {
+    if (item.shortage_item_id == null) continue;
+    // "changed" relative to last/saved supplier reference we have
+    if (item.supplier_id !== item.last_supplier_id) out.push(item.product_id);
+  }
+  return out;
 }

@@ -99,6 +99,8 @@ describe("ShortagesPanel", () => {
         const page = url.searchParams.get("page");
         return Promise.resolve(page === "2" ? page2 : page1);
       }
+      if (path === "/inventory/shortages/suppliers") return Promise.resolve([{ id: 10, name: "مورد أ" }]);
+      if (path === "/inventory/shortages/suppliers") return Promise.resolve([{ id: 10, name: "مورد أ" }]);
       if (path.startsWith("/suppliers")) return Promise.resolve({ items: [{ id: 10, name: "مورد أ" }], page: 1, page_size: 100, total: 1 });
       if (path.startsWith("/categories")) return Promise.resolve([{ id: 1, name: "إكسسوارات" }]);
       if (path.startsWith("/inventory/summary")) return Promise.resolve({ products: 0, phones: 0, low_stock: 0 });
@@ -157,6 +159,7 @@ describe("ShortagesPanel", () => {
         const page = url.searchParams.get("page");
         return Promise.resolve(page === "2" ? page2 : page1);
       }
+      if (path === "/inventory/shortages/suppliers") return Promise.resolve([{ id: 10, name: "مورد أ" }]);
       if (path.startsWith("/suppliers")) return Promise.resolve({ items: [{ id: 10, name: "مورد أ" }], page: 1, page_size: 100, total: 1 });
       if (path.startsWith("/categories")) return Promise.resolve([{ id: 1, name: "إكسسوارات" }]);
       if (path.startsWith("/inventory/summary")) return Promise.resolve({ products: 0, phones: 0, low_stock: 0 });
@@ -191,5 +194,109 @@ describe("ShortagesPanel", () => {
         }),
       );
     });
+  });
+
+  it("opens review and exports with review supplier choice (actual export button)", async () => {
+    const user = userEvent.setup();
+    apiMock.mockImplementation((path: string) => {
+      if (path.startsWith("/inventory/shortages?")) {
+        const url = new URL(`http://x${path}`);
+        const page = url.searchParams.get("page");
+        return Promise.resolve(page === "2" ? page2 : page1);
+      }
+      if (path === "/inventory/shortages/suppliers") return Promise.resolve([{ id: 10, name: "مورد أ" }]);
+      if (path.startsWith("/suppliers")) return Promise.resolve({ items: [{ id: 10, name: "مورد أ" }], page: 1, page_size: 100, total: 1 });
+      if (path.startsWith("/categories")) return Promise.resolve([{ id: 1, name: "إكسسوارات" }]);
+      if (path.startsWith("/inventory/summary")) return Promise.resolve({ products: 0, phones: 0, low_stock: 0 });
+      return Promise.resolve({ items: [], page: 1, page_size: 20, total: 0, out_count: 0, low_count: 0 });
+    });
+    apiBlobPostMock.mockResolvedValue(new Blob(["x"]));
+
+    renderPage(["page.inventory", "view.shortages", "action.shortages.export", "view.cost"], false);
+    expect(await screen.findByText("كابل USB")).toBeTruthy();
+
+    await user.click(screen.getByLabelText("تحديد كابل USB"));
+    await user.click(screen.getByRole("button", { name: "مراجعة وتصدير" }));
+    expect(await screen.findByText("مراجعة قبل التصدير")).toBeTruthy();
+
+    // default review supplier comes from saved/last supplier (10)
+    await user.click(screen.getByRole("button", { name: "تصدير إلى Excel" }));
+
+    await waitFor(() => {
+      expect(apiBlobPostMock).toHaveBeenCalledWith(
+        "/inventory/shortages/export",
+        expect.objectContaining({
+          include_last_cost: false,
+          items: [expect.objectContaining({ product_id: 1, qty_requested: 4, supplier_id: 10 })],
+        }),
+      );
+    });
+  });
+
+  it("asks before export to mark ordered, then upserts+patches all review items and exports on confirm", async () => {
+    const user = userEvent.setup();
+    const calls: Array<{ path: string; options?: any }> = [];
+    apiMock.mockImplementation((path: string, options?: any) => {
+      calls.push({ path, options });
+      if (path.startsWith("/inventory/shortages?")) {
+        const url = new URL(`http://x${path}`);
+        const page = url.searchParams.get("page");
+        return Promise.resolve(page === "2" ? page2 : page1);
+      }
+      if (path === "/inventory/shortages/suppliers") return Promise.resolve([{ id: 10, name: "مورد أ" }]);
+      if (path.startsWith("/suppliers")) return Promise.resolve({ items: [{ id: 10, name: "مورد أ" }], page: 1, page_size: 100, total: 1 });
+      if (path.startsWith("/categories")) return Promise.resolve([{ id: 1, name: "إكسسوارات" }]);
+      if (path.startsWith("/inventory/summary")) return Promise.resolve({ products: 0, phones: 0, low_stock: 0 });
+      if (path === "/inventory/shortages/items" && !options?.method) {
+        return Promise.resolve([]);
+      }
+      if (path === "/inventory/shortages/items" && options?.method === "POST") {
+        return Promise.resolve({ id: 77, product_id: 1, qty_needed: 4, supplier_id: 10, status: "open" });
+      }
+      if (path === "/inventory/shortages/items/77" && options?.method === "PATCH") {
+        return Promise.resolve({ id: 77, status: "ordered" });
+      }
+      return Promise.resolve({ items: [], page: 1, page_size: 20, total: 0, out_count: 0, low_count: 0 });
+    });
+    apiBlobPostMock.mockResolvedValue(new Blob(["x"]));
+
+    renderPage(["page.inventory", "view.shortages", "action.shortages.export", "action.shortages.manage", "view.cost"], false);
+    expect(await screen.findByText("كابل USB")).toBeTruthy();
+
+    await user.click(screen.getByLabelText("تحديد كابل USB"));
+    await user.click(screen.getByRole("button", { name: "مراجعة وتصدير" }));
+    expect(await screen.findByText("مراجعة قبل التصدير")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "تصدير إلى Excel" }));
+
+    expect(await screen.findByText("سجّل الأصناف تحت الطلب؟")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "نعم، سجّل وصدّر" }));
+
+    await waitFor(() => {
+      expect(apiMock).toHaveBeenCalledWith(
+        "/inventory/shortages/items",
+        expect.objectContaining({
+          method: "POST",
+          body: expect.objectContaining({ product_id: 1, qty_needed: 4, supplier_id: 10 }),
+        }),
+      );
+    });
+    await waitFor(() => {
+      expect(apiMock).toHaveBeenCalledWith(
+        "/inventory/shortages/items/77",
+        expect.objectContaining({ method: "PATCH", body: { status: "ordered" } }),
+      );
+    });
+    await waitFor(() => {
+      expect(apiBlobPostMock).toHaveBeenCalledWith(
+        "/inventory/shortages/export",
+        expect.objectContaining({ items: [expect.objectContaining({ product_id: 1, qty_requested: 4, supplier_id: 10 })] }),
+      );
+    });
+
+    const postIndex = calls.findIndex((c) => c.path === "/inventory/shortages/items" && c.options?.method === "POST");
+    const patchIndex = calls.findIndex((c) => c.path === "/inventory/shortages/items/77" && c.options?.method === "PATCH");
+    const exportIndex = calls.findIndex((c) => c.path === "/inventory/shortages/export");
+    expect(postIndex).toBeGreaterThan(-1);
+    expect(patchIndex).toBeGreaterThan(postIndex);
   });
 });

@@ -3,7 +3,7 @@ import { Download, Minus, Plus } from "lucide-react";
 import { api, apiBlobPost, ApiRequestError } from "../lib/api";
 import { usePermissions } from "../lib/usePermissions";
 import { useToast } from "../components/Toast";
-import { Button, Card, Field, Input, Select, formatCount } from "../components/ui";
+import { Button, Card, Field, Input, Modal, Select, formatCount } from "../components/ui";
 import { normalizeSupplierOptions } from "../lib/supplierList";
 
 type Category = { id: number; name: string };
@@ -31,6 +31,7 @@ type ShortageRow = {
   is_auto_shortage?: number;
 };
 type Page<T> = { items: T[]; page: number; page_size: number; total: number; out_count: number; low_count: number };
+type ReviewItem = { product_id: number; name: string; qty_requested: number; supplier_id: number | null; last_supplier_id: number | null; last_supplier_name: string | null; shortage_item_id: number | null; saved_status: "open" | "ordered" | null; saved_note: string | null };
 
 const PAGE_SIZE = 20;
 
@@ -53,12 +54,15 @@ export function ShortagesPanel() {
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [supplierId, setSupplierId] = useState("");
   const [categoryId, setCategoryId] = useState("");
-  const [statusFilter, setStatusFilter] = useState<"all" | "out" | "low">("all");
+  const [statusFilter, setStatusFilter] = useState<"all" | "out" | "low" | "ordered">("all");
+  const [orderedItems, setOrderedItems] = useState<Array<{ id: number; product_id: number; product_name: string; qty_needed: number; supplier_name: string | null; status: "open" | "ordered"; ordered_at: string | null; note: string | null }>>([]);
+  const [orderedLoading, setOrderedLoading] = useState(false);
   const [page, setPage] = useState(1);
 
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [qtyById, setQtyById] = useState<Map<number, number>>(new Map());
   const [supplierById, setSupplierById] = useState<Map<number, number | null>>(new Map());
+  const [selectedRowById, setSelectedRowById] = useState<Map<number, ShortageRow>>(new Map());
   const [includeLastCost, setIncludeLastCost] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [selectingAll, setSelectingAll] = useState(false);
@@ -76,11 +80,20 @@ export function ShortagesPanel() {
   const [editingItemId, setEditingItemId] = useState<number | null>(null);
   const [rowBusyId, setRowBusyId] = useState<number | null>(null);
 
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const [reviewItems, setReviewItems] = useState<ReviewItem[]>([]);
+  const [reviewAssign, setReviewAssign] = useState("");
+  const [reviewSaveDefault, setReviewSaveDefault] = useState(false);
+  const [reviewBusy, setReviewBusy] = useState(false);
+  const [reviewNotice, setReviewNotice] = useState<string | null>(null);
+  const [reviewConflict, setReviewConflict] = useState<{ count: number; supplierId: number | null; supplierName: string } | null>(null);
+  const [pendingExportDecision, setPendingExportDecision] = useState(false);
+
   const loadSuppliers = useCallback(async () => {
     setSuppliersLoading(true);
     setSuppliersError(null);
     try {
-      const res = await api<unknown>("/suppliers?status=active");
+      const res = await api<unknown>("/inventory/shortages/suppliers");
       setSuppliers(normalizeSupplierOptions(res));
     } catch {
       setSuppliers([]);
@@ -140,7 +153,21 @@ export function ShortagesPanel() {
     }
   }
 
+  async function loadOrdered() {
+    setOrderedLoading(true);
+    setError(null);
+    try {
+      const data = await api<Array<{ id: number; product_id: number; product_name: string; qty_needed: number; supplier_name: string | null; status: "open" | "ordered"; ordered_at: string | null; note: string | null }>>("/inventory/shortages/items");
+      setOrderedItems((Array.isArray(data) ? data : []).filter((x) => x.status === "ordered"));
+    } catch (e) {
+      setError(e instanceof ApiRequestError ? e.messageAr : "تعذر تحميل الأصناف تحت الطلب");
+    } finally {
+      setOrderedLoading(false);
+    }
+  }
+
   useEffect(() => {
+    if (statusFilter === "ordered") { void loadOrdered(); return; }
     void load(page);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [page, debouncedSearch, supplierId, categoryId, statusFilter]);
@@ -253,25 +280,30 @@ export function ShortagesPanel() {
     if (headerCheckRef.current) headerCheckRef.current.indeterminate = pageSomeSelected;
   }, [pageSomeSelected]);
 
-  function toggleOne(id: number, suggested: number, supplier: number | null = null) {
+  function toggleOne(r: ShortageRow) {
     if (!canExport) return;
     setAllResultsSelected(false);
     setSelected((prev) => {
       const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
+      if (next.has(r.product_id)) next.delete(r.product_id);
+      else next.add(r.product_id);
       return next;
     });
     setQtyById((prev) => {
-      if (prev.has(id)) return prev;
+      if (prev.has(r.product_id)) return prev;
       const next = new Map(prev);
-      next.set(id, suggested);
+      next.set(r.product_id, r.suggested_qty);
       return next;
     });
     setSupplierById((prev) => {
-      if (prev.has(id)) return prev;
+      if (prev.has(r.product_id)) return prev;
       const next = new Map(prev);
-      next.set(id, supplier);
+      next.set(r.product_id, r.saved_supplier_id ?? r.last_supplier_id ?? null);
+      return next;
+    });
+    setSelectedRowById((prev) => {
+      const next = new Map(prev);
+      next.set(r.product_id, r);
       return next;
     });
   }
@@ -299,6 +331,11 @@ export function ShortagesPanel() {
       for (const r of pageItems) {
         if (!next.has(r.product_id)) next.set(r.product_id, r.saved_supplier_id ?? r.last_supplier_id ?? null);
       }
+      return next;
+    });
+    setSelectedRowById((prev) => {
+      const next = new Map(prev);
+      for (const r of pageItems) next.set(r.product_id, r);
       return next;
     });
   }
@@ -341,6 +378,11 @@ export function ShortagesPanel() {
         }
         return next;
       });
+      setSelectedRowById((prev) => {
+        const next = new Map(prev);
+        for (const r of data.items) next.set(r.product_id, r);
+        return next;
+      });
       if (data.total > data.items.length) {
         setAllResultsSelected(false);
         toast({
@@ -363,22 +405,159 @@ export function ShortagesPanel() {
     setAllResultsSelected(false);
   }
 
-  async function exportSelected() {
+  function openReview() {
     const ids = [...selected];
     if (ids.length === 0) {
       toast({ kind: "warning", title: "مفيش أصناف محددة", message: "حدد صنفًا واحدًا على الأقل" });
       return;
     }
-    const items = ids.map((id) => {
-      const supplier = supplierById.get(id);
+    const items: ReviewItem[] = ids.map((id) => {
+      const r = selectedRowById.get(id);
+      const fallbackQty = qtyById.get(id) ?? r?.suggested_qty ?? 1;
+      const supplierId = supplierById.get(id) ?? r?.saved_supplier_id ?? r?.last_supplier_id ?? null;
+      const lastId = r?.saved_supplier_id ?? r?.last_supplier_id ?? null;
+      const lastName = (r?.saved_supplier_name ?? r?.last_supplier_name) ?? null;
       return {
         product_id: id,
-        qty_requested: Math.max(1, Math.floor(qtyById.get(id) ?? 1)),
-        ...(supplier != null ? { supplier_id: supplier } : {}),
+        name: r?.name ?? `صنف #${id}`,
+        qty_requested: Math.max(1, Math.floor(fallbackQty || 1)),
+        supplier_id: supplierId,
+        last_supplier_id: lastId,
+        last_supplier_name: lastName,
+        shortage_item_id: r?.shortage_item_id ?? null,
+        saved_status: (r?.saved_status ?? null) as "open" | "ordered" | null,
+        saved_note: r?.saved_note ?? null,
       };
     });
-    setExporting(true);
+    setReviewItems(items);
+    setReviewAssign("");
+    setReviewSaveDefault(false);
+    setReviewNotice(null);
+    setReviewConflict(null);
+    setReviewOpen(true);
+  }
+
+  function reviewSupplierName(id: number | null): string {
+    if (id == null) return "بدون مورد";
+    return suppliers.find((s) => s.id === id)?.name ?? "مورد";
+  }
+
+  function applyAssignToReview(mode: "all" | "missing_only") {
+    const supplierId = reviewAssign ? Number(reviewAssign) : null;
+    const next = reviewItems.map((it) => (mode === "missing_only" && it.supplier_id != null ? it : { ...it, supplier_id: supplierId }));
+    const conflicts = supplierId != null ? next.filter((it) => it.last_supplier_id != null && it.last_supplier_id !== supplierId) : [];
+    setReviewItems(next);
+    if (conflicts.length > 0 && supplierId != null) {
+      setReviewConflict({ count: conflicts.length, supplierId, supplierName: reviewSupplierName(supplierId) });
+    } else {
+      setReviewConflict(null);
+    }
+  }
+
+  function resolveReviewConflict(apply: boolean) {
+    if (!reviewConflict) return;
+    if (apply) {
+      setReviewItems((prev) => prev.map((it) => (it.last_supplier_id != null && it.last_supplier_id !== reviewConflict.supplierId ? { ...it, supplier_id: reviewConflict.supplierId } : it)));
+    }
+    setReviewConflict(null);
+  }
+
+  function requestReviewExport() {
+    if (reviewItems.length === 0 || reviewBusy) return;
+    const missingSupplier = reviewItems.filter((it) => it.supplier_id == null).length;
+    setReviewNotice(missingSupplier > 0 ? `${formatCount(missingSupplier)} صنف بدون مورد.` : null);
+    if (canManage) {
+      setPendingExportDecision(true);
+      return;
+    }
+    void runReviewExport(false);
+  }
+
+  async function markReviewItemsOrdered(items: ReviewItem[]): Promise<{ ok: number; fail: number; remaining: ReviewItem[] }> {
+    let existing: any[] = [];
     try {
+      const res = await api("/inventory/shortages/items");
+      existing = Array.isArray(res) ? res : [];
+    } catch {
+      existing = [];
+    }
+    const byProduct = new Map<number, any>();
+    for (const row of existing) byProduct.set(Number(row.product_id), row);
+    const remaining: ReviewItem[] = [];
+    let ok = 0;
+    let fail = 0;
+    for (const it of items) {
+      try {
+        const ex = byProduct.get(it.product_id);
+        let savedId: number | null = null;
+        if (ex && ex.status === "ordered") {
+          await api(`/inventory/shortages/items/${ex.id}`, { method: "PATCH", body: { status: "open" } });
+          const saved = await api<{ id: number }>(`/inventory/shortages/items`, {
+            method: "POST",
+            body: {
+              product_id: it.product_id,
+              qty_needed: Math.max(1, Math.floor(Number(it.qty_requested) || 1)),
+              supplier_id: it.supplier_id ?? null,
+              note: it.saved_note ?? "",
+            },
+          });
+          savedId = Number(saved.id);
+        } else {
+          const saved = await api<{ id: number }>(`/inventory/shortages/items`, {
+            method: "POST",
+            body: {
+              product_id: it.product_id,
+              qty_needed: Math.max(1, Math.floor(Number(it.qty_requested) || 1)),
+              supplier_id: it.supplier_id ?? null,
+              ...(it.saved_note ? { note: it.saved_note } : {}),
+            },
+          });
+          savedId = Number(saved.id);
+        }
+        await api(`/inventory/shortages/items/${savedId}`, { method: "PATCH", body: { status: "ordered" } });
+        ok += 1;
+      } catch {
+        fail += 1;
+        remaining.push(it);
+      }
+    }
+    return { ok, fail, remaining };
+  }
+
+  async function runReviewExport(markOrdered: boolean) {
+    if (reviewItems.length === 0 || reviewBusy) return;
+    setPendingExportDecision(false);
+    setReviewBusy(true);
+    try {
+      let markOk = 0;
+      let markFail = 0;
+      if (markOrdered && canManage) {
+        const markRes = await markReviewItemsOrdered(reviewItems);
+        markOk = markRes.ok;
+        markFail = markRes.fail;
+        if (markFail > 0) {
+          toast({ kind: "error", title: "تم جزئيًا", message: `تم تسجيل ${formatCount(markOk)} وباقي ${formatCount(markFail)}. هيكمل التصدير.` });
+        } else if (markOk > 0) {
+          toast({ kind: "success", title: "تم التسجيل", message: `تم تسجيل ${formatCount(markOk)} صنف كـ تحت الطلب.` });
+        }
+      }
+
+      if (reviewSaveDefault && canManage) {
+        const changed = reviewItems.filter((it) => it.supplier_id !== it.last_supplier_id);
+        for (const it of changed) {
+          try {
+            await api("/inventory/shortages/items", {
+              method: "POST",
+              body: { product_id: it.product_id, qty_needed: Math.max(1, Math.floor(it.qty_requested || 1)), supplier_id: it.supplier_id, note: it.saved_note ?? "" },
+            });
+          } catch { /* ignore save-default failure */ }
+        }
+      }
+      const items = reviewItems.map((it) => ({
+        product_id: it.product_id,
+        qty_requested: Math.max(1, Math.floor(it.qty_requested || 1)),
+        ...(it.supplier_id != null ? { supplier_id: it.supplier_id } : {}),
+      }));
       const blob = await apiBlobPost("/inventory/shortages/export", {
         items,
         include_last_cost: includeLastCost && canViewCost,
@@ -392,10 +571,15 @@ export function ShortagesPanel() {
       a.remove();
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
       toast({ kind: "success", title: "تم تصدير النواقص", message: `تم تجهيز ملف Excel لعدد ${formatCount(items.length)} صنف.` });
+      setReviewOpen(false);
+      if (markOrdered && markFail === 0) {
+        clearSelection();
+      }
+      await load(page);
     } catch (e) {
       toast({ kind: "error", title: "فشل التصدير", message: e instanceof ApiRequestError ? e.messageAr : "تعذر تصدير النواقص" });
     } finally {
-      setExporting(false);
+      setReviewBusy(false);
     }
   }
 
@@ -543,6 +727,13 @@ export function ShortagesPanel() {
             </span>
           </button>
         ))}
+        <button
+          type="button"
+          onClick={() => setStatusFilter("ordered")}
+          className={`inline-flex items-center gap-2 rounded-full border px-4 py-2 text-sm font-bold transition ${statusFilter === "ordered" ? "bg-blue-600 text-white border-blue-600" : "bg-white text-blue-700 border-blue-200 hover:bg-blue-50"}`}
+        >
+          تحت الطلب
+        </button>
       </div>
 
       {error && (
@@ -554,6 +745,46 @@ export function ShortagesPanel() {
         </div>
       )}
 
+      {statusFilter === "ordered" ? (
+        <Card className="p-0 overflow-hidden">
+          {orderedLoading ? (
+            <div className="p-4 text-sm text-slate-500">جارٍ تحميل الأصناف تحت الطلب...</div>
+          ) : orderedItems.length === 0 ? (
+            <div className="py-14 text-center">
+              <div className="text-base font-bold text-slate-800">مفيش أصناف تحت الطلب</div>
+              <div className="mt-1 text-sm text-slate-500">لما تعلّم صنفًا محفوظًا بأنه تم طلبه هيظهر هنا.</div>
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50/80">
+                    <th className="px-3 py-3 text-right font-semibold text-slate-600">الصنف</th>
+                    <th className="px-3 py-3 text-right font-semibold text-slate-600">الكمية المطلوبة</th>
+                    <th className="px-3 py-3 text-right font-semibold text-slate-600">المورد</th>
+                    <th className="px-3 py-3 text-right font-semibold text-slate-600">تاريخ الطلب</th>
+                    <th className="px-3 py-3 text-right font-semibold text-slate-600">منذ</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {orderedItems.map((it) => {
+                    const days = it.ordered_at ? Math.max(0, Math.floor((Date.now() - Date.parse(it.ordered_at)) / 86400000)) : null;
+                    return (
+                      <tr key={it.id} className="border-b border-slate-100">
+                        <td className="px-3 py-3 font-medium text-slate-900">{it.product_name}</td>
+                        <td className="px-3 py-3 tabular-nums">{formatCount(it.qty_needed)}</td>
+                        <td className="px-3 py-3 text-slate-700">{it.supplier_name || "بدون مورد"}</td>
+                        <td className="px-3 py-3 text-slate-600" dir="ltr">{it.ordered_at ? it.ordered_at.slice(0, 10) : "—"}</td>
+                        <td className="px-3 py-3 text-slate-600">{days == null ? "—" : `${formatCount(days)} يوم`}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Card>
+      ) : (
       <Card className="p-0 overflow-hidden">
         {loading && !rows ? (
           <div className="p-4 space-y-3">
@@ -637,7 +868,7 @@ export function ShortagesPanel() {
                           if (!canExport) return;
                           const target = e.target as HTMLElement;
                           if (target.closest("input,button,[data-no-row-toggle='true']")) return;
-                          toggleOne(r.product_id, r.suggested_qty, r.saved_supplier_id ?? r.last_supplier_id ?? null);
+                          toggleOne(r);
                         }}
                       >
                         {canExport && (
@@ -646,7 +877,7 @@ export function ShortagesPanel() {
                               type="checkbox"
                               aria-label={`تحديد ${r.name}`}
                               checked={checked}
-                              onChange={() => toggleOne(r.product_id, r.suggested_qty, r.saved_supplier_id ?? r.last_supplier_id ?? null)}
+                              onChange={() => toggleOne(r)}
                               onClick={(e) => e.stopPropagation()}
                             />
                           </td>
@@ -757,6 +988,148 @@ export function ShortagesPanel() {
           </>
         )}
       </Card>
+      )}
+
+      <Modal
+        open={reviewOpen}
+        title="مراجعة قبل التصدير"
+        subtitle="راجع الكمية والمورد لكل صنف قبل التصدير."
+        size="xl"
+        mode="form"
+        dirty={false}
+        onClose={() => { if (!reviewBusy) { setReviewOpen(false); setPendingExportDecision(false); } }}
+        footer={(
+          <div className="flex flex-wrap items-center gap-2 justify-end">
+            <button type="button" className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700" onClick={() => { if (!reviewBusy) { setReviewOpen(false); setPendingExportDecision(false); } }} disabled={reviewBusy}>رجوع</button>
+            <Button type="button" onClick={requestReviewExport} disabled={reviewBusy || reviewItems.length === 0}>
+              <Download className="h-4 w-4" />
+              {reviewBusy ? "جارٍ التنفيذ..." : "تصدير إلى Excel"}
+            </Button>
+          </div>
+        )}
+      >
+        {reviewNotice && <div className="mb-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">{reviewNotice}</div>}
+
+        <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+          <div className="flex flex-wrap items-end gap-3">
+            <div className="min-w-[220px]">
+              <div className="mb-1 text-xs font-semibold text-slate-600">عيّن الكل لـ...</div>
+              <select className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm" value={reviewAssign} onChange={(e) => setReviewAssign(e.target.value)}>
+                <option value="">بدون مورد</option>
+                {suppliers.map((s) => <option key={s.id} value={String(s.id)}>{s.name}</option>)}
+              </select>
+            </div>
+            <button type="button" className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold" onClick={() => applyAssignToReview("all")}>طبّق على الكل</button>
+            <button type="button" className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold" onClick={() => applyAssignToReview("missing_only")}>طبّق على اللي بدون مورد فقط</button>
+          </div>
+          {reviewConflict && (
+            <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+              <div className="font-semibold">{formatCount(reviewConflict.count)} صنف اشتريتها قبل كده من مورد آخر</div>
+              <div className="mt-2 flex flex-wrap gap-2">
+                <button type="button" className="rounded-lg bg-amber-600 px-3 py-2 text-xs font-bold text-white" onClick={() => resolveReviewConflict(true)}>غيّر الكل للمورد المختار</button>
+                <button type="button" className="rounded-lg border border-amber-300 bg-white px-3 py-2 text-xs font-bold text-amber-800" onClick={() => resolveReviewConflict(false)}>سيبها</button>
+              </div>
+            </div>
+          )}
+        </div>
+
+        <div className="mt-3 flex flex-wrap gap-2 text-sm">
+          {(() => {
+            const groups = new Map<string, { name: string; count: number }>();
+            for (const it of reviewItems) {
+              const key = it.supplier_id == null ? "__none__" : String(it.supplier_id);
+              const name = it.supplier_id == null ? "بدون مورد" : reviewSupplierName(it.supplier_id);
+              const g = groups.get(key) ?? { name, count: 0 }; g.count += 1; groups.set(key, g);
+            }
+            return [...groups.values()].map((g) => (
+              <span key={g.name} className="rounded-full bg-slate-100 px-3 py-1 text-slate-700">{g.name}: <b>{formatCount(g.count)}</b></span>
+            ));
+          })()}
+        </div>
+
+        <div className="mt-3 overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="border-b border-slate-200 bg-slate-50">
+                <th className="px-2 py-2 text-right font-semibold text-slate-600">الصنف</th>
+                <th className="px-2 py-2 text-right font-semibold text-slate-600">الكمية</th>
+                <th className="px-2 py-2 text-right font-semibold text-slate-600">المورد</th>
+                <th className="px-2 py-2 text-right font-semibold text-slate-600">آخر/محفوظ</th>
+                <th className="px-2 py-2 text-right font-semibold text-slate-600">إزالة</th>
+              </tr>
+            </thead>
+            <tbody>
+              {reviewItems.map((it) => {
+                const conflict = it.supplier_id != null && it.last_supplier_id != null && it.supplier_id !== it.last_supplier_id;
+                return (
+                  <tr key={it.product_id} className="border-b border-slate-100 align-middle">
+                    <td className="px-2 py-2">
+                      <div className="font-medium text-slate-900">{it.name}</div>
+                      {conflict && <div className="text-[11px] font-semibold text-amber-700">مختلف عن آخر مورد</div>}
+                    </td>
+                    <td className="px-2 py-2">
+                      <input type="number" min={1} step={1} className="h-9 w-20 rounded-lg border border-slate-300 px-2 text-center tabular-nums" value={it.qty_requested}
+                        onChange={(e) => {
+                          const v = Math.max(1, Math.floor(Number(e.target.value) || 1));
+                          setReviewItems((prev) => prev.map((x) => x.product_id === it.product_id ? { ...x, qty_requested: v } : x));
+                        }} />
+                    </td>
+                    <td className="px-2 py-2">
+                      <select className="h-9 w-full min-w-[180px] rounded-lg border border-slate-300 bg-white px-2 text-sm" value={it.supplier_id == null ? "" : String(it.supplier_id)}
+                        onChange={(e) => {
+                          const v = e.target.value ? Number(e.target.value) : null;
+                          setReviewItems((prev) => prev.map((x) => x.product_id === it.product_id ? { ...x, supplier_id: v } : x));
+                        }}>
+                        <option value="">بدون مورد</option>
+                        {suppliers.map((s) => <option key={s.id} value={String(s.id)}>{s.name}</option>)}
+                      </select>
+                    </td>
+                    <td className="px-2 py-2 text-slate-600">{it.last_supplier_name || "بدون مورد"}</td>
+                    <td className="px-2 py-2">
+                      <button
+                        type="button"
+                        className="rounded-lg border border-slate-300 px-2 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                        aria-label={`إزالة ${it.name} من المراجعة`}
+                        onClick={() => setReviewItems((prev) => prev.filter((x) => x.product_id !== it.product_id))}
+                      >
+                        إزالة
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+
+        {reviewItems.some((it) => it.supplier_id == null) && (
+          <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">فيه أصناف بدون مورد — هتتصدّر في ورقة “بدون مورد”.</div>
+        )}
+
+        {canManage && (
+          <label className="mt-3 flex items-center gap-2 text-sm text-slate-700">
+            <input type="checkbox" checked={reviewSaveDefault} onChange={(e) => setReviewSaveDefault(e.target.checked)} />
+            احفظ المورد كاختيار دائم للأصناف اللي غيّرتها
+          </label>
+        )}
+      </Modal>
+
+      <Modal
+        open={pendingExportDecision}
+        title="سجّل الأصناف تحت الطلب؟"
+        size="sm"
+        mode="form"
+        dirty={false}
+        onClose={() => { if (!reviewBusy) setPendingExportDecision(false); }}
+        footer={(
+          <div className="flex items-center gap-2 justify-end">
+            <button type="button" className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700" onClick={() => void runReviewExport(false)} disabled={reviewBusy}>لا، كمل التصدير</button>
+            <Button type="button" onClick={() => void runReviewExport(true)} disabled={reviewBusy || reviewItems.length === 0}>{reviewBusy ? "جارٍ التنفيذ..." : "نعم، سجّل وصدّر"}</Button>
+          </div>
+        )}
+      >
+        <div className="text-sm text-slate-600">قبل التصدير: لو وافقت هنسجّل {formatCount(reviewItems.length)} صنف كـ "تحت الطلب" بالمورد والكمية اللي اخترتهم، وبعدين نكمّل التصدير.</div>
+      </Modal>
 
       {canExport && selectedCount > 0 && (
         <div className="sticky bottom-3 z-20 rounded-2xl border border-slate-200 bg-white/95 p-3 shadow-lg backdrop-blur">
@@ -772,9 +1145,9 @@ export function ShortagesPanel() {
                   إظهار آخر سعر شراء
                 </label>
               )}
-              <Button type="button" onClick={() => void exportSelected()} disabled={exporting}>
+              <Button type="button" onClick={openReview} disabled={exporting || reviewBusy}>
                 <Download className="h-4 w-4" />
-                {exporting ? "جارٍ التصدير..." : "تصدير إلى Excel"}
+                مراجعة وتصدير
               </Button>
             </div>
           </div>

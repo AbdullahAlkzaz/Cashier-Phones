@@ -152,6 +152,7 @@ export interface ShortageRow {
   saved_note?: string | null;
   saved_status?: "open" | "ordered" | null;
   is_auto_shortage?: number;
+  ordered_at?: string | null;
 }
 
 export interface ShortageItemRow {
@@ -1222,6 +1223,8 @@ export const api = {
     request<ShortageItemRow>(`/inventory/shortages/items/${id}`, { method: "PATCH", body: { status } }),
   deleteShortageItem: (id: number) =>
     request<{ ok: true }>(`/inventory/shortages/items/${id}`, { method: "DELETE" }),
+  listShortageSuppliers: () => request<Array<{ id: number; name: string }>>("/inventory/shortages/suppliers"),
+  listShortageItems: () => request<ShortageItemRow[]>("/inventory/shortages/items"),
   listCategories: () => request<CategoryListItem[]>("/categories"),
   createProduct: (body: ProductWriteBody) =>
     request<SavedProduct>("/products", { method: "POST", body }),

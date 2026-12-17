@@ -78,7 +78,7 @@ CREATE TABLE counters (              -- gap-free numbering, updated inside trans
   name TEXT PRIMARY KEY,             -- 'purchase','sale','repair'
   last_value INTEGER NOT NULL DEFAULT 0
 );
-INSERT INTO counters(name) VALUES ('purchase'),('sale'),('repair'),('sale_return'),('purchase_return'),('deposit'); -- 0020
+INSERT INTO counters(name) VALUES ('purchase'),('sale'),('repair'),('sale_return'),('purchase_return'),('deposit'),('purchase_order'); -- 0020, 0043
 
 -- Tax: OFF for now. Turn on later from settings (owner only); rate in basis points (1400 = 14%).
 INSERT INTO settings(key,value) VALUES ('tax_enabled','0'),('tax_rate_bp','1400');
@@ -401,9 +401,11 @@ CREATE TABLE purchase_invoices (
   tax INTEGER NOT NULL DEFAULT 0, total INTEGER NOT NULL,
   notes TEXT,
   status TEXT NOT NULL DEFAULT 'posted' CHECK (status IN ('draft','posted','void')),
-  created_at TEXT NOT NULL DEFAULT (datetime('now')), voided_at TEXT
+  created_at TEXT NOT NULL DEFAULT (datetime('now')), voided_at TEXT,
+  purchase_order_id INTEGER REFERENCES purchase_orders(id)   -- 0043: nullable link; old invoices untouched
 );
 CREATE INDEX idx_pi_date ON purchase_invoices(invoice_date);
+CREATE INDEX idx_purchase_invoices_order ON purchase_invoices(purchase_order_id);
 
 CREATE TABLE purchase_items (
   id INTEGER PRIMARY KEY,
@@ -507,6 +509,39 @@ CREATE TABLE purchase_return_items (
   CHECK ((product_id IS NOT NULL) <> (phone_id IS NOT NULL))
 );
 CREATE INDEX idx_pri_return ON purchase_return_items(return_id);
+
+-- ───────── Purchase orders (drafts, no money/stock) ─────────
+CREATE TABLE purchase_orders (
+  id INTEGER PRIMARY KEY,
+  number INTEGER NOT NULL UNIQUE,
+  request_id TEXT UNIQUE,                    -- idempotency
+  supplier_id INTEGER NOT NULL REFERENCES suppliers(id),
+  kind TEXT NOT NULL CHECK (kind IN ('products','phones')),
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','converted','cancelled')),
+  note TEXT,
+  created_by INTEGER,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  closed_at TEXT
+);
+CREATE INDEX idx_purchase_orders_supplier_status ON purchase_orders(supplier_id, status);
+CREATE INDEX idx_purchase_orders_status_created ON purchase_orders(status, created_at, id);
+
+CREATE TABLE purchase_order_items (
+  id INTEGER PRIMARY KEY,
+  order_id INTEGER NOT NULL REFERENCES purchase_orders(id) ON DELETE CASCADE,
+  product_id INTEGER REFERENCES products(id),
+  device_model_id INTEGER REFERENCES device_models(id),
+  description TEXT,                          -- phone snapshot (brand/model)
+  qty_ordered INTEGER NOT NULL CHECK (qty_ordered > 0),
+  qty_received INTEGER NOT NULL DEFAULT 0 CHECK (qty_received >= 0),
+  note TEXT,
+  CHECK ((product_id IS NOT NULL AND device_model_id IS NULL) OR (product_id IS NULL AND device_model_id IS NOT NULL)),
+  CHECK (qty_received <= qty_ordered)
+);
+CREATE UNIQUE INDEX idx_purchase_order_items_product ON purchase_order_items(order_id, product_id) WHERE product_id IS NOT NULL;
+CREATE UNIQUE INDEX idx_purchase_order_items_model ON purchase_order_items(order_id, device_model_id) WHERE device_model_id IS NOT NULL;
+CREATE INDEX idx_purchase_order_items_order ON purchase_order_items(order_id);
 
 -- ───────── Repairs (own cashbox: account 'repair') ─────────
 CREATE TABLE repair_tickets (

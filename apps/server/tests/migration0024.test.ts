@@ -44,7 +44,9 @@ describe.skipIf(!fs.existsSync(backup))("0024 migration on a backup copy", () =>
         Object.fromEntries(
           oldTables.map((table) => [
             table,
-            (db.prepare(`SELECT COUNT(*) n FROM "${table}"`).get() as { n: number }).n,
+            table === "counters"
+              ? (db.prepare("SELECT COUNT(*) n FROM counters WHERE name NOT IN ('purchase_order')").get() as { n: number }).n
+              : (db.prepare(`SELECT COUNT(*) n FROM \"${table}\"`).get() as { n: number }).n,
           ]),
         );
       const before = counts();

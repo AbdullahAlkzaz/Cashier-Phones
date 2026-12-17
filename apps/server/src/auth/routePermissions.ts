@@ -135,6 +135,15 @@ const ROUTE_PERMISSIONS: Record<string, RoutePermission> = {
   [`GET /api/v1/purchase-returns`]: "page.purchases",
   [`POST /api/v1/purchase-returns`]: "action.purchase.return",
   [`GET /api/v1/purchase-returns/:id`]: "page.purchases",
+  [`GET /api/v1/purchase-orders`]: "view.purchase_orders",
+  [`POST /api/v1/purchase-orders`]: "action.purchase_order.manage",
+  [`GET /api/v1/purchase-orders/:id`]: "view.purchase_orders",
+  [`PATCH /api/v1/purchase-orders/:id`]: "action.purchase_order.manage",
+  [`POST /api/v1/purchase-orders/:id/cancel`]: "action.purchase_order.manage",
+  [`POST /api/v1/purchase-orders/:id/convert`]: "action.purchase_order.receive",
+  [`POST /api/v1/purchase-orders/:id/items`]: "action.purchase_order.manage",
+  [`PATCH /api/v1/purchase-orders/:id/items/:itemId`]: "action.purchase_order.manage",
+  [`DELETE /api/v1/purchase-orders/:id/items/:itemId`]: "action.purchase_order.manage",
 
   [`POST /api/v1/pairing-codes`]: "action.device.manage",
 

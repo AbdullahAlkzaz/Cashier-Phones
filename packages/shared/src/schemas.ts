@@ -1388,3 +1388,74 @@ export const recurringExpenseSkipSchema = z.object({
   period_key: periodKey,
   reason: z.string().trim().min(2, "اكتب سبب التخطي").max(300),
 });
+
+// ───────────── Purchase orders (drafts) ─────────────
+export const purchaseOrderProductItemSchema = z.object({
+  product_id: z.number().int().positive(),
+  qty_ordered: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+  note: optionalText(300),
+});
+export const purchaseOrderPhoneItemSchema = z.object({
+  device_model_id: z.number().int().positive(),
+  description: z.string().trim().min(1, "اسم الموديل مطلوب").max(200),
+  qty_ordered: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+  note: optionalText(300),
+});
+export const purchaseOrderCreateSchema = z
+  .object({
+    request_id: z.string().trim().min(1).max(100).optional(),
+    supplier_id: z.number().int().positive(),
+    kind: z.enum(["products", "phones"]),
+    note: optionalText(1000),
+    items: z.array(z.unknown()).min(1).max(200),
+    append_to_order_id: z.number().int().positive().optional(),
+    create_new: z.boolean().optional(),
+  })
+  .superRefine((value, ctx) => {
+    if (value.kind === "products") {
+      for (let i = 0; i < value.items.length; i++) {
+        const r = purchaseOrderProductItemSchema.safeParse(value.items[i]);
+        if (!r.success) ctx.addIssue({ code: "custom", path: ["items", i], message: "بيانات صنف أمر الشراء غير صحيحة" });
+      }
+    } else {
+      for (let i = 0; i < value.items.length; i++) {
+        const r = purchaseOrderPhoneItemSchema.safeParse(value.items[i]);
+        if (!r.success) ctx.addIssue({ code: "custom", path: ["items", i], message: "بيانات موديل أمر الشراء غير صحيحة" });
+      }
+    }
+  });
+export const purchaseOrderListSchema = paginationSchema.extend({
+  search: z.string().trim().max(120).default(""),
+  status: z.enum(["open", "converted", "cancelled"]).optional(),
+  supplier_id: z.coerce.number().int().positive().optional(),
+  kind: z.enum(["products", "phones"]).optional(),
+});
+export const purchaseOrderUpdateSchema = z.object({
+  supplier_id: z.number().int().positive().optional(),
+  note: optionalText(1000),
+}).refine((v) => v.supplier_id !== undefined || v.note !== undefined, "لا يوجد تغيير");
+export const purchaseOrderItemUpdateSchema = z.object({
+  qty_ordered: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
+  note: optionalText(300),
+}).refine((v) => v.qty_ordered !== undefined || v.note !== undefined, "لا يوجد تغيير");
+export const purchaseOrderAddItemsSchema = z.object({
+  items: z.array(z.unknown()).min(1).max(200),
+});
+export const purchaseOrderConvertItemSchema = z.object({
+  order_item_id: z.number().int().positive(),
+  qty_received: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  unit_cost: piasters.int().positive().optional(),
+  phones: z.array(z.object({
+    unit_cost: piasters.int().positive(),
+    phone: purchasePhoneItemSchema.shape.phone,
+  })).max(200).optional(),
+});
+export const purchaseOrderConvertSchema = z.object({
+  request_id: z.string().trim().min(1).max(100).optional(),
+  invoice_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "تاريخ الفاتورة غير صحيح"),
+  notes: optionalText(1000),
+  paid_now: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
+  payments: paymentsSchema,
+  items: z.array(purchaseOrderConvertItemSchema).min(1).max(500),
+  close_with_received: z.boolean().optional(),
+});

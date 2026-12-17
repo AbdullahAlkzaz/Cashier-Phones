@@ -181,7 +181,7 @@ export function getPurchaseById(db: Db, id: number) {
   return detail(db, id);
 }
 
-export function createPurchase(
+function createPurchaseCore(
   db: Db,
   input: PurchaseInput,
   ctx?: { isOwner?: boolean },
@@ -226,8 +226,7 @@ export function createPurchase(
       );
   }
 
-  try {
-    return db.transaction(() => {
+  return (() => {
       if (input.request_id) {
         const existing = repo.findPurchaseByRequestId(db, input.request_id);
         if (existing) return detail(db, existing.id);
@@ -445,6 +444,28 @@ export function createPurchase(
       const invoice = detail(db, invoiceId);
       return posted?.warning ? { ...invoice, warning: posted.warning } : invoice;
     })();
+}
+
+export function createPurchase(
+  db: Db,
+  input: PurchaseInput,
+  ctx?: { isOwner?: boolean },
+): Record<string, unknown> {
+  try {
+    return db.transaction(() => createPurchaseCore(db, input, ctx))();
+  } catch (error) {
+    constraintError(error);
+  }
+}
+
+/** Runs the purchase creation inside the caller's transaction (used by PO convert). */
+export function createPurchaseInTx(
+  db: Db,
+  input: PurchaseInput,
+  ctx?: { isOwner?: boolean },
+): Record<string, unknown> {
+  try {
+    return createPurchaseCore(db, input, ctx);
   } catch (error) {
     constraintError(error);
   }

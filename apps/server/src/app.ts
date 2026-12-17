@@ -50,6 +50,7 @@ import { ServerProofThrottle } from "./services/serverProofThrottle.js";
 import { registerInventoryRoutes } from "./routes/inventoryRoutes.js";
 import { registerStocktakeRoutes } from "./routes/stocktakeRoutes.js";
 import { registerPurchasesRoutes } from "./routes/purchasesRoutes.js";
+import { registerPurchaseOrdersRoutes } from "./routes/purchaseOrdersRoutes.js";
 import { registerSuppliersRoutes } from "./routes/suppliersRoutes.js";
 import { registerCustomersRoutes } from "./routes/customersRoutes.js";
 import { registerSearchRoutes } from "./routes/searchRoutes.js";
@@ -829,6 +830,7 @@ export async function buildApp({
     imageDir,
   });
   registerPurchasesRoutes(app, { db, requireOwner: legacyFlexibleRequireOwner, isOwner, now: authClock });
+  registerPurchaseOrdersRoutes(app, { db, isOwner });
   registerSuppliersRoutes(app, {
     db,
     requireOwner: legacyFlexibleRequireOwner,

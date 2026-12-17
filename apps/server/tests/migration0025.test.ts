@@ -44,13 +44,17 @@ function counts(db: Db): Record<string, number> {
         name !== "device_brands" &&
         name !== "device_models" &&
         name !== "shortage_items" &&
+        name !== "purchase_orders" &&
+        name !== "purchase_order_items" &&
         name !== "search_fts" &&
         !name.startsWith("search_fts_"),
     );
   return Object.fromEntries(
     tables.map((name) => [
       name,
-      (db.prepare(`SELECT COUNT(*) n FROM "${name}"`).get() as { n: number }).n,
+      name === "counters"
+        ? (db.prepare("SELECT COUNT(*) n FROM counters WHERE name NOT IN ('purchase_order')").get() as { n: number }).n
+        : (db.prepare(`SELECT COUNT(*) n FROM "${name}"`).get() as { n: number }).n,
     ]),
   );
 }

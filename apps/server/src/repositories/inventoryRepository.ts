@@ -815,7 +815,7 @@ export interface ShortageRow {
   category_name: string | null;
   current_qty: number;
   min_qty: number;
-  status: "out" | "low" | "manual";
+  status: "out" | "low" | "manual" | "on_order";
   suggested_qty: number;
   last_supplier_id: number | null;
   last_supplier_name: string | null;
@@ -827,6 +827,10 @@ export interface ShortageRow {
   saved_note: string | null;
   saved_status: "open" | "ordered" | null;
   is_auto_shortage: number;
+  on_order_qty?: number;
+  on_order_po_id?: number | null;
+  on_order_po_number?: number | null;
+  on_order_supplier_name?: string | null;
 }
 
 export interface ShortagePage extends Page<ShortageRow> {
@@ -897,18 +901,37 @@ export function listShortages(
       LEFT JOIN suppliers ss ON ss.id = si.supplier_id
       WHERE si.status = 'open'
     ),
+    open_po AS (
+      SELECT poi.product_id,
+             SUM(CASE WHEN poi.qty_ordered > poi.qty_received THEN poi.qty_ordered - poi.qty_received ELSE 0 END) AS on_order_qty,
+             MIN(po.id) AS on_order_po_id,
+             MIN(po.number) AS on_order_po_number,
+             MIN(po.supplier_id) AS on_order_supplier_id,
+             MIN(s.name) AS on_order_supplier_name
+      FROM purchase_order_items poi
+      JOIN purchase_orders po ON po.id = poi.order_id
+      JOIN suppliers s ON s.id = po.supplier_id
+      WHERE po.status = 'open'
+        AND poi.product_id IS NOT NULL
+        AND poi.qty_ordered > poi.qty_received
+      GROUP BY poi.product_id
+    ),
     merged AS (
       SELECT b.id AS product_id, b.name, b.sku, b.barcode, b.category_name,
              b.current_qty, b.min_qty,
              CASE
+               WHEN op.on_order_qty > 0 THEN 'on_order'
                WHEN b.current_qty <= 0 THEN 'out'
                WHEN b.current_qty <= b.min_qty THEN 'low'
                ELSE 'manual'
              END AS status,
-             CASE WHEN b.current_qty <= b.min_qty THEN 1 ELSE 0 END AS is_auto_shortage,
-             COALESCE(sv.saved_qty_needed, MAX(b.min_qty - b.current_qty, 1)) AS suggested_qty,
-             COALESCE(sv.saved_supplier_id, lp.last_supplier_id) AS effective_supplier_id,
-             COALESCE(sv.saved_supplier_name, lp.last_supplier_name) AS effective_supplier_name,
+             CASE WHEN b.current_qty <= b.min_qty AND COALESCE(op.on_order_qty, 0) = 0 THEN 1 ELSE 0 END AS is_auto_shortage,
+             CASE
+               WHEN op.on_order_qty > 0 THEN MAX(b.min_qty - b.current_qty - op.on_order_qty, 0)
+               ELSE COALESCE(sv.saved_qty_needed, MAX(b.min_qty - b.current_qty, 1))
+             END AS suggested_qty,
+             COALESCE(sv.saved_supplier_id, op.on_order_supplier_id, lp.last_supplier_id) AS effective_supplier_id,
+             COALESCE(sv.saved_supplier_name, op.on_order_supplier_name, lp.last_supplier_name) AS effective_supplier_name,
              lp.last_supplier_id,
              lp.last_supplier_name,
              lp.last_unit_cost,
@@ -917,11 +940,16 @@ export function listShortages(
              sv.saved_supplier_id,
              sv.saved_supplier_name,
              sv.saved_note,
-             sv.saved_status
+             sv.saved_status,
+             COALESCE(op.on_order_qty, 0) AS on_order_qty,
+             op.on_order_po_id,
+             op.on_order_po_number,
+             op.on_order_supplier_name
       FROM balances b
       LEFT JOIN last_purchase lp ON lp.product_id = b.id
       LEFT JOIN saved sv ON sv.product_id = b.id
-      WHERE b.current_qty <= b.min_qty OR sv.shortage_item_id IS NOT NULL
+      LEFT JOIN open_po op ON op.product_id = b.id
+      WHERE (b.current_qty <= b.min_qty OR sv.shortage_item_id IS NOT NULL)
     )
     SELECT * FROM merged WHERE ${filter}
   `;
@@ -1009,19 +1037,32 @@ export function getProductsForShortageExport(
       FROM shortage_items si
       LEFT JOIN suppliers ss ON ss.id = si.supplier_id
       WHERE si.status = 'open' AND si.product_id IN (${placeholders})
+    ),
+    open_po AS (
+      SELECT poi.product_id,
+             SUM(CASE WHEN poi.qty_ordered > poi.qty_received THEN poi.qty_ordered - poi.qty_received ELSE 0 END) AS on_order_qty,
+             MIN(po.supplier_id) AS on_order_supplier_id,
+             MIN(s.name) AS on_order_supplier_name
+      FROM purchase_order_items poi
+      JOIN purchase_orders po ON po.id = poi.order_id
+      JOIN suppliers s ON s.id = po.supplier_id
+      WHERE po.status = 'open' AND poi.product_id IS NOT NULL AND poi.qty_ordered > poi.qty_received
+        AND poi.product_id IN (${placeholders})
+      GROUP BY poi.product_id
     )
     SELECT t.id AS product_id, t.name, t.barcode,
            lp.last_supplier_id,
            lp.last_supplier_name,
            lp.last_unit_cost,
-           sv.saved_supplier_id,
-           sv.saved_supplier_name
+           COALESCE(sv.saved_supplier_id, op.on_order_supplier_id) AS saved_supplier_id,
+           COALESCE(sv.saved_supplier_name, op.on_order_supplier_name) AS saved_supplier_name
     FROM target t
     LEFT JOIN last_purchase lp ON lp.product_id = t.id
     LEFT JOIN saved sv ON sv.product_id = t.id
+    LEFT JOIN open_po op ON op.product_id = t.id
   `,
     )
-    .all(...productIds, ...productIds, ...productIds) as ShortageExportRow[];
+    .all(...productIds, ...productIds, ...productIds, ...productIds) as ShortageExportRow[];
 }
 
 export interface ShortageItemRow {

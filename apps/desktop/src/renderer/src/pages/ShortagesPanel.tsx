@@ -1,12 +1,14 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Download, Minus, Plus } from "lucide-react";
 import { api, apiBlobPost, ApiRequestError } from "../lib/api";
 import { usePermissions } from "../lib/usePermissions";
 import { useToast } from "../components/Toast";
 import { Button, Card, Field, Input, Select, formatCount } from "../components/ui";
+import { normalizeSupplierOptions } from "../lib/supplierList";
 
 type Category = { id: number; name: string };
 type Supplier = { id: number; name: string };
+type ProductOption = { id: number; name: string; barcode?: string | null; sku?: string | null };
 type ShortageRow = {
   product_id: number;
   name: string;
@@ -37,9 +39,12 @@ export function ShortagesPanel() {
   const { toast } = useToast();
   const canViewCost = can("view.cost");
   const canExport = can("action.shortages.export");
+  const canManage = can("action.shortages.manage");
 
   const [categories, setCategories] = useState<Category[]>([]);
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
+  const [suppliersLoading, setSuppliersLoading] = useState(false);
+  const [suppliersError, setSuppliersError] = useState<string | null>(null);
   const [rows, setRows] = useState<Page<ShortageRow> | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -53,19 +58,44 @@ export function ShortagesPanel() {
 
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [qtyById, setQtyById] = useState<Map<number, number>>(new Map());
+  const [supplierById, setSupplierById] = useState<Map<number, number | null>>(new Map());
   const [includeLastCost, setIncludeLastCost] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [selectingAll, setSelectingAll] = useState(false);
   const [allResultsSelected, setAllResultsSelected] = useState(false);
 
+  const [formOpen, setFormOpen] = useState(false);
+  const [formProductQuery, setFormProductQuery] = useState("");
+  const [formProductResults, setFormProductResults] = useState<ProductOption[]>([]);
+  const [formProduct, setFormProduct] = useState<ProductOption | null>(null);
+  const [formQty, setFormQty] = useState(1);
+  const [formSupplierId, setFormSupplierId] = useState("");
+  const [formNote, setFormNote] = useState("");
+  const [formSaving, setFormSaving] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [editingItemId, setEditingItemId] = useState<number | null>(null);
+  const [rowBusyId, setRowBusyId] = useState<number | null>(null);
+
+  const loadSuppliers = useCallback(async () => {
+    setSuppliersLoading(true);
+    setSuppliersError(null);
+    try {
+      const res = await api<unknown>("/suppliers?status=active");
+      setSuppliers(normalizeSupplierOptions(res));
+    } catch {
+      setSuppliers([]);
+      setSuppliersError("تعذر تحميل الموردين");
+    } finally {
+      setSuppliersLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
-    void api<Page<Supplier>>("/suppliers?page=1&page_size=100")
-      .then((res) => setSuppliers(res.items ?? []))
-      .catch(() => setSuppliers([]));
+    void loadSuppliers();
     void api<Category[]>("/categories?search=")
       .then((res) => setCategories(Array.isArray(res) ? res : []))
       .catch(() => setCategories([]));
-  }, []);
+  }, [loadSuppliers]);
 
   useEffect(() => {
     const t = window.setTimeout(() => setDebouncedSearch(search.trim()), 300);
@@ -96,6 +126,13 @@ export function ShortagesPanel() {
         }
         return next;
       });
+      setSupplierById((prev) => {
+        const next = new Map(prev);
+        for (const r of data.items) {
+          if (!next.has(r.product_id)) next.set(r.product_id, r.saved_supplier_id ?? r.last_supplier_id ?? null);
+        }
+        return next;
+      });
     } catch (e) {
       setError(e instanceof ApiRequestError ? e.messageAr : "تعذر تحميل النواقص");
     } finally {
@@ -107,6 +144,100 @@ export function ShortagesPanel() {
     void load(page);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [page, debouncedSearch, supplierId, categoryId, statusFilter]);
+
+  useEffect(() => {
+    if (!formOpen || editingItemId || formProduct) return;
+    const q = formProductQuery.trim();
+    if (!q) { setFormProductResults([]); return; }
+    let alive = true;
+    const t = window.setTimeout(() => {
+      void (async () => {
+        try {
+          const res = await api<{ items: ProductOption[] }>(`/products?search=${encodeURIComponent(q)}&page=1&page_size=8&active=1`);
+          if (alive) setFormProductResults(res.items ?? []);
+        } catch {
+          if (alive) setFormProductResults([]);
+        }
+      })();
+    }, 250);
+    return () => { alive = false; window.clearTimeout(t); };
+  }, [formOpen, editingItemId, formProduct, formProductQuery]);
+
+  function openAddForm(row?: ShortageRow) {
+    setFormError(null);
+    setFormProductQuery("");
+    setFormProductResults([]);
+    setEditingItemId(row?.shortage_item_id ?? null);
+    if (row) {
+      setFormProduct({ id: row.product_id, name: row.name, barcode: row.barcode, sku: row.sku });
+      setFormQty(row.saved_qty_needed ?? row.suggested_qty ?? 1);
+      setFormSupplierId(row.saved_supplier_id ? String(row.saved_supplier_id) : "");
+      setFormNote(row.saved_note ?? "");
+    } else {
+      setFormProduct(null);
+      setFormQty(1);
+      setFormSupplierId("");
+      setFormNote("");
+    }
+    setFormOpen(true);
+  }
+
+  async function saveShortage() {
+    if (!formProduct || formSaving) return;
+    setFormSaving(true);
+    setFormError(null);
+    try {
+      await api("/inventory/shortages/items", {
+        method: "POST",
+        body: {
+          product_id: formProduct.id,
+          qty_needed: Math.max(1, Math.floor(formQty || 1)),
+          supplier_id: formSupplierId ? Number(formSupplierId) : null,
+          note: formNote.trim(),
+        },
+      });
+      toast({ kind: "success", title: "تم الحفظ", message: "تم حفظ الصنف في النواقص." });
+      setFormOpen(false);
+      setEditingItemId(null);
+      setFormProduct(null);
+      setFormProductQuery("");
+      setFormNote("");
+      await load(page);
+    } catch (e) {
+      setFormError(e instanceof ApiRequestError ? e.messageAr : "تعذر حفظ النواقص");
+    } finally {
+      setFormSaving(false);
+    }
+  }
+
+  async function toggleSavedStatus(row: ShortageRow) {
+    if (!row.shortage_item_id || rowBusyId) return;
+    const next = (row.saved_status ?? "open") === "open" ? "ordered" : "open";
+    setRowBusyId(row.shortage_item_id);
+    try {
+      await api(`/inventory/shortages/items/${row.shortage_item_id}`, { method: "PATCH", body: { status: next } });
+      toast({ kind: "success", title: next === "ordered" ? "تم تسجيل الطلب" : "تمت إعادة الفتح", message: row.name });
+      await load(page);
+    } catch (e) {
+      toast({ kind: "error", title: "تعذر التحديث", message: e instanceof ApiRequestError ? e.messageAr : "حاول مرة تانية" });
+    } finally {
+      setRowBusyId(null);
+    }
+  }
+
+  async function deleteSaved(row: ShortageRow) {
+    if (!row.shortage_item_id || rowBusyId) return;
+    setRowBusyId(row.shortage_item_id);
+    try {
+      await api(`/inventory/shortages/items/${row.shortage_item_id}`, { method: "DELETE" });
+      toast({ kind: "success", title: "تم الحذف", message: row.name });
+      await load(page);
+    } catch (e) {
+      toast({ kind: "error", title: "تعذر الحذف", message: e instanceof ApiRequestError ? e.messageAr : "حاول مرة تانية" });
+    } finally {
+      setRowBusyId(null);
+    }
+  }
 
   const pageItems = rows?.items ?? [];
   const total = rows?.total ?? 0;
@@ -122,7 +253,7 @@ export function ShortagesPanel() {
     if (headerCheckRef.current) headerCheckRef.current.indeterminate = pageSomeSelected;
   }, [pageSomeSelected]);
 
-  function toggleOne(id: number, suggested: number) {
+  function toggleOne(id: number, suggested: number, supplier: number | null = null) {
     if (!canExport) return;
     setAllResultsSelected(false);
     setSelected((prev) => {
@@ -135,6 +266,12 @@ export function ShortagesPanel() {
       if (prev.has(id)) return prev;
       const next = new Map(prev);
       next.set(id, suggested);
+      return next;
+    });
+    setSupplierById((prev) => {
+      if (prev.has(id)) return prev;
+      const next = new Map(prev);
+      next.set(id, supplier);
       return next;
     });
   }
@@ -154,6 +291,13 @@ export function ShortagesPanel() {
       const next = new Map(prev);
       for (const r of pageItems) {
         if (!next.has(r.product_id)) next.set(r.product_id, r.suggested_qty);
+      }
+      return next;
+    });
+    setSupplierById((prev) => {
+      const next = new Map(prev);
+      for (const r of pageItems) {
+        if (!next.has(r.product_id)) next.set(r.product_id, r.saved_supplier_id ?? r.last_supplier_id ?? null);
       }
       return next;
     });
@@ -190,6 +334,13 @@ export function ShortagesPanel() {
         }
         return next;
       });
+      setSupplierById((prev) => {
+        const next = new Map(prev);
+        for (const r of data.items) {
+          if (!next.has(r.product_id)) next.set(r.product_id, r.saved_supplier_id ?? r.last_supplier_id ?? null);
+        }
+        return next;
+      });
       if (data.total > data.items.length) {
         setAllResultsSelected(false);
         toast({
@@ -218,10 +369,14 @@ export function ShortagesPanel() {
       toast({ kind: "warning", title: "مفيش أصناف محددة", message: "حدد صنفًا واحدًا على الأقل" });
       return;
     }
-    const items = ids.map((id) => ({
-      product_id: id,
-      qty_requested: Math.max(1, Math.floor(qtyById.get(id) ?? 1)),
-    }));
+    const items = ids.map((id) => {
+      const supplier = supplierById.get(id);
+      return {
+        product_id: id,
+        qty_requested: Math.max(1, Math.floor(qtyById.get(id) ?? 1)),
+        ...(supplier != null ? { supplier_id: supplier } : {}),
+      };
+    });
     setExporting(true);
     try {
       const blob = await apiBlobPost("/inventory/shortages/export", {
@@ -248,6 +403,91 @@ export function ShortagesPanel() {
 
   return (
     <div className="space-y-4 pb-24">
+      {canManage && (
+        <div className="flex items-center justify-between gap-3">
+          <div className="text-sm text-slate-600">سجّل الأصناف الناقصة يدويًا وتابع طلبها.</div>
+          <Button type="button" variant="ghost" onClick={() => openAddForm()}>
+            <Plus className="h-4 w-4" />
+            أضف للنواقص
+          </Button>
+        </div>
+      )}
+
+      {canManage && formOpen && (
+        <Card>
+          <div className="space-y-3">
+            <div className="text-sm font-bold text-slate-800">{editingItemId ? "تعديل صنف في النواقص" : "إضافة صنف للنواقص"}</div>
+            {formError && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{formError}</div>}
+
+            {!editingItemId ? (
+              <Field label="الصنف">
+                {formProduct ? (
+                  <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+                    <span className="min-w-0 flex-1 truncate text-sm font-medium text-slate-800">{formProduct.name}</span>
+                    <button type="button" className="text-sm font-semibold text-blue-700 underline underline-offset-2" onClick={() => { setFormProduct(null); setFormProductQuery(""); }}>تغيير</button>
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    <Input value={formProductQuery} onChange={(e) => setFormProductQuery(e.target.value)} placeholder="ابحث باسم المنتج أو الباركود" />
+                    {formProductQuery.trim() && formProductResults.length > 0 && (
+                      <div className="max-h-48 overflow-auto rounded-lg border border-slate-200 bg-white">
+                        {formProductResults.map((p) => (
+                          <button
+                            key={p.id}
+                            type="button"
+                            className="flex w-full items-center justify-between gap-2 border-b border-slate-100 px-3 py-2 text-right text-sm hover:bg-slate-50 last:border-b-0"
+                            onClick={() => { setFormProduct(p); setFormProductResults([]); }}
+                          >
+                            <span className="truncate text-slate-800">{p.name}</span>
+                            <span className="shrink-0 text-xs text-slate-500" dir="ltr">{p.barcode || p.sku || ""}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </Field>
+            ) : (
+              <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-medium text-slate-800">{formProduct?.name}</div>
+            )}
+
+            <div className="grid gap-3 md:grid-cols-3">
+              <Field label="الكمية المطلوبة">
+                <Input type="number" min={1} step={1} value={formQty} onChange={(e) => setFormQty(Math.max(1, Math.floor(Number(e.target.value) || 1)))} />
+              </Field>
+              <Field label="المورد (اختياري)">
+                <Select value={formSupplierId} onChange={(e) => setFormSupplierId(e.target.value)}>
+                  <option value="">بدون مورد</option>
+                  {suppliers.map((s) => (
+                    <option key={s.id} value={String(s.id)}>{s.name}</option>
+                  ))}
+                </Select>
+                {suppliersError && (
+                  <div className="mt-2 flex items-center gap-2 text-xs text-red-700">
+                    <span>{suppliersError}</span>
+                    <button type="button" className="font-semibold underline underline-offset-2" onClick={() => void loadSuppliers()} disabled={suppliersLoading}>
+                      إعادة المحاولة
+                    </button>
+                  </div>
+                )}
+              </Field>
+              <Field label="ملاحظة">
+                <Input value={formNote} onChange={(e) => setFormNote(e.target.value)} placeholder="ملاحظة (اختياري)" />
+              </Field>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <Button type="button" onClick={() => void saveShortage()} disabled={formSaving || !formProduct}>
+                {formSaving ? "جارٍ الحفظ..." : "حفظ في النواقص"}
+              </Button>
+              <Button type="button" variant="ghost" onClick={() => { if (!formSaving) { setFormOpen(false); setFormError(null); } }} disabled={formSaving}>
+                إلغاء
+              </Button>
+            </div>
+          </div>
+        </Card>
+      )}
+
       <Card>
         <div className="grid gap-3 md:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,1fr)]">
           <Field label="بحث">
@@ -265,6 +505,14 @@ export function ShortagesPanel() {
                 <option key={s.id} value={String(s.id)}>{s.name}</option>
               ))}
             </Select>
+            {suppliersError && (
+              <div className="mt-2 flex items-center gap-2 text-xs text-red-700">
+                <span>{suppliersError}</span>
+                <button type="button" className="font-semibold underline underline-offset-2" onClick={() => void loadSuppliers()} disabled={suppliersLoading}>
+                  إعادة المحاولة
+                </button>
+              </div>
+            )}
           </Field>
           <Field label="التصنيف">
             <Select value={categoryId} onChange={(e) => setCategoryId(e.target.value)}>
@@ -348,6 +596,7 @@ export function ShortagesPanel() {
                   <col className="w-[10%] hidden md:table-column" />
                   <col className="w-[16%]" />
                   <col className="w-[18%]" />
+                  {canManage && <col className="w-[14%]" />}
                 </colgroup>
                 <thead>
                   <tr className="border-b border-slate-200 bg-slate-50/80">
@@ -368,6 +617,7 @@ export function ShortagesPanel() {
                     <th className="hidden px-3 py-3 text-right font-semibold text-slate-600 md:table-cell">الناقص</th>
                     <th className="px-3 py-3 text-right font-semibold text-slate-600">الكمية المطلوبة</th>
                     <th className="px-3 py-3 text-right font-semibold text-slate-600">آخر مورد</th>
+                    {canManage && <th className="px-3 py-3 text-right font-semibold text-slate-600">إجراءات</th>}
                   </tr>
                 </thead>
                 <tbody>
@@ -378,6 +628,7 @@ export function ShortagesPanel() {
                     const statusLabel = r.status === "out" ? "نفد" : r.status === "manual" ? "محفوظ" : "منخفض";
                     const statusClass = r.status === "out" ? "bg-red-50 text-red-700" : r.status === "manual" ? "bg-blue-50 text-blue-700" : "bg-amber-50 text-amber-700";
                     const supplierLabel = (r.saved_supplier_name ?? r.last_supplier_name) || "بدون مورد";
+                    const savedBusy = rowBusyId === r.shortage_item_id;
                     return (
                       <tr
                         key={r.product_id}
@@ -386,7 +637,7 @@ export function ShortagesPanel() {
                           if (!canExport) return;
                           const target = e.target as HTMLElement;
                           if (target.closest("input,button,[data-no-row-toggle='true']")) return;
-                          toggleOne(r.product_id, r.suggested_qty);
+                          toggleOne(r.product_id, r.suggested_qty, r.saved_supplier_id ?? r.last_supplier_id ?? null);
                         }}
                       >
                         {canExport && (
@@ -395,7 +646,7 @@ export function ShortagesPanel() {
                               type="checkbox"
                               aria-label={`تحديد ${r.name}`}
                               checked={checked}
-                              onChange={() => toggleOne(r.product_id, r.suggested_qty)}
+                              onChange={() => toggleOne(r.product_id, r.suggested_qty, r.saved_supplier_id ?? r.last_supplier_id ?? null)}
                               onClick={(e) => e.stopPropagation()}
                             />
                           </td>
@@ -409,6 +660,7 @@ export function ShortagesPanel() {
                             <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold ${r.status === "out" ? "bg-red-50 text-red-700" : "bg-amber-50 text-amber-700"}`}>
                               {r.status === "out" ? "نفد" : "منخفض"}
                             </span>
+                            {r.saved_status === "ordered" ? <span className="shrink-0 rounded-full bg-green-50 px-2 py-0.5 text-[11px] font-bold text-green-700">تم الطلب</span> : null}
                           </div>
                         </td>
                         <td className="px-3 py-3 align-middle">
@@ -457,10 +709,29 @@ export function ShortagesPanel() {
                           )}
                         </td>
                         <td className="px-3 py-3 align-middle">
-                          <span className={r.last_supplier_name?.trim() ? "text-slate-700" : "text-slate-400"}>
-                            {r.last_supplier_name?.trim() || "بدون مورد"}
+                          <span className={supplierLabel.trim() ? "text-slate-700" : "text-slate-400"}>
+                            {supplierLabel.trim() || "بدون مورد"}
                           </span>
                         </td>
+                        {canManage && (
+                          <td className="px-3 py-3 align-middle" data-no-row-toggle="true">
+                            {r.shortage_item_id ? (
+                              <div className="flex flex-wrap items-center gap-2">
+                                <button type="button" className="text-xs font-bold text-blue-700 hover:underline disabled:opacity-50" disabled={savedBusy} onClick={(e) => { e.stopPropagation(); void toggleSavedStatus(r); }}>
+                                  {(r.saved_status ?? "open") === "open" ? "تم الطلب" : "إعادة فتح"}
+                                </button>
+                                <button type="button" className="text-xs font-bold text-slate-700 hover:underline disabled:opacity-50" disabled={savedBusy} onClick={(e) => { e.stopPropagation(); openAddForm(r); }}>
+                                  تعديل
+                                </button>
+                                <button type="button" className="text-xs font-bold text-red-600 hover:underline disabled:opacity-50" disabled={savedBusy} onClick={(e) => { e.stopPropagation(); void deleteSaved(r); }}>
+                                  حذف
+                                </button>
+                              </div>
+                            ) : (
+                              <span className="text-xs text-slate-400">—</span>
+                            )}
+                          </td>
+                        )}
                       </tr>
                     );
                   })}

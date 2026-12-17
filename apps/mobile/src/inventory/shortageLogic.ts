@@ -179,3 +179,36 @@ export function shortageExportItems(state: ShortageSelectionState): Array<{ prod
     ...(row.last_supplier_id != null ? { supplier_id: row.last_supplier_id } : {}),
   }));
 }
+
+export interface ShortageUpsertInput {
+  product_id: number;
+  qty_needed: number;
+  supplier_id?: number | null;
+  note?: string;
+}
+
+export function buildShortageUpsertBody(input: {
+  productId: number;
+  qtyNeeded: number;
+  supplierId: number | null;
+  note: string;
+}): ShortageUpsertInput {
+  const body: ShortageUpsertInput = {
+    product_id: input.productId,
+    qty_needed: clampQty(input.qtyNeeded),
+  };
+  if (input.supplierId != null) body.supplier_id = input.supplierId;
+  else body.supplier_id = null;
+  const note = input.note.trim();
+  if (note) body.note = note;
+  else body.note = "";
+  return body;
+}
+
+export function nextShortageStatus(status: "open" | "ordered"): "open" | "ordered" {
+  return status === "open" ? "ordered" : "open";
+}
+
+export function shortageStatusActionLabel(status: "open" | "ordered"): string {
+  return status === "open" ? "تم الطلب" : "إعادة فتح";
+}

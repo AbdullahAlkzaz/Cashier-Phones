@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Image, Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { Image, Pressable, ScrollView, StyleSheet, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   AppText,
@@ -26,6 +26,10 @@ import {
 } from "../theme";
 import { useHideTabBar } from "../navigation/TabBarVisibility";
 import { useImageContext } from "./ProductThumb";
+import { buildShortageUpsertBody } from "./shortageLogic";
+import { normalizeSupplierListResponse, type SupplierListRow } from "../suppliers/logic";
+import { FORBIDDEN_SCREEN_MESSAGE } from "../lib/errors";
+import { useFeedback } from "../ui/FeedbackProvider";
 import {
   CHART_HEIGHT,
   CHART_LABEL_WIDTH,
@@ -75,6 +79,7 @@ export function ProductProfile({
   id,
   canViewCost,
   canManage,
+  canManageShortages = false,
   onBack,
   onEdit,
   onChanged,
@@ -82,6 +87,7 @@ export function ProductProfile({
   id: number;
   canViewCost: boolean;
   canManage: boolean;
+  canManageShortages?: boolean;
   onBack: () => void;
   onEdit: (product: ProductProfileProduct) => void;
   onChanged?: () => void;
@@ -89,6 +95,7 @@ export function ProductProfile({
   useHideTabBar(true);
   const insets = useSafeAreaInsets();
   const { handleError } = useAuth();
+  const feedback = useFeedback();
   const [data, setData] = useState<ProductProfileResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -99,6 +106,15 @@ export function ProductProfile({
   const [confirmToggle, setConfirmToggle] = useState(false);
   const [toggling, setToggling] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [shortageOpen, setShortageOpen] = useState(false);
+  const [shortageQty, setShortageQty] = useState(1);
+  const [shortageSupplierId, setShortageSupplierId] = useState<number | null>(null);
+  const [shortageNote, setShortageNote] = useState("");
+  const [shortageSaving, setShortageSaving] = useState(false);
+  const [shortageError, setShortageError] = useState<string | null>(null);
+  const [suppliers, setSuppliers] = useState<SupplierListRow[]>([]);
+  const [suppliersLoading, setSuppliersLoading] = useState(false);
+  const [suppliersError, setSuppliersError] = useState<string | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -145,6 +161,57 @@ export function ProductProfile({
       setToggling(false);
     }
   }, [currentProduct, handleError, isActive, onChanged, toggling]);
+
+  const loadSuppliers = useCallback(async (force = false) => {
+    if (suppliersLoading) return;
+    if (!force && (suppliers.length > 0 || suppliersError)) return;
+    setSuppliersLoading(true);
+    setSuppliersError(null);
+    try {
+      const raw = await api.listSuppliers({ status: "active" });
+      setSuppliers(normalizeSupplierListResponse(raw));
+    } catch (err) {
+      const view = await handleError(err);
+      if (view.action === "pairing" || view.action === "reenterKey" || view.action === "clearSession") return;
+      if (view.message !== FORBIDDEN_SCREEN_MESSAGE) setSuppliersError("تعذر تحميل الموردين");
+    } finally {
+      setSuppliersLoading(false);
+    }
+  }, [handleError, suppliers.length, suppliersError, suppliersLoading]);
+
+  const openShortageSheet = useCallback(() => {
+    if (!currentProduct) return;
+    setShortageError(null);
+    setShortageQty(1);
+    setShortageSupplierId(null);
+    setShortageNote("");
+    setShortageOpen(true);
+    void loadSuppliers();
+  }, [currentProduct, loadSuppliers]);
+
+  const saveShortage = useCallback(async () => {
+    if (!currentProduct || shortageSaving) return;
+    setShortageSaving(true);
+    setShortageError(null);
+    try {
+      await api.upsertShortageItem(
+        buildShortageUpsertBody({
+          productId: currentProduct.id,
+          qtyNeeded: shortageQty,
+          supplierId: shortageSupplierId,
+          note: shortageNote,
+        }),
+      );
+      setShortageOpen(false);
+      feedback.toast({ message: "تمت إضافة الصنف للنواقص", tone: "success" });
+    } catch (err) {
+      const view = await handleError(err);
+      if (view.action === "pairing" || view.action === "reenterKey" || view.action === "clearSession") return;
+      if (view.message !== FORBIDDEN_SCREEN_MESSAGE) setShortageError(view.message);
+    } finally {
+      setShortageSaving(false);
+    }
+  }, [currentProduct, feedback, handleError, shortageNote, shortageQty, shortageSaving, shortageSupplierId]);
 
   const summary = useMemo(() => {
     if (!data) return null;
@@ -250,6 +317,14 @@ export function ProductProfile({
               setActionError(null);
               setConfirmToggle(true);
             }}
+          />
+        ) : null}
+        {canManageShortages ? (
+          <Button
+            label="أضف للنواقص"
+            icon="package-plus"
+            tone="secondary"
+            onPress={() => void openShortageSheet()}
           />
         ) : null}
 
@@ -368,6 +443,107 @@ export function ProductProfile({
           tone="quiet"
           onPress={() => setConfirmToggle(false)}
           disabled={toggling}
+        />
+      </BottomSheet>
+
+      <BottomSheet
+        visible={shortageOpen}
+        onClose={() => {
+          if (!shortageSaving) setShortageOpen(false);
+        }}
+        title="إضافة للنواقص"
+      >
+        <AppText style={styles.sheetProduct}>{product.name}</AppText>
+        {shortageError ? <ErrorBanner message={shortageError} onPress={() => setShortageError(null)} /> : null}
+
+        <View style={styles.fieldBlock}>
+          <AppText style={styles.fieldLabel}>الكمية المطلوبة</AppText>
+          <View style={styles.shortageStepper}>
+            <Pressable
+              onPress={() => setShortageQty((q) => Math.max(1, q - 1))}
+              accessibilityRole="button"
+              accessibilityLabel="تقليل الكمية"
+              style={styles.shortageStepBtn}
+            >
+              <Icon name="minus" size={18} color={colors.navy} />
+            </Pressable>
+            <AppText style={styles.shortageQtyValue}>{shortageQty}</AppText>
+            <Pressable
+              onPress={() => setShortageQty((q) => q + 1)}
+              accessibilityRole="button"
+              accessibilityLabel="زيادة الكمية"
+              style={styles.shortageStepBtn}
+            >
+              <Icon name="plus" size={18} color={colors.navy} />
+            </Pressable>
+          </View>
+        </View>
+
+        <View style={styles.fieldBlock}>
+          <AppText style={styles.fieldLabel}>المورد (اختياري)</AppText>
+          {suppliersLoading ? (
+            <AppText style={styles.sheetText}>جارٍ تحميل الموردين...</AppText>
+          ) : (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.supplierChips}>
+              <Pressable
+                onPress={() => setShortageSupplierId(null)}
+                style={[styles.supplierChip, shortageSupplierId === null ? styles.supplierChipOn : null]}
+                accessibilityRole="button"
+                accessibilityState={{ selected: shortageSupplierId === null }}
+              >
+                <AppText style={[styles.supplierChipText, shortageSupplierId === null ? styles.supplierChipTextOn : null]}>بدون مورد</AppText>
+              </Pressable>
+              {suppliers.map((s) => {
+                const selected = shortageSupplierId === s.id;
+                return (
+                  <Pressable
+                    key={s.id}
+                    onPress={() => setShortageSupplierId(s.id)}
+                    style={[styles.supplierChip, selected ? styles.supplierChipOn : null]}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected }}
+                  >
+                    <AppText style={[styles.supplierChipText, selected ? styles.supplierChipTextOn : null]} numberOfLines={1}>{s.name}</AppText>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          )}
+          {suppliersError ? (
+            <View style={styles.inlineErrorRow}>
+              <AppText style={styles.inlineErrorText}>{suppliersError}</AppText>
+              <Pressable onPress={() => void loadSuppliers(true)} accessibilityRole="button" accessibilityLabel="إعادة محاولة تحميل الموردين">
+                <AppText style={styles.retryLink}>إعادة المحاولة</AppText>
+              </Pressable>
+            </View>
+          ) : null}
+        </View>
+
+        <View style={styles.fieldBlock}>
+          <AppText style={styles.fieldLabel}>ملاحظة</AppText>
+          <TextInput
+            value={shortageNote}
+            onChangeText={setShortageNote}
+            placeholder="ملاحظة (اختياري)"
+            placeholderTextColor={colors.muted}
+            style={styles.noteInput}
+            multiline
+          />
+        </View>
+
+        <Button
+          label={shortageSaving ? "جارٍ الحفظ..." : "حفظ في النواقص"}
+          tone="primary"
+          icon="check"
+          onPress={() => void saveShortage()}
+          loading={shortageSaving}
+          disabled={shortageSaving}
+        />
+        <Button
+          label="إلغاء"
+          tone="quiet"
+          onPress={() => setShortageOpen(false)}
+          disabled={shortageSaving}
         />
       </BottomSheet>
     </View>
@@ -905,6 +1081,48 @@ const styles = StyleSheet.create({
   headerChips: { alignItems: "flex-end", gap: spacing.xs },
   sheetProduct: { color: colors.navy, ...typeScale.section },
   sheetText: { color: colors.text, ...typeScale.body },
+  fieldBlock: { gap: 6 },
+  fieldLabel: { color: colors.text, ...typeScale.label, fontWeight: "700" },
+  inlineErrorRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm, flexWrap: "wrap" },
+  inlineErrorText: { color: colors.red, ...typeScale.secondary },
+  retryLink: { color: colors.brand, ...typeScale.label, fontWeight: "700", textDecorationLine: "underline" },
+  shortageStepper: { flexDirection: "row", alignItems: "center", gap: spacing.md },
+  shortageStepBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    borderWidth: 1,
+    borderColor: colors.line,
+    backgroundColor: colors.white,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  shortageQtyValue: { minWidth: 40, textAlign: "center", color: colors.navy, ...typeScale.title },
+  supplierChips: { gap: spacing.sm, paddingVertical: 4 },
+  supplierChip: {
+    minHeight: 36,
+    paddingHorizontal: spacing.md,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: colors.line,
+    backgroundColor: colors.white,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  supplierChipOn: { backgroundColor: colors.brandSoft, borderColor: colors.brand },
+  supplierChipText: { color: colors.text, ...typeScale.label },
+  supplierChipTextOn: { color: colors.brandDark, fontWeight: "800" },
+  noteInput: {
+    minHeight: 44,
+    borderWidth: 1,
+    borderColor: colors.line,
+    borderRadius: 12,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    color: colors.text,
+    backgroundColor: colors.white,
+    textAlignVertical: "top",
+  },
 
   statsGrid: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
   stat: {

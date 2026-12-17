@@ -32,6 +32,7 @@ export function InventoryHome() {
   const canManageProducts = can("action.product.manage");
   const canManagePhones = can("action.phone.manage");
   const canExportShortages = can("action.shortages.export");
+  const canManageShortages = can("action.shortages.manage");
   const [mode, setMode] = useState<Mode>(() => {
     const openProductId = consumeOpenProduct();
     if (openProductId) return { kind: "detail", id: openProductId };
@@ -159,6 +160,7 @@ export function InventoryHome() {
         id={mode.id}
         canViewCost={canViewCost}
         canManage={canManageProducts}
+        canManageShortages={canManageShortages}
         onBack={() => setMode({ kind: "list" })}
         onEdit={(product) => setMode({ kind: "edit", product })}
         onChanged={() => void loadSummary()}
@@ -207,7 +209,7 @@ export function InventoryHome() {
         />
       ) : null}
       {activeTab === "phones" ? <PhonesList {...shared} initialSearch={listSearch} /> : null}
-      {activeTab === "shortages" ? <ShortagesList {...shared} canExport={canExportShortages} /> : null}
+      {activeTab === "shortages" ? <ShortagesList {...shared} canExport={canExportShortages} canManage={canManageShortages} /> : null}
       {activeTab === undefined ? <EmptyState message="لا توجد أقسام متاحة لحسابك في المخزون" /> : null}
     </View>
   );

@@ -154,6 +154,29 @@ export interface ShortageRow {
   is_auto_shortage?: number;
 }
 
+export interface ShortageItemRow {
+  id: number;
+  product_id: number;
+  product_name: string;
+  current_qty: number;
+  min_qty: number;
+  qty_needed: number;
+  supplier_id: number | null;
+  supplier_name: string | null;
+  note: string | null;
+  status: "open" | "ordered";
+  created_by: number | null;
+  created_at: string;
+  ordered_at: string | null;
+}
+
+export interface ShortageItemUpsertBody {
+  product_id: number;
+  qty_needed: number;
+  supplier_id?: number | null;
+  note?: string;
+}
+
 export interface ShortagePage {
   items: ShortageRow[];
   page: number;
@@ -1193,6 +1216,12 @@ export const api = {
   },
   exportShortages: async (body: { items: Array<{ product_id: number; qty_requested: number; supplier_id?: number }>; include_last_cost: boolean }) =>
     apiDownloadPost(await appDeps(), "/inventory/shortages/export", body),
+  upsertShortageItem: (body: ShortageItemUpsertBody) =>
+    request<ShortageItemRow>("/inventory/shortages/items", { method: "POST", body }),
+  setShortageItemStatus: (id: number, status: "open" | "ordered") =>
+    request<ShortageItemRow>(`/inventory/shortages/items/${id}`, { method: "PATCH", body: { status } }),
+  deleteShortageItem: (id: number) =>
+    request<{ ok: true }>(`/inventory/shortages/items/${id}`, { method: "DELETE" }),
   listCategories: () => request<CategoryListItem[]>("/categories"),
   createProduct: (body: ProductWriteBody) =>
     request<SavedProduct>("/products", { method: "POST", body }),

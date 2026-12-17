@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { PermissionsProvider } from "../lib/usePermissions";
 import { InventoryPage } from "./InventoryPage";
@@ -147,5 +147,49 @@ describe("ShortagesPanel", () => {
     expect(screen.queryByLabelText("الكمية المطلوبة لـ كابل USB")).toBeNull();
     expect(screen.queryByText("تصدير إلى Excel")).toBeNull();
     expect(screen.queryByText("إظهار آخر سعر شراء")).toBeNull();
+  });
+
+  it("saves manual shortage from the actual save button with correct body", async () => {
+    const user = userEvent.setup();
+    apiMock.mockImplementation((path: string, options?: { method?: string; body?: unknown }) => {
+      if (path.startsWith("/inventory/shortages?")) {
+        const url = new URL(`http://x${path}`);
+        const page = url.searchParams.get("page");
+        return Promise.resolve(page === "2" ? page2 : page1);
+      }
+      if (path.startsWith("/suppliers")) return Promise.resolve({ items: [{ id: 10, name: "مورد أ" }], page: 1, page_size: 100, total: 1 });
+      if (path.startsWith("/categories")) return Promise.resolve([{ id: 1, name: "إكسسوارات" }]);
+      if (path.startsWith("/inventory/summary")) return Promise.resolve({ products: 0, phones: 0, low_stock: 0 });
+      if (path.startsWith("/products?")) return Promise.resolve({ items: [{ id: 1, name: "كابل USB", barcode: "111", sku: "S1" }] });
+      if (path === "/inventory/shortages/items" && options?.method === "POST") {
+        return Promise.resolve({ id: 99, product_id: 1, qty_needed: 7, supplier_id: 10, note: "عاجل", status: "open" });
+      }
+      return Promise.resolve({ items: [], page: 1, page_size: 20, total: 0, out_count: 0, low_count: 0 });
+    });
+
+    renderPage(["page.inventory", "view.shortages", "action.shortages.manage"], false);
+    expect(await screen.findByText("كابل USB")).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "أضف للنواقص" }));
+    await user.type(screen.getByPlaceholderText("ابحث باسم المنتج أو الباركود"), "كابل");
+    expect(await screen.findByRole("button", { name: /كابل USB/ })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: /كابل USB/ }));
+
+    const qtyInput = screen.getByLabelText("الكمية المطلوبة");
+    fireEvent.change(qtyInput, { target: { value: "7" } });
+    await user.selectOptions(screen.getByLabelText("المورد (اختياري)"), "10");
+    await user.type(screen.getByLabelText("ملاحظة"), "عاجل");
+
+    await user.click(screen.getByRole("button", { name: "حفظ في النواقص" }));
+
+    await waitFor(() => {
+      expect(apiMock).toHaveBeenCalledWith(
+        "/inventory/shortages/items",
+        expect.objectContaining({
+          method: "POST",
+          body: { product_id: 1, qty_needed: 7, supplier_id: 10, note: "عاجل" },
+        }),
+      );
+    });
   });
 });

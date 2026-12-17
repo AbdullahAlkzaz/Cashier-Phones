@@ -220,6 +220,9 @@ export function registerInventoryRoutes(
       .type(IMPORT_XLSX_TYPE)
       .send(buffer);
   });
+  app.get("/api/v1/inventory/shortages/suppliers", async () => {
+    return shortagesService.listActiveSupplierNames(db);
+  });
   app.get("/api/v1/inventory/shortages/items", async () => {
     return shortagesService.listShortageItems(db);
   });

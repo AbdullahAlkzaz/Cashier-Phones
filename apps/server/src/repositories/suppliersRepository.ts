@@ -24,6 +24,17 @@ export type SupplierStatusFilter = "active" | "inactive" | "all";
 const COLUMNS =
   "id, name, phone, address, business, notes, categories, is_active, updated_at";
 
+export type SupplierNameRow = { id: number; name: string };
+
+export function listActiveSupplierNames(db: Db, limit = 500): SupplierNameRow[] {
+  const safeLimit = Math.max(1, Math.min(500, Math.floor(limit)));
+  return db
+    .prepare(
+      `SELECT id, name FROM suppliers WHERE is_active = 1 ORDER BY name COLLATE NOCASE, id LIMIT ?`,
+    )
+    .all(safeLimit) as SupplierNameRow[];
+}
+
 export function listSuppliers(
   db: Db,
   input: {

@@ -161,6 +161,7 @@ const ROUTE_PERMISSIONS: Record<string, RoutePermission> = {
   [`POST /api/v1/inventory/import/batches/:id/cancel`]: "action.inventory.import",
   [`GET /api/v1/inventory/shortages`]: "view.shortages",
   [`POST /api/v1/inventory/shortages/export`]: "action.shortages.export",
+  [`GET /api/v1/inventory/shortages/suppliers`]: "view.shortages",
   [`GET /api/v1/inventory/shortages/items`]: "view.shortages",
   [`POST /api/v1/inventory/shortages/items`]: "action.shortages.manage",
   [`PATCH /api/v1/inventory/shortages/items/:id`]: "action.shortages.manage",

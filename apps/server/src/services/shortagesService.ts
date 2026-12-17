@@ -2,6 +2,11 @@ import ExcelJS from "exceljs";
 import type { Db } from "../db/index.js";
 import { AppError, Errors } from "../errors.js";
 import * as repo from "../repositories/inventoryRepository.js";
+import * as suppliersRepo from "../repositories/suppliersRepository.js";
+
+export function listActiveSupplierNames(db: Db) {
+  return suppliersRepo.listActiveSupplierNames(db, 500);
+}
 
 export function getShortages(
   db: Db,

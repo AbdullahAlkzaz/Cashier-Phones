@@ -1,5 +1,5 @@
-import { useCallback, useMemo, useState } from "react";
-import { FlatList, Pressable, RefreshControl, Share, StyleSheet, View } from "react-native";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { FlatList, Pressable, RefreshControl, ScrollView, Share, StyleSheet, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   AppText,
@@ -13,7 +13,7 @@ import {
   StatusChip,
 } from "../components/ui";
 import { Icon } from "../components/Icon";
-import { api, type InventorySummary, type ShortageRow } from "../lib/api";
+import { api, type InventorySummary, type ProductListItem, type ShortageRow } from "../lib/api";
 import { cacheAgeLabel } from "../lib/memoryCache";
 import { FORBIDDEN_SCREEN_MESSAGE } from "../lib/errors";
 import { useAuth } from "../state/AuthProvider";
@@ -25,20 +25,24 @@ import { useDebounced } from "./useDebounced";
 import { usePagedList } from "./usePagedList";
 import { FadeIn } from "../components/FadeIn";
 import {
+  buildShortageUpsertBody,
   buildWhatsAppShortageText,
   clampQty,
   clearShortageSelection,
   emptyShortageSelection,
   groupSelectedBySupplier,
   isShortageSelected,
+  nextShortageStatus,
   selectedQtyFor,
   selectedShortageCount,
   setShortageQty,
   shortageExportItems,
+  shortageStatusActionLabel,
   toggleShortagePage,
   toggleShortageRow,
   type ShortageStatusFilter,
 } from "./shortageLogic";
+import { normalizeSupplierListResponse, type SupplierListRow } from "../suppliers/logic";
 import { saveAndShareXlsx } from "../lib/download";
 import { useFeedback } from "../ui/FeedbackProvider";
 
@@ -56,6 +60,7 @@ export function ShortagesList({
   summaryError,
   canViewCost,
   canExport,
+  canManage = false,
   shopName,
   onReloadSummary,
 }: {
@@ -64,6 +69,7 @@ export function ShortagesList({
   summaryError: string | null;
   canViewCost: boolean;
   canExport: boolean;
+  canManage?: boolean;
   shopName?: string | null;
   onReloadSummary: () => void;
 }) {
@@ -77,6 +83,22 @@ export function ShortagesList({
   const [busyExport, setBusyExport] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const debounced = useDebounced(toLatinDigits(search.trim()), 300);
+
+  const [addOpen, setAddOpen] = useState(false);
+  const [productQuery, setProductQuery] = useState("");
+  const [productResults, setProductResults] = useState<ProductListItem[]>([]);
+  const [productSearching, setProductSearching] = useState(false);
+  const [selectedProduct, setSelectedProduct] = useState<ProductListItem | null>(null);
+  const [formQty, setFormQty] = useState(1);
+  const [formSupplierId, setFormSupplierId] = useState<number | null>(null);
+  const [formNote, setFormNote] = useState("");
+  const [formSaving, setFormSaving] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [suppliers, setSuppliers] = useState<SupplierListRow[]>([]);
+  const [suppliersLoading, setSuppliersLoading] = useState(false);
+  const [suppliersError, setSuppliersError] = useState<string | null>(null);
+  const [editingItemId, setEditingItemId] = useState<number | null>(null);
+  const [rowBusyId, setRowBusyId] = useState<number | null>(null);
 
   const [serverCounts, setServerCounts] = useState<{ out: number; low: number }>({ out: 0, low: 0 });
 
@@ -94,6 +116,148 @@ export function ShortagesList({
 
   const selectedCount = selectedShortageCount(selection);
   const groups = useMemo(() => groupSelectedBySupplier(selection), [selection]);
+
+  const loadSuppliers = useCallback(async (force = false) => {
+    if (suppliersLoading) return;
+    if (!force && (suppliers.length > 0 || suppliersError)) return;
+    setSuppliersLoading(true);
+    setSuppliersError(null);
+    try {
+      const raw = await api.listSuppliers({ status: "active" });
+      setSuppliers(normalizeSupplierListResponse(raw));
+    } catch (err) {
+      const view = await handleError(err);
+      if (view.action === "pairing" || view.action === "reenterKey" || view.action === "clearSession") return;
+      if (view.message !== FORBIDDEN_SCREEN_MESSAGE) setSuppliersError("تعذر تحميل الموردين");
+    } finally {
+      setSuppliersLoading(false);
+    }
+  }, [handleError, suppliers.length, suppliersError, suppliersLoading]);
+
+  const openAddSheet = useCallback((row?: ShortageRow) => {
+    setFormError(null);
+    setProductQuery("");
+    setProductResults([]);
+    setEditingItemId(row?.shortage_item_id ?? null);
+    if (row) {
+      setSelectedProduct({
+        id: row.product_id,
+        name: row.name,
+        sku: row.sku ?? null,
+        barcode: row.barcode ?? null,
+        type: "accessory",
+        category_name: row.category_name ?? null,
+        sale_price: 0,
+        min_qty: row.min_qty,
+        is_active: true,
+        current_qty: row.current_qty,
+        stock_status: row.current_qty <= 0 ? "out" : row.current_qty <= row.min_qty ? "low" : "in",
+      });
+      setFormQty(row.saved_qty_needed ?? row.suggested_qty ?? 1);
+      setFormSupplierId(row.saved_supplier_id ?? row.last_supplier_id ?? null);
+      setFormNote(row.saved_note ?? "");
+    } else {
+      setSelectedProduct(null);
+      setFormQty(1);
+      setFormSupplierId(null);
+      setFormNote("");
+    }
+    setAddOpen(true);
+    void loadSuppliers();
+  }, [loadSuppliers]);
+
+  useEffect(() => {
+    if (!addOpen || editingItemId || selectedProduct) return;
+    const q = toLatinDigits(productQuery.trim());
+    if (!q) {
+      setProductResults([]);
+      return;
+    }
+    let alive = true;
+    const t = setTimeout(() => {
+      void (async () => {
+        setProductSearching(true);
+        try {
+          const res = await api.listProducts({ search: q, page: 1, page_size: 8, active: "1" });
+          if (alive) setProductResults(res.items ?? []);
+        } catch {
+          if (alive) setProductResults([]);
+        } finally {
+          if (alive) setProductSearching(false);
+        }
+      })();
+    }, 250);
+    return () => {
+      alive = false;
+      clearTimeout(t);
+    };
+  }, [addOpen, editingItemId, productQuery, selectedProduct]);
+
+  const saveShortage = useCallback(async () => {
+    if (!selectedProduct || formSaving) return;
+    setFormSaving(true);
+    setFormError(null);
+    try {
+      await api.upsertShortageItem(
+        buildShortageUpsertBody({
+          productId: selectedProduct.id,
+          qtyNeeded: formQty,
+          supplierId: formSupplierId,
+          note: formNote,
+        }),
+      );
+      setAddOpen(false);
+      setSelectedProduct(null);
+      setProductQuery("");
+      setProductResults([]);
+      feedback.toast({ message: "تم حفظ الصنف في النواقص", tone: "success" });
+      void paged.refresh();
+      onReloadSummary();
+    } catch (err) {
+      const view = await handleError(err);
+      if (view.action === "pairing" || view.action === "reenterKey" || view.action === "clearSession") return;
+      if (view.message !== FORBIDDEN_SCREEN_MESSAGE) setFormError(view.message);
+    } finally {
+      setFormSaving(false);
+    }
+  }, [feedback, formNote, formQty, formSaving, formSupplierId, handleError, onReloadSummary, paged, selectedProduct]);
+
+  const toggleSavedStatus = useCallback(async (row: ShortageRow) => {
+    if (!row.shortage_item_id || rowBusyId) return;
+    const next = nextShortageStatus((row.saved_status ?? "open") as "open" | "ordered");
+    setRowBusyId(row.shortage_item_id);
+    setActionError(null);
+    try {
+      await api.setShortageItemStatus(row.shortage_item_id, next);
+      feedback.toast({ message: next === "ordered" ? "تم تسجيل الطلب" : "تمت إعادة الفتح", tone: "success" });
+      void paged.refresh();
+      onReloadSummary();
+    } catch (err) {
+      const view = await handleError(err);
+      if (view.action === "pairing" || view.action === "reenterKey" || view.action === "clearSession") return;
+      if (view.message !== FORBIDDEN_SCREEN_MESSAGE) setActionError(view.message);
+    } finally {
+      setRowBusyId(null);
+    }
+  }, [feedback, handleError, onReloadSummary, paged, rowBusyId]);
+
+  const removeSaved = useCallback(async (row: ShortageRow) => {
+    if (!row.shortage_item_id || rowBusyId) return;
+    setRowBusyId(row.shortage_item_id);
+    setActionError(null);
+    try {
+      await api.deleteShortageItem(row.shortage_item_id);
+      feedback.toast({ message: "تم حذف الصنف من النواقص", tone: "success" });
+      void paged.refresh();
+      onReloadSummary();
+    } catch (err) {
+      const view = await handleError(err);
+      if (view.action === "pairing" || view.action === "reenterKey" || view.action === "clearSession") return;
+      if (view.message !== FORBIDDEN_SCREEN_MESSAGE) setActionError(view.message);
+    } finally {
+      setRowBusyId(null);
+    }
+  }, [feedback, handleError, onReloadSummary, paged, rowBusyId]);
 
   const onShareWhatsApp = useCallback(async () => {
     if (selectedCount === 0) {
@@ -152,6 +316,8 @@ export function ShortagesList({
       : item.status === "manual"
         ? { tone: "in_progress" as const, label: "محفوظ" }
         : { tone: "low" as const, label: "منخفض" };
+    const savedStatus = item.saved_status ?? null;
+    const busy = rowBusyId === item.shortage_item_id;
     return (
       <Pressable
         onPress={() => {
@@ -171,11 +337,45 @@ export function ShortagesList({
           <View style={styles.titleLine}>
             <AppText style={styles.rowTitle} numberOfLines={1}>{item.name}</AppText>
             <StatusChip tone={statusChip.tone} label={statusChip.label} />
+            {savedStatus === "ordered" ? <StatusChip tone="available" label="تم الطلب" /> : null}
           </View>
           <AppText style={styles.meta} numberOfLines={1}>
             الرصيد: {item.current_qty} · الحد: {item.min_qty}
           </AppText>
           <AppText style={styles.meta} numberOfLines={1}>آخر مورد: {supplier}</AppText>
+          {canManage && item.shortage_item_id ? (
+            <View style={styles.savedActions}>
+              <Pressable
+                onPress={() => void toggleSavedStatus(item)}
+                disabled={busy}
+                accessibilityRole="button"
+                accessibilityLabel={`${shortageStatusActionLabel((savedStatus ?? "open") as "open" | "ordered")} ${item.name}`}
+                style={styles.savedActionBtn}
+              >
+                <AppText style={styles.savedActionText}>
+                  {busy ? "..." : shortageStatusActionLabel((savedStatus ?? "open") as "open" | "ordered")}
+                </AppText>
+              </Pressable>
+              <Pressable
+                onPress={() => openAddSheet(item)}
+                disabled={busy}
+                accessibilityRole="button"
+                accessibilityLabel={`تعديل ${item.name}`}
+                style={styles.savedActionBtn}
+              >
+                <AppText style={styles.savedActionText}>تعديل</AppText>
+              </Pressable>
+              <Pressable
+                onPress={() => void removeSaved(item)}
+                disabled={busy}
+                accessibilityRole="button"
+                accessibilityLabel={`حذف ${item.name} من النواقص`}
+                style={styles.savedActionBtn}
+              >
+                <AppText style={[styles.savedActionText, styles.savedActionDanger]}>حذف</AppText>
+              </Pressable>
+            </View>
+          ) : null}
         </View>
         <View style={styles.qtyCol}>
           <AppText style={styles.qtyLabel}>الكمية</AppText>
@@ -245,6 +445,11 @@ export function ShortagesList({
       {paged.error ? <ErrorBanner message={paged.error} onPress={() => paged.setError(null)} /> : null}
       {actionError ? <ErrorBanner message={actionError} onPress={() => setActionError(null)} /> : null}
       <View style={styles.actionsRow}>
+        {canManage ? (
+          <View style={styles.actionBtn}>
+            <Button label="أضف للنواقص" tone="secondary" icon="plus" onPress={() => openAddSheet()} />
+          </View>
+        ) : null}
         <View style={styles.actionBtn}>
           <Button
             label="حسب المورد"
@@ -340,6 +545,125 @@ export function ShortagesList({
           </View>
         ))}
       </BottomSheet>
+
+      <BottomSheet
+        visible={addOpen}
+        onClose={() => {
+          if (!formSaving) setAddOpen(false);
+        }}
+        title={editingItemId ? "تعديل صنف في النواقص" : "إضافة للنواقص"}
+      >
+        {formError ? <ErrorBanner message={formError} onPress={() => setFormError(null)} /> : null}
+
+        {!editingItemId ? (
+          <View style={styles.fieldBlock}>
+            <AppText style={styles.fieldLabel}>الصنف</AppText>
+            {selectedProduct ? (
+              <View style={styles.selectedProductRow}>
+                <AppText style={styles.selectedProductName} numberOfLines={1}>{selectedProduct.name}</AppText>
+                <Pressable onPress={() => { setSelectedProduct(null); setProductQuery(""); }} accessibilityRole="button" accessibilityLabel="تغيير الصنف">
+                  <AppText style={styles.changeLink}>تغيير</AppText>
+                </Pressable>
+              </View>
+            ) : (
+              <View style={{ gap: spacing.sm }}>
+                <SearchBar value={productQuery} onChangeText={setProductQuery} placeholder="ابحث عن منتج" />
+                {productSearching ? <AppText style={styles.meta}>جارٍ البحث...</AppText> : null}
+                {productResults.map((p) => (
+                  <Pressable key={p.id} onPress={() => { setSelectedProduct(p); setProductResults([]); }} style={styles.productPickRow} accessibilityRole="button">
+                    <AppText style={styles.productPickName} numberOfLines={1}>{p.name}</AppText>
+                    <AppText style={styles.meta} numberOfLines={1}>{p.barcode || p.sku || ""}</AppText>
+                  </Pressable>
+                ))}
+              </View>
+            )}
+          </View>
+        ) : (
+          <AppText style={styles.selectedProductName} numberOfLines={2}>{selectedProduct?.name}</AppText>
+        )}
+
+        <View style={styles.fieldBlock}>
+          <AppText style={styles.fieldLabel}>الكمية المطلوبة</AppText>
+          <View style={styles.stepper}>
+            <Pressable
+              onPress={() => setFormQty((q) => clampQty(q - 1))}
+              accessibilityRole="button"
+              accessibilityLabel="تقليل الكمية"
+              style={styles.stepBtn}
+            >
+              <Icon name="minus" size={16} color={colors.navy} />
+            </Pressable>
+            <AppText style={styles.qtyValue}>{formQty}</AppText>
+            <Pressable
+              onPress={() => setFormQty((q) => clampQty(q + 1))}
+              accessibilityRole="button"
+              accessibilityLabel="زيادة الكمية"
+              style={styles.stepBtn}
+            >
+              <Icon name="plus" size={16} color={colors.navy} />
+            </Pressable>
+          </View>
+        </View>
+
+        <View style={styles.fieldBlock}>
+          <AppText style={styles.fieldLabel}>المورد (اختياري)</AppText>
+          {suppliersLoading ? <AppText style={styles.meta}>جارٍ تحميل الموردين...</AppText> : (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.supplierChips}>
+              <Pressable
+                onPress={() => setFormSupplierId(null)}
+                style={[styles.supplierChip, formSupplierId === null ? styles.supplierChipOn : null]}
+                accessibilityRole="button"
+                accessibilityState={{ selected: formSupplierId === null }}
+              >
+                <AppText style={[styles.supplierChipText, formSupplierId === null ? styles.supplierChipTextOn : null]}>بدون مورد</AppText>
+              </Pressable>
+              {suppliers.map((s) => {
+                const selected = formSupplierId === s.id;
+                return (
+                  <Pressable
+                    key={s.id}
+                    onPress={() => setFormSupplierId(s.id)}
+                    style={[styles.supplierChip, selected ? styles.supplierChipOn : null]}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected }}
+                  >
+                    <AppText style={[styles.supplierChipText, selected ? styles.supplierChipTextOn : null]} numberOfLines={1}>{s.name}</AppText>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          )}
+          {suppliersError ? (
+            <View style={styles.inlineErrorRow}>
+              <AppText style={styles.inlineErrorText}>{suppliersError}</AppText>
+              <Pressable onPress={() => void loadSuppliers(true)} accessibilityRole="button" accessibilityLabel="إعادة محاولة تحميل الموردين">
+                <AppText style={styles.retryLink}>إعادة المحاولة</AppText>
+              </Pressable>
+            </View>
+          ) : null}
+        </View>
+
+        <View style={styles.fieldBlock}>
+          <AppText style={styles.fieldLabel}>ملاحظة</AppText>
+          <TextInput
+            value={formNote}
+            onChangeText={setFormNote}
+            placeholder="ملاحظة (اختياري)"
+            placeholderTextColor={colors.muted}
+            style={styles.noteInput}
+            multiline
+          />
+        </View>
+
+        <Button
+          label={formSaving ? "جارٍ الحفظ..." : "حفظ"}
+          tone="primary"
+          icon="check"
+          onPress={() => void saveShortage()}
+          loading={formSaving}
+          disabled={formSaving || !selectedProduct}
+        />
+      </BottomSheet>
     </View>
   );
 }
@@ -399,6 +723,50 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
+  savedActions: { flexDirection: "row", gap: spacing.md, marginTop: 4, flexWrap: "wrap" },
+  savedActionBtn: { minHeight: 44, justifyContent: "center" },
+  savedActionText: { color: colors.brandDark, ...typeScale.label, fontWeight: "700" },
+  savedActionDanger: { color: colors.red },
+  fieldBlock: { gap: 6 },
+  fieldLabel: { color: colors.text, ...typeScale.label, fontWeight: "700" },
+  inlineErrorRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm, flexWrap: "wrap" },
+  inlineErrorText: { color: colors.red, ...typeScale.secondary },
+  retryLink: { color: colors.brand, ...typeScale.label, fontWeight: "700", textDecorationLine: "underline" },
+  supplierChips: { gap: spacing.sm, paddingVertical: 4 },
+  supplierChip: {
+    minHeight: 36,
+    paddingHorizontal: spacing.md,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: colors.line,
+    backgroundColor: colors.white,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  supplierChipOn: { backgroundColor: colors.brandSoft, borderColor: colors.brand },
+  supplierChipText: { color: colors.text, ...typeScale.label },
+  supplierChipTextOn: { color: colors.brandDark, fontWeight: "800" },
+  noteInput: {
+    minHeight: 44,
+    borderWidth: 1,
+    borderColor: colors.line,
+    borderRadius: 12,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    color: colors.text,
+    backgroundColor: colors.white,
+    textAlignVertical: "top",
+  },
+  selectedProductRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
+  selectedProductName: { flex: 1, color: colors.text, ...typeScale.section },
+  changeLink: { color: colors.brand, ...typeScale.label, fontWeight: "700" },
+  productPickRow: {
+    paddingVertical: spacing.sm,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.lineSoft,
+    gap: 2,
+  },
+  productPickName: { color: colors.text, ...typeScale.body },
   groupCard: {
     backgroundColor: colors.graySoft,
     borderRadius: radii.card,

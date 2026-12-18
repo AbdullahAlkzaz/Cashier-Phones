@@ -11,6 +11,8 @@ import { PurchaseDetails } from "./PurchaseDetails";
 import { PurchaseReturnDetails, PurchaseReturnsList } from "./PurchaseReturnsList";
 import { PurchasesList } from "./PurchasesList";
 import { PurchaseFormScreen } from "./PurchaseFormScreen";
+import { PurchaseOrdersList } from "./PurchaseOrdersList";
+import { PurchaseOrderReceiveScreen } from "./PurchaseOrderReceiveScreen";
 import type {
   IndividualPurchaseListItem,
   PurchaseCreateResponse,
@@ -18,12 +20,13 @@ import type {
   PurchaseReturnListItem,
 } from "../lib/api";
 
-type PurchaseTab = "invoices" | "individuals" | "returns";
+type PurchaseTab = "invoices" | "individuals" | "returns" | "orders";
 
 type TabDef = { key: PurchaseTab; label: string; icon: string; permission: string };
 
 const TABS: ReadonlyArray<TabDef> = [
   { key: "invoices", label: "الفواتير", icon: "file-text", permission: "page.purchases" },
+  { key: "orders", label: "تحت الطلب", icon: "clipboard-list", permission: "view.purchase_orders" },
   { key: "individuals", label: "الأفراد", icon: "user", permission: "tab.purchases.individual" },
   { key: "returns", label: "المرتجعات", icon: "rotate-ccw", permission: "tab.purchases.returns" },
 ];
@@ -33,7 +36,8 @@ type Mode =
   | { kind: "add" }
   | { kind: "purchase"; id: number; row?: PurchaseListItem | null }
   | { kind: "individual"; id: number; row?: IndividualPurchaseListItem | null }
-  | { kind: "return"; id: number; row?: PurchaseReturnListItem | null };
+  | { kind: "return"; id: number; row?: PurchaseReturnListItem | null }
+  | { kind: "receivePo"; id: number };
 
 export function PurchasesHome() {
   const { can } = usePermissions();
@@ -95,6 +99,16 @@ export function PurchasesHome() {
     return <PurchaseReturnDetails id={mode.id} initialRow={mode.row ?? null} onBack={back} />;
   }
 
+  if (mode.kind === "receivePo") {
+    return (
+      <PurchaseOrderReceiveScreen
+        orderId={mode.id}
+        onCancel={back}
+        onDone={(invoiceId) => setMode({ kind: "purchase", id: invoiceId, row: null })}
+      />
+    );
+  }
+
   return (
     <View style={styles.root}>
       <View style={styles.top}>
@@ -123,6 +137,12 @@ export function PurchasesHome() {
       </View>
       {activeTab === "invoices" ? (
         <PurchasesList refreshSignal={refreshTick} onOpen={(row) => setMode({ kind: "purchase", id: row.id, row })} />
+      ) : null}
+      {activeTab === "orders" ? (
+        <PurchaseOrdersList
+          refreshSignal={refreshTick}
+          onReceive={(id) => setMode({ kind: "receivePo", id })}
+        />
       ) : null}
       {activeTab === "individuals" ? (
         <IndividualPurchasesList

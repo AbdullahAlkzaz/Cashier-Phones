@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FlatList, Pressable, RefreshControl, ScrollView, Share, StyleSheet, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
@@ -51,6 +51,8 @@ import {
   type ShortageSupplierOption,
   daysSinceOrdered,
 } from "./shortageLogic";
+import { buildPurchaseOrderCreateBody, groupShortagesBySupplier, openOrderFromError } from "../purchases/purchaseOrdersLogic";
+import { ApiError } from "../lib/api";
 import { saveAndShareXlsx } from "../lib/download";
 import { useFeedback } from "../ui/FeedbackProvider";
 
@@ -118,38 +120,18 @@ export function ShortagesList({
   const [reviewNotice, setReviewNotice] = useState<string | null>(null);
   const [reviewConflict, setReviewConflict] = useState<{ count: number; supplierId: number | null; supplierName: string } | null>(null);
   const [pendingExportKind, setPendingExportKind] = useState<null | "excel" | "text">(null);
+  const poRequestIdsRef = useRef<Record<number, string>>({});
 
   const [serverCounts, setServerCounts] = useState<{ out: number; low: number }>({ out: 0, low: 0 });
+  const [openOrders, setOpenOrders] = useState<import("../lib/api").PurchaseOrderRow[]>([]);
+  const [openOrdersLoading, setOpenOrdersLoading] = useState(false);
+  const [openOrdersError, setOpenOrdersError] = useState<string | null>(null);
 
   const fetchPage = useCallback(
     async (page: number) => {
       if (status === "ordered") {
-        const items = await api.listShortageItems();
-        const ordered = (Array.isArray(items) ? items : []).filter((x: any) => x.status === "ordered");
-        const q = debounced.toLowerCase();
-        const filtered = q ? ordered.filter((x: any) => String(x.product_name ?? "").toLowerCase().includes(q)) : ordered;
-        const mapped = filtered.map((x: any) => ({
-          product_id: x.product_id,
-          name: x.product_name,
-          sku: null,
-          barcode: null,
-          category_name: null,
-          current_qty: x.current_qty ?? 0,
-          min_qty: x.min_qty ?? 0,
-          status: "manual" as const,
-          suggested_qty: x.qty_needed ?? 1,
-          last_supplier_id: x.supplier_id ?? null,
-          last_supplier_name: x.supplier_name ?? null,
-          shortage_item_id: x.id,
-          saved_qty_needed: x.qty_needed,
-          saved_supplier_id: x.supplier_id ?? null,
-          saved_supplier_name: x.supplier_name ?? null,
-          saved_note: x.note ?? null,
-          saved_status: "ordered" as const,
-          is_auto_shortage: 0,
-          ordered_at: x.ordered_at ?? null,
-        }));
-        return { items: mapped as any, total: mapped.length };
+        // "تحت الطلب" tab shows open purchase orders (display only) — handled separately.
+        return { items: [], total: 0 };
       }
       const res = await api.listShortages({ search: debounced, status, page, page_size: PAGE_SIZE });
       setServerCounts({ out: res.out_count ?? 0, low: res.low_count ?? 0 });
@@ -160,6 +142,25 @@ export function ShortagesList({
   const paged = usePagedList<ShortageRow>(fetchPage, {
     cacheKey: `shortages:${debounced}:${status}`,
   });
+
+  useEffect(() => {
+    if (status !== "ordered") return;
+    let alive = true;
+    setOpenOrdersLoading(true);
+    setOpenOrdersError(null);
+    void (async () => {
+      try {
+        const res = await api.listPurchaseOrders({ status: "open", search: debounced || undefined, page: 1, page_size: 50 });
+        if (alive) setOpenOrders(res.items ?? []);
+      } catch (e) {
+        const view = await handleError(e);
+        if (alive && view.message && view.message !== FORBIDDEN_SCREEN_MESSAGE) setOpenOrdersError(view.message);
+      } finally {
+        if (alive) setOpenOrdersLoading(false);
+      }
+    })();
+    return () => { alive = false; };
+  }, [status, debounced, handleError]);
 
   useEffect(() => {
     setRowMeta((prev) => {
@@ -422,65 +423,80 @@ export function ShortagesList({
     void runReviewAction(kind, false);
   }
 
-  async function markReviewItemsOrdered(items: ShortageReviewItem[]): Promise<{ ok: number; fail: number }> {
-    let existing: any[] = [];
-    try {
-      const res = await api.listShortageItems();
-      existing = Array.isArray(res) ? res : [];
-    } catch {
-      existing = [];
-    }
-    const byProduct = new Map<number, any>();
-    for (const row of existing) byProduct.set(Number(row.product_id), row);
-    let ok = 0;
-    let fail = 0;
-    for (const it of items) {
-      try {
-        const ex = byProduct.get(it.product_id);
-        let savedId: number | null = null;
-        if (ex && ex.status === "ordered") {
-          await api.setShortageItemStatus(Number(ex.id), "open");
-          const saved = await api.upsertShortageItem({
-            product_id: it.product_id,
-            qty_needed: Math.max(1, Math.floor(Number(it.qty_requested) || 1)),
-            supplier_id: it.supplier_id ?? null,
-            note: rowMeta[it.product_id]?.saved_note ?? undefined,
-          });
-          savedId = Number((saved as any)?.id ?? ex.id);
-        } else {
-          const saved = await api.upsertShortageItem({
-            product_id: it.product_id,
-            qty_needed: Math.max(1, Math.floor(Number(it.qty_requested) || 1)),
-            supplier_id: it.supplier_id ?? null,
-            note: rowMeta[it.product_id]?.saved_note ?? undefined,
-          });
-          savedId = Number((saved as any)?.id ?? it.shortage_item_id);
-        }
-        if (savedId) await api.setShortageItemStatus(savedId, "ordered");
-        ok += 1;
-      } catch (err) {
-        fail += 1;
-        const view = await handleError(err);
-        if (view.action === "pairing" || view.action === "reenterKey" || view.action === "clearSession") {
-          return { ok, fail };
-        }
-      }
-    }
-    return { ok, fail };
+  function newPoRequestId() {
+    return `po-${Date.now()}-${Math.random().toString(16).slice(2)}`;
   }
 
-  async function runReviewAction(kind: "excel" | "text", markOrdered: boolean) {
+  async function createPurchaseOrdersFromReview(items: ShortageReviewItem[]): Promise<{ ok: number; fail: number; skippedNoSupplier: number }> {
+    const { groups, missingSupplierCount } = groupShortagesBySupplier(
+      items.map((it) => ({ product_id: it.product_id, name: it.name, qty_requested: it.qty_requested, supplier_id: it.supplier_id })),
+      supplierNameById,
+    );
+    let ok = 0;
+    let fail = 0;
+    for (const g of groups) {
+      const requestId = poRequestIdsRef.current[g.supplier_id] ?? newPoRequestId();
+      poRequestIdsRef.current[g.supplier_id] = requestId;
+      try {
+        await api.createPurchaseOrder(buildPurchaseOrderCreateBody({
+          request_id: requestId,
+          supplier_id: g.supplier_id,
+          kind: "products",
+          items: g.items,
+        }));
+        ok += 1;
+      } catch (err) {
+        const open = openOrderFromError(err);
+        if (open) {
+          const addToOpen = await feedback.confirm({
+            title: "يوجد أمر شراء مفتوح",
+            message: `فيه أمر شراء مفتوح رقم ${open.number} لنفس المورد (${g.supplier_name}). تضيف الأصناف عليه ولا تعمل أمر جديد؟`,
+            confirmLabel: "أضيف على المفتوح",
+            cancelLabel: "أمر جديد",
+            tone: "primary",
+          });
+          try {
+            await api.createPurchaseOrder(buildPurchaseOrderCreateBody({
+              request_id: requestId,
+              supplier_id: g.supplier_id,
+              kind: "products",
+              items: g.items,
+              ...(addToOpen ? { append_to_order_id: open.id } : { create_new: true }),
+            }));
+            ok += 1;
+            continue;
+          } catch (err2) {
+            fail += 1;
+            const view = await handleError(err2);
+            if (view.action === "pairing" || view.action === "reenterKey" || view.action === "clearSession") return { ok, fail, skippedNoSupplier: missingSupplierCount };
+            continue;
+          }
+        }
+        fail += 1;
+        const view = await handleError(err);
+        if (view.action === "pairing" || view.action === "reenterKey" || view.action === "clearSession") return { ok, fail, skippedNoSupplier: missingSupplierCount };
+      }
+    }
+    return { ok, fail, skippedNoSupplier: missingSupplierCount };
+  }
+
+  async function runReviewAction(kind: "excel" | "text", saveAsPo: boolean) {
     if (reviewItems.length === 0 || reviewBusy) return;
     setPendingExportKind(null);
     setReviewBusy(true);
-    let markRes: { ok: number; fail: number } | null = null;
+    let poRes: { ok: number; fail: number; skippedNoSupplier: number } | null = null;
     try {
-      if (markOrdered && canManage) {
-        markRes = await markReviewItemsOrdered(reviewItems);
-        if (markRes.fail > 0) {
-          setActionError(`تم تسجيل ${markRes.ok} وباقي ${markRes.fail}. هيكمل التصدير/المشاركة.`);
-        } else if (markRes.ok > 0) {
-          feedback.toast({ message: `تم تسجيل ${markRes.ok} صنف كـ تحت الطلب`, tone: "success" });
+      if (saveAsPo && canManage) {
+        poRes = await createPurchaseOrdersFromReview(reviewItems);
+        if (poRes.skippedNoSupplier > 0) {
+          setActionError(`${poRes.skippedNoSupplier} صنف بدون مورد لم يُحفظ في أمر شراء.`);
+        }
+        if (poRes.fail > 0) {
+          setActionError(`تم حفظ ${poRes.ok} أمر شراء وباقي ${poRes.fail} فشل. هيكمل التصدير/المشاركة.${poRes.skippedNoSupplier > 0 ? ` (${poRes.skippedNoSupplier} بدون مورد لم يُحفظ)` : ""}`);
+        } else if (poRes.ok > 0) {
+          feedback.toast({ message: `تم حفظ ${poRes.ok} أمر شراء`, tone: "success" });
+        } else if (poRes.ok === 0 && poRes.skippedNoSupplier > 0 && poRes.fail === 0) {
+          setActionError(`${poRes.skippedNoSupplier} صنف بدون مورد — لم يتم إنشاء أمر شراء. هيكمل التصدير/المشاركة.`);
         }
       }
 
@@ -502,8 +518,9 @@ export function ShortagesList({
         feedback.toast({ message: "تم تجهيز ملف النواقص", tone: "success" });
       }
 
-      if (markOrdered && markRes && markRes.fail === 0) {
+      if (saveAsPo && poRes && poRes.fail === 0 && poRes.ok > 0) {
         setSelection(clearShortageSelection());
+        poRequestIdsRef.current = {};
       }
       setReviewOpen(false);
       void paged.refresh();
@@ -689,7 +706,7 @@ export function ShortagesList({
   return (
     <View style={styles.root}>
       <View style={styles.top}>
-        <SearchBar value={search} onChangeText={setSearch} placeholder="بحث باسم الصنف أو الباركود" />
+        <SearchBar value={search} onChangeText={setSearch} placeholder={status === "ordered" ? "بحث في أوامر الشراء..." : "بحث باسم الصنف أو الباركود"} />
         <FilterChips
           items={STATUS_FILTERS}
           selected={status}
@@ -697,22 +714,59 @@ export function ShortagesList({
         />
       </View>
 
-      {paged.initialLoading ? <LoadingState variant="list" /> : null}
+      {status === "ordered" ? (
+        <>
+          {openOrdersError ? <ErrorBanner message={openOrdersError} onPress={() => setOpenOrdersError(null)} /> : null}
+          {openOrdersLoading ? <LoadingState variant="list" /> : null}
+          {!openOrdersLoading ? (
+            <FlatList
+              data={openOrders}
+              keyExtractor={(item) => String(item.id)}
+              ListHeaderComponent={
+                <View style={{ paddingHorizontal: layout.screenPaddingHorizontal, paddingVertical: spacing.sm }}>
+                  <ListCount text={`${openOrders.length} أمر شراء مفتوح`} />
+                  <AppText style={styles.meta}>عرض فقط — الاستلام من شاشة المشتريات.</AppText>
+                </View>
+              }
+              ListEmptyComponent={<EmptyState message="لا توجد أوامر شراء مفتوحة" />}
+              contentContainerStyle={{ paddingBottom: contentBottomPadding({ bottomInset: insets.bottom, fabHeight: FAB_OVERHANG }) }}
+              renderItem={({ item }) => (
+                <View style={[styles.row, styles.rowFirst]}>
+                  <View style={styles.rowBody}>
+                    <View style={styles.titleLine}>
+                      <AppText style={styles.rowTitle} numberOfLines={1}>#{item.number} — {item.supplier_name}</AppText>
+                      <StatusChip tone="in_progress" label="مفتوح" />
+                    </View>
+                    <AppText style={styles.meta} numberOfLines={1}>
+                      {item.kind === "phones" ? "هواتف" : "منتجات"} · {item.item_count} صنف · مطلوب {item.total_ordered} · مستلم {item.total_received} · متبقي {item.total_remaining}
+                    </AppText>
+                    <AppText style={styles.meta} numberOfLines={1}>{item.created_at.slice(0, 10)}</AppText>
+                  </View>
+                </View>
+              )}
+            />
+          ) : null}
+        </>
+      ) : (
+        <>
+          {paged.initialLoading ? <LoadingState variant="list" /> : null}
 
-      {!paged.initialLoading ? (
-        <FlatList
-          data={paged.items}
-          keyExtractor={(item) => String(item.product_id)}
-          renderItem={({ item, index }) => <FadeIn delayMs={Math.min(index, 6) * 20}>{renderItem({ item, index })}</FadeIn>}
-          ListHeaderComponent={header}
-          ListEmptyComponent={<EmptyState message={search.trim() || status !== "all" ? "لا توجد نتائج مطابقة" : "لا توجد نواقص حالياً"} />}
-          refreshControl={<RefreshControl refreshing={paged.refreshing} onRefresh={() => { void paged.refresh(); onReloadSummary(); }} />}
-          onEndReached={paged.loadMore}
-          onEndReachedThreshold={0.4}
-          contentContainerStyle={{ paddingBottom: contentBottomPadding({ bottomInset: insets.bottom, fabHeight: FAB_OVERHANG }) }}
-          style={paged.revalidating ? styles.dimmed : undefined}
-        />
-      ) : null}
+          {!paged.initialLoading ? (
+            <FlatList
+              data={paged.items}
+              keyExtractor={(item) => String(item.product_id)}
+              renderItem={({ item, index }) => <FadeIn delayMs={Math.min(index, 6) * 20}>{renderItem({ item, index })}</FadeIn>}
+              ListHeaderComponent={header}
+              ListEmptyComponent={<EmptyState message={search.trim() || status !== "all" ? "لا توجد نتائج مطابقة" : "لا توجد نواقص حالياً"} />}
+              refreshControl={<RefreshControl refreshing={paged.refreshing} onRefresh={() => { void paged.refresh(); onReloadSummary(); }} />}
+              onEndReached={paged.loadMore}
+              onEndReachedThreshold={0.4}
+              contentContainerStyle={{ paddingBottom: contentBottomPadding({ bottomInset: insets.bottom, fabHeight: FAB_OVERHANG }) }}
+              style={paged.revalidating ? styles.dimmed : undefined}
+            />
+          ) : null}
+        </>
+      )}
 
       <BottomSheet visible={groupsOpen} onClose={() => setGroupsOpen(false)} title="النواقص حسب المورد">
         {groups.length === 0 ? <EmptyState message="لم تحدد أي أصناف بعد" /> : null}
@@ -806,12 +860,16 @@ export function ShortagesList({
         </View>
       </BottomSheet>
 
-      <BottomSheet visible={pendingExportKind !== null} onClose={() => { if (!reviewBusy) setPendingExportKind(null); }} title="سجّل الأصناف تحت الطلب؟">
-        <AppText style={styles.selectedProductName}>سجّل الأصناف تحت الطلب؟</AppText>
-        <AppText style={styles.meta}>قبل التصدير/المشاركة: لو وافقت هنسجّل {reviewItems.length} صنف كـ "تحت الطلب" بالمورد والكمية اللي اخترتهم، وبعدين نكمّل.</AppText>
+      <BottomSheet visible={pendingExportKind !== null} onClose={() => { if (!reviewBusy) setPendingExportKind(null); }} title="احفظ كأمر شراء؟">
+        <AppText style={styles.selectedProductName}>احفظ كأمر شراء؟</AppText>
+        <AppText style={styles.meta}>قبل التصدير/المشاركة: لو وافقت هنعمل أمر شراء لكل مورد بالأصناف اللي ليها مورد (بنفس الكميات). الطلبات بتتبعت مرة واحدة لكل مورد ولو فشل ممكن تعيد المحاولة بأمان.</AppText>
+        {(() => {
+          const missing = reviewItems.filter((it) => it.supplier_id == null).length;
+          return missing > 0 ? <ErrorBanner message={`${missing} صنف بدون مورد لن يُحفظ في أمر الشراء (هيفضل في التصدير/المشاركة فقط).`} onPress={() => {}} /> : null;
+        })()}
         <View style={styles.actionsRow}>
           <View style={styles.actionBtn}><Button label="لا، كمل" tone="secondary" onPress={() => { if (pendingExportKind) void runReviewAction(pendingExportKind, false); }} disabled={reviewBusy} /></View>
-          <View style={styles.actionBtn}><Button label={reviewBusy ? "جارٍ التنفيذ..." : "نعم، سجّل وكمل"} tone="primary" onPress={() => { if (pendingExportKind) void runReviewAction(pendingExportKind, true); }} disabled={reviewBusy || reviewItems.length === 0} loading={reviewBusy} /></View>
+          <View style={styles.actionBtn}><Button label={reviewBusy ? "جارٍ التنفيذ..." : "نعم، احفظ وكمل"} tone="primary" onPress={() => { if (pendingExportKind) void runReviewAction(pendingExportKind, true); }} disabled={reviewBusy || reviewItems.length === 0} loading={reviewBusy} /></View>
         </View>
       </BottomSheet>
 

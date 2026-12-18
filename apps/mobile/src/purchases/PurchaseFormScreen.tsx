@@ -64,6 +64,7 @@ import {
   type PurchaseFormErrors,
   type PurchaseFormValues,
 } from "./purchaseForm";
+import { PurchasePaymentStep } from "./PurchasePaymentStep";
 import {
   filterSupplierOptions,
   normalizeSupplierListResponse,
@@ -878,80 +879,33 @@ export function PurchaseFormScreen({
               ) : formError ? <ErrorBanner message={formError} /> : null}
               {formWarning ? <ErrorBanner message={formWarning} /> : null}
 
-              <Card>
-                <AppText style={styles.sectionLabel}>المدفوع الآن</AppText>
-                {isIndividual ? (
-                  <View style={styles.readonlyBox}>
-                    <AppText style={styles.readonlyValue}>{paidNowDisplay ?? "0.00 ج.م"}</AppText>
-                  </View>
-                ) : (
-                  <Field
-                    label="المبلغ المدفوع الآن (ج.م)"
-                    value={values.paid_now}
-                    onChangeText={(t) => setValue("paid_now", t)}
-                    keyboardType="decimal-pad"
-                    placeholder={totals ? piastersToInput(totals.total) : "0"}
-                    error={errors.paid_now}
-                    inputRef={paidNowRef}
-                  />
-                )}
-                <View style={styles.totalRow}>
-                  <AppText style={styles.totalLabel}>الباقي على المحل</AppText>
-                  <AppText style={[styles.totalValueSm, remainingDebt > 0 ? styles.debtText : null]}>{formatEGP(Math.max(0, remainingDebt))}</AppText>
-                </View>
-                <AppText style={styles.hintText}>{isIndividual ? "فرد: لازم الدفع كامل." : "المورد: ممكن تدفع أقل أو صفر، والباقي يبقى دين على المحل."}</AppText>
-              </Card>
-
-              <Card>
-                <AppText style={styles.sectionLabel}>طرق الدفع</AppText>
-                {methodsError ? <AppText style={styles.hintText}>{methodsError} الدفع هيتم من درج المحل.</AppText> : null}
-                {!methodsError && methodsLoading ? <LoadingState label="جارٍ تحميل طرق الدفع..." /> : null}
-                {!methodsError && !methodsLoading && paidNowPiasters > 0 ? (
-                  <View style={styles.payBlock}>
-                    {payRows.map((row, idx) => (
-                      <View key={row.id} style={styles.payRow}>
-                        <View style={styles.payMethodCol}>
-                          <AppText style={styles.fieldLabel}>{`طريقة الدفع ${idx + 1}`}</AppText>
-                          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.methodChips}>
-                            {methods.map((m) => {
-                              const selected = row.account === m.code;
-                              return (
-                                <Pressable
-                                  key={m.code}
-                                  style={[styles.methodChip, selected ? styles.methodChipActive : null]}
-                                  onPress={() => setPayRow(row.id, { account: m.code })}
-                                  accessibilityRole="button"
-                                  accessibilityLabel={m.name}
-                                  accessibilityState={{ selected }}
-                                >
-                                  <AppText style={[styles.methodChipText, selected ? styles.methodChipTextActive : null]}>{m.name}</AppText>
-                                </Pressable>
-                              );
-                            })}
-                          </ScrollView>
-                        </View>
-                        <View style={styles.payAmountCol}>
-                          <Field
-                            label="المبلغ (ج.م)"
-                            value={amountText[row.id] ?? (row.amount !== null ? piastersToInput(row.amount) : "")}
-                            onChangeText={(t) => onAmountChange(row.id, t)}
-                            keyboardType="decimal-pad"
-                            placeholder={idx === 0 && payRows.length === 1 ? (totals ? piastersToInput(paidNowPiasters) : "") : "0"}
-                          />
-                        </View>
-                        {payRows.length > 1 ? (
-                          <Pressable onPress={() => removePayRow(row.id)} accessibilityRole="button" accessibilityLabel="حذف طريقة الدفع" style={styles.payRemove}>
-                            <Icon name="x" size={18} color={colors.muted} />
-                          </Pressable>
-                        ) : null}
-                      </View>
-                    ))}
-                    {methods.length > 1 ? <Button label="إضافة طريقة دفع" tone="secondary" onPress={addPayRow} /> : null}
-                    {errors.payments ? <AppText style={styles.errorText}>{errors.payments}</AppText> : null}
-                  </View>
-                ) : null}
-                {paidNowPiasters <= 0 ? <AppText style={styles.hintText}>لن يتم تسجيل دفع نقدي الآن.</AppText> : null}
-              </Card>
+              <PurchasePaymentStep
+                paidNowValue={values.paid_now}
+                onPaidNowChange={(t) => setValue("paid_now", t)}
+                paidNowPlaceholder={totals ? piastersToInput(totals.total) : "0"}
+                paidNowError={errors.paid_now}
+                paidNowReadOnly={isIndividual}
+                paidNowDisplay={paidNowDisplay ?? "0.00 ج.م"}
+                paidNowInputRef={paidNowRef}
+                remainingDebtPiasters={remainingDebt}
+                paidHint={isIndividual ? "فرد: لازم الدفع كامل." : "المورد: ممكن تدفع أقل أو صفر، والباقي يبقى دين على المحل."}
+                methods={methods}
+                methodsLoading={methodsLoading}
+                methodsError={methodsError}
+                payRows={payRows}
+                amountText={amountText}
+                onAmountInput={onAmountChange}
+                onSelectMethod={(rowId, account) => setPayRow(rowId, { account })}
+                onAddPayRow={addPayRow}
+                onRemovePayRow={removePayRow}
+                paymentsError={errors.payments}
+                paidNowPiasters={paidNowPiasters}
+                totalPiasters={totals?.total ?? 0}
+                totalLabel={totalLabel}
+                paidNowTotalLabel={formatEGP(Math.max(0, paidNowPiasters))}
+                taxRow={!taxSettingsError && totals && totals.tax > 0 ? { label: "الضريبة", value: formatEGP(totals.tax) } : null}
+                taxError={taxSettingsError}
+              />
 
               <Card>
                 <AppText style={styles.sectionLabel}>ملاحظات ومرفقات</AppText>
@@ -970,26 +924,6 @@ export function PurchaseFormScreen({
                       </View>
                     ))}
                   </View>
-                ) : null}
-              </Card>
-
-              <Card>
-                <View style={styles.totalRow}>
-                  <AppText style={styles.totalLabel}>الإجمالي المتوقع</AppText>
-                  <AppText style={styles.totalValueSm}>{totalLabel}</AppText>
-                </View>
-                <View style={styles.divider} />
-                <View style={styles.totalRow}>
-                  <AppText style={styles.totalLabel}>المدفوع الآن</AppText>
-                  <AppText style={styles.totalValueSm}>{formatEGP(Math.max(0, paidNowPiasters))}</AppText>
-                </View>
-                <View style={styles.totalRow}>
-                  <AppText style={styles.totalLabel}>الباقي على المحل</AppText>
-                  <AppText style={[styles.totalValueSm, remainingDebt > 0 ? styles.debtText : null]}>{formatEGP(Math.max(0, remainingDebt))}</AppText>
-                </View>
-                {taxSettingsError ? <AppText style={styles.hintText}>{taxSettingsError}</AppText> : null}
-                {!taxSettingsError && totals && totals.tax > 0 ? (
-                  <View style={styles.totalRow}><AppText style={styles.totalLabel}>الضريبة</AppText><AppText style={styles.totalValueSm}>{formatEGP(totals.tax)}</AppText></View>
                 ) : null}
               </Card>
 
@@ -1613,16 +1547,6 @@ const styles = StyleSheet.create({
   finalValue: { color: colors.brandDark, ...typeScale.title },
   debtText: { color: colors.red },
   footer: { paddingHorizontal: spacing.lg, paddingTop: spacing.sm, borderTopWidth: 1, borderTopColor: colors.line, backgroundColor: colors.surface },
-  payBlock: { gap: spacing.sm },
-  payRow: { gap: spacing.sm, borderWidth: 1, borderColor: colors.lineSoft, borderRadius: radii.card, padding: spacing.sm, backgroundColor: colors.graySoft },
-  payMethodCol: { gap: spacing.xs },
-  payAmountCol: { },
-  payRemove: { alignSelf: "flex-start", padding: spacing.xs, minHeight: 44, minWidth: 44, justifyContent: "center" },
-  methodChips: { gap: spacing.xs, paddingVertical: spacing.xs },
-  methodChip: { minHeight: 36, paddingHorizontal: spacing.md, borderRadius: radii.pill, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.white, alignItems: "center", justifyContent: "center" },
-  methodChipActive: { backgroundColor: colors.brandSoft, borderColor: colors.brand },
-  methodChipText: { color: colors.muted, ...typeScale.caption },
-  methodChipTextActive: { color: colors.brandDark, fontWeight: "700" },
   attachRow: { gap: spacing.sm },
   thumbRow: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
   thumbWrap: { width: 72, height: 72, borderRadius: 10, overflow: "hidden", backgroundColor: colors.graySoft },
@@ -1632,8 +1556,6 @@ const styles = StyleSheet.create({
   pickRowText: { color: colors.text, ...typeScale.body, flex: 1 },
   imeiRow: { flexDirection: "row", alignItems: "flex-end", gap: spacing.sm },
   imeiField: { flex: 1 },
-  readonlyBox: { minHeight: 48, borderRadius: radii.input, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.graySoft, paddingHorizontal: spacing.md, justifyContent: "center" },
-  readonlyValue: { color: colors.text, ...typeScale.body },
   rowActions: { flexDirection: "row", gap: spacing.sm, flexWrap: "wrap" },
   errorSummary: { borderWidth: 1, borderColor: colors.red, backgroundColor: colors.redSoft, borderRadius: radii.card, padding: spacing.md, gap: spacing.xs },
   errorSummaryTitle: { color: colors.red, ...typeScale.label, fontWeight: "700" },

@@ -815,6 +815,48 @@ export interface PurchaseReturnCreateResponse {
   items: PurchaseReturnDetailItem[];
 }
 
+export type PurchaseOrderStatus = "open" | "converted" | "cancelled";
+export type PurchaseOrderKind = "products" | "phones";
+
+export interface PurchaseOrderItem {
+  id: number;
+  product_id: number | null;
+  product_name: string | null;
+  product_sku: string | null;
+  device_model_id: number | null;
+  device_model_name: string | null;
+  device_brand_name: string | null;
+  description: string | null;
+  qty_ordered: number;
+  qty_received: number;
+  qty_remaining: number;
+  note: string | null;
+}
+
+export interface PurchaseOrderRow {
+  id: number;
+  number: number;
+  supplier_id: number;
+  supplier_name: string;
+  kind: PurchaseOrderKind;
+  status: PurchaseOrderStatus;
+  note: string | null;
+  created_at: string;
+  updated_at: string;
+  item_count: number;
+  total_ordered: number;
+  total_received: number;
+  total_remaining: number;
+  items?: PurchaseOrderItem[];
+}
+
+export interface PurchaseOrderPage {
+  items: PurchaseOrderRow[];
+  page: number;
+  page_size: number;
+  total: number;
+}
+
 export class ApiError extends Error {
   constructor(
     public status: number,
@@ -1386,6 +1428,31 @@ export const api = {
     request<PurchaseReturnable>(`/purchases/${id}/returnable`),
   createPurchaseReturn: (body: unknown) =>
     request<PurchaseReturnCreateResponse>("/purchase-returns", { method: "POST", body }),
+  listPurchaseOrders: (params: { search?: string; status?: PurchaseOrderStatus; kind?: PurchaseOrderKind; page?: number; page_size?: number } = {}) => {
+    const qs = new URLSearchParams();
+    if (params.search) qs.set("search", params.search);
+    if (params.status) qs.set("status", params.status);
+    if (params.kind) qs.set("kind", params.kind);
+    if (params.page) qs.set("page", String(params.page));
+    if (params.page_size) qs.set("page_size", String(params.page_size));
+    const suffix = qs.toString();
+    return request<PurchaseOrderPage>(`/purchase-orders${suffix ? `?${suffix}` : ""}`);
+  },
+  getPurchaseOrder: (id: number) => request<PurchaseOrderRow>(`/purchase-orders/${id}`),
+  createPurchaseOrder: (body: unknown) =>
+    request<PurchaseOrderRow>("/purchase-orders", { method: "POST", body }),
+  updatePurchaseOrder: (id: number, body: { supplier_id?: number; note?: string | null }) =>
+    request<PurchaseOrderRow>(`/purchase-orders/${id}`, { method: "PATCH", body }),
+  cancelPurchaseOrder: (id: number) =>
+    request<PurchaseOrderRow>(`/purchase-orders/${id}/cancel`, { method: "POST" }),
+  addPurchaseOrderItems: (id: number, body: { items: unknown[] }) =>
+    request<PurchaseOrderRow>(`/purchase-orders/${id}/items`, { method: "POST", body }),
+  updatePurchaseOrderItem: (orderId: number, itemId: number, body: { qty_ordered?: number; note?: string | null }) =>
+    request<PurchaseOrderRow>(`/purchase-orders/${orderId}/items/${itemId}`, { method: "PATCH", body }),
+  deletePurchaseOrderItem: (orderId: number, itemId: number) =>
+    request<PurchaseOrderRow>(`/purchase-orders/${orderId}/items/${itemId}`, { method: "DELETE" }),
+  convertPurchaseOrder: (id: number, body: unknown) =>
+    request<{ order: PurchaseOrderRow; invoice: PurchaseDetail }>(`/purchase-orders/${id}/convert`, { method: "POST", body }),
   lookupIndividualSeller: (phone: string) => {
     const qs = new URLSearchParams({ phone });
     return request<IndividualSellerLookup | null>(`/individual-purchases/lookup?${qs.toString()}`);

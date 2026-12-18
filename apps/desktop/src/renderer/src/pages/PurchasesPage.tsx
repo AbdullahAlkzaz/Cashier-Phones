@@ -39,6 +39,7 @@ import { DeviceModelPicker } from "../components/DeviceModelPicker";
 import { ClipboardList, FilePlus2, FileText, RotateCcw, ShoppingCart, UserRound, X } from "lucide-react";
 import { IndividualPurchases } from "./IndividualPurchases";
 import { PurchaseOrdersPanel } from "./PurchaseOrdersPanel";
+import { PurchaseOrderReceiveForm, type ReceiveOrder } from "./PurchaseOrderReceiveForm";
 import { ErrorSummary } from "../components/forms/ErrorSummary";
 import { FormField } from "../components/forms/FormField";
 import { serverErrorsToFormErrors } from "../components/forms/serverErrors";
@@ -183,10 +184,6 @@ function purchaseStatusBadge(status: string) {
   );
 }
 
-type ReceiveOrder = {
-  id: number; number: number; kind: Kind; supplier_id: number; supplier_name: string;
-  items: Array<{ id: number; product_id: number | null; product_name: string | null; description: string | null; device_brand_name: string | null; device_model_name: string | null; device_model_id?: number | null; qty_ordered: number; qty_received: number; qty_remaining: number }>;
-};
 export function PurchasesPage({
   prefillSupplierId = null,
   onPrefillUsed,
@@ -425,10 +422,20 @@ export function PurchasesPage({
         <PurchaseOrdersPanel onReceive={(id) => { void (async () => { try { const order = await api<ReceiveOrder>(`/purchase-orders/${id}`); setReceiveOrder(order); setMode("create"); setDetail(null); } catch (e) { setError(e instanceof ApiRequestError ? e.messageAr : "تعذر تحميل أمر الشراء"); } })(); }} />
       ) : mode === "returns" ? (
         <ReturnsList kind="purchase" />
+      ) : mode === "create" && receiveOrder ? (
+        <PurchaseOrderReceiveForm
+          key={receiveOrder.id}
+          order={receiveOrder}
+          onSaved={(saved) => {
+            setDetail(saved);
+            setMode("list");
+            setReceiveOrder(null);
+            void loadList();
+          }}
+        />
       ) : mode === "create" ? (
         <PurchaseForm
           initialSupplierId={formSupplierId}
-          receiveOrder={receiveOrder}
           onSaved={(saved) => {
             setDetail(saved);
             setMode("list");
@@ -519,11 +526,9 @@ const PURCHASE_SPECS: FieldSpec[] = [
 function PurchaseForm({
   onSaved,
   initialSupplierId,
-  receiveOrder = null,
 }: {
   onSaved: (purchase: PurchaseDetail) => void;
   initialSupplierId?: number | null;
-  receiveOrder?: ReceiveOrder | null;
 }) {
   const { can, isOwner } = usePermissions();
   const canCreate = can("action.purchase.create");
@@ -554,12 +559,6 @@ function PurchaseForm({
   const [fileError, setFileError] = useState("");
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
-  const [closeWithReceived, setCloseWithReceived] = useState(false);
-  const [showReceiveAddProduct, setShowReceiveAddProduct] = useState(false);
-  const [receiveExtraPhoneModel, setReceiveExtraPhoneModel] = useState("");
-  const [receiveExtraPhoneModelLabel, setReceiveExtraPhoneModelLabel] = useState<string | null>(null);
-  const [showReceiveAddPhone, setShowReceiveAddPhone] = useState(false);
-  const [receiveRequestId, setReceiveRequestId] = useState(() => newId());
   const [payRows, setPayRows] = useState<PayRow[]>([]);
   const {
     methods,
@@ -588,54 +587,6 @@ function PurchaseForm({
       .catch(() => undefined);
   }, []);
 
-  useEffect(() => {
-    if (!receiveOrder) return;
-    setReceiveRequestId(newId());
-    setKind(receiveOrder.kind);
-    setSupplierId(String(receiveOrder.supplier_id));
-    setNewSupplier(false);
-    setSource("supplier");
-    setCloseWithReceived(false);
-    setNotes("");
-    setProductLines([]);
-    setPhoneLines([]);
-    if (receiveOrder.kind === "products") {
-      setProductLines(receiveOrder.items.map((it) => ({
-        localId: newId(),
-        product_id: Number(it.product_id),
-        name: it.product_name ?? `#${it.product_id}`,
-        qty: String(it.qty_remaining),
-        unit_cost: "",
-        order_item_id: it.id,
-        max_qty: it.qty_remaining,
-        qty_ordered: it.qty_ordered,
-        qty_received_before: it.qty_received,
-        notArrived: false,
-        isExtra: false,
-      })) as any);
-    } else {
-      setPhoneLines(receiveOrder.items.flatMap((it) => Array.from({ length: Math.max(0, it.qty_remaining) }, () => ({
-        localId: newId(),
-        brand: it.device_brand_name ?? "",
-        model: it.device_model_name ?? it.description ?? "",
-        storage: "",
-        color: "",
-        imei: "",
-        imei2: "",
-        serial: "",
-        condition: "new" as const,
-        condition_notes: "",
-        unit_cost: "",
-        sale_price: "0",
-        min_sale_price: "0",
-        files: [],
-        order_item_id: it.id,
-        device_model_id: (it as any).device_model_id ?? undefined,
-        notArrived: false,
-        isExtra: false,
-      }))) as any);
-    }
-  }, [receiveOrder?.id]);
   useEffect(() => {
     if (!isOwner) return;
     void api<Account[]>("/accounts")
@@ -762,115 +713,6 @@ function PurchaseForm({
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (saving) return;
-    if (receiveOrder) {
-      if (!can("action.purchase_order.receive")) return;
-      const local: FormError[] = [];
-      const anyQty = kind === "products"
-        ? productLines.some((l) => !l.notArrived && Number(l.qty) > 0)
-        : phoneLines.some((l) => !l.notArrived);
-      if (!anyQty) {
-        local.push({ fieldId: "items", label: "البنود", message: "لازم تستلم صنف واحد على الأقل (أو أضف صنف زيادة)" });
-      }
-      if (!itemsReady(kind, productLines, phoneLines, true) && anyQty)
-        local.push({ fieldId: "items", label: "البنود", message: "راجع الكميات والأسعار للبنود المستلمة" });
-      if (local.length) { form.setErrors(local); form.focusFirst(); return; }
-      setSaving(true);
-      setMessage("");
-      try {
-        let convertItems: any[] = [];
-        let extras: any = undefined;
-        if (kind === "products") {
-          const normal = productLines.filter((l) => !l.isExtra);
-          const extraLines = productLines.filter((l) => l.isExtra && !l.notArrived && Number(l.qty) > 0);
-          convertItems = normal.map((line) => ({
-            order_item_id: line.order_item_id,
-            qty_received: line.notArrived ? 0 : Number(line.qty || 0),
-            ...((!line.notArrived && Number(line.qty || 0) > 0) ? { unit_cost: egpToPiasters(line.unit_cost) ?? -1 } : {}),
-          }));
-          if (extraLines.length > 0) {
-            extras = { product_items: extraLines.map((l) => ({ product_id: l.product_id, qty_received: Number(l.qty), unit_cost: egpToPiasters(l.unit_cost) ?? -1 })), phone_items: [] };
-          }
-        } else {
-          const normal = phoneLines.filter((l) => !l.isExtra);
-          const extraLines = phoneLines.filter((l) => l.isExtra && !l.notArrived);
-          const grouped = new Map<number, PhoneLine[]>();
-          for (const line of normal) {
-            if (line.notArrived) continue;
-            const oid = line.order_item_id as number;
-            const arr = grouped.get(oid) ?? [];
-            arr.push(line);
-            grouped.set(oid, arr);
-          }
-          // include order items that ended up with 0 received
-          for (const it of receiveOrder.items) {
-            if (!grouped.has(it.id)) grouped.set(it.id, []);
-          }
-          convertItems = Array.from(grouped.entries()).map(([order_item_id, lines]) => ({
-            order_item_id,
-            qty_received: lines.length,
-            ...(lines.length > 0 ? {
-              phones: lines.map((line) => ({
-                unit_cost: egpToPiasters(line.unit_cost) ?? -1,
-                phone: {
-                  brand: line.brand,
-                  model: line.model,
-                  storage: line.storage,
-                  color: line.color,
-                  imei: line.imei,
-                  imei2: line.imei2,
-                  serial: line.serial,
-                  condition: line.condition,
-                  condition_notes: line.condition_notes,
-                  sale_price: egpToPiasters(line.sale_price || "0") ?? -1,
-                  min_sale_price: line.condition === "used" ? (egpToPiasters(line.min_sale_price || "0") ?? -1) : 0,
-                },
-              })),
-            } : {}),
-          }));
-          if (extraLines.length > 0) {
-            // group extras by device_model_id+description
-            const g = new Map<string, { device_model_id: number; description: string; phones: any[] }>();
-            for (const line of extraLines) {
-              const key = `${line.device_model_id ?? 0}::${line.brand} ${line.model}`.trim();
-              const cur = g.get(key) ?? { device_model_id: Number(line.device_model_id || 0), description: `${line.brand} ${line.model}`.trim() || "هاتف", phones: [] };
-              cur.phones.push({
-                unit_cost: egpToPiasters(line.unit_cost) ?? -1,
-                phone: { brand: line.brand, model: line.model, storage: line.storage, color: line.color, imei: line.imei, imei2: line.imei2, serial: line.serial, condition: line.condition, condition_notes: line.condition_notes, sale_price: egpToPiasters(line.sale_price || "0") ?? -1, min_sale_price: line.condition === "used" ? (egpToPiasters(line.min_sale_price || "0") ?? -1) : 0 },
-              });
-              g.set(key, cur);
-            }
-            extras = { product_items: [], phone_items: Array.from(g.values()) };
-          }
-        }
-        const result = await api<{ order: any; invoice: PurchaseDetail }>(`/purchase-orders/${receiveOrder.id}/convert`, {
-          method: "POST",
-          body: {
-            request_id: receiveRequestId,
-            invoice_date: date,
-            notes,
-            paid_now: paidNowPiasters,
-            payments: paidNowPiasters > 0 && paymentPlan.splits.length ? paymentPlan.splits : undefined,
-            items: convertItems,
-            close_with_received: closeWithReceived,
-            ...(extras ? { extras } : {}),
-          },
-        });
-        onSaved(result.invoice as PurchaseDetail);
-        setMessage("تم حفظ فاتورة الاستلام");
-        toast.toast({ kind: "success", title: "تم استلام أمر الشراء", message: "تم تسجيل الفاتورة وتحديث الأمر." });
-      } catch (e) {
-        if (e instanceof ApiRequestError) {
-          const list = serverErrorsToFormErrors(e, PURCHASE_SPECS);
-          if (list.length) { form.setErrors(list); form.focusFirst(); return; }
-        }
-        const message = e instanceof ApiRequestError ? e.messageAr : "تعذر تحويل أمر الشراء";
-        setMessage(message);
-        toast.toast({ kind: "error", title: "تعذر الاستلام", message, persistent: true });
-      } finally {
-        setSaving(false);
-      }
-      return;
-    }
     if (!canCreate) return;
     // Unified form validation: local rules + shared Zod rules; on errors, focus the first field and do not send.
     const local: FormError[] = [];
@@ -1048,16 +890,9 @@ function PurchaseForm({
     <Card className="space-y-5">
       <form onSubmit={submit} className="space-y-5">
         <ErrorSummary form={form} />
-        {receiveOrder && (
-          <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
-            <div className="font-bold">استلام أمر شراء #{receiveOrder.number} — {receiveOrder.supplier_name}</div>
-            <div className="mt-1 text-emerald-800">اكتب سعر الوحدة والكمية المستلمة. الأصناف اللي ما وصلتش اترك كميتها 0.</div>
-          </div>
-        )}
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_340px] lg:items-start">
         <div className="min-w-0 space-y-5">
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-          {!receiveOrder && (
           <FormField id="kind" label="نوع الفاتورة" form={form}>
             <Select
               value={kind}
@@ -1072,8 +907,7 @@ function PurchaseForm({
               <option value="phones">هواتف</option>
             </Select>
           </FormField>
-          )}
-          {!receiveOrder && kind === "phones" && (
+          {kind === "phones" && (
             <FormField id="source" label="مصدر الشراء" form={form}>
               <Select
                 value={source}
@@ -1093,7 +927,7 @@ function PurchaseForm({
               onChange={(e) => setDate(e.target.value)}
             />
           </FormField>
-          {!receiveOrder && (<div className={source === "individual" ? "hidden" : "space-y-2"}>
+          <div className={source === "individual" ? "hidden" : "space-y-2"}>
             <FormField id="supplier_id" label="المورد" form={form}>
               <Select
                 value={newSupplier ? "" : supplierId}
@@ -1116,18 +950,13 @@ function PurchaseForm({
               />{" "}
               مورد جديد
             </label>
-          </div>)}
-        {receiveOrder && (
-          <div className="md:col-span-2">
-            <Field label="المورد"><div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-semibold text-slate-800">{receiveOrder.supplier_name}</div></Field>
           </div>
-        )}
-        {!receiveOrder && source !== "individual" && !newSupplier && suppliers.length === 0 && (
+        {source !== "individual" && !newSupplier && suppliers.length === 0 && (
           <div className="text-sm text-amber-700">
             لا يوجد موردين، فعّل خيار "مورد جديد" وأضف مورد.
           </div>
         )}
-        {!receiveOrder && source !== "individual" && newSupplier && (
+        {source !== "individual" && newSupplier && (
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3 rounded-xl bg-slate-50 p-4">
             <FormField id="new_supplier" label="اسم المورد" form={form}>
               <Input
@@ -1145,7 +974,7 @@ function PurchaseForm({
             </FormField>
           </div>
         )}
-        {!receiveOrder && source === "individual" && (
+        {source === "individual" && (
           <div className="space-y-3 rounded-xl border border-amber-200 bg-amber-50/50 p-4">
             <div className="font-semibold">بيانات البائع (فرد)</div>
             <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
@@ -1188,150 +1017,7 @@ function PurchaseForm({
           </div>
         )}
         </div>
-        {receiveOrder && kind === "products" ? (
-          <div className="space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <div className="font-semibold">أصناف الأمر</div>
-              <Button type="button" variant="ghost" onClick={() => setShowReceiveAddProduct((v) => !v)}>+ أضف صنف</Button>
-            </div>
-            {showReceiveAddProduct && (
-              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2">
-                <Field label="بحث عن منتج لإضافته (زيادة)">
-                  <Input value={productSearch} onChange={(e) => setProductSearch(e.target.value)} placeholder="اكتب اسم المنتج أو الباركود" />
-                </Field>
-                <div className="max-h-48 overflow-auto divide-y rounded-lg border border-slate-200 bg-white">
-                  {products.map((p) => (
-                    <button type="button" key={p.id} className="flex w-full items-center justify-between px-3 py-2 text-right text-sm hover:bg-blue-50"
-                      onClick={() => {
-                        setProductLines((prev) => [...prev, { localId: newId(), product_id: p.id, name: p.name, qty: "1", unit_cost: "", isExtra: true, notArrived: false } as any]);
-                        setShowReceiveAddProduct(false);
-                        setProductSearch("");
-                      }}>
-                      <span>{p.name}</span><span className="text-xs text-slate-500">الرصيد: {p.current_qty}</span>
-                    </button>
-                  ))}
-                  {products.length === 0 && <div className="px-3 py-2 text-sm text-slate-500">لا نتائج</div>}
-                </div>
-              </div>
-            )}
-            <div className="overflow-x-auto rounded-xl border border-slate-200">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b bg-slate-50 text-right text-slate-600">
-                    <th className="p-3">المنتج</th>
-                    <th className="p-3">مطلوب</th>
-                    <th className="p-3">مستلم قبل كده</th>
-                    <th className="p-3">متبقي</th>
-                    <th className="p-3">وصل دلوقتي</th>
-                    <th className="p-3">سعر الوحدة (ج.م)</th>
-                    <th className="p-3">إجراء</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {productLines.map((line) => (
-                    <tr className={`border-t ${line.notArrived ? "opacity-50 bg-slate-50" : ""}`} key={line.localId}>
-                      <td className="p-3 font-medium text-slate-900">
-                        {line.name}
-                        {line.isExtra && <span className="mr-2 rounded bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-800">زيادة</span>}
-                        {line.notArrived && <span className="mr-2 text-xs text-slate-500">(ما جاش)</span>}
-                      </td>
-                      <td className="p-3 text-slate-700">{line.isExtra ? "—" : formatCount(line.qty_ordered ?? 0)}</td>
-                      <td className="p-3 text-slate-700">{line.isExtra ? "—" : formatCount(line.qty_received_before ?? 0)}</td>
-                      <td className="p-3 text-slate-700">{line.isExtra ? "—" : formatCount(line.max_qty ?? 0)}</td>
-                      <td className="p-3">
-                        <Input type="number" min={0} step={1} value={line.notArrived ? "0" : line.qty} disabled={line.notArrived}
-                          onChange={(e) => setProductLines((prev) => prev.map((l) => l.localId === line.localId ? { ...l, qty: e.target.value, notArrived: false } : l))} />
-                      </td>
-                      <td className="p-3">
-                        <Input type="number" min="0" step="0.01" inputMode="decimal" value={line.unit_cost} disabled={line.notArrived || (!line.isExtra && Number(line.notArrived ? 0 : line.qty) === 0)}
-                          onChange={(e) => setProductLines((prev) => prev.map((l) => l.localId === line.localId ? { ...l, unit_cost: e.target.value } : l))} />
-                      </td>
-                      <td className="p-3">
-                        {line.isExtra ? (
-                          <button type="button" className="text-sm font-semibold text-red-700 underline underline-offset-2" onClick={() => setProductLines((prev) => prev.filter((l) => l.localId !== line.localId))}>حذف</button>
-                        ) : line.notArrived ? (
-                          <button type="button" className="text-sm font-semibold text-blue-700 underline underline-offset-2" onClick={() => setProductLines((prev) => prev.map((l) => l.localId === line.localId ? { ...l, notArrived: false, qty: String(l.max_qty ?? 0) } : l))}>رجّعه</button>
-                        ) : (
-                          <button type="button" className="text-sm font-semibold text-slate-700 underline underline-offset-2" onClick={() => setProductLines((prev) => prev.map((l) => l.localId === line.localId ? { ...l, notArrived: true, qty: "0" } : l))}>ما جاش</button>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        ) : receiveOrder && kind === "phones" ? (
-          <div className="space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <div className="font-semibold">هواتف الطلب (املأ بيانات المستلم)</div>
-              <Button type="button" variant="ghost" onClick={() => { setShowReceiveAddPhone((v)=>!v); setReceiveExtraPhoneModel(""); setReceiveExtraPhoneModelLabel(null); }}>+ أضف هاتف (زيادة)</Button>
-            </div>
-            {showReceiveAddPhone && (
-              <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 space-y-2">
-                <div className="text-sm font-semibold text-amber-900">إضافة هاتف زيادة (اختر الموديل من القائمة)</div>
-                <DeviceModelPicker
-                  id="receive-extra-phone-model"
-                  label="موديل الهاتف"
-                  value={receiveExtraPhoneModel}
-                  selectedLabel={receiveExtraPhoneModelLabel}
-                  onChangeText={(next) => { setReceiveExtraPhoneModel(next); if (receiveExtraPhoneModelLabel && next.trim() !== receiveExtraPhoneModelLabel.trim()) setReceiveExtraPhoneModelLabel(null); }}
-                  onPick={(m) => {
-                    setPhoneLines((prev) => [...prev, { localId: newId(), brand: m.brand, model: m.model, storage: "", color: "", imei: "", imei2: "", serial: "", condition: "new", condition_notes: "", unit_cost: "", sale_price: "0", min_sale_price: "0", files: [], isExtra: true, notArrived: false, device_model_id: m.model_id } as any]);
-                    setShowReceiveAddPhone(false);
-                    setReceiveExtraPhoneModel("");
-                    setReceiveExtraPhoneModelLabel(null);
-                  }}
-                />
-              </div>
-            )}
-            {phoneLines.length === 0 && <div className="text-sm text-slate-500">لا توجد وحدات للاستلام.</div>}
-            {phoneLines.map((line, idx) => (
-              <div key={line.localId} className={`rounded-xl border border-slate-200 p-4 space-y-3 ${line.notArrived ? "opacity-50 bg-slate-50" : ""}`}>
-                <div className="flex items-center justify-between gap-2">
-                  <div className="font-semibold text-slate-800">
-                    هاتف #{idx + 1} — {line.brand} {line.model}
-                    {line.isExtra ? <span className="mr-2 rounded bg-amber-100 px-2 py-0.5 text-xs text-amber-800">زيادة</span> : null}
-                    {line.notArrived ? <span className="mr-2 text-xs text-slate-500">(ما جاش)</span> : null}
-                  </div>
-                  <div className="flex items-center gap-3">
-                    {!line.isExtra && (line.notArrived ? (
-                      <button type="button" className="text-sm font-semibold text-blue-700 underline underline-offset-2" onClick={() => setPhoneLines((prev) => prev.map((l) => l.localId === line.localId ? { ...l, notArrived: false } : l))}>رجّعه</button>
-                    ) : (
-                      <button type="button" className="text-sm font-semibold text-slate-700 underline underline-offset-2" onClick={() => setPhoneLines((prev) => prev.map((l) => l.localId === line.localId ? { ...l, notArrived: true } : l))}>ما جاش</button>
-                    ))}
-                    {line.isExtra && <button type="button" className="text-sm font-semibold text-red-700 underline underline-offset-2" onClick={() => setPhoneLines((prev) => prev.filter((l) => l.localId !== line.localId))}>حذف</button>}
-                  </div>
-                </div>
-                {!line.notArrived && (
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                  <Field label="الماركة"><Input value={line.brand} onChange={(e) => setPhoneLines((prev) => prev.map((l) => l.localId===line.localId ? {...l, brand:e.target.value}:l))} /></Field>
-                  <Field label="الموديل"><Input value={line.model} onChange={(e) => setPhoneLines((prev) => prev.map((l) => l.localId===line.localId ? {...l, model:e.target.value}:l))} /></Field>
-                  <Field label="IMEI"><Input dir="ltr" value={line.imei} onChange={(e) => setPhoneLines((prev) => prev.map((l) => l.localId===line.localId ? {...l, imei: toWesternDigits(e.target.value)}:l))} /></Field>
-                  <Field label="IMEI 2"><Input dir="ltr" value={line.imei2} onChange={(e) => setPhoneLines((prev) => prev.map((l) => l.localId===line.localId ? {...l, imei2: toWesternDigits(e.target.value)}:l))} /></Field>
-                  <Field label="اللون"><Input value={line.color} onChange={(e) => setPhoneLines((prev) => prev.map((l) => l.localId===line.localId ? {...l, color:e.target.value}:l))} /></Field>
-                  <Field label="السعة"><Input value={line.storage} onChange={(e) => setPhoneLines((prev) => prev.map((l) => l.localId===line.localId ? {...l, storage:e.target.value}:l))} /></Field>
-                  <Field label="سيريال"><Input dir="ltr" value={line.serial} onChange={(e) => setPhoneLines((prev) => prev.map((l) => l.localId===line.localId ? {...l, serial:e.target.value}:l))} /></Field>
-                  <Field label="الحالة">
-                    <Select value={line.condition} onChange={(e) => setPhoneLines((prev) => prev.map((l) => l.localId===line.localId ? {...l, condition: e.target.value as "new"|"used"}:l))}>
-                      <option value="new">جديد</option>
-                      <option value="used">مستعمل</option>
-                    </Select>
-                  </Field>
-                  <Field label="سعر الشراء (ج.م)"><Input type="number" min="0" step="0.01" inputMode="decimal" value={line.unit_cost} onChange={(e) => setPhoneLines((prev) => prev.map((l) => l.localId===line.localId ? {...l, unit_cost:e.target.value}:l))} /></Field>
-                  <Field label="سعر البيع (ج.م)"><Input type="number" min="0" step="0.01" inputMode="decimal" value={line.sale_price} onChange={(e) => setPhoneLines((prev) => prev.map((l) => l.localId===line.localId ? {...l, sale_price:e.target.value}:l))} /></Field>
-                  {line.condition === "used" && (
-                    <>
-                      <Field label="أقل سعر بيع (ج.م)"><Input type="number" min="0" step="0.01" inputMode="decimal" value={line.min_sale_price} onChange={(e) => setPhoneLines((prev) => prev.map((l) => l.localId===line.localId ? {...l, min_sale_price:e.target.value}:l))} /></Field>
-                      <Field label="ملاحظات الحالة"><Input value={line.condition_notes} onChange={(e) => setPhoneLines((prev) => prev.map((l) => l.localId===line.localId ? {...l, condition_notes:e.target.value}:l))} /></Field>
-                    </>
-                  )}
-                </div>
-                )}
-              </div>
-            ))}
-          </div>
-        ) : kind === "products" ? (
+        {kind === "products" ? (
           <ProductLines
             products={products}
             search={productSearch}
@@ -1348,7 +1034,7 @@ function PurchaseForm({
             individual={source === "individual"}
           />
         )}
-        {!receiveOrder && (<div className="space-y-2 rounded-xl border border-slate-200 p-4">
+        <div className="space-y-2 rounded-xl border border-slate-200 p-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <div className="font-semibold">مرفقات الفاتورة</div>
@@ -1416,14 +1102,7 @@ function PurchaseForm({
               ))}
             </ul>
           )}
-        </div>)}
-        {receiveOrder && (
-          <label className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm">
-            <input type="checkbox" checked={closeWithReceived} onChange={(e) => setCloseWithReceived(e.target.checked)} />
-            اقفل الطلب بالمستلم فقط
-            <span className="text-slate-500">(المتبقي لن يُستكمل في هذا الطلب)</span>
-          </label>
-        )}
+        </div>
         <Field label="ملاحظات">
           <textarea
             className="w-full rounded-xl border border-slate-200 px-3 py-2 min-h-24"
@@ -1495,14 +1174,14 @@ function PurchaseForm({
             <div className="mt-2 text-sm text-slate-700">{message}</div>
           )}
         </div>
-        {((receiveOrder && can("action.purchase_order.receive")) || (!receiveOrder && canCreate)) && (
+        {canCreate && (
           <Button
             type="submit"
             variant="success"
             className="w-full"
             disabled={saving}
           >
-            {saving ? (receiveOrder ? "جارٍ حفظ الاستلام…" : "جاري الاعتماد…") : (receiveOrder ? "حفظ الاستلام" : "اعتماد فاتورة الشراء")}
+            {saving ? "جاري الاعتماد…" : "اعتماد فاتورة الشراء"}
           </Button>
         )}
         </aside>

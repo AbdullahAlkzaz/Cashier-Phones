@@ -141,6 +141,8 @@ export const DEFAULT_TEMPLATES: Readonly<
     "page.sales",
     "page.repairs",
     "page.inventory",
+    "tab.inventory.products",
+    "tab.inventory.phones",
     "page.accounts",
     "tab.sales.list",
     "tab.sales.new",

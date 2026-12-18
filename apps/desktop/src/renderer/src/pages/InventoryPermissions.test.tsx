@@ -108,7 +108,13 @@ describe("InventoryPage permissions", () => {
 
   it("الكاشير يرى المنتجات والهواتف للبيع فقط بلا تعديل أو تكلفة أو نافذة مالك", async () => {
     renderPage(
-      ["page.inventory", "page.sales", "action.sale.create"],
+      [
+        "page.inventory",
+        "tab.inventory.products",
+        "tab.inventory.phones",
+        "page.sales",
+        "action.sale.create",
+      ],
       false,
       "categories",
     );
@@ -164,7 +170,13 @@ describe("InventoryPage permissions", () => {
   it("الكاشير يرى سعر بيع الهاتف فقط بلا إضافة أو تعديل سعر", async () => {
     const user = userEvent.setup();
     renderPage(
-      ["page.inventory", "page.sales", "action.sale.create"],
+      [
+        "page.inventory",
+        "tab.inventory.products",
+        "tab.inventory.phones",
+        "page.sales",
+        "action.sale.create",
+      ],
       false,
       "phones",
     );

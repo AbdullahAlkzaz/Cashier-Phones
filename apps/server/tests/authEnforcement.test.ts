@@ -712,4 +712,69 @@ describe("task 004 step 2C — enforcement", () => {
     await f.app.close();
     f.db.close();
   });
+
+  it("default cashier template can read products and phones with auth enforced and no cost fields", async () => {
+    const f = await make();
+    const cashier = await pairedHeaders(f, "cashier");
+    const owner = ownerHeaders(f, cashier.deviceId);
+
+    const productRes = await f.app.inject({
+      method: "POST",
+      url: "/api/v1/products",
+      headers: owner,
+      payload: { name: "جراب", type: "accessory", cost_price: 500, sale_price: 900, min_qty: 0 },
+    });
+    expect(productRes.statusCode).toBe(201);
+
+    const phoneRes = await f.app.inject({
+      method: "POST",
+      url: "/api/v1/phones/new",
+      headers: owner,
+      payload: {
+        brand: "Samsung",
+        model: "A15",
+        storage: "128GB",
+        color: "Black",
+        imei: "123456789012345",
+        cost_price: 10000,
+        sale_price: 12000,
+        condition: "new",
+        items: [{ imei: "123456789012345", cost_price: 10000, sale_price: 12000 }],
+      },
+    });
+    // Phone creation schema may vary; fall back to DB seed if API shape differs.
+    if (phoneRes.statusCode !== 201) {
+      f.db.prepare(
+        "INSERT INTO phones(brand, model, imei, cost_price, sale_price, condition, status) VALUES ('Samsung', 'A15', '123456789012345', 10000, 12000, 'new', 'in_stock')",
+      ).run();
+    }
+
+    enforce(f.db);
+
+    const products = await f.app.inject({
+      url: "/api/v1/products?page=1&page_size=20&search=",
+      headers: cashier.headers,
+    });
+    expect(products.statusCode).toBe(200);
+    const productsBody = products.json() as { items: Array<Record<string, unknown>> };
+    expect(productsBody.items.length).toBeGreaterThan(0);
+    for (const item of productsBody.items) {
+      expect(item).not.toHaveProperty("cost_price");
+      expect(item).not.toHaveProperty("margin_percent");
+    }
+
+    const phones = await f.app.inject({
+      url: "/api/v1/phones?page=1&page_size=20&search=",
+      headers: cashier.headers,
+    });
+    expect(phones.statusCode).toBe(200);
+    const phonesBody = phones.json() as { items: Array<Record<string, unknown>> };
+    expect(phonesBody.items.length).toBeGreaterThan(0);
+    for (const item of phonesBody.items) {
+      expect(item).not.toHaveProperty("cost_price");
+    }
+
+    await f.app.close();
+    f.db.close();
+  });
 });

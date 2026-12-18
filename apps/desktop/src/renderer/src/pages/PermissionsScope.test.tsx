@@ -59,6 +59,8 @@ const CASHIER = [
   "page.sales",
   "page.repairs",
   "page.inventory",
+  "tab.inventory.products",
+  "tab.inventory.phones",
   "page.accounts",
   "action.print.repair",
   "settings.read_minimal",

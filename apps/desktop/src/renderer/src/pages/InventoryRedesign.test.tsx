@@ -184,7 +184,7 @@ describe("إعادة تصميم المخزون", () => {
   });
 
   it("يخفي عمودي التكلفة والهامش بلا صلاحية view.cost", async () => {
-    renderPage(["page.inventory", "action.sale.create"], "products");
+    renderPage(["page.inventory", "tab.inventory.products", "action.sale.create"], "products");
     expect(await screen.findByText("شاحن سليم")).toBeTruthy();
     expect(screen.queryByRole("columnheader", { name: "التكلفة" })).toBeNull();
     expect(screen.queryByRole("columnheader", { name: /هامش الربح/ })).toBeNull();

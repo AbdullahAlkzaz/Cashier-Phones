@@ -350,12 +350,14 @@ export function PhonesPanel() {
           ))}
         </div>
       ) : !phones.length ? (
-        <div className="flex min-h-[230px] flex-col items-center justify-center gap-3.5 rounded-[20px] border border-slate-200 bg-white text-slate-500">
-          <div className="grid h-16 w-16 place-items-center rounded-full bg-brand-soft text-brand">
-            <Smartphone className="h-8 w-8" aria-hidden />
+        error ? null : (
+          <div className="flex min-h-[230px] flex-col items-center justify-center gap-3.5 rounded-[20px] border border-slate-200 bg-white text-slate-500">
+            <div className="grid h-16 w-16 place-items-center rounded-full bg-brand-soft text-brand">
+              <Smartphone className="h-8 w-8" aria-hidden />
+            </div>
+            <span>{ar.phones.noPhones}</span>
           </div>
-          <span>{ar.phones.noPhones}</span>
-        </div>
+        )
       ) : (
         <Card>
           <Table>

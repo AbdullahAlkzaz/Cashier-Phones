@@ -89,14 +89,9 @@ function InventoryPageInner({ onReceiveOrder }: { onReceiveOrder?: (orderId: num
   const canImport = can("action.inventory.import");
   const canViewCost = can("view.cost");
   const canOpenProfile = can("tab.inventory.products") || canViewCost;
-  const listProducts =
-    can("tab.inventory.products") ||
-    (can("page.inventory") &&
-      (can("action.sale.create") || can("action.repair.addPart")));
-  const listPhones =
-    can("tab.inventory.phones") ||
-    (can("page.inventory") &&
-      (can("action.sale.create") || can("action.repair.addPart")));
+  const canSeeCategories = can("tab.inventory.categories");
+  const listProducts = can("tab.inventory.products");
+  const listPhones = can("tab.inventory.phones");
   const [tab, setTab] = useState<Tab>(() => {
     const saved = localStorage.getItem("inventory.tab");
     return saved === "products" ||
@@ -200,22 +195,22 @@ function InventoryPageInner({ onReceiveOrder }: { onReceiveOrder?: (orderId: num
     }
   }
   useEffect(() => {
-    void loadCategories().catch(() => undefined);
+    if (canSeeCategories) void loadCategories().catch(() => undefined);
     void loadSummary();
-  }, []);
+  }, [canSeeCategories]);
   useEffect(() => {
     if (activeTab === "products") void loadProducts();
-    else if (activeTab === "categories")
+    else if (activeTab === "categories" && canSeeCategories)
       void loadCategories().catch((e) =>
         setError(
           e instanceof ApiRequestError ? e.messageAr : "تعذر تحميل التصنيفات",
         ),
       );
-  }, [activeTab, page, search, categoryFilter, stockFilter, activeFilter]);
+  }, [activeTab, page, search, categoryFilter, stockFilter, activeFilter, canSeeCategories]);
   useEffect(() => {
     const refresh = () => {
       void loadProducts();
-      void loadCategories().catch(() => undefined);
+      if (canSeeCategories) void loadCategories().catch(() => undefined);
       void loadSummary();
     };
     window.addEventListener("inventory-changed", refresh);
@@ -320,6 +315,7 @@ function InventoryPageInner({ onReceiveOrder }: { onReceiveOrder?: (orderId: num
           setEditing(null);
           setImportOpen(false);
           setBatchesOpen(false);
+          setError("");
         }}
       />
       {error && (
@@ -406,24 +402,26 @@ function InventoryPageInner({ onReceiveOrder }: { onReceiveOrder?: (orderId: num
                 />
               </Field>
             </div>
-            <div className="min-w-[160px] flex-1">
-              <Field label={ar.inventory.categoryFilter}>
-                <Select
-                  value={categoryFilter}
-                  onChange={(event) => {
-                    setCategoryFilter(event.target.value);
-                    setPage(1);
-                  }}
-                >
-                  <option value="">{ar.inventory.allCategories}</option>
-                  {categories.map((category) => (
-                    <option key={category.id} value={category.id}>
-                      {category.name}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-            </div>
+            {canSeeCategories && (
+              <div className="min-w-[160px] flex-1">
+                <Field label={ar.inventory.categoryFilter}>
+                  <Select
+                    value={categoryFilter}
+                    onChange={(event) => {
+                      setCategoryFilter(event.target.value);
+                      setPage(1);
+                    }}
+                  >
+                    <option value="">{ar.inventory.allCategories}</option>
+                    {categories.map((category) => (
+                      <option key={category.id} value={category.id}>
+                        {category.name}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+              </div>
+            )}
             <div className="flex items-end gap-1.5">
               {(
                 [
@@ -492,6 +490,7 @@ function InventoryPageInner({ onReceiveOrder }: { onReceiveOrder?: (orderId: num
             canEdit={canManageProducts}
             canViewCost={canViewCost}
             canOpenProfile={canOpenProfile}
+            loadError={error}
           />
         </>
       )}
@@ -871,6 +870,7 @@ function ProductTable({
   canEdit,
   canViewCost,
   canOpenProfile,
+  loadError,
 }: {
   data: Product[];
   loading: boolean;
@@ -883,6 +883,7 @@ function ProductTable({
   canEdit: boolean;
   canViewCost: boolean;
   canOpenProfile: boolean;
+  loadError?: string;
 }) {
   const toast = useToast();
   const stockBadge = (product: Product) => {
@@ -934,9 +935,11 @@ function ProductTable({
           ))}
         </div>
       ) : !data.length ? (
-        <div className="py-8 text-center text-slate-500">
-          {ar.inventory.noProducts}
-        </div>
+        loadError ? null : (
+          <div className="py-8 text-center text-slate-500">
+            {ar.inventory.noProducts}
+          </div>
+        )
       ) : (
         <>
           {loading && <p className="px-4 pt-3 text-xs text-slate-500">جاري التحديث…</p>}

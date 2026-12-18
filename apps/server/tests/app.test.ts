@@ -63,6 +63,7 @@ describe("migrations", () => {
       "0041_device_catalog.sql",
       "0042_shortage_items.sql",
       "0043_purchase_orders.sql",
+      "0044_cashier_inventory_tabs.sql",
     ]);
     expect(migrate(d)).toEqual([]);
     const n = (

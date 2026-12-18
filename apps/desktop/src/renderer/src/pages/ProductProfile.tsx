@@ -175,6 +175,7 @@ export function ProductProfile({ id, onBack }: { id: number; onBack: () => void 
   const { can } = usePermissions();
   const canViewCost = can("view.cost");
   const canManage = can("action.product.manage");
+  const canSeeCategories = can("tab.inventory.categories");
 
   useEffect(() => {
     let active = true;
@@ -196,10 +197,14 @@ export function ProductProfile({ id, onBack }: { id: number; onBack: () => void 
   }, [id, rev, movementPage]);
 
   useEffect(() => {
+    if (!canSeeCategories) {
+      setCategories([]);
+      return;
+    }
     void api<Category[]>("/categories")
       .then(setCategories)
       .catch(() => setCategories([]));
-  }, []);
+  }, [canSeeCategories]);
 
   function reload() {
     window.dispatchEvent(new Event("inventory-changed"));

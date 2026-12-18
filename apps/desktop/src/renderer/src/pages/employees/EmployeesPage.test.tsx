@@ -266,7 +266,7 @@ describe("employees page", () => {
 
     const pageCheck = (await screen.findByLabelText("المبيعات")) as HTMLInputElement;
     const group = pageCheck.closest("div.rounded-xl") as HTMLElement;
-    const tabCheck = within(group).getByLabelText("قائمة المبيعات") as HTMLInputElement;
+    const tabCheck = within(group).getByLabelText("تبويب قائمة المبيعات") as HTMLInputElement;
     expect(tabCheck.checked).toBe(false);
     await user.click(pageCheck);
     expect(tabCheck.checked).toBe(true);

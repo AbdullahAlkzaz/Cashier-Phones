@@ -163,12 +163,14 @@ export function RepairList({
             key: "due",
             label: "المتبقي على العملاء",
             value: formatEGP(stats.due),
+            valuePiasters: stats.due,
             tone: colors.brand,
           },
           {
             key: "held",
             label: "العربون المحتجز",
             value: formatEGP(stats.held),
+            valuePiasters: stats.held,
             tone: colors.green,
           },
         ]}

@@ -1,7 +1,7 @@
 import { Fragment, type ReactNode } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 import { Icon } from "../components/Icon";
-import { AppText, ErrorBanner, StatusChip, type StatusTone } from "../components/ui";
+import { AppText, CompactMoney, ErrorBanner, StatusChip, type StatusTone } from "../components/ui";
 import { colors, layout, radii, spacing, typeScale } from "../theme";
 import {
   normalizeSummaryCells,
@@ -16,18 +16,30 @@ export type SummaryStripCell = SummaryStripCellData;
 
 type SummaryCellProps = Omit<SummaryStripCell, "key">;
 
-function SummaryCell({ label, value, count, tone, selected = false, onPress }: SummaryCellProps) {
+function SummaryCell({ label, value, valuePiasters, count, tone, selected = false, onPress }: SummaryCellProps) {
   const valueColor = resolveSummaryTone(tone, count);
+  const hasPiasters = typeof valuePiasters === "number" && Number.isInteger(valuePiasters);
+  const valueNode = hasPiasters ? (
+    <CompactMoney
+      piasters={valuePiasters}
+      style={[styles.cellValue, { color: valueColor }]}
+      numberOfLines={1}
+      minimumFontScale={0.7}
+      plain={Boolean(onPress)}
+    />
+  ) : (
+    <AppText
+      style={[styles.cellValue, { color: valueColor }]}
+      numberOfLines={1}
+      adjustsFontSizeToFit
+      minimumFontScale={0.7}
+    >
+      {value}
+    </AppText>
+  );
   const body = (
     <View style={[styles.cell, selected ? styles.cellSelected : null]}>
-      <AppText
-        style={[styles.cellValue, { color: valueColor }]}
-        numberOfLines={1}
-        adjustsFontSizeToFit
-        minimumFontScale={0.7}
-      >
-        {value}
-      </AppText>
+      {valueNode}
       <AppText style={styles.cellLabel} numberOfLines={1}>
         {label}
       </AppText>
@@ -55,7 +67,7 @@ export function SummaryStrip({
   onRetry,
 }: {
   cells: ReadonlyArray<SummaryStripCell | undefined | null>;
-  footer?: { label: string; value: string } | undefined;
+  footer?: { label: string; value: string; valuePiasters?: number | null } | undefined;
   error?: string | null | undefined;
   onRetry?: (() => void) | undefined;
 }) {
@@ -82,14 +94,23 @@ export function SummaryStrip({
           <AppText style={styles.footerLabel} numberOfLines={1}>
             {footer.label}
           </AppText>
-          <AppText
-            style={styles.footerValue}
-            numberOfLines={1}
-            adjustsFontSizeToFit
-            minimumFontScale={0.7}
-          >
-            {footer.value}
-          </AppText>
+          {typeof footer.valuePiasters === "number" && Number.isInteger(footer.valuePiasters) ? (
+            <CompactMoney
+              piasters={footer.valuePiasters}
+              style={styles.footerValue}
+              numberOfLines={1}
+              minimumFontScale={0.7}
+            />
+          ) : (
+            <AppText
+              style={styles.footerValue}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.7}
+            >
+              {footer.value}
+            </AppText>
+          )}
         </View>
       ) : null}
       {error ? <ErrorBanner message={error} onPress={onRetry} /> : null}

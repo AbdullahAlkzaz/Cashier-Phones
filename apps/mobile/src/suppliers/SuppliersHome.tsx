@@ -229,7 +229,7 @@ export function SuppliersHome() {
             ? [{ key: "owedCount", label: "باقي للموردين", value: String(summary.owedCount), count: summary.owedCount, tone: colors.red }]
             : []),
           ...(showBalance && summary.owedTotal !== null
-            ? [{ key: "owedTotal", label: "باقي له (للمعروضين)", value: showOwedTotalAmount ? formatEGP(summary.owedTotal) : "—", count: showOwedTotalAmount ? summary.owedTotal : 0, tone: showOwedTotalAmount ? colors.red : colors.gray }]
+            ? [{ key: "owedTotal", label: "باقي له (للمعروضين)", value: showOwedTotalAmount ? formatEGP(summary.owedTotal) : "—", valuePiasters: showOwedTotalAmount ? summary.owedTotal : null, count: showOwedTotalAmount ? summary.owedTotal : 0, tone: showOwedTotalAmount ? colors.red : colors.gray }]
             : []),
         ]}
       />

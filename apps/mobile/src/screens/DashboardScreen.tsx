@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { RefreshControl, StyleSheet, View } from "react-native";
 import { formatCompactEGP, formatEGP } from "@cashier/shared";
+import { formatMoneyDisplay } from "../lib/compactMoney";
 import { api, type RepairsReport, type SalesReport } from "../lib/api";
 import type { RepairPage, RepairRow } from "../repairs/logic";
 import { remainingOnCustomer } from "../repairs/logic";
@@ -556,7 +557,7 @@ function DailySalesChart({
         </View>
       </View>
       {top > 0 ? (
-        <AppText style={styles.chartAvgLabel}>متوسط اليوم {formatEGP(average)}</AppText>
+        <AppText style={styles.chartAvgLabel}>متوسط اليوم {formatMoneyDisplay(Number.isFinite(average) ? Math.round(average) : 0, true)}</AppText>
       ) : null}
       <View style={styles.chartXAxis}>
         {bars.map((bar) => (

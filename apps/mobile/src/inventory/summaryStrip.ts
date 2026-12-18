@@ -5,6 +5,8 @@ export interface SummaryStripCellData {
   key: string;
   label: string;
   value: string;
+  /** Optional money value (piasters) for compact display; when valid, rendered via CompactMoney. */
+  valuePiasters?: number | null;
   /** The raw count: zero is always shown in grey, never in a warning colour. */
   count?: number | undefined;
   /** A color value (e.g. colors.brand). Missing/invalid falls back to the brand color. */

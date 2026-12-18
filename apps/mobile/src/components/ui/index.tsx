@@ -29,6 +29,7 @@ import { SkeletonList, SkeletonCard, SkeletonSummary } from "../Skeleton";
 import { useDelayedFlag } from "../../ui/useDelayedFlag";
 import { skeletonCount, type LoadingVariant } from "../../ui/loadingLogic";
 import { formatCompactNumber } from "@cashier/shared";
+import { formatMoneyDisplay, fullMoneyLabel, shouldCompactPiasters } from "../../lib/compactMoney";
 
 export { colors } from "../../theme";
 export { getStepperState, type StepperStep, type StepState } from "../../theme/stepper";
@@ -321,6 +322,52 @@ const STAT_TONES: Record<StatTone, { fg: string; bg: string }> = {
   green: { fg: colors.green, bg: colors.greenSoft },
   neutral: { fg: colors.gray, bg: colors.graySoft },
 };
+
+export function CompactMoney({
+  piasters,
+  style,
+  numberOfLines = 1,
+  compact = true,
+  plain = false,
+  minimumFontScale = 0.6,
+}: {
+  piasters: number | null | undefined;
+  style?: StyleProp<TextStyle>;
+  numberOfLines?: number;
+  compact?: boolean;
+  /** Render plain text only (no nested pressable) for use inside an existing Pressable. */
+  plain?: boolean;
+  minimumFontScale?: number;
+}) {
+  const [showFull, setShowFull] = useState(false);
+  const safe = typeof piasters === "number" && Number.isInteger(piasters);
+  const full = safe ? fullMoneyLabel(piasters) : "—";
+  const eligible = safe && compact && shouldCompactPiasters(piasters);
+  const shown = !safe
+    ? "—"
+    : eligible && !showFull
+      ? formatMoneyDisplay(piasters, true)
+      : formatMoneyDisplay(piasters, false);
+
+  const text = (
+    <AppText
+      style={style}
+      numberOfLines={numberOfLines}
+      adjustsFontSizeToFit
+      minimumFontScale={minimumFontScale}
+      accessibilityLabel={full}
+    >
+      {shown}
+    </AppText>
+  );
+
+  if (!eligible || plain) return text;
+  return (
+    <Pressable onLongPress={() => setShowFull((v) => !v)} accessibilityRole="text" accessibilityLabel={full} hitSlop={6}>
+      {text}
+    </Pressable>
+  );
+}
 
 export function StatCard({
   label,

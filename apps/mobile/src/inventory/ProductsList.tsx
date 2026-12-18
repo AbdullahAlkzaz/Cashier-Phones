@@ -236,7 +236,7 @@ export function ProductsList({
         ]}
         footer={
           canViewCost
-            ? { label: "قيمة المخزون بالتكلفة", value: failed ? "—" : moneyLabel(summary?.stock_value) }
+            ? { label: "قيمة المخزون بالتكلفة", value: failed ? "—" : moneyLabel(summary?.stock_value), valuePiasters: !failed && summary?.stock_value != null ? summary.stock_value : null }
             : undefined
         }
         error={summaryError}

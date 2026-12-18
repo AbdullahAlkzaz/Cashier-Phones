@@ -118,11 +118,13 @@ export function cairoDay(utc: string): string {
 export function Money({
   value,
   tone,
+  compact,
 }: {
   value: number;
   tone?: "in" | "out" | "auto";
+  compact?: boolean;
 }) {
-  return <CentralMoney value={value} tone={tone ?? "default"} />;
+  return <CentralMoney value={value} tone={tone ?? "default"} compact={compact} />;
 }
 
 /** Accessible status indicator for every cashbox card and group total. */

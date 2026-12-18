@@ -93,7 +93,7 @@ export function FinancialPositionTab({
       <Card className="border-blue-200 bg-blue-50">
         <div className="text-sm font-semibold text-blue-800">صافي المحل الآن</div>
         <div className="mt-2 text-3xl font-bold text-blue-700">
-          <Money value={data.net} tone="inherit" />
+          <Money value={data.net} tone="inherit" compact />
         </div>
         <div className="mt-2 text-xs text-blue-800">
           النقدية + المخزون + اللي لينا − اللي علينا
@@ -114,7 +114,7 @@ export function FinancialPositionTab({
                   <div className="text-xs text-slate-500">{row.hint}</div>
                 </div>
                 <div className="flex shrink-0 items-center gap-2">
-                  <Money value={row.value} tone={row.tone} className="text-lg font-bold" />
+                  <Money value={row.value} tone={row.tone} compact />
                   {row.open && (
                     <ChevronLeft className="h-4 w-4 text-slate-400" aria-hidden="true" />
                   )}

@@ -324,7 +324,7 @@ export function CashboxTab({
                   {a.is_service ? t.cashbox.service : t.cashbox.payment}
                 </Badge>
                 <div className="flex items-center gap-2 text-base font-bold">
-                  <Money value={a.balance} tone="auto" />
+                  <Money value={a.balance} tone="auto" compact />
                   <BalanceArrow value={a.balance} />
                 </div>
               </button>
@@ -569,7 +569,7 @@ function CashCard({
     >
       <span className="block text-sm font-semibold text-slate-500">{group.title}</span>
       <span className={`mt-2 flex items-center gap-2 font-bold ${big ? "text-3xl" : "text-xl"}`}>
-        <Money value={total} tone="auto" />
+        <Money value={total} tone="auto" compact />
         <BalanceArrow value={total} large={big} />
       </span>
     </button>
@@ -603,7 +603,7 @@ function DebtsPanel({
       ) : (
         <>
           <div className="mt-3 text-2xl font-bold">
-            <Money value={total} tone="out" />
+            <Money value={total} tone="out" compact />
           </div>
           <div className="mt-3 space-y-2">
             {debts.slice(0, 3).map((d) => (

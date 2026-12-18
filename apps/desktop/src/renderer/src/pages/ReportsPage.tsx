@@ -1164,22 +1164,22 @@ export function ReportsPage() {
                   <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
                     <StatCard
                       label={ar.reports.cash.opening}
-                      value={<Money value={cashReport.data.totals.opening_balance} tone="inherit" />}
+                      value={<Money value={cashReport.data.totals.opening_balance} tone="inherit" compact />}
                       icon={Wallet}
                     />
                     <StatCard
                       label={ar.reports.cash.totalIn}
-                      value={<Money value={cashReport.data.totals.external_in} tone="inherit" />}
+                      value={<Money value={cashReport.data.totals.external_in} tone="inherit" compact />}
                       icon={TrendingUp}
                     />
                     <StatCard
                       label={ar.reports.cash.totalOut}
-                      value={<Money value={cashReport.data.totals.external_out} tone="inherit" />}
+                      value={<Money value={cashReport.data.totals.external_out} tone="inherit" compact />}
                       icon={RotateCcw}
                     />
                     <StatCard
                       label={ar.reports.cash.closing}
-                      value={<Money value={cashReport.data.totals.closing_balance} tone="inherit" />}
+                      value={<Money value={cashReport.data.totals.closing_balance} tone="inherit" compact />}
                       featured
                       icon={Wallet}
                     />

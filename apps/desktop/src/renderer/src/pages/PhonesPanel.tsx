@@ -1,6 +1,6 @@
 import { useEffect, useState, type ChangeEvent, type FormEvent } from "react";
 import { createPortal } from "react-dom";
-import { egpToPiasters } from "@cashier/shared";
+import { egpToPiasters, formatCompactNumber } from "@cashier/shared";
 import { api, apiBlob, apiMultipartList, ApiRequestError } from "../lib/api";
 import { ar } from "../lib/ar";
 import { usePermissions } from "../lib/usePermissions";
@@ -279,20 +279,20 @@ export function PhonesPanel() {
   return (
     <div className="space-y-4" data-testid="phones-panel">
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
-        <StatCard
+        <StatCard compact
           label={ar.phones.availableForSale}
-          value={formatCount(summary?.phones_available ?? 0)}
+          value={formatCompactNumber(summary?.phones_available ?? 0)}
           icon={Smartphone}
         />
         {canViewCost && (
-          <StatCard
+          <StatCard compact
             label={ar.phones.availableCost}
-            value={<Money value={summary?.phones_available_cost ?? 0} tone="inherit" />}
+            value={<Money compact value={summary?.phones_available_cost ?? 0} tone="inherit" />}
           />
         )}
-        <StatCard
+        <StatCard compact
           label={ar.phones.soldThisMonth}
-          value={formatCount(summary?.phones_sold_this_month ?? 0)}
+          value={formatCompactNumber(summary?.phones_sold_this_month ?? 0)}
         />
       </div>
       <div className="flex flex-wrap items-end gap-3.5">

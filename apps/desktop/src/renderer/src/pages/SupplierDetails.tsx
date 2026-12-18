@@ -949,13 +949,13 @@ export function SupplierDetails({
       {canAccount && (
       <Card>
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-5">
-          <StatCard
+          <StatCard compact
             label="عدد الفواتير غير المسددة"
             value={unpaidInvoiceCount ?? "—"}
           />
-          <StatCard
+          <StatCard compact
             label="إجمالي المشتريات"
-            value={stats ? <Money value={stats.total_purchases} tone="inherit" /> : "—"}
+            value={stats ? <Money compact value={stats.total_purchases} tone="inherit" /> : "—"}
           />
           <div
             data-testid="next-due-card"
@@ -1038,10 +1038,10 @@ export function SupplierDetails({
             )}
           </div>
           {statement && remainingTotal > 0 ? (
-            <StatCard
+            <StatCard compact
               label="باقي له"
               tone="payable"
-              value={<Money value={remainingTotal} tone="inherit" />}
+              value={<Money compact value={remainingTotal} tone="inherit" />}
               action={
                 canPay ? (
                   <Button
@@ -1056,7 +1056,7 @@ export function SupplierDetails({
               }
             />
           ) : (
-            <StatCard
+            <StatCard compact
               label="باقي له"
               className="border-emerald-100 bg-emerald-50"
               value={

@@ -326,24 +326,24 @@ export function SuppliersPage({
       )}
 
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
-        <StatCard label="الموردون النشطون" value={digits(activeCount)} />
-        <StatCard
+        <StatCard compact label="الموردون النشطون" value={digits(activeCount)} />
+        <StatCard compact
           label="إجمالي باقي له"
           tone={totalPayable > 0 ? "payable" : "default"}
-          value={<Money value={totalPayable} tone="inherit" />}
+          value={<Money compact value={totalPayable} tone="inherit" />}
         />
-        <StatCard
+        <StatCard compact
           label="مواعيد متأخرة"
           tone={overdueAmount > 0 ? "payable" : "default"}
           value={
             <span className="text-2xl font-bold">
               {digits(overdueRows.length)} ·{" "}
-              <Money value={overdueAmount} tone="inherit" />
+              <Money compact value={overdueAmount} tone="inherit" />
             </span>
           }
           change={`حتى ${arabicDate(today)}`}
         />
-        <StatCard label="مستحق خلال 7 أيام" value={digits(dueSoonCount)} />
+        <StatCard compact label="مستحق خلال 7 أيام" value={digits(dueSoonCount)} />
       </div>
 
       {form && (

@@ -79,25 +79,25 @@ export function RepairList({
       <Tabs tabs={tabs} active={status} onChange={onStatus} />
 
       <div className="grid grid-cols-[repeat(auto-fit,minmax(220px,1fr))] gap-4">
-        <StatCard label="عدد التذاكر" value={data?.total ?? 0} note={activeLabel} icon={Wrench} />
+        <StatCard compact label="عدد التذاكر" value={data?.total ?? 0} note={activeLabel} icon={Wrench} />
         {canSeeMoney && (
-          <StatCard
+          <StatCard compact
             label="المتبقي على العملاء"
-            value={stats ? <Money value={stats.due} tone="out" /> : "—"}
+            value={stats ? <Money compact value={stats.due} tone="out" /> : "—"}
             note="تذاكر لها سعر ولم تُسدَّد بالكامل"
             icon={Banknote}
           />
         )}
         {canSeeMoney && (
-          <StatCard
+          <StatCard compact
             label="العربون المحتجز"
-            value={stats ? <Money value={stats.held} tone="in" /> : "—"}
+            value={stats ? <Money compact value={stats.held} tone="in" /> : "—"}
             note="على التذاكر المفتوحة"
             icon={Wallet}
           />
         )}
         {readyCount !== null && (
-          <StatCard label="جاهزة للتسليم" value={readyCount} icon={PackageCheck} />
+          <StatCard compact label="جاهزة للتسليم" value={readyCount} icon={PackageCheck} />
         )}
       </div>
 

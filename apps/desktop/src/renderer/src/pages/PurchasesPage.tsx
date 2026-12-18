@@ -383,30 +383,30 @@ export function PurchasesPage({
       )}
       {mode !== "create" && (
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <StatCard
+        <StatCard compact
           label="مشتريات الشهر"
-          value={<Money value={overview?.month_purchases ?? 0} tone="inherit" />}
+          value={<Money compact value={overview?.month_purchases ?? 0} tone="inherit" />}
           note={`${formatCount(overview?.month_invoice_count ?? 0)} فاتورة`}
         />
-        <StatCard
+        <StatCard compact
           label="المستحق للموردين"
-          value={<Money value={overview?.payable ?? 0} tone="inherit" />}
+          value={<Money compact value={overview?.payable ?? 0} tone="inherit" />}
           tone="payable"
           note="باقي له"
         />
-        <StatCard
+        <StatCard compact
           label="دفعات متأخرة"
           tone={(overview?.overdue_count ?? 0) > 0 ? "payable" : "default"}
-          value={<Money value={overview?.overdue_amount ?? 0} tone="inherit" />}
+          value={<Money compact value={overview?.overdue_amount ?? 0} tone="inherit" />}
           note={
             (overview?.overdue_count ?? 0) > 0
               ? `${formatCount(overview!.overdue_count)} دفعة متأخرة`
               : "لا توجد دفعات متأخرة"
           }
         />
-        <StatCard
+        <StatCard compact
           label="مرتجعات الشهر"
-          value={<Money value={overview?.month_returns ?? 0} tone="inherit" />}
+          value={<Money compact value={overview?.month_returns ?? 0} tone="inherit" />}
           note="قيمة ما رُد للموردين"
         />
       </div>

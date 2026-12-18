@@ -284,27 +284,27 @@ export function SalesDashboard({
         </div>
       )}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <StatCard
+        <StatCard compact
           label="مبيعات اليوم"
-          value={summaryError ? "—" : <Money value={summary?.day_sales ?? 0} tone="inherit" />}
+          value={summaryError ? "—" : <Money compact value={summary?.day_sales ?? 0} tone="inherit" />}
           note={`${formatCount(summary?.day_count ?? 0)} فاتورة`}
           icon={ReceiptText}
           tone="blue"
           loading={summaryLoading}
         />
         {isOwner && (
-          <StatCard
+          <StatCard compact
             label="مبيعات الشهر"
-            value={summaryError ? "—" : <Money value={summary?.month_sales ?? 0} tone="inherit" />}
+            value={summaryError ? "—" : <Money compact value={summary?.month_sales ?? 0} tone="inherit" />}
             icon={CalendarRange}
             tone="blue"
             loading={summaryLoading}
           />
         )}
         {can("view.cost") && (
-          <StatCard
+          <StatCard compact
             label="ربح الشهر"
-            value={summaryError ? "—" : <Money value={summary?.month_profit ?? 0} tone="inherit" />}
+            value={summaryError ? "—" : <Money compact value={summary?.month_profit ?? 0} tone="inherit" />}
             note={`بعد المرتجعات · منها آجل لم يُحصّل ${formatAmount(summary?.month_unpaid ?? 0)}`}
             icon={(summary?.month_profit ?? 0) < 0 ? TrendingDown : TrendingUp}
             tone={summaryError ? "neutral" : (summary?.month_profit ?? 0) < 0 ? "danger" : (summary?.month_profit ?? 0) > 0 ? "success" : "neutral"}
@@ -312,18 +312,18 @@ export function SalesDashboard({
           />
         )}
         {isOwner && (
-          <StatCard
+          <StatCard compact
             label="مرتجعات الشهر"
-            value={summaryError ? "—" : <Money value={summary?.month_returns ?? 0} tone="inherit" />}
+            value={summaryError ? "—" : <Money compact value={summary?.month_returns ?? 0} tone="inherit" />}
             icon={RotateCcw}
             tone={summaryError ? "neutral" : (summary?.month_returns ?? 0) > 0 ? "warning" : "neutral"}
             loading={summaryLoading}
           />
         )}
         {isOwner && (summary?.customer_due ?? 0) > 0 && (
-          <StatCard
+          <StatCard compact
             label="مستحق على العملاء"
-            value={summaryError ? "—" : <Money value={summary!.customer_due} tone="inherit" />}
+            value={summaryError ? "—" : <Money compact value={summary!.customer_due} tone="inherit" />}
             note="باقي على العملاء"
             icon={HandCoins}
             tone="warning"

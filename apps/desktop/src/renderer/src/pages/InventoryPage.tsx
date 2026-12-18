@@ -1,7 +1,7 @@
 import { useEffect, useState, type ChangeEvent, type FormEvent } from "react";
 import { createContext } from "react";
 import { ProductProfile } from "./ProductProfile";
-import { egpToPiasters } from "@cashier/shared";
+import { egpToPiasters, formatCompactNumber } from "@cashier/shared";
 import { api, apiBlob, apiMultipart, ApiRequestError } from "../lib/api";
 import { ar } from "../lib/ar";
 import { usePermissions } from "../lib/usePermissions";
@@ -344,17 +344,17 @@ function InventoryPageInner({ onReceiveOrder }: { onReceiveOrder?: (orderId: num
             </div>
           ) : null}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            <StatCard
+            <StatCard compact
               label={ar.inventory.activeProducts}
-              value={summaryError ? "—" : formatCount(summary?.active_products ?? 0)}
+              value={summaryError ? "—" : formatCompactNumber(summary?.active_products ?? 0)}
               note={ar.inventory.activeProductsNote}
               icon={Package}
               tone="blue"
               loading={summaryLoading}
             />
-            <StatCard
+            <StatCard compact
               label={ar.inventory.lowStock}
-              value={summaryError ? "—" : formatCount(summary?.low_stock_products ?? 0)}
+              value={summaryError ? "—" : formatCompactNumber(summary?.low_stock_products ?? 0)}
               note={ar.inventory.lowStockNote}
               icon={AlertTriangle}
               tone={!summaryLoading && !summaryError && (summary?.low_stock_products ?? 0) === 0 ? "neutral" : "amber"}
@@ -365,9 +365,9 @@ function InventoryPageInner({ onReceiveOrder }: { onReceiveOrder?: (orderId: num
                 setPage(1);
               }}
             />
-            <StatCard
+            <StatCard compact
               label={ar.inventory.outOfStock}
-              value={summaryError ? "—" : formatCount(summary?.out_of_stock_products ?? 0)}
+              value={summaryError ? "—" : formatCompactNumber(summary?.out_of_stock_products ?? 0)}
               note={ar.inventory.outOfStockNote}
               icon={PackageX}
               tone={!summaryLoading && !summaryError && (summary?.out_of_stock_products ?? 0) === 0 ? "neutral" : "red"}
@@ -379,9 +379,9 @@ function InventoryPageInner({ onReceiveOrder }: { onReceiveOrder?: (orderId: num
               }}
             />
             {canViewCost && (
-              <StatCard
+              <StatCard compact
                 label={ar.inventory.stockValue}
-                value={summaryError ? "—" : <Money value={summary?.stock_value ?? 0} tone="inherit" />}
+                value={summaryError ? "—" : <Money compact value={summary?.stock_value ?? 0} tone="inherit" />}
                 note={ar.inventory.stockValueNote}
                 icon={Banknote}
                 tone="blue"

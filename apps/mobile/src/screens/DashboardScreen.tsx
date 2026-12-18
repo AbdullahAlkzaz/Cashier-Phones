@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { RefreshControl, StyleSheet, View } from "react-native";
-import { formatEGP } from "@cashier/shared";
+import { formatCompactEGP, formatEGP } from "@cashier/shared";
 import { api, type RepairsReport, type SalesReport } from "../lib/api";
 import type { RepairPage, RepairRow } from "../repairs/logic";
 import { remainingOnCustomer } from "../repairs/logic";
@@ -384,7 +384,7 @@ export function DashboardScreen() {
             <View style={styles.gapMd}>
               <View style={styles.heroBlock}>
                 <AppText style={styles.heroLabel}>صافي المبيعات</AppText>
-                <AppText style={styles.heroValue}>{formatEGP(sales.data.summary.net_total)}</AppText>
+                <AppText style={styles.heroValue}>{formatCompactEGP(sales.data.summary.net_total)}</AppText>
               </View>
               <View style={styles.metricsRow}>
                 <View style={styles.metric}>
@@ -393,7 +393,7 @@ export function DashboardScreen() {
                 </View>
                 <View style={styles.metric}>
                   <AppText style={styles.metricLabel}>المرتجعات</AppText>
-                  <AppText style={styles.metricValue}>{formatEGP(sales.data.summary.returns_total)}</AppText>
+                  <AppText style={styles.metricValue}>{formatCompactEGP(sales.data.summary.returns_total)}</AppText>
                 </View>
               </View>
               <View style={styles.changeRow}>
@@ -422,10 +422,10 @@ export function DashboardScreen() {
             <View style={styles.gapMd}>
               <View style={styles.chartSummaryRow}>
                 <AppText style={styles.chartSummaryText}>
-                  إجمالي الفترة: {formatEGP(sales.data.summary.sales_total)}
+                  إجمالي الفترة: {formatCompactEGP(sales.data.summary.sales_total)}
                 </AppText>
                 <AppText style={styles.chartSummaryText}>
-                  متوسط اليوم: {formatEGP(averageDaily(sales.data.summary.sales_total, range.from, range.to))}
+                  متوسط اليوم: {formatCompactEGP(averageDaily(sales.data.summary.sales_total, range.from, range.to))}
                 </AppText>
               </View>
               {chart.allZero ? (

@@ -281,4 +281,39 @@ describe("إعادة تصميم المخزون", () => {
     expect(lowCard.className).not.toContain("amber");
     expect(outCard.className).not.toMatch(/bg-red-50|border-red-200/);
   });
+
+  it("يختصر الأرقام الكبيرة في كروت الملخص ويُبقي الصغيرة كاملة", async () => {
+    apiMock.mockImplementation((path: string) => {
+      const url = String(path);
+      if (url.startsWith("/products?")) return Promise.resolve({ items: products, page: 1, page_size: 12, total: products.length });
+      if (url === "/inventory/summary") return Promise.resolve({
+        active_products: 10007,
+        low_stock_products: 113,
+        out_of_stock_products: 1500000,
+        stock_value: 16978117220,
+        phones_total: 0, phones_available: 0, phones_available_cost: 0, phones_sold_this_month: 0, month: "2026-12",
+      });
+      if (url === "/categories") return Promise.resolve([{ id: 1, name: "إكسسوارات", is_active: 1, product_count: 2 }]);
+      if (url.startsWith("/phones?")) return Promise.resolve({ items: phones, total: 1 });
+      if (url.endsWith("/images")) return Promise.resolve([{ id: 1 }, { id: 2 }, { id: 3 }]);
+      return Promise.resolve({});
+    });
+    renderPage(full, "products");
+
+    const active = await screen.findByText("10,007");
+    expect(active).toBeTruthy();
+    expect(screen.getByText("113")).toBeTruthy();
+    expect(screen.getByText("1.5 مليون")).toBeTruthy();
+    // stock value card compacted (Money)
+    expect(screen.getByText("169.8 مليون")).toBeTruthy();
+    expect(screen.getByTitle("169,781,172.20 ج.م")).toBeTruthy();
+
+    // compact number uses same big-number styling (not small/gray)
+    const activeBdi = active.closest("bdi");
+    expect(activeBdi).not.toBeNull();
+    const valueP = activeBdi!.closest("p");
+    expect(valueP?.className).toContain("text-2xl");
+    expect(valueP?.className).toContain("font-bold");
+    expect(valueP?.className).not.toContain("text-sm");
+  });
 });

@@ -331,13 +331,13 @@ export function CustomersPage({
       )}
 
       <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-        <StatCard label="العملاء النشطون" value={digits(activeCount)} />
-        <StatCard
+        <StatCard compact label="العملاء النشطون" value={digits(activeCount)} />
+        <StatCard compact
           label="إجمالي باقي عليهم"
           tone={totalDue > 0 ? "payable" : "default"}
-          value={<Money value={totalDue} tone="inherit" />}
+          value={<Money compact value={totalDue} tone="inherit" />}
         />
-        <StatCard label="عملاء عليهم باقي" value={digits(dueCount)} />
+        <StatCard compact label="عملاء عليهم باقي" value={digits(dueCount)} />
       </div>
 
       {formState && (

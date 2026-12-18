@@ -309,10 +309,10 @@ export function CustomerDetails({
 
       <Card>
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-5">
-          <StatCard
+          <StatCard compact
             label="باقي عليه"
             tone={remaining > 0 ? "payable" : "default"}
-            value={stats ? <Money value={remaining} tone="inherit" /> : "—"}
+            value={stats ? <Money compact value={remaining} tone="inherit" /> : "—"}
             action={
               canCollect && remaining > 0 ? (
                 <Button type="button" variant="success" className="h-9 px-3 text-sm" onClick={openCollect}>
@@ -321,10 +321,10 @@ export function CustomerDetails({
               ) : undefined
             }
           />
-          <StatCard label="إجمالي المبيع" value={stats ? <Money value={stats.sales_total} tone="inherit" /> : "—"} />
-          <StatCard label="الرصيد الافتتاحي" value={stats ? <Money value={stats.openings_total} tone="inherit" /> : "—"} />
-          <StatCard label="استُلم من قبله" value={stats ? <Money value={stats.collected} tone="inherit" /> : "—"} />
-          <StatCard
+          <StatCard compact label="إجمالي المبيع" value={stats ? <Money compact value={stats.sales_total} tone="inherit" /> : "—"} />
+          <StatCard compact label="الرصيد الافتتاحي" value={stats ? <Money compact value={stats.openings_total} tone="inherit" /> : "—"} />
+          <StatCard compact label="استُلم من قبله" value={stats ? <Money compact value={stats.collected} tone="inherit" /> : "—"} />
+          <StatCard compact
             label="حد الدين"
             value={
               !stats

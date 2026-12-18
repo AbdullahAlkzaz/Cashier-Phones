@@ -12,6 +12,7 @@ import {
   Wrench,
 } from "lucide-react";
 import { api } from "../lib/api";
+import { formatCompactNumber } from "@cashier/shared";
 import { ar } from "../lib/ar";
 import { PageHeader } from "../components/PageHeader";
 import { Tabs, type TabItem } from "../components/Tabs";
@@ -517,25 +518,25 @@ export function ReportsPage() {
               ) : sales.data ? (
                 <>
                   <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-                    <StatCard
+                    <StatCard compact
                       label={ar.reports.sales.invoiceCount}
                       value={formatCount(sales.data.summary.invoice_count)}
                       icon={ReceiptText}
                     />
-                    <StatCard
+                    <StatCard compact
                       label={ar.reports.sales.salesTotal}
-                      value={<Money value={sales.data.summary.sales_total} tone="inherit" />}
+                      value={<Money compact value={sales.data.summary.sales_total} tone="inherit" />}
                       icon={ShoppingCart}
                     />
-                    <StatCard
+                    <StatCard compact
                       label={ar.reports.sales.returnsTotal}
-                      value={<Money value={sales.data.summary.returns_total} tone="inherit" />}
+                      value={<Money compact value={sales.data.summary.returns_total} tone="inherit" />}
                       note={`${formatCount(sales.data.summary.returns_count)} ${ar.reports.sales.returnDoc}`}
                       icon={RotateCcw}
                     />
-                    <StatCard
+                    <StatCard compact
                       label={ar.reports.sales.netTotal}
-                      value={<Money value={sales.data.summary.net_total} tone="inherit" />}
+                      value={<Money compact value={sales.data.summary.net_total} tone="inherit" />}
                       featured
                       icon={BarChart3}
                     />
@@ -595,24 +596,24 @@ export function ReportsPage() {
               ) : profit.data ? (
                 <>
                   <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                    <StatCard
+                    <StatCard compact
                       label={ar.reports.profit.netSales}
-                      value={<Money value={profit.data.summary.net_sales} tone="inherit" />}
+                      value={<Money compact value={profit.data.summary.net_sales} tone="inherit" />}
                       icon={ShoppingCart}
                     />
-                    <StatCard
+                    <StatCard compact
                       label={ar.reports.profit.netCost}
-                      value={<Money value={profit.data.summary.net_cost} tone="inherit" />}
+                      value={<Money compact value={profit.data.summary.net_cost} tone="inherit" />}
                       icon={Boxes}
                     />
-                    <StatCard
+                    <StatCard compact
                       label={ar.reports.profit.damagedCost}
-                      value={<Money value={profit.data.summary.damaged_cost} tone="inherit" />}
+                      value={<Money compact value={profit.data.summary.damaged_cost} tone="inherit" />}
                       icon={AlertTriangle}
                     />
-                    <StatCard
+                    <StatCard compact
                       label={ar.reports.profit.grossProfit}
-                      value={<Money value={profit.data.summary.profit} tone="inherit" />}
+                      value={<Money compact value={profit.data.summary.profit} tone="inherit" />}
                       featured
                       icon={TrendingUp}
                     />
@@ -670,20 +671,20 @@ export function ReportsPage() {
               ) : inventory ? (
                 <>
                   <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-                    <StatCard label={ar.reports.inventory.activeProducts} value={formatCount(inventory.summary.active_products)} icon={Boxes} />
-                    <StatCard label={ar.reports.inventory.lowStock} value={formatCount(inventory.summary.low_stock_products)} icon={AlertTriangle} />
-                    <StatCard label={ar.reports.inventory.outOfStock} value={formatCount(inventory.summary.out_of_stock_products)} icon={AlertTriangle} />
-                    <StatCard label={ar.reports.inventory.availablePhones} value={formatCount(inventory.summary.available_phones)} icon={Boxes} />
+                    <StatCard compact label={ar.reports.inventory.activeProducts} value={formatCompactNumber(inventory.summary.active_products)} icon={Boxes} />
+                    <StatCard compact label={ar.reports.inventory.lowStock} value={formatCompactNumber(inventory.summary.low_stock_products)} icon={AlertTriangle} />
+                    <StatCard compact label={ar.reports.inventory.outOfStock} value={formatCompactNumber(inventory.summary.out_of_stock_products)} icon={AlertTriangle} />
+                    <StatCard compact label={ar.reports.inventory.availablePhones} value={formatCompactNumber(inventory.summary.available_phones)} icon={Boxes} />
                   </div>
 
                   {can("view.cost") ? (
                     <div className="rounded-2xl border border-slate-200 bg-white p-4">
                       <div className="mb-3 text-sm font-semibold text-slate-700">{ar.reports.inventory.costTitle}</div>
                       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-                        <StatCard label={ar.reports.inventory.lotCost} value={<Money value={inventory.summary.products_lot_cost} tone="inherit" />} />
-                        <StatCard label={ar.reports.inventory.unlottedCost} value={<Money value={inventory.summary.products_unlotted_cost} tone="inherit" />} />
-                        <StatCard label={ar.reports.inventory.phonesCost} value={<Money value={inventory.summary.phones_cost} tone="inherit" />} />
-                        <StatCard label={ar.reports.inventory.totalCost} value={<Money value={inventory.summary.total_cost} tone="inherit" />} featured />
+                        <StatCard compact label={ar.reports.inventory.lotCost} value={<Money compact value={inventory.summary.products_lot_cost} tone="inherit" />} />
+                        <StatCard compact label={ar.reports.inventory.unlottedCost} value={<Money compact value={inventory.summary.products_unlotted_cost} tone="inherit" />} />
+                        <StatCard compact label={ar.reports.inventory.phonesCost} value={<Money compact value={inventory.summary.phones_cost} tone="inherit" />} />
+                        <StatCard compact label={ar.reports.inventory.totalCost} value={<Money compact value={inventory.summary.total_cost} tone="inherit" />} featured />
                       </div>
                     </div>
                   ) : null}
@@ -744,14 +745,14 @@ export function ReportsPage() {
                       <div className="text-sm text-slate-500">{ar.reports.inventory.noCount}</div>
                     ) : (
                       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-                        <StatCard label={ar.reports.inventory.countDate} value={<span dir="ltr">{inventory.last_stocktake.completed_at.slice(0, 10)}</span>} />
+                        <StatCard compact label={ar.reports.inventory.countDate} value={<span dir="ltr">{inventory.last_stocktake.completed_at.slice(0, 10)}</span>} />
                         {can("view.cost") ? (
-                          <StatCard label={ar.reports.inventory.shortageCost} value={<Money value={inventory.last_stocktake.shortage_cost} tone="inherit" />} />
+                          <StatCard compact label={ar.reports.inventory.shortageCost} value={<Money compact value={inventory.last_stocktake.shortage_cost} tone="inherit" />} />
                         ) : null}
                         {can("view.cost") ? (
-                          <StatCard label={ar.reports.inventory.surplusCost} value={<Money value={inventory.last_stocktake.surplus_cost} tone="inherit" />} />
+                          <StatCard compact label={ar.reports.inventory.surplusCost} value={<Money compact value={inventory.last_stocktake.surplus_cost} tone="inherit" />} />
                         ) : null}
-                        <StatCard label={ar.reports.inventory.missingPhones} value={formatCount(inventory.last_stocktake.missing_phones_count)} />
+                        <StatCard compact label={ar.reports.inventory.missingPhones} value={formatCompactNumber(inventory.last_stocktake.missing_phones_count)} />
                       </div>
                     )}
                   </div>
@@ -780,25 +781,25 @@ export function ReportsPage() {
               ) : purchases.data ? (
                 <>
                   <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-                    <StatCard
+                    <StatCard compact
                       label={ar.reports.purchases.invoiceCount}
                       value={formatCount(purchases.data.summary.invoice_count)}
                       icon={ReceiptText}
                     />
-                    <StatCard
+                    <StatCard compact
                       label={ar.reports.purchases.purchasesTotal}
-                      value={<Money value={purchases.data.summary.purchases_total} tone="inherit" />}
+                      value={<Money compact value={purchases.data.summary.purchases_total} tone="inherit" />}
                       icon={ShoppingCart}
                     />
-                    <StatCard
+                    <StatCard compact
                       label={ar.reports.purchases.returnsTotal}
-                      value={<Money value={purchases.data.summary.returns_total} tone="inherit" />}
+                      value={<Money compact value={purchases.data.summary.returns_total} tone="inherit" />}
                       note={`${formatCount(purchases.data.summary.returns_count)} ${ar.reports.purchases.returnDoc}`}
                       icon={RotateCcw}
                     />
-                    <StatCard
+                    <StatCard compact
                       label={ar.reports.purchases.netTotal}
-                      value={<Money value={purchases.data.summary.net_total} tone="inherit" />}
+                      value={<Money compact value={purchases.data.summary.net_total} tone="inherit" />}
                       featured
                       icon={BarChart3}
                     />
@@ -881,20 +882,20 @@ export function ReportsPage() {
               ) : debts ? (
                 <>
                   <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                    <StatCard
+                    <StatCard compact
                       label={ar.reports.debts.receivables}
-                      value={<Money value={debts.totals.receivables} tone="inherit" />}
+                      value={<Money compact value={debts.totals.receivables} tone="inherit" />}
                       note={`${ar.reports.debts.customersTotal}: ${formatCount(debts.totals.customers)} · ${ar.reports.debts.repairsTotal}: ${formatCount(debts.totals.repairs)}`}
                     />
                     {debts.suppliers_visible && debts.totals.payables !== null && debts.totals.net !== null ? (
                       <>
-                        <StatCard
+                        <StatCard compact
                           label={ar.reports.debts.payables}
-                          value={<Money value={debts.totals.payables} tone="inherit" />}
+                          value={<Money compact value={debts.totals.payables} tone="inherit" />}
                         />
-                        <StatCard
+                        <StatCard compact
                           label={ar.reports.debts.net}
-                          value={<Money value={debts.totals.net} tone="inherit" />}
+                          value={<Money compact value={debts.totals.net} tone="inherit" />}
                           featured
                         />
                       </>
@@ -1055,22 +1056,22 @@ export function ReportsPage() {
               ) : repairsReport.data ? (
                 <>
                   <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-                    <StatCard
+                    <StatCard compact
                       label={ar.reports.repairs.received}
                       value={formatCount(repairsReport.data.summary.received)}
                       icon={ReceiptText}
                     />
-                    <StatCard
+                    <StatCard compact
                       label={ar.reports.repairs.delivered}
                       value={formatCount(repairsReport.data.summary.delivered)}
                       icon={Wrench}
                     />
-                    <StatCard
+                    <StatCard compact
                       label={ar.reports.repairs.cancelled}
                       value={formatCount(repairsReport.data.summary.cancelled)}
                       icon={RotateCcw}
                     />
-                    <StatCard
+                    <StatCard compact
                       label={ar.reports.repairs.avgReady}
                       value={
                         repairsReport.data.summary.avg_ready_hours === null
@@ -1081,26 +1082,26 @@ export function ReportsPage() {
                     />
                   </div>
                   <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-                    <StatCard
+                    <StatCard compact
                       label={ar.reports.repairs.collected}
-                      value={<Money value={repairsReport.data.summary.collected_net} tone="inherit" />}
+                      value={<Money compact value={repairsReport.data.summary.collected_net} tone="inherit" />}
                       note={ar.reports.repairs.collectedNote}
                       featured
                       icon={Wallet}
                     />
-                    <StatCard
+                    <StatCard compact
                       label={ar.reports.repairs.deposits}
-                      value={<Money value={repairsReport.data.summary.deposits_total} tone="inherit" />}
+                      value={<Money compact value={repairsReport.data.summary.deposits_total} tone="inherit" />}
                       icon={Wallet}
                     />
-                    <StatCard
+                    <StatCard compact
                       label={ar.reports.repairs.finals}
-                      value={<Money value={repairsReport.data.summary.finals_total} tone="inherit" />}
+                      value={<Money compact value={repairsReport.data.summary.finals_total} tone="inherit" />}
                       icon={Wallet}
                     />
-                    <StatCard
+                    <StatCard compact
                       label={ar.reports.repairs.refunds}
-                      value={<Money value={repairsReport.data.summary.refunds_total} tone="inherit" />}
+                      value={<Money compact value={repairsReport.data.summary.refunds_total} tone="inherit" />}
                       icon={RotateCcw}
                     />
                   </div>

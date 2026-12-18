@@ -16,6 +16,7 @@ import { api } from "../lib/api";
 import { ar } from "../lib/ar";
 import { PageHeader } from "../components/PageHeader";
 import { Card, CHART_PALETTE, Money, formatAmount, formatCount } from "../components/ui";
+import { formatCompactNumber } from "@cashier/shared";
 import type { PageKey } from "../components/Shell";
 import { usePermissions } from "../lib/usePermissions";
 import { InlineSearch } from "../components/InlineSearch";
@@ -689,13 +690,13 @@ export function DashboardPage({
                     {(d) => (
                       <div className="space-y-1">
                         <p className="text-3xl font-bold ltr-num">
-                          <Money value={d.summary.net_total} tone="inherit" />
+                          <Money compact value={d.summary.net_total} tone="inherit" />
                         </p>
                         <p className="text-sm text-white/85">
-                          {formatCount(d.summary.invoice_count)} {ar.dashboard.invoices}
+                          {formatCompactNumber(d.summary.invoice_count)} {ar.dashboard.invoices}
                         </p>
                         <p className="text-xs text-white/75">
-                          {ar.dashboard.returns}: <Money value={d.summary.returns_total} tone="inherit" />
+                          {ar.dashboard.returns}: <Money compact value={d.summary.returns_total} tone="inherit" />
                         </p>
                       </div>
                     )}
@@ -738,11 +739,11 @@ export function DashboardPage({
                           <div className="space-y-1 text-sm">
                             <div className="flex justify-between">
                               <span className="text-slate-500">{ar.dashboard.thisPeriod}</span>
-                              <Money value={cur.summary.net_total} />
+                              <Money compact value={cur.summary.net_total} />
                             </div>
                             <div className="flex justify-between">
                               <span className="text-slate-500">{ar.dashboard.previousPeriod}</span>
-                              {base ? <Money value={base.summary.net_total} /> : <span>—</span>}
+                              {base ? <Money compact value={base.summary.net_total} /> : <span>—</span>}
                             </div>
                           </div>
                         </>
@@ -779,7 +780,7 @@ export function DashboardPage({
                             total={r.open_now.total}
                           />
                           <p className="text-xs text-slate-500">
-                            {ar.dashboard.repairsOpen}: <bdi dir="ltr">{formatCount(r.open_now.total)}</bdi>
+                            {ar.dashboard.repairsOpen}: <bdi dir="ltr">{formatCompactNumber(r.open_now.total)}</bdi>
                           </p>
                         </div>
                       )
@@ -830,7 +831,7 @@ export function DashboardPage({
                       return (
                         <>
                           <p className="text-xs text-slate-500">
-                            {ar.dashboard.barsTotal}: <Money value={cur.summary.sales_total} />
+                            {ar.dashboard.barsTotal}: <Money compact value={cur.summary.sales_total} />
                           </p>
                           <HighlightBarChart
                             bars={daily.map((d) => ({
@@ -861,16 +862,16 @@ export function DashboardPage({
                         <div className="space-y-2 text-sm">
                           <div className="flex justify-between">
                             <span className="text-slate-600">{ar.dashboard.customerDebts}</span>
-                            <Money value={customersTotal(d)} tone="in" />
+                            <Money compact value={customersTotal(d)} tone="in" />
                           </div>
                           <div className="flex justify-between">
                             <span className="text-slate-600">{ar.dashboard.repairDebts}</span>
-                            <Money value={repairsTotal(d)} tone="in" />
+                            <Money compact value={repairsTotal(d)} tone="in" />
                           </div>
                           {d.suppliers_visible && d.totals.payables !== null && (
                             <div className="flex justify-between">
                               <span className="text-slate-600">{ar.dashboard.payables}</span>
-                              <Money value={d.totals.payables} tone="out" />
+                              <Money compact value={d.totals.payables} tone="out" />
                             </div>
                           )}
                         </div>

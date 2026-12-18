@@ -6,6 +6,7 @@ import {
   formatCompactNumber,
   formatCompactAmount,
   formatCompactEGP,
+  formatAxisAmount,
   computeInvoiceTotals,
   weightedAverageCost,
   profitAffectingCategory,
@@ -224,5 +225,15 @@ describe("recurring periods", () => {
     const result = recurringPeriods(rule, { now: at("2026-12-10") });
     expect(result.map((p) => p.period_key)).toEqual(["2026-10", "2026-11", "2026-12"]);
     expect(result.every((p) => p.status === "overdue")).toBe(true);
+  });
+
+  it("formats chart axis amounts in Arabic compact units (axis threshold, not card threshold)", () => {
+    expect(formatAxisAmount(0)).toBe("0");
+    expect(formatAxisAmount(99_900)).toBe("999");
+    expect(formatAxisAmount(100_000)).toBe("1ك");
+    expect(formatAxisAmount(150_000)).toBe("1.5ك");
+    expect(formatAxisAmount(-150_000)).toBe("-1.5ك");
+    expect(formatAxisAmount(100_000_000)).toBe("1م"); // 1,000,000 EGP
+    expect(formatAxisAmount(250_000_000)).toBe("2.5م");
   });
 });

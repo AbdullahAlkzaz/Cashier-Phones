@@ -1,3 +1,4 @@
+import { formatAxisAmount } from "@cashier/shared";
 export type DashboardPreset = "today" | "week" | "month" | "prevMonth";
 export type DateRange = { from: string; to: string };
 
@@ -114,14 +115,10 @@ export function niceAxisStep(max: number): number {
   return nice * pow;
 }
 
-/** Piasters -> compact pounds label for axis (e.g. 200000 piasters = 2000 EGP -> 2k). */
+
+/** Piasters -> compact pounds label for axis. حد المحور أقل من حد الكروت عمدًا بسبب ضيق المساحة. */
 export function compactPiastersLabel(piasters: number): string {
-  const pounds = Math.round(Math.abs(piasters) / 100);
-  const sign = piasters < 0 && pounds > 0 ? "-" : "";
-  const trim = (n: number) => String(Math.round(n * 10) / 10);
-  if (pounds >= 1_000_000) return `${sign}${trim(pounds / 1_000_000)}m`;
-  if (pounds >= 1_000) return `${sign}${trim(pounds / 1_000)}k`;
-  return `${sign}${pounds}`;
+  return formatAxisAmount(piasters);
 }
 
 export function chartTicks(maxValue: number): { top: number; ticks: number[] } {

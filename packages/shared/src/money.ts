@@ -128,3 +128,17 @@ export function formatCompactEGP(piasters: number, digits: DigitStyle = "western
   if (!Number.isInteger(piasters)) throw new Error("money must be integer piasters");
   return `${compactAmountCore(piasters, digits, false)} ج.م`;
 }
+
+/**
+ * Compact axis label for chart Y-axis (piasters -> pounds).
+ * حد المحور أقل من حد الكروت عمدًا بسبب ضيق المساحة.
+ */
+export function formatAxisAmount(piasters: number): string {
+  const pounds = Math.round(Math.abs(piasters) / 100);
+  const sign = piasters < 0 && pounds > 0 ? "-" : "";
+  const trim = (n: number) => String(Math.round(n * 10) / 10);
+  if (pounds >= 1_000_000) return `${sign}${trim(pounds / 1_000_000)}م`;
+  if (pounds >= 1_000) return `${sign}${trim(pounds / 1_000)}ك`;
+  return `${sign}${pounds}`;
+}
+

@@ -1,3 +1,4 @@
+import { formatAxisAmount } from "@cashier/shared";
 export type Preset = "today" | "week" | "month" | "prevMonth";
 export type DateRange = { from: string; to: string };
 export type DailyValue = { date: string; value: number };
@@ -79,12 +80,7 @@ export function changePercent(current: number, previous: number): number | null 
 
 /** Piasters to a short axis label in pounds: 1500 EGP becomes 1.5ك, 2.5 million becomes 2.5م. */
 export function compactAmount(piasters: number): string {
-  const pounds = Math.round(Math.abs(piasters) / 100);
-  const sign = piasters < 0 && pounds > 0 ? "-" : "";
-  const trim = (n: number) => String(Math.round(n * 10) / 10);
-  if (pounds >= 1_000_000) return `${sign}${trim(pounds / 1_000_000)}م`;
-  if (pounds >= 1_000) return `${sign}${trim(pounds / 1_000)}ك`;
-  return `${sign}${pounds}`;
+  return formatAxisAmount(piasters);
 }
 
 /** "2026-12-05" to "5/12". */

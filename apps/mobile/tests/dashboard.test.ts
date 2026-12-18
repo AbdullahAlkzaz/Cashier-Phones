@@ -126,7 +126,7 @@ describe("dashboardLogic", () => {
     expect(out.top).toBe(600000);
     expect(out.ticks).toEqual([0, 200000, 400000, 600000]);
     // 200000 piasters = 2000 EGP => 2k
-    expect(out.ticks.map((t) => (t === 0 ? "0" : compactPiastersLabel(t)))).toEqual(["0", "2k", "4k", "6k"]);
+    expect(out.ticks.map((t) => (t === 0 ? "0" : compactPiastersLabel(t)))).toEqual(["0", "2ك", "4ك", "6ك"]);
   });
 
   it("maps search results to detail targets (unknown/phone => null)", () => {

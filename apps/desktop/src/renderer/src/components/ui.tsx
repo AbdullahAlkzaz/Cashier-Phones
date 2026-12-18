@@ -19,7 +19,7 @@ import {
 import { createPortal } from "react-dom";
 import { MoreHorizontal, X } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import { formatMoney } from "@cashier/shared";
+import { formatCompactAmount, formatCompactNumber, formatMoney } from "@cashier/shared";
 
 export function Button({
   variant = "primary",
@@ -175,11 +175,13 @@ export function Money({
   tone = "default",
   digits = "western",
   className = "",
+  compact = false,
 }: {
   value: number;
   tone?: "default" | "inherit" | "in" | "out" | "auto" | "success" | "payable";
   digits?: Digits;
   className?: string;
+  compact?: boolean;
 }) {
   const color =
     tone === "in" || tone === "success"
@@ -195,10 +197,13 @@ export function Money({
           : tone === "inherit"
             ? ""
             : "text-slate-900";
-  const shown = formatAmountNumber(value, digits);
+  const full = formatAmountNumber(value, digits);
+  const shown = compact ? formatCompactAmount(value, digits) : full;
+  const title = compact && shown !== full ? `${formatMoney(value)} ج.م` : undefined;
   return (
     <span
       dir="rtl"
+      title={title}
       className={`inline-flex whitespace-nowrap tabular-nums ${color} ${className}`}
     >
       <bdi dir="ltr">{shown}</bdi>
@@ -342,6 +347,7 @@ export function StatCard({
   className = "",
   icon: Icon,
   digits = "western",
+  compact = false,
   onClick,
   selected = false,
   loading = false,
@@ -359,6 +365,7 @@ export function StatCard({
   className?: string;
   icon?: LucideIcon;
   digits?: Digits;
+  compact?: boolean;
   onClick?: () => void;
   selected?: boolean;
   loading?: boolean;
@@ -373,10 +380,16 @@ export function StatCard({
   const numberLike =
     typeof value === "number" ||
     isValidElement(value) ||
-    (typeof value === "string" && /^-?\d[\d.,-]*$/.test(value));
+    (typeof value === "string" && /^-?\d[\d.,-]*(?:\s+(?:ألف|مليون|مليار))?$/.test(value.trim()));
+  const fullValueTitle =
+    compact && typeof value === "number"
+      ? formatCount(value, digits)
+      : undefined;
   const shown =
     typeof value === "number"
-      ? formatCount(value, digits)
+      ? compact
+        ? formatCompactNumber(value, digits)
+        : formatCount(value, digits)
       : typeof value === "string" && digits !== "western"
         ? value.replace(/\d/g, (d) => AR_DIGITS[Number(d)]!)
         : value;
@@ -465,6 +478,7 @@ export function StatCard({
         ) : (
           <>
             <p
+              title={fullValueTitle}
               className={`mt-2 ${
                 numberLike
                   ? `overflow-hidden whitespace-nowrap text-2xl font-bold ltr-num ${colors.value}`

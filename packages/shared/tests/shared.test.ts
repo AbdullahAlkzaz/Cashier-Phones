@@ -3,6 +3,9 @@ import {
   egpToPiasters,
   formatEGP,
   formatMoney,
+  formatCompactNumber,
+  formatCompactAmount,
+  formatCompactEGP,
   computeInvoiceTotals,
   weightedAverageCost,
   profitAffectingCategory,
@@ -29,6 +32,44 @@ describe("money", () => {
     expect(formatEGP(12050)).toBe("120.50 ج.م");
     expect(formatEGP(12000)).toBe("120.00 ج.م");
     expect(() => formatMoney(1.5)).toThrow();
+  });
+});
+
+describe("compact formatting (display-only)", () => {
+  it("formatCompactNumber: boundaries, sign, zero", () => {
+    expect(formatCompactNumber(0)).toBe("0");
+    expect(formatCompactNumber(-0)).toBe("0");
+    expect(formatCompactNumber(9_999)).toBe("9,999");
+    expect(formatCompactNumber(10_007)).toBe("10,007");
+    expect(formatCompactNumber(999_999)).toBe("999,999");
+    expect(formatCompactNumber(1_000_000)).toBe("1 مليون");
+    expect(formatCompactNumber(1_500_000)).toBe("1.5 مليون");
+    expect(formatCompactNumber(169_781_172)).toBe("169.8 مليون");
+    expect(formatCompactNumber(999_999_999)).toBe("1 مليار");
+    expect(formatCompactNumber(1_000_000_000)).toBe("1 مليار");
+    expect(formatCompactNumber(-1_250_000)).toBe("-1.3 مليون");
+  });
+
+  it("formatCompactEGP/Amount: piasters, boundaries, sign, zero", () => {
+    // below 1,000,000 EGP => full (like formatEGP/formatMoney)
+    expect(formatCompactEGP(0)).toBe("0.00 ج.م");
+    expect(formatCompactEGP(500)).toBe("5.00 ج.م");
+    expect(formatCompactEGP(99_999_999)).toBe("999,999.99 ج.م"); // 999,999.99 EGP
+    expect(formatCompactEGP(100_000_000)).toBe("1 مليون ج.م"); // 1,000,000 EGP
+    expect(formatCompactEGP(169_781_172_20)).toBe("169.8 مليون ج.م");
+    expect(formatCompactEGP(-125_000_000)).toBe("-1.3 مليون ج.م");
+
+    // formatCompactAmount (no currency, drops .00 like formatAmountNumber)
+    expect(formatCompactAmount(0)).toBe("0");
+    expect(formatCompactAmount(99_999_999)).toBe("999,999.99");
+    expect(formatCompactAmount(100_000_000)).toBe("1 مليون");
+    expect(formatCompactAmount(-125_000_000)).toBe("-1.3 مليون");
+  });
+
+  it("respects arabic digit setting", () => {
+    expect(formatCompactNumber(1_500_000, "arabic")).toBe("١.٥ مليون");
+    expect(formatCompactEGP(169_781_172_20, "arabic")).toBe("١٦٩.٨ مليون ج.م");
+    expect(formatCompactAmount(100_000_000, "arabic")).toBe("١ مليون");
   });
 });
 

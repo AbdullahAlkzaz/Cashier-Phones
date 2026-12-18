@@ -16,6 +16,7 @@ import {
   type ViewStyle,
 } from "react-native";
 import type { ReactElement, ReactNode, RefObject } from "react";
+import { useState } from "react";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useConnection } from "../../state/ConnectionProvider";
 import { describeConnection } from "../../lib/connectionIndicator";
@@ -27,6 +28,7 @@ import { getStepperState, type StepperStep } from "../../theme/stepper";
 import { SkeletonList, SkeletonCard, SkeletonSummary } from "../Skeleton";
 import { useDelayedFlag } from "../../ui/useDelayedFlag";
 import { skeletonCount, type LoadingVariant } from "../../ui/loadingLogic";
+import { formatCompactNumber } from "@cashier/shared";
 
 export { colors } from "../../theme";
 export { getStepperState, type StepperStep, type StepState } from "../../theme/stepper";
@@ -328,6 +330,8 @@ export function StatCard({
   tone = "blue",
   selected = false,
   onPress,
+  compact = false,
+  digits = "western",
 }: {
   label: string;
   value: string | number;
@@ -336,8 +340,22 @@ export function StatCard({
   tone?: StatTone;
   selected?: boolean;
   onPress?: (() => void) | undefined;
+  compact?: boolean;
+  digits?: "western" | "arabic";
 }) {
+  const [showFull, setShowFull] = useState(false);
   const cfg = STAT_TONES[tone];
+  const fullValue =
+    compact && typeof value === "number"
+      ? new Intl.NumberFormat("en-US").format(value)
+      : undefined;
+  const shown =
+    compact && typeof value === "number"
+      ? (showFull && fullValue ? fullValue : formatCompactNumber(value, digits))
+      : value;
+  const toggleFull = () => {
+    if (fullValue) setShowFull((v) => !v);
+  };
   const card = (
     <Card style={selected ? { ...styles.statCard, ...styles.statCardSelected } : styles.statCard}>
       <View style={styles.statText}>
@@ -346,11 +364,11 @@ export function StatCard({
         </AppText>
         <AppText
           style={[styles.statValue, { color: cfg.fg }]}
-          numberOfLines={1}
+          numberOfLines={compact ? undefined : 1}
           adjustsFontSizeToFit
-          minimumFontScale={0.6}
+          minimumFontScale={0.5}
         >
-          {value}
+          {shown}
         </AppText>
         {note ? (
           <AppText style={styles.statNote} numberOfLines={1}>
@@ -368,7 +386,11 @@ export function StatCard({
   return (
     <View style={styles.statCell}>
       {onPress ? (
-        <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={label}>
+        <Pressable onPress={onPress} onLongPress={fullValue ? toggleFull : undefined} accessibilityRole="button" accessibilityLabel={label}>
+          {card}
+        </Pressable>
+      ) : fullValue ? (
+        <Pressable onPress={toggleFull} accessibilityRole="button" accessibilityLabel={label}>
           {card}
         </Pressable>
       ) : (

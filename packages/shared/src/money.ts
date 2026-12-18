@@ -64,3 +64,67 @@ export function formatEGP(piasters: number): string {
   // One central formatter: Western 0-9, thousands separator, "ج.م" after the amount.
   return `${formatMoney(piasters)} ج.م`;
 }
+
+export type DigitStyle = "arabic" | "western";
+const AR_DIGITS = "٠١٢٣٤٥٦٧٨٩";
+const localizeDigits = (text: string, digits: DigitStyle): string =>
+  digits === "western" ? text : text.replace(/\d/g, (d) => AR_DIGITS[Number(d)]!);
+
+function trimDecimal(v: number): string {
+  const s = v.toFixed(1);
+  return s.endsWith(".0") ? s.slice(0, -2) : s;
+}
+
+function compactFromAbs(abs: number): string {
+  if (abs < 1_000_000) return new Intl.NumberFormat("en-US").format(abs);
+  const units: Array<[number, string]> = [
+    [1_000_000_000, "مليار"],
+    [1_000_000, "مليون"],
+  ];
+  for (let i = 0; i < units.length; i++) {
+    const [divisor, unit] = units[i]!;
+    if (abs >= divisor) {
+      const scaled = Math.round((abs / divisor) * 10) / 10;
+      if (i > 0 && scaled >= 1000) {
+        const [nextDiv, nextUnit] = units[i - 1]!;
+        const promoted = Math.round((abs / nextDiv) * 10) / 10;
+        return `${trimDecimal(promoted)} ${nextUnit}`;
+      }
+      return `${trimDecimal(scaled)} ${unit}`;
+    }
+  }
+  return new Intl.NumberFormat("en-US").format(abs);
+}
+
+/** Compact display for counts (display-only). <1,000,000 shows full formatted number. */
+export function formatCompactNumber(value: number, digits: DigitStyle = "western"): string {
+  const sign = value < 0 ? "-" : "";
+  const abs = Math.abs(value);
+  return localizeDigits(`${sign}${compactFromAbs(abs)}`, digits);
+}
+
+function compactAmountCore(piasters: number, digits: DigitStyle, dropWholeCents: boolean): string {
+  const sign = piasters < 0 ? "-" : "";
+  const absPiasters = Math.abs(piasters);
+  const absEGP = absPiasters / 100;
+  if (absEGP < 1_000_000) {
+    const whole = Math.floor(absPiasters / 100)
+      .toString()
+      .replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+    const frac = String(absPiasters % 100).padStart(2, "0");
+    const num = dropWholeCents ? `${whole}.${frac}`.replace(/\.00$/, "") : `${whole}.${frac}`;
+    return localizeDigits(`${sign}${num}`, digits);
+  }
+  return localizeDigits(`${sign}${compactFromAbs(absEGP)}`, digits);
+}
+
+export function formatCompactAmount(piasters: number, digits: DigitStyle = "western"): string {
+  if (!Number.isInteger(piasters)) throw new Error("money must be integer piasters");
+  return compactAmountCore(piasters, digits, true);
+}
+
+/** Compact display for piaster amounts (display-only). <1,000,000 EGP shows full amount. */
+export function formatCompactEGP(piasters: number, digits: DigitStyle = "western"): string {
+  if (!Number.isInteger(piasters)) throw new Error("money must be integer piasters");
+  return `${compactAmountCore(piasters, digits, false)} ج.م`;
+}

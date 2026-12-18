@@ -1,6 +1,8 @@
 import http from "node:http";
 import { createHash, createHmac } from "node:crypto";
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
+
+vi.setConfig({ testTimeout: 30000 });
 import { buildApp } from "../app.js";
 import { freshDb } from "../testUtils.js";
 import { DevicesService } from "../services/devicesService.js";

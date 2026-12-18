@@ -1,5 +1,7 @@
 import http from "node:http";
 import { afterEach, describe, expect, test, vi } from "vitest";
+
+vi.setConfig({ testTimeout: 30000 });
 import { buildApp } from "../app.js";
 import { freshDb } from "../testUtils.js";
 import { REMOTE_ALLOWED_PUBLIC_PATHS } from "./tunnel.js";

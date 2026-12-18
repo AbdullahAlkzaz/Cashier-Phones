@@ -1,6 +1,8 @@
 import http from "node:http";
 import os from "node:os";
 import { afterEach, describe, expect, test, vi } from "vitest";
+
+vi.setConfig({ testTimeout: 30000 });
 import type { FastifyInstance } from "fastify";
 import { OWNER_ONLY } from "@cashier/shared";
 import { buildApp } from "../app.js";

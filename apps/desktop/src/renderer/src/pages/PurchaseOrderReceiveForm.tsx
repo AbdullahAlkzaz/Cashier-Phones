@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { cairoDate, egpToPiasters } from "@cashier/shared";
+import { cairoDate, egpToPiasters, isValidImei } from "@cashier/shared";
 import { api, ApiRequestError } from "../lib/api";
 import { Button, Card, Field, Input, Select, Money, formatAmount, formatCount } from "../components/ui";
 import { usePermissions } from "../lib/usePermissions";
@@ -299,6 +299,19 @@ export function PurchaseOrderReceiveForm({
       : phoneLines.some((l) => !l.notArrived);
     if (!anyQty) {
       local.push({ fieldId: "items", label: "البنود", message: "لازم تستلم صنف واحد على الأقل (أو أضف صنف زيادة)" });
+    }
+    if (kind === "phones") {
+      phoneLines.forEach((line, idx) => {
+        if (line.notArrived) return;
+        const n = idx + 1;
+        if (!isValidImei(line.imei.trim())) {
+          local.push({ fieldId: `phone_${line.localId}_imei`, label: `IMEI هاتف ${n}`, message: `هاتف رقم ${n}: رقم IMEI غير صحيح` });
+        }
+        const imei2 = line.imei2.trim();
+        if (imei2 && !isValidImei(imei2)) {
+          local.push({ fieldId: `phone_${line.localId}_imei2`, label: `IMEI2 هاتف ${n}`, message: `هاتف رقم ${n}: رقم IMEI2 غير صحيح` });
+        }
+      });
     }
     if (!itemsReady(kind, productLines, phoneLines, true) && anyQty)
       local.push({ fieldId: "items", label: "البنود", message: "راجع الكميات والأسعار للبنود المستلمة" });

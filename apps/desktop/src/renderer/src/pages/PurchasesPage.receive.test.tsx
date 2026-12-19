@@ -479,4 +479,67 @@ describe("شاشة استلام أمر الشراء (أزرار فعلية)", ()
     const parsed = purchaseOrderConvertSchema.safeParse(body);
     expect(parsed.success).toBe(true);
   });
+
+  it("IMEI غير صالح: يظهر خطأ ولا يرسل POST إلى /convert", async () => {
+    const user = userEvent.setup();
+    setupApi(phoneOrder);
+    renderReceiveForm(phoneOrder);
+    await screen.findByText(`استلام أمر شراء #${phoneOrder.number} — ${phoneOrder.supplier_name}`);
+
+    const imei = screen.getByRole("textbox", { name: "IMEI" });
+    await user.type(imei, "123456789012345"); // invalid Luhn
+
+    const cost = screen.getByRole("spinbutton", { name: "سعر الشراء (ج.م)" });
+    await user.clear(cost);
+    await user.type(cost, "5000");
+
+    apiMock.mockImplementation(async (url: string) => {
+      const u = String(url);
+      if (u.endsWith("/convert")) return { order: phoneOrder, invoice: { id: 999, number: 1, kind: "phones", invoice_date: "2026-12-17", subtotal: 0, tax: 0, total: 0, status: "posted", discount: 0, tax_rate_bp: 0, items: [] } };
+      if (u === "/settings") return { tax_enabled: "0", tax_rate_bp: "0" };
+      if (u.startsWith("/accounts")) return [];
+      if (u.startsWith("/payment-methods")) return [];
+      return {};
+    });
+
+    await user.click(screen.getByRole("button", { name: "حفظ الاستلام" }));
+
+    expect(await screen.findByText(/هاتف رقم 1: رقم IMEI غير صحيح/)).toBeTruthy();
+    const convertCalls = apiMock.mock.calls.filter((c: any[]) => String(c[0]).endsWith("/convert"));
+    expect(convertCalls).toHaveLength(0);
+  });
+
+  it("IMEI صالح: يرسل POST إلى /convert والـ body يطابق schema", async () => {
+    const user = userEvent.setup();
+    setupApi(phoneOrder);
+    renderReceiveForm(phoneOrder);
+    await screen.findByText(`استلام أمر شراء #${phoneOrder.number} — ${phoneOrder.supplier_name}`);
+
+    const imei = screen.getByRole("textbox", { name: "IMEI" });
+    await user.type(imei, "350000000000006"); // valid Luhn
+
+    const cost = screen.getByRole("spinbutton", { name: "سعر الشراء (ج.م)" });
+    await user.clear(cost);
+    await user.type(cost, "5000");
+
+    apiMock.mockImplementation(async (url: string) => {
+      const u = String(url);
+      if (u.endsWith("/convert")) return { order: phoneOrder, invoice: { id: 999, number: 1, kind: "phones", invoice_date: "2026-12-17", subtotal: 0, tax: 0, total: 0, status: "posted", discount: 0, tax_rate_bp: 0, items: [] } };
+      if (u === "/settings") return { tax_enabled: "0", tax_rate_bp: "0" };
+      if (u.startsWith("/accounts")) return [];
+      if (u.startsWith("/payment-methods")) return [];
+      return {};
+    });
+
+    await user.click(screen.getByRole("button", { name: "حفظ الاستلام" }));
+
+    await waitFor(() => {
+      const convertCalls = apiMock.mock.calls.filter((c: any[]) => String(c[0]).endsWith("/convert"));
+      expect(convertCalls).toHaveLength(1);
+    });
+    const body = (apiMock.mock.calls.filter((c: any[]) => String(c[0]).endsWith("/convert"))[0]![1] as any).body;
+    expect(body.items[0].phones[0].phone.imei).toBe("350000000000006");
+    const parsed = purchaseOrderConvertSchema.safeParse(body);
+    expect(parsed.success).toBe(true);
+  });
 });

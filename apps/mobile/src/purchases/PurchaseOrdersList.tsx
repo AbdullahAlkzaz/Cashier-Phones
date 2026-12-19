@@ -23,7 +23,7 @@ import {
 } from "../lib/api";
 import { useAuth } from "../state/AuthProvider";
 import { usePermissions } from "../state/PermissionsProvider";
-import { colors, contentBottomPadding, layout, radii, spacing, typeScale } from "../theme";
+import { colors, contentBottomPadding, layout, radii, spacing, statusColors, typeScale } from "../theme";
 import { useDebounced } from "../inventory/useDebounced";
 import { usePagedList } from "../inventory/usePagedList";
 import { ActiveTags, ChipWrap, FAB_OVERHANG, ListCount } from "../inventory/parts";
@@ -31,9 +31,14 @@ import { useFeedback } from "../ui/FeedbackProvider";
 import { toLatinDigits } from "../repairs/logic";
 import {
   buildPhoneOrderCreateBody,
+  poLineStatus,
+  poLineStatusCounts,
+  poLineStatusLabel,
+  poLineStatusTone,
   poStatusLabel,
   poStatusTone,
   purchaseOrderKindLabel,
+  type PoLineStatus,
 } from "./purchaseOrdersLogic";
 
 const PAGE_SIZE = 20;
@@ -360,13 +365,41 @@ export function PurchaseOrdersList({ refreshSignal = 0, onReceive }: { refreshSi
                 {isOpen ? (
                   <View style={styles.detailBox}>
                     {rowItems.length === 0 && !detail ? <AppText style={styles.meta}>جارٍ التحميل...</AppText> : null}
+                    {(item.status === "open" || item.status === "converted") && rowItems.length > 0 ? (() => {
+                      const counts = poLineStatusCounts(rowItems);
+                      const allParts: Array<{ key: PoLineStatus; count: number; tone: "available" | "low" | "out" | "in_progress"; label: string }> = [
+                        { key: "done", count: counts.done, tone: poLineStatusTone("done", item.status), label: poLineStatusLabel("done", item.status) },
+                        { key: "partial", count: counts.partial, tone: poLineStatusTone("partial", item.status), label: poLineStatusLabel("partial", item.status) },
+                        { key: "none", count: counts.none, tone: poLineStatusTone("none", item.status), label: poLineStatusLabel("none", item.status) },
+                      ];
+                      const parts = allParts.filter((p) => p.count > 0);
+                      if (parts.length === 0) return null;
+                      return (
+                        <View style={styles.lineSummaryRow}>
+                          {parts.map((p) => (
+                            <View key={p.key} style={styles.lineSummaryPart}>
+                              <AppText style={[styles.lineSummaryCount, { color: statusColors[p.tone].fg }]}>{p.count}</AppText>
+                              <AppText style={[styles.lineSummaryLabel, { color: statusColors[p.tone].fg }]}>{p.label}</AppText>
+                            </View>
+                          ))}
+                        </View>
+                      );
+                    })() : null}
                     {rowItems.map((it) => {
                       const name = it.product_name ?? [it.device_brand_name, it.device_model_name].filter(Boolean).join(" ") ?? it.description ?? "صنف";
+                      const lineStatus = poLineStatus(it.qty_ordered, it.qty_received);
                       return (
                         <View key={it.id} style={styles.itemRow}>
-                          <View style={{ flex: 1, gap: 2 }}>
-                            <AppText style={styles.itemName} numberOfLines={1}>{name}</AppText>
-                            <AppText style={styles.meta}>مطلوب: {it.qty_ordered} · مستلم: {it.qty_received} · متبقي: {it.qty_remaining}</AppText>
+                          <View style={styles.itemTextBlock}>
+                            <AppText style={styles.itemName} numberOfLines={2}>{name}</AppText>
+                            <AppText style={styles.meta}>
+                              {"مطلوب: "}{it.qty_ordered}
+                              {" · مستلم: "}{it.qty_received}
+                              {" · متبقي: "}
+                              <AppText style={it.qty_remaining > 0 ? styles.remainingValue : styles.remainingDone}>
+                                {it.qty_remaining}
+                              </AppText>
+                            </AppText>
                           </View>
                           {canManage && item.status === "open" ? (
                             <View style={styles.itemActions}>
@@ -378,6 +411,13 @@ export function PurchaseOrdersList({ refreshSignal = 0, onReceive }: { refreshSi
                               </Pressable>
                             </View>
                           ) : null}
+                          <View style={styles.statusCol}>
+                            <StatusChip
+                              tone={poLineStatusTone(lineStatus, item.status)}
+                              label={poLineStatusLabel(lineStatus, item.status)}
+                              style={styles.statusChipFixed}
+                            />
+                          </View>
                         </View>
                       );
                     })}
@@ -562,8 +602,17 @@ const styles = StyleSheet.create({
   title: { color: colors.text, ...typeScale.label, fontWeight: "800" },
   meta: { color: colors.muted, ...typeScale.secondary },
   detailBox: { borderTopWidth: 1, borderTopColor: colors.lineSoft, padding: spacing.md, gap: spacing.sm },
+  lineSummaryRow: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: spacing.sm, paddingBottom: spacing.xs },
+  lineSummaryPart: { flexDirection: "row", alignItems: "center", gap: spacing.xs },
+  lineSummaryCount: { ...typeScale.label, fontWeight: "800" },
+  lineSummaryLabel: { ...typeScale.secondary, fontWeight: "700" },
   itemRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: colors.lineSoft },
-  itemName: { color: colors.text, ...typeScale.body },
+  itemTextBlock: { flex: 1, gap: 4 },
+  itemName: { color: colors.text, ...typeScale.body, flexShrink: 1 },
+  statusCol: { minWidth: 72, alignItems: "center", justifyContent: "center" },
+  statusChipFixed: { minWidth: 72, alignSelf: "center" },
+  remainingValue: { color: colors.red, fontWeight: "800" },
+  remainingDone: { color: colors.gray, fontWeight: "500" },
   itemActions: { flexDirection: "row", gap: 6 },
   smallBtn: { width: 36, height: 36, borderRadius: 10, borderWidth: 1, borderColor: colors.line, alignItems: "center", justifyContent: "center", backgroundColor: colors.white },
   actionsRow: { flexDirection: "row", gap: spacing.sm, marginTop: spacing.sm },

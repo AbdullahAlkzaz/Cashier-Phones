@@ -107,6 +107,48 @@ export function buildPhoneOrderCreateBody(input: {
   };
 }
 
+// ---------------- PO line receive status (display only) ----------------
+
+export type PoLineStatus = "done" | "partial" | "none";
+
+export function poLineStatus(ordered: number, received: number): PoLineStatus {
+  const o = Math.max(0, Math.floor(Number(ordered) || 0));
+  const r = Math.max(0, Math.floor(Number(received) || 0));
+  if (r >= o) return "done";
+  if (r > 0) return "partial";
+  return "none";
+}
+
+export type PoLineStatusCounts = { done: number; partial: number; none: number };
+
+export function poLineStatusCounts(
+  lines: Array<{ qty_ordered: number; qty_received: number }>,
+): PoLineStatusCounts {
+  const counts: PoLineStatusCounts = { done: 0, partial: 0, none: 0 };
+  for (const line of lines) {
+    counts[poLineStatus(line.qty_ordered, line.qty_received)] += 1;
+  }
+  return counts;
+}
+
+export function poLineStatusTone(
+  lineStatus: PoLineStatus,
+  orderStatus: string,
+): "available" | "low" | "out" | "in_progress" {
+  if (lineStatus === "done") return "available";
+  if (lineStatus === "partial") return "low";
+  if (orderStatus === "open") {
+    return "in_progress";
+  }
+  return "out";
+}
+
+export function poLineStatusLabel(lineStatus: PoLineStatus, orderStatus: string): string {
+  if (lineStatus === "done") return "تم";
+  if (lineStatus === "partial") return "جزئي";
+  return orderStatus === "open" ? "لسه" : "ما جاش";
+}
+
 
 // ---------------- receive / convert (phase 2 logic, tested now) ----------------
 

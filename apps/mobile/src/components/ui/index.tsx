@@ -453,13 +453,15 @@ export type StatusTone = keyof typeof statusColors;
 export function StatusChip({
   tone,
   label,
+  style,
 }: {
   tone: StatusTone;
   label?: string;
+  style?: StyleProp<ViewStyle>;
 }) {
   const cfg = statusColors[tone] ?? statusColors.canceled;
   return (
-    <View style={[styles.statusChip, { backgroundColor: cfg.bg }]}>
+    <View style={[styles.statusChip, { backgroundColor: cfg.bg }, style]}>
       <AppText style={[styles.statusChipText, { color: cfg.fg }]}>{label ?? cfg.label}</AppText>
     </View>
   );
@@ -962,8 +964,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md,
     paddingVertical: 4,
     alignSelf: "flex-start",
+    alignItems: "center",
   },
-  statusChipText: { fontSize: 12, fontWeight: "700" },
+  statusChipText: { fontSize: 12, fontWeight: "700", textAlign: "center" },
   sectionHeader: {
     flexDirection: "row",
     justifyContent: "space-between",

@@ -7,6 +7,7 @@ import {
   StyleSheet,
   Text as RNText,
   TextInput,
+  useWindowDimensions,
   View,
   type TextInputInstance,
   type TextInputProps,
@@ -757,20 +758,32 @@ export function BottomSheet({
   onClose,
   title,
   children,
+  footer,
 }: {
   visible: boolean;
   onClose: () => void;
   title?: string;
   children: ReactNode;
+  footer?: ReactNode;
 }) {
+  const insets = useSafeAreaInsets();
+  const { height } = useWindowDimensions();
+  const maxHeight = height - insets.top - spacing.xl;
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <View style={styles.sheetOverlay}>
         <Pressable style={styles.sheetBackdrop} onPress={onClose} />
-        <View style={[styles.sheet, elevation.floating]}>
+        <View
+          style={[
+            styles.sheet,
+            elevation.floating,
+            { maxHeight, paddingBottom: Math.max(spacing.xl, insets.bottom + spacing.md) },
+          ]}
+        >
           <View style={styles.sheetHandle} />
           {title ? <AppText style={styles.sheetTitle}>{title}</AppText> : null}
           {children}
+          {footer ? <View style={styles.sheetFooter}>{footer}</View> : null}
         </View>
       </View>
     </Modal>
@@ -1103,6 +1116,7 @@ const styles = StyleSheet.create({
     alignSelf: "center",
   },
   sheetTitle: { color: colors.navy, ...typeScale.section },
+  sheetFooter: { gap: spacing.md },
   errorBanner: {
     backgroundColor: colors.redSoft,
     borderRadius: radii.input,

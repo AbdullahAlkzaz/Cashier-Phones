@@ -786,7 +786,56 @@ export function ShortagesList({
         ))}
       </BottomSheet>
 
-      <BottomSheet visible={reviewOpen} onClose={() => { if (!reviewBusy) setReviewOpen(false); }} title="مراجعة قبل المشاركة">
+      <BottomSheet
+        visible={reviewOpen}
+        onClose={() => {
+          if (!reviewBusy) setReviewOpen(false);
+        }}
+        title="مراجعة قبل المشاركة"
+        footer={
+          <View style={styles.reviewFooter}>
+            {reviewItems.some((it) => it.supplier_id == null) ? (
+              <ErrorBanner message="فيه أصناف بدون مورد — هتتشارك/تتصدّر ضمن بدون مورد." onPress={() => {}} />
+            ) : null}
+
+            {canManage ? (
+              <Pressable
+                onPress={() => setReviewSaveDefault((v) => !v)}
+                style={styles.saveDefaultRow}
+                accessibilityRole="checkbox"
+                accessibilityState={{ checked: reviewSaveDefault }}
+              >
+                <View style={[styles.check, reviewSaveDefault ? styles.checkOn : null]}>
+                  {reviewSaveDefault ? <Icon name="check" size={14} color={colors.white} /> : null}
+                </View>
+                <AppText style={styles.meta}>احفظ المورد كاختيار دائم للأصناف اللي غيّرتها</AppText>
+              </Pressable>
+            ) : null}
+
+            <View style={styles.actionsRow}>
+              <View style={styles.actionBtn}>
+                <Button
+                  label="مشاركة النص"
+                  tone="secondary"
+                  icon="share-2"
+                  onPress={() => requestReviewAction("text")}
+                  disabled={reviewBusy || reviewItems.length === 0}
+                />
+              </View>
+              <View style={styles.actionBtn}>
+                <Button
+                  label={reviewBusy ? "جارٍ..." : "حفظ/مشاركة Excel"}
+                  tone="primary"
+                  icon="download"
+                  onPress={() => requestReviewAction("excel")}
+                  disabled={reviewBusy || reviewItems.length === 0}
+                  loading={reviewBusy}
+                />
+              </View>
+            </View>
+          </View>
+        }
+      >
         {reviewNotice ? <ErrorBanner message={reviewNotice} onPress={() => setReviewNotice(null)} /> : null}
         <View style={styles.fieldBlock}>
           <AppText style={styles.fieldLabel}>عيّن الكل لـ...</AppText>
@@ -822,42 +871,35 @@ export function ShortagesList({
           ))}
         </View>
 
-        {reviewItems.map((it) => {
-          const conflict = it.supplier_id != null && it.last_supplier_id != null && it.supplier_id !== it.last_supplier_id;
-          return (
-            <View key={it.product_id} style={styles.reviewRow}>
-              <View style={{ flex: 1, gap: 4 }}>
-                <AppText style={styles.rowTitle} numberOfLines={1}>{it.name}</AppText>
-                <AppText style={styles.meta} numberOfLines={1}>آخر/محفوظ: {it.last_supplier_name || "بدون مورد"}</AppText>
-                {conflict ? <AppText style={styles.conflictInline}>مختلف عن آخر مورد</AppText> : null}
-              </View>
-              <View style={styles.qtyCol}>
-                <View style={styles.stepper}>
-                  <Pressable onPress={() => setReviewItems((prev) => prev.map((x) => x.product_id === it.product_id ? { ...x, qty_requested: clampQty(x.qty_requested - 1) } : x))} accessibilityRole="button" accessibilityLabel={`تقليل ${it.name}`} style={styles.stepBtn}><Icon name="minus" size={16} color={colors.navy} /></Pressable>
-                  <AppText style={styles.qtyValue}>{it.qty_requested}</AppText>
-                  <Pressable onPress={() => setReviewItems((prev) => prev.map((x) => x.product_id === it.product_id ? { ...x, qty_requested: clampQty(x.qty_requested + 1) } : x))} accessibilityRole="button" accessibilityLabel={`زيادة ${it.name}`} style={styles.stepBtn}><Icon name="plus" size={16} color={colors.navy} /></Pressable>
+        <ScrollView
+          style={styles.reviewList}
+          contentContainerStyle={styles.reviewListContent}
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+        >
+          {reviewItems.map((it) => {
+            const conflict = it.supplier_id != null && it.last_supplier_id != null && it.supplier_id !== it.last_supplier_id;
+            return (
+              <View key={it.product_id} style={styles.reviewRow}>
+                <View style={{ flex: 1, gap: 4 }}>
+                  <AppText style={styles.rowTitle} numberOfLines={1}>{it.name}</AppText>
+                  <AppText style={styles.meta} numberOfLines={1}>آخر/محفوظ: {it.last_supplier_name || "بدون مورد"}</AppText>
+                  {conflict ? <AppText style={styles.conflictInline}>مختلف عن آخر مورد</AppText> : null}
                 </View>
-                <Pressable onPress={() => setReviewItems((prev) => prev.filter((x) => x.product_id !== it.product_id))} accessibilityRole="button" accessibilityLabel={`إزالة ${it.name} من المراجعة`} style={styles.removeReviewBtn}>
-                  <AppText style={styles.removeReviewText}>إزالة</AppText>
-                </Pressable>
+                <View style={styles.qtyCol}>
+                  <View style={styles.stepper}>
+                    <Pressable onPress={() => setReviewItems((prev) => prev.map((x) => x.product_id === it.product_id ? { ...x, qty_requested: clampQty(x.qty_requested - 1) } : x))} accessibilityRole="button" accessibilityLabel={`تقليل ${it.name}`} style={styles.stepBtn}><Icon name="minus" size={16} color={colors.navy} /></Pressable>
+                    <AppText style={styles.qtyValue}>{it.qty_requested}</AppText>
+                    <Pressable onPress={() => setReviewItems((prev) => prev.map((x) => x.product_id === it.product_id ? { ...x, qty_requested: clampQty(x.qty_requested + 1) } : x))} accessibilityRole="button" accessibilityLabel={`زيادة ${it.name}`} style={styles.stepBtn}><Icon name="plus" size={16} color={colors.navy} /></Pressable>
+                  </View>
+                  <Pressable onPress={() => setReviewItems((prev) => prev.filter((x) => x.product_id !== it.product_id))} accessibilityRole="button" accessibilityLabel={`إزالة ${it.name} من المراجعة`} style={styles.removeReviewBtn}>
+                    <AppText style={styles.removeReviewText}>إزالة</AppText>
+                  </Pressable>
+                </View>
               </View>
-            </View>
-          );
-        })}
-
-        {reviewItems.some((it) => it.supplier_id == null) ? <ErrorBanner message="فيه أصناف بدون مورد — هتتشارك/تتصدّر ضمن بدون مورد." onPress={() => {}} /> : null}
-
-        {canManage ? (
-          <Pressable onPress={() => setReviewSaveDefault((v) => !v)} style={styles.saveDefaultRow} accessibilityRole="checkbox" accessibilityState={{ checked: reviewSaveDefault }}>
-            <View style={[styles.check, reviewSaveDefault ? styles.checkOn : null]}>{reviewSaveDefault ? <Icon name="check" size={14} color={colors.white} /> : null}</View>
-            <AppText style={styles.meta}>احفظ المورد كاختيار دائم للأصناف اللي غيّرتها</AppText>
-          </Pressable>
-        ) : null}
-
-        <View style={styles.actionsRow}>
-          <View style={styles.actionBtn}><Button label="مشاركة النص" tone="secondary" icon="share-2" onPress={() => requestReviewAction("text")} disabled={reviewBusy || reviewItems.length === 0} /></View>
-          <View style={styles.actionBtn}><Button label={reviewBusy ? "جارٍ..." : "حفظ/مشاركة Excel"} tone="primary" icon="download" onPress={() => requestReviewAction("excel")} disabled={reviewBusy || reviewItems.length === 0} loading={reviewBusy} /></View>
-        </View>
+            );
+          })}
+        </ScrollView>
       </BottomSheet>
 
       <BottomSheet visible={pendingExportKind !== null} onClose={() => { if (!reviewBusy) setPendingExportKind(null); }} title="احفظ كأمر شراء؟">
@@ -1107,6 +1149,9 @@ const styles = StyleSheet.create({
   groupRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
   groupItem: { flex: 1, color: colors.text, ...typeScale.body },
   groupQty: { color: colors.navy, ...typeScale.label, fontWeight: "800" },
+  reviewList: { flexShrink: 1 },
+  reviewListContent: { paddingBottom: spacing.xs },
+  reviewFooter: { gap: spacing.md },
   reviewRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingVertical: spacing.sm, borderBottomWidth: 1, borderBottomColor: colors.lineSoft },
   conflictBox: { backgroundColor: colors.graySoft, borderRadius: radii.card, padding: spacing.md, gap: spacing.sm, borderWidth: 1, borderColor: colors.lineSoft },
   conflictText: { color: colors.text, ...typeScale.label, fontWeight: "700" },

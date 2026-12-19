@@ -1,11 +1,18 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 import { Icon } from "../components/Icon";
 import { AppText, EmptyState } from "../components/ui";
 import { useHideTabBar } from "../navigation/TabBarVisibility";
+import { useRegisterQuickAction } from "../navigation/QuickActionContext";
 import { usePermissions } from "../state/PermissionsProvider";
 import { colors, layout, radii, spacing, typeScale } from "../theme";
-import { consumeAddPurchase, consumeOpenPurchase, onAddPurchaseRequest } from "./intent";
+import {
+  consumeAddPurchase,
+  consumeOpenPurchase,
+  onAddPurchaseRequest,
+  requestAddPhoneOrder,
+  requestAddPurchase,
+} from "./intent";
 import { IndividualPurchasesList } from "./IndividualPurchasesList";
 import { PurchaseDetails } from "./PurchaseDetails";
 import { PurchaseReturnDetails, PurchaseReturnsList } from "./PurchaseReturnsList";
@@ -13,6 +20,7 @@ import { PurchasesList } from "./PurchasesList";
 import { PurchaseFormScreen } from "./PurchaseFormScreen";
 import { PurchaseOrdersList } from "./PurchaseOrdersList";
 import { PurchaseOrderReceiveScreen } from "./PurchaseOrderReceiveScreen";
+import { purchaseTabQuickAction } from "./purchaseQuickAction";
 import type {
   IndividualPurchaseListItem,
   PurchaseCreateResponse,
@@ -45,12 +53,43 @@ export function PurchasesHome() {
   const [tab, setTab] = useState<PurchaseTab>("invoices");
   const activeTab = tabs.some((item) => item.key === tab) ? tab : tabs[0]?.key;
   const canCreate = can("action.purchase.create");
+  const canManageOrders = can("action.purchase_order.manage");
   const [mode, setMode] = useState<Mode>(() => {
     const openId = consumeOpenPurchase();
     if (openId) return { kind: "purchase", id: openId, row: null };
     return consumeAddPurchase() && canCreate ? { kind: "add" } : { kind: "list" };
   });
   const [refreshTick, setRefreshTick] = useState(0);
+
+  const quickAction = useMemo(() => {
+    if (mode.kind !== "list" || !activeTab) return { kind: "default" as const };
+    const choice = purchaseTabQuickAction(activeTab, {
+      canCreatePurchase: canCreate,
+      canManagePurchaseOrders: canManageOrders,
+    });
+    if (choice.kind === "hidden") return { kind: "hidden" as const };
+    if (choice.kind === "new-purchase") {
+      return {
+        kind: "action" as const,
+        action: {
+          key: "new-purchase",
+          label: "فاتورة شراء جديدة",
+          icon: "truck",
+          onPress: () => requestAddPurchase(),
+        },
+      };
+    }
+    return {
+      kind: "action" as const,
+      action: {
+        key: "new-phone-order",
+        label: "طلب هواتف جديد",
+        icon: "clipboard-list",
+        onPress: () => requestAddPhoneOrder(),
+      },
+    };
+  }, [mode.kind, activeTab, canCreate, canManageOrders]);
+  useRegisterQuickAction(quickAction);
 
   useHideTabBar(mode.kind !== "list");
 

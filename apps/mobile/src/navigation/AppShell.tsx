@@ -21,6 +21,7 @@ import { ToastViewport } from "../ui/FeedbackProvider";
 import { ShimmerProvider } from "../components/Skeleton";
 import { TabBar } from "./TabBar";
 import { TabBarVisibilityProvider, useTabBarHidden } from "./TabBarVisibility";
+import { QuickActionProvider } from "./QuickActionContext";
 import { MORE_ROUTE } from "./nav";
 import { useNavigation } from "./NavigationProvider";
 
@@ -110,7 +111,9 @@ function ShellBody() {
 export function AppShell() {
   return (
     <TabBarVisibilityProvider>
-      <ShellBody />
+      <QuickActionProvider>
+        <ShellBody />
+      </QuickActionProvider>
     </TabBarVisibilityProvider>
   );
 }

@@ -11,6 +11,9 @@ import { useNavigation } from "./NavigationProvider";
 import { useFeedback } from "../ui/FeedbackProvider";
 import { handlerForQuickAction } from "./quickActionHandlers";
 import { contextActions, splitTabs, visibleQuickActions, type QuickAction } from "./quickActions";
+import { useFabHidden } from "./TabBarVisibility";
+import { useQuickActionOverride } from "./QuickActionContext";
+import { resolveQuickAction } from "./quickActionResolver";
 
 const BAR_HEIGHT = 60;
 const NOTCH_WIDTH = 112;
@@ -32,8 +35,11 @@ export function TabBar() {
   const insets = useSafeAreaInsets();
   const [sheetOpen, setSheetOpen] = useState(false);
   const [chooserOpen, setChooserOpen] = useState(false);
+  const fabHidden = useFabHidden();
+  const override = useQuickActionOverride();
   const actions = visibleQuickActions(can);
   const currentActions = contextActions(currentRoute, can);
+  const resolved = resolveQuickAction({ override, routeActions: currentActions, allActions: actions });
   const current = currentActions[0];
   const moreActive =
     currentRoute === MORE_ROUTE ||
@@ -51,7 +57,7 @@ export function TabBar() {
       ? [{ key: "__more__", route: MORE_ROUTE, icon: "menu", label: "المزيد", active: moreActive }]
       : []),
   ];
-  const hasFab = actions.length > 0;
+  const hasFab = !fabHidden && resolved.kind !== "hidden" && resolved.kind !== "none";
   const { start, end } = splitTabs(items, hasFab);
 
   function run(action: QuickAction) {
@@ -137,6 +143,11 @@ export function TabBar() {
           <View style={styles.fabLayer} pointerEvents="box-none">
             <Pressable
               onPress={() => {
+                if (resolved.kind === "registered") {
+                  resolved.action.onPress();
+                  return;
+                }
+                if (resolved.kind !== "route") return;
                 if (!current) {
                   setSheetOpen(true);
                   return;
@@ -149,7 +160,13 @@ export function TabBar() {
               }}
               accessibilityRole="button"
               accessibilityLabel={
-                !current ? "إضافة سريعة" : currentActions.length === 1 ? current.label : "إضافة جديدة"
+                resolved.kind === "registered"
+                  ? resolved.action.label
+                  : !current
+                    ? "إضافة سريعة"
+                    : currentActions.length === 1
+                      ? current.label
+                      : "إضافة جديدة"
               }
               style={({ pressed }) => [styles.fab, pressed ? styles.fabPressed : null]}
             >

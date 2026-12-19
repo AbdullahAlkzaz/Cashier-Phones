@@ -29,6 +29,7 @@ import { usePagedList } from "../inventory/usePagedList";
 import { ActiveTags, ChipWrap, FAB_OVERHANG, ListCount } from "../inventory/parts";
 import { useFeedback } from "../ui/FeedbackProvider";
 import { toLatinDigits } from "../repairs/logic";
+import { consumeAddPhoneOrder, onAddPhoneOrderRequest } from "./intent";
 import {
   buildPhoneOrderCreateBody,
   poLineStatus,
@@ -148,6 +149,26 @@ export function PurchaseOrdersList({ refreshSignal = 0, onReceive }: { refreshSi
       setSuppliersLoaded(true);
     }
   }, [suppliersLoaded]);
+
+  useEffect(() => {
+    if (consumeAddPhoneOrder() && canManage) {
+      setPhoneError(null);
+      setPhoneOpen(true);
+      void ensureSuppliers();
+    }
+  }, [canManage, ensureSuppliers]);
+
+  useEffect(
+    () =>
+      onAddPhoneOrderRequest(() => {
+        if (!canManage) return;
+        if (!consumeAddPhoneOrder()) return;
+        setPhoneError(null);
+        setPhoneOpen(true);
+        void ensureSuppliers();
+      }),
+    [canManage, ensureSuppliers],
+  );
 
   useEffect(() => {
     if (!addFor || addFor.kind !== "products" || prodPick) { if (prodPick) setProdResults([]); return; }
